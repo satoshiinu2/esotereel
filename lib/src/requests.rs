@@ -109,4 +109,8 @@ pub enum Request {
     RemoveAsset { asset_id: String },
     /// アセットの参照先を別の外部ファイルへ付け替える。
     RelinkAsset { asset_id: String, path: String },
+    /// 外部アセットの実ファイルを管理ストレージへコピーし、
+    /// 所在を Managed へ切り替える。既に Managed のものと
+    /// Missing のものは失敗する。
+    ConvertAssetToManaged { asset_id: String },
 }

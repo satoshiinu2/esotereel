@@ -22,7 +22,7 @@ use esotereel_lib::{
     },
     project::{
         Project,
-        asset::{AssetEntry, hash_file_blake3},
+        asset::{AssetAvailability, AssetEntry, AssetLocation, hash_file_blake3},
         autosave::{AutosaveGeneration, list_autosave_generations, restore_autosave_generation},
         clip::get_property_path_from_map,
         ids::{AssetRef, ClipId, TimelineId},
@@ -446,6 +446,73 @@ pub fn handle_relink_asset(state: &Arc<ServerState>, client_id: u32, asset_id: &
             spawn_fingerprint_backfill(state);
         }
         Err(error) => send_failed(state, client_id, "relink asset", &error),
+    }
+}
+
+/// 外部アセットの実ファイルを管理ストレージへコピーし、所在を
+/// Managed へ切り替えます。
+///
+/// クリップは `AssetRef` で参照するため付け替えは不要で、内容が
+/// 同じなので fingerprint もそのまま有効です。既に Managed の
+/// ものと Missing のものは黙って成功扱いにせず失敗として返します。
+pub fn handle_convert_asset_to_managed(state: &ServerState, client_id: u32, asset_id: &str) {
+    let result = (|| -> anyhow::Result<()> {
+        let id = parse_asset_id(asset_id)?;
+        let source_path = {
+            let project_guard = state.project.read_or_err()?;
+            let project = project_guard
+                .as_ref()
+                .ok_or(EsotereelError::ProjectNotFound)?;
+            let entry = project
+                .assets()
+                .get(id)
+                .ok_or(EsotereelError::AssetNotFound(id))?;
+            match &entry.source {
+                AssetAvailability::Available(AssetLocation::External { path }) => path.clone(),
+                AssetAvailability::Available(AssetLocation::Managed { .. }) => {
+                    anyhow::bail!("asset {id} is already managed")
+                }
+                AssetAvailability::Missing { previous_path } => {
+                    anyhow::bail!(
+                        "asset {id} is missing (previous path: {previous_path:?})"
+                    )
+                }
+            }
+        };
+        if !source_path.is_file() {
+            anyhow::bail!(
+                "asset source `{}` is not an existing file",
+                source_path.display()
+            );
+        }
+        let managed_path = {
+            let uploads = state.uploads.lock_or_err()?;
+            uploads.copy_to_managed_storage(id, &source_path)?
+        };
+        let mut project_guard = state.project.write_or_err()?;
+        let project = project_guard
+            .as_mut()
+            .ok_or(EsotereelError::ProjectNotFound)?;
+        let entry = project
+            .assets()
+            .get(id)
+            .ok_or(EsotereelError::AssetNotFound(id))?;
+        match &entry.source {
+            AssetAvailability::Available(AssetLocation::External { path })
+                if *path == source_path => {}
+            _ => anyhow::bail!("asset {id} changed while it was being converted"),
+        }
+        project
+            .assets_mut()
+            .relink(id, AssetLocation::Managed { path: managed_path })?;
+        Ok(())
+    })();
+    match result {
+        Ok(()) => {
+            state.project_dirty.store(true, Ordering::SeqCst);
+            broadcast_asset_updates(state);
+        }
+        Err(error) => send_failed(state, client_id, "convert asset to managed", &error),
     }
 }
 

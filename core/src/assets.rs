@@ -96,6 +96,33 @@ impl UploadManager {
         Ok(())
     }
 
+    /// 外部ファイルを管理ストレージへコピーし、保存先パスを返します。
+    ///
+    /// 保存先はアップロードと同じ配置（アセット ID ごとのディレクトリ
+    /// 配下にファイル名のまま）です。同名ファイルが既にあれば、
+    /// アップロード開始時と同じく置き換えます。コピー元が保存先
+    /// そのものだった場合はコピーしません。
+    pub fn copy_to_managed_storage(
+        &self,
+        asset_id: AssetRef,
+        source: &Path,
+    ) -> anyhow::Result<PathBuf> {
+        let file_name = source
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| anyhow::anyhow!("asset source `{}` has no file name", source.display()))?;
+        let file_name = validate_file_name(file_name)?;
+        let dir = self.root_dir.join(asset_id.to_string());
+        fs::create_dir_all(&dir)?;
+        let path = dir.join(&file_name);
+        let already_in_place = path.exists()
+            && fs::canonicalize(&path).ok() == fs::canonicalize(source).ok();
+        if !already_in_place {
+            fs::copy(source, &path)?;
+        }
+        Ok(path)
+    }
+
     /// 指定クライアントの未完了セッションをすべて破棄します。
     ///
     /// セッションの破棄で読み側は中断として目覚め、部分ファイルも消します。

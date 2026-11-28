@@ -145,6 +145,9 @@ pub fn on_request_receive(
         ArchivedRequest::RelinkAsset { asset_id, path } => {
             save::handle_relink_asset(state, client_id, asset_id, path);
         }
+        ArchivedRequest::ConvertAssetToManaged { asset_id } => {
+            save::handle_convert_asset_to_managed(state, client_id, asset_id);
+        }
         ArchivedRequest::RegisterAssetReference {
             asset_id,
             path,
