@@ -1,0 +1,15 @@
+[package]
+name = "esotereel-wasm-sample-analyze"
+version = "0.1.0"
+edition = "2021"
+
+# Standalone crate: intentionally not a member of the repository workspace.
+[workspace]
+
+[lib]
+name = "analyze"
+crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = "s"
+panic = "abort"
