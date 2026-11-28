@@ -1,4 +1,4 @@
-use crate::plugin::property::{PropertyKey, PropertyPath};
+use crate::plugin::property::{PropertyKey, PropertyPath, value::FieldValue};
 use std::collections::HashMap;
 
 use rkyv::{Archive, CheckBytes, Deserialize, Serialize, bytecheck};
@@ -120,6 +120,14 @@ pub enum CommandRequest {
         key: PropertyPath,
         value: ClipBindingValue,
     },
+    /// シェーダスタックエントリの固有プロパティの値を設定します。
+    /// `key` はシェーダ定義側で宣言されたローカルキーです。
+    SetShaderStackPropertyValue {
+        clip_id: ClipId,
+        stack_index: u32,
+        key: String,
+        value: FieldValue,
+    },
 }
 
 /// コマンドの履歴エントリです。Undo/Redo で使用します。
@@ -160,5 +168,14 @@ pub enum CommandHistory {
         key: PropertyPath,
         old_value: ClipBindingValue,
         new_value: ClipBindingValue,
+    },
+    /// シェーダスタックプロパティ値変更の履歴。
+    /// `old_value` が `None` の場合は未設定（= シェーダ定義のデフォルト）でした。
+    SetShaderStackPropertyValue {
+        clip_id: ClipId,
+        stack_index: u32,
+        key: String,
+        old_value: Option<FieldValue>,
+        new_value: FieldValue,
     },
 }
