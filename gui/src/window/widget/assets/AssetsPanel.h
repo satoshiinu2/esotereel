@@ -46,6 +46,7 @@ class AssetsPanel : public QWidget {
     void onRenameClicked();
     void onRemoveClicked();
     void onRelinkClicked();
+    void onConvertClicked();
 
     // テーブル上も含めたドロップ処理の共通実装。パネル自身のアセット
     // 参照ドラッグ（kAssetRefMimeType）は対象外で、ローカルファイルの
@@ -66,6 +67,7 @@ class AssetsPanel : public QWidget {
     QPushButton *renameButton;
     QPushButton *removeButton;
     QPushButton *relinkButton;
+    QPushButton *convertButton;
     bool dropHighlighted = false;
 };
 

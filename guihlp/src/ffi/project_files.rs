@@ -287,6 +287,26 @@ pub unsafe extern "C" fn req_relink_asset(
     }
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn req_convert_asset_to_managed(
+    ptr_state: *const ClientStateHandle,
+    asset_id: CAssetRef,
+) -> FfiResultVoid {
+    fn inner(
+        ptr_state: *const ClientStateHandle,
+        asset_id: CAssetRef,
+    ) -> anyhow::Result<()> {
+        check_ptr(ptr_state)?;
+        let asset_id = AssetRef::from_bytes(asset_id.bytes).to_string();
+        network_of(ptr_state).send(&Request::ConvertAssetToManaged { asset_id });
+        Ok(())
+    }
+    match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, asset_id))) {
+        Ok(r) => FfiResultVoid::from_result(r),
+        Err(panic) => FfiResultVoid::err_panic(panic),
+    }
+}
+
 /// ファイルパスをアセットとして登録し、採番された参照を返します。
 ///
 /// ドロップ経路（`req_cmd_add_clip_with_source`）と同じく、参照は

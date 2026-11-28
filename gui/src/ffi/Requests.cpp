@@ -79,6 +79,10 @@ void Requests::relinkAsset(const std::array<uint8_t, 16> &assetId, const QString
                                            StringView::fromQUtf8String(pathUtf8));
 }
 
+void Requests::convertAssetToManaged(const std::array<uint8_t, 16> &assetId) {
+    esotereel_gui_helper::req_convert_asset_to_managed(ptr_network, toCAssetRef(assetId));
+}
+
 void Requests::loadStream(QString path) noexcept {
     QByteArray pathUtf8 = path.toUtf8();
     auto pathView = StringView::fromQUtf8String(pathUtf8);

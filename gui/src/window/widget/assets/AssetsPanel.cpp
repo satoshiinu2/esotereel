@@ -167,9 +167,11 @@ AssetsPanel::AssetsPanel(ClientState *state, QWidget *parent) : QWidget(parent),
     renameButton = new QPushButton(tr("Rename"));
     removeButton = new QPushButton(tr("Remove"));
     relinkButton = new QPushButton(tr("Relink..."));
+    convertButton = new QPushButton(tr("Convert to Managed"));
     buttonLayout->addWidget(renameButton);
     buttonLayout->addWidget(removeButton);
     buttonLayout->addWidget(relinkButton);
+    buttonLayout->addWidget(convertButton);
     buttonLayout->addStretch();
     mainLayout->addLayout(buttonLayout);
 
@@ -177,6 +179,7 @@ AssetsPanel::AssetsPanel(ClientState *state, QWidget *parent) : QWidget(parent),
     connect(renameButton, &QPushButton::clicked, this, &AssetsPanel::onRenameClicked);
     connect(removeButton, &QPushButton::clicked, this, &AssetsPanel::onRemoveClicked);
     connect(relinkButton, &QPushButton::clicked, this, &AssetsPanel::onRelinkClicked);
+    connect(convertButton, &QPushButton::clicked, this, &AssetsPanel::onConvertClicked);
 
     updateButtonStates();
     reload();
@@ -305,6 +308,9 @@ void AssetsPanel::updateButtonStates() {
     renameButton->setEnabled(entry != nullptr);
     removeButton->setEnabled(entry != nullptr);
     relinkButton->setEnabled(entry != nullptr && entry->availability == 2);
+    // 変換できるのは実ファイルがある External だけ。Managed と
+    // Missing はボタン自体を無効にし、サーバー側でも失敗として返す。
+    convertButton->setEnabled(entry != nullptr && entry->availability == 0);
 }
 
 void AssetsPanel::onRenameClicked() {
@@ -352,6 +358,14 @@ void AssetsPanel::onRelinkClicked() {
         return;
     }
     state->requests().relinkAsset(entry->id, path);
+}
+
+void AssetsPanel::onConvertClicked() {
+    const AssetEntry *entry = selectedEntry();
+    if (!entry || entry->availability != 0) {
+        return;
+    }
+    state->requests().convertAssetToManaged(entry->id);
 }
 
 } // namespace esotereel::window
