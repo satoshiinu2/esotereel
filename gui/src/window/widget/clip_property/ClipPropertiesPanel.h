@@ -37,6 +37,7 @@ class ClipPropertiesPanel : public QWidget {
     QTabWidget *topTabs;
     std::map<QString, QWidget*> fieldControls; // key -> control widget
     std::set<QString> pendingUpdates; // 更新待ちのフィールドキー
+    std::map<QString, ShaderStackField> shaderFields; // schema key -> シェーダスタック項目
 };
 
 } // namespace esotereel::window

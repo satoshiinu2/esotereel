@@ -31,4 +31,23 @@ Result<std::optional<ClipPropertyValue>> getValue(const Clip &clip, const QStrin
 void setValue(CommandQueue &queue, const TimelineId &timelineId, const ClipId &clipId, const QString &key,
               const ClipPropertyValue &value);
 
+// シェーダスタックエントリの固有プロパティ 1 件分。スキーマはコンポーネントと共通で、
+// 対象エントリとローカルキーは構造的に保持する。
+struct ShaderStackField {
+    ClipPropertySchema schema;
+    quint32 stackIndex;
+    QString localKey;
+};
+
+// clip_get_shader_stack_fields のラッパー。
+Result<QVector<ShaderStackField>> getShaderStackFields(ClientState *state, const Clip &clip);
+
+// clip_get_shader_stack_property_value のラッパー。未設定(None)ならstd::nulloptを返す。
+Result<std::optional<FieldValue>> getShaderStackValue(const Clip &clip, quint32 stackIndex, const QString &localKey);
+
+// clip_set_shader_stack_property_value のラッパー。検証エラーはResultで返す。
+Result<void> setShaderStackValue(ClientState *state, const Clip &clip, CommandQueue &queue,
+                                 const TimelineId &timelineId, const ClipId &clipId, quint32 stackIndex,
+                                 const QString &localKey, const FieldValue &value);
+
 } // namespace esotereel::window
