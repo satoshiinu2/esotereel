@@ -34,6 +34,7 @@ walkdir = "2.5.0"
 wesl = "0.6"
 naga = { version = "29", features = ["wgsl-in"] }
 thiserror = "2.0.20"
+wasmtime = { version = "51", default-features = false, features = ["anyhow", "cranelift", "runtime", "std", "wat"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"

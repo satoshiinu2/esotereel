@@ -1,5 +1,6 @@
 use std::{
     ops::Range,
+    path::Path,
     sync::{Arc, Mutex, RwLock},
 };
 
@@ -541,9 +542,17 @@ pub(crate) fn register_render_api(engine: &mut rhai::Engine, permissions: &[Plug
 /// アクション系は権限でゲートする: `set_property` は `property_write`、
 /// `undo` / `redo` は `history` がある場合だけ登録する。どちらの権限も
 /// 無いプラグインには ActionContext 自体を登録しない。
-pub fn register_fn_for<T: HostState>(engine: &mut rhai::Engine, permissions: &[PluginPermission]) {
+pub fn register_fn_for<T: HostState>(
+    engine: &mut rhai::Engine,
+    plugin_id: &str,
+    plugin_dir: &Path,
+    permissions: &[PluginPermission],
+) {
     type NetworkHandlerT<T: HostState> = <T as HostState>::NetworkHandler;
     register_render_api(engine, permissions);
+    if allows(permissions, PluginPermission::Wasm) {
+        crate::plugin::wasm::register_wasm_api(engine, plugin_id, plugin_dir);
+    }
 
     let property_write = allows(permissions, PluginPermission::PropertyWrite);
     let history = allows(permissions, PluginPermission::History);

@@ -50,6 +50,7 @@ pub mod script;
 pub mod shader;
 pub mod settings;
 pub mod toolbar;
+pub mod wasm;
 
 /// プラグインスコープ下の識別子を表す名前空間付き ID です。
 ///
@@ -174,6 +175,10 @@ pub enum PluginPermission {
     /// コンポーネントが所有するプロパティまで広げる。
     #[serde(rename = "cross_plugin")]
     CrossPlugin,
+    /// Wasm ジョブの実行。プラグイン同梱の Wasm モジュールをワーカープールで
+    /// 実行する（`wasm_submit` 等）。CPU／メモリ消費を伴うため専用の権限とする。
+    #[serde(rename = "wasm")]
+    Wasm,
     /// 全ての権限（将来追加される権限も含む）。
     #[serde(rename = "*")]
     All,
@@ -257,6 +262,9 @@ impl Plugin {
 
         let mut engine = script::new_script_engine();
         script::api::register_render_api(&mut engine, &manifest.permissions);
+        if manifest.allows(PluginPermission::Wasm) {
+            wasm::register_wasm_api(&mut engine, &manifest.id, dir);
+        }
 
         Ok(Self {
             manifest,
@@ -950,6 +958,7 @@ impl PluginLoader {
             self.plugins.insert(index, removed);
             return Err(error);
         }
+        wasm::shared_pool().cancel_plugin(plugin_id);
         log::info!("Unloaded plugin '{}'", plugin_id);
         Ok(())
     }
@@ -1104,6 +1113,14 @@ impl PluginLoader {
     /// アクセサです（実行中に再読み込みが走ってもデッドロックしません）。
     pub fn get_plugin_script(&self, plugin_id: &str) -> Option<CompiledScript> {
         self.scripts_index.get(plugin_id).cloned()
+    }
+
+    /// プラグインのディレクトリを返します。
+    pub fn plugin_dir(&self, plugin_id: &str) -> Option<PathBuf> {
+        self.plugins
+            .iter()
+            .find(|plugin| plugin.manifest.id == plugin_id)
+            .map(|plugin| plugin.dir.clone())
     }
 
     /// プラグインのマニフェストが宣言する権限を返します。
