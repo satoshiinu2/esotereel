@@ -388,3 +388,75 @@ fn clip_add_rewrites_media_source_to_asset_ref() {
         std::path::Path::new("/tmp/movie.mp4")
     );
 }
+
+#[test]
+fn shader_stack_replace_survives_wire_and_undo_redo() {
+    use esotereel_lib::plugin::property::value::FieldValue;
+    use esotereel_lib::project::clip::ShaderStackEntry;
+    use std::collections::HashMap as StdHashMap;
+
+    let mut project = Project::new();
+    let timeline_id = project.insert_timeline(60.0);
+    let layer_id = *project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .iter_layers()
+        .next()
+        .unwrap()
+        .0;
+    let clip_id = project
+        .new_clip_in_timeline(
+            timeline_id,
+            layer_id,
+            0,
+            60,
+            NamespacedID::new("test", "clip").unwrap(),
+            HashMap::new(),
+        )
+        .unwrap();
+
+    let entry = |local: &str, amplitude: f64| ShaderStackEntry {
+        shader_id: NamespacedID::new("test", local).unwrap(),
+        properties: StdHashMap::from([("amplitude".to_string(), FieldValue::Float(amplitude))]),
+    };
+    let new_stack = vec![entry("wave", 1.5), entry("blur", 2.5)];
+
+    let request = CommandRequest::SetClipShaderStack {
+        clip_id,
+        stack: new_stack.clone(),
+    };
+    let wire = esotereel_lib::requests::Request::Command {
+        commands: std::collections::VecDeque::from([(timeline_id, request)]),
+    };
+    let bytes = rkyv::to_bytes::<_, 1024>(&wire).unwrap();
+    let decoded = rkyv::from_bytes::<esotereel_lib::requests::Request>(&bytes).unwrap();
+    let esotereel_lib::requests::Request::Command { mut commands } = decoded else {
+        panic!("command")
+    };
+    let (_, request) = commands.pop_front().unwrap();
+
+    let mut history = command_to_history(&mut project, timeline_id, request).unwrap();
+    execute_command(&mut project, timeline_id, &mut history, None).unwrap();
+    let clip = project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .get_clip(clip_id)
+        .unwrap();
+    assert_eq!(clip.shader_stack(), new_stack.as_slice());
+
+    execute_command_undo(&mut project, timeline_id, history.clone(), None).unwrap();
+    let clip = project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .get_clip(clip_id)
+        .unwrap();
+    assert!(clip.shader_stack().is_empty());
+
+    execute_command(&mut project, timeline_id, &mut history, None).unwrap();
+    let clip = project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .get_clip(clip_id)
+        .unwrap();
+    assert_eq!(clip.shader_stack(), new_stack.as_slice());
+}
