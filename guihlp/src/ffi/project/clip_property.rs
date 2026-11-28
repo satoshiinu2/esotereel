@@ -4,7 +4,13 @@ use std::{
 };
 
 use esotereel_lib::{
-    plugin::property::{PropertyPath, PropertySchema},
+    plugin::{
+        property::{
+            PropertyKey, PropertyPath, PropertySchema,
+            value::{FieldTypeKind, FieldValue},
+        },
+        shader::ShaderKind,
+    },
     project::{
         clip::ClipBindingValue,
         command::CommandRequest,
@@ -287,5 +293,209 @@ pub unsafe extern "C" fn clip_set_property_value(
     })) {
         Ok(r) => FfiResultVoid::from_result(r),
         Err(panic) => FfiResultVoid::err_panic(panic),
+    }
+}
+
+/// シェーダスタックエントリの固有プロパティ 1 件分の編集用情報です。
+/// スキーマはコンポーネントのプロパティと共通の `FfiPropertySchema` で、
+/// 対象エントリは `stack_index`、値のキーは `local_key` で構造的に渡します。
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct FfiShaderStackField {
+    pub schema: FfiPropertySchema,
+    pub stack_index: u32,
+    pub local_key: FfiOwnedString,
+}
+
+pub type FfiShaderStackFieldArrayResult = FfiResult<FfiArray<FfiShaderStackField>>;
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn clip_get_shader_stack_fields(
+    ptr_state: *const ClientStateHandle,
+    ptr_clip: *const Clip,
+) -> FfiShaderStackFieldArrayResult {
+    fn inner(
+        ptr_state: *const ClientStateHandle,
+        ptr_clip: *const Clip,
+    ) -> anyhow::Result<FfiArray<FfiShaderStackField>> {
+        if ptr_state.is_null() || ptr_clip.is_null() {
+            return Err(EsotereelError::NullPointer("ptr_clip".to_string()).into());
+        }
+
+        let state = ClientStateHandle::from_ptr(ptr_state);
+        let clip = unsafe { &*ptr_clip };
+
+        let plugin_loader = state.plugin_loader.read_or_err()?;
+        let mut fields = Vec::new();
+        for (index, entry) in clip.shader_stack.iter().enumerate() {
+            let definition = plugin_loader
+                .get_shader(&entry.shader_id)
+                .ok_or_else(|| {
+                    EsotereelError::AccessError(format!(
+                        "shader `{}` not found",
+                        entry.shader_id.full()
+                    ))
+                })?;
+            if !matches!(definition.kind, ShaderKind::Compute { .. }) {
+                anyhow::bail!("shader `{}` is not a compute shader", definition.id.full());
+            }
+            for schema in definition.own_properties() {
+                let local_key = schema.key.local_name().to_string();
+                let mut field_schema = schema.clone();
+                field_schema.key = PropertyKey::new(definition.id.clone(), &local_key)?;
+                field_schema.category = vec!["Shader".to_string(), definition.name.clone()];
+                fields.push(FfiShaderStackField {
+                    schema: FfiPropertySchema::from_schema(&field_schema),
+                    stack_index: index as u32,
+                    local_key: FfiOwnedString::from_string(local_key),
+                });
+            }
+        }
+
+        Ok(FfiArray::from_vec(fields))
+    }
+
+    match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, ptr_clip))) {
+        Ok(Ok(v)) => FfiResult::ok(v),
+        Ok(Err(e)) => FfiResult::err(e),
+        Err(panic) => FfiResult::err_panic(panic),
+    }
+}
+
+pub type CFieldValueOptionResult = FfiResult<FfiOption<CFieldValue>>;
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn clip_get_shader_stack_property_value(
+    ptr: *const Clip,
+    stack_index: u32,
+    key: FfiStringView,
+) -> CFieldValueOptionResult {
+    fn inner(
+        ptr: *const Clip,
+        stack_index: u32,
+        key: FfiStringView,
+    ) -> anyhow::Result<Option<CFieldValue>> {
+        if ptr.is_null() {
+            return Err(EsotereelError::NullPointer("ptr".to_string()).into());
+        }
+
+        let key_str = key.as_str()?;
+        let clip = unsafe { &*ptr };
+        let entry = clip
+            .shader_stack
+            .get(stack_index as usize)
+            .ok_or_else(|| {
+                anyhow::anyhow!("shader stack index {stack_index} out of range")
+            })?;
+        Ok(entry
+            .properties
+            .get(key_str)
+            .map(CFieldValue::wrap_ffi))
+    }
+
+    match catch_unwind(AssertUnwindSafe(|| inner(ptr, stack_index, key))) {
+        Ok(r) => FfiResult::from_result(r.map(FfiOption::from)),
+        Err(panic) => FfiResult::err_panic(panic),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn clip_set_shader_stack_property_value(
+    ptr_state: *const ClientStateHandle,
+    ptr_clip: *const Clip,
+    ptr_queue: *mut CommandQueue,
+    timeline_id: TimelineId,
+    clip_id: ClipId,
+    stack_index: u32,
+    key: FfiStringView,
+    value: CFieldValue,
+) -> FfiResultVoid {
+    fn inner(
+        ptr_state: *const ClientStateHandle,
+        ptr_clip: *const Clip,
+        ptr_queue: *mut CommandQueue,
+        timeline_id: TimelineId,
+        clip_id: ClipId,
+        stack_index: u32,
+        key: FfiStringView,
+        value: CFieldValue,
+    ) -> anyhow::Result<()> {
+        if ptr_state.is_null() || ptr_clip.is_null() || ptr_queue.is_null() {
+            return Err(EsotereelError::NullPointer("ptr_queue".to_string()).into());
+        }
+
+        let key_str = key.as_str()?;
+        let field_value = value.unwrap_ffi()?;
+        let clip = unsafe { &*ptr_clip };
+        let entry = clip
+            .shader_stack
+            .get(stack_index as usize)
+            .ok_or_else(|| anyhow::anyhow!("shader stack index {stack_index} out of range"))?;
+
+        let state = ClientStateHandle::from_ptr(ptr_state);
+        let plugin_loader = state.plugin_loader.read_or_err()?;
+        let definition = plugin_loader
+            .get_shader(&entry.shader_id)
+            .ok_or_else(|| {
+                EsotereelError::AccessError(format!(
+                    "shader `{}` not found",
+                    entry.shader_id.full()
+                ))
+            })?;
+        if !matches!(definition.kind, ShaderKind::Compute { .. }) {
+            anyhow::bail!("shader `{}` is not a compute shader", definition.id.full());
+        }
+        let schema = definition.own_property(key_str).ok_or_else(|| {
+            anyhow::anyhow!(
+                "property `{key_str}` is not declared by shader `{}`",
+                definition.id.full()
+            )
+        })?;
+        validate_shader_property_value(&schema.kind, &field_value).map_err(|e| {
+            anyhow::anyhow!(
+                "invalid value for property `{key_str}` of shader `{}`: {e}",
+                definition.id.full()
+            )
+        })?;
+
+        let queue = unsafe { &mut *ptr_queue };
+        queue.enqueue(
+            timeline_id,
+            CommandRequest::SetShaderStackPropertyValue {
+                clip_id,
+                stack_index,
+                key: key_str.to_string(),
+                value: field_value,
+            },
+        );
+
+        Ok(())
+    }
+
+    match catch_unwind(AssertUnwindSafe(|| {
+        inner(
+            ptr_state, ptr_clip, ptr_queue, timeline_id, clip_id, stack_index, key, value,
+        )
+    })) {
+        Ok(r) => FfiResultVoid::from_result(r),
+        Err(panic) => FfiResultVoid::err_panic(panic),
+    }
+}
+
+/// `pack_params` が Params uniform へ詰められる値かどうかを、宣言された型で検証します。
+fn validate_shader_property_value(kind: &FieldTypeKind, value: &FieldValue) -> anyhow::Result<()> {
+    match (kind, value) {
+        (FieldTypeKind::Float { .. }, FieldValue::Float(_))
+        | (FieldTypeKind::Float { .. }, FieldValue::Int(_))
+        | (FieldTypeKind::Int { .. }, FieldValue::Int(_))
+        | (FieldTypeKind::Bool, FieldValue::Bool(_))
+        | (FieldTypeKind::Color, FieldValue::Color(_)) => Ok(()),
+        (FieldTypeKind::Float { .. }
+        | FieldTypeKind::Int { .. }
+        | FieldTypeKind::Bool
+        | FieldTypeKind::Color, _) => {
+            anyhow::bail!("property value type does not match the declared kind")
+        }
+        _ => anyhow::bail!("property kind cannot be packed into shader params"),
     }
 }
