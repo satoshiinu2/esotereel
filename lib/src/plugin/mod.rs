@@ -35,7 +35,7 @@ use crate::{
         property::{PropertyKey, PropertySchema},
         script::CompiledScript,
         shader::{
-            ShaderDefinition, ShaderRegistry, compile_and_validate, module_path_for,
+            ShaderDefinition, ShaderKind, ShaderRegistry, compile_and_validate, module_path_for,
             parse_shader_definition,
         },
         toolbar::ToolbarButtonSpec,
@@ -993,6 +993,18 @@ impl PluginLoader {
     /// 指定 ID の `ShaderDefinition` を返します。
     pub fn get_shader(&self, id: &NamespacedID) -> Option<Arc<ShaderDefinition>> {
         self.shader_registry.get(id)
+    }
+
+    /// 登録済みの compute シェーダ定義を ID 順に返します。
+    pub fn get_compute_shaders(&self) -> Vec<Arc<ShaderDefinition>> {
+        let mut shaders: Vec<Arc<ShaderDefinition>> = self
+            .shader_registry
+            .iter()
+            .filter(|(_, definition)| matches!(definition.kind, ShaderKind::Compute { .. }))
+            .map(|(_, definition)| Arc::clone(definition))
+            .collect();
+        shaders.sort_by(|a, b| a.id.full().cmp(b.id.full()));
+        shaders
     }
 
     /// クリップ種別 ID から、その種別が宣言するコンポーネント列を解決し、
