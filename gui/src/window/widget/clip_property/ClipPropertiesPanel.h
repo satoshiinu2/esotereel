@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QListWidget>
 #include <QTabWidget>
 #include <QWidget>
 #include <vector>
@@ -8,6 +9,7 @@
 
 #include "ffi/Settings.h"
 #include "ffi/project/ClipProperty.h"
+#include "ffi/project/ShaderStack.h"
 
 namespace esotereel::window {
 
@@ -27,6 +29,15 @@ class ClipPropertiesPanel : public QWidget {
   private:
     void rebuild();
     QWidget *buildRow(const ClipPropertySchema &field);
+    QWidget *buildShaderStackPage();
+    void refreshStackList(int selectIndex = -1);
+    void rebuildEntryProperties();
+    void submitShaderStack();
+
+    QVector<ShaderStackEntryData> shaderStack;
+    QVector<ComputeShaderInfoData> computeShaders;
+    QListWidget *stackList = nullptr;
+    QWidget *entryProperties = nullptr;
 
     ClientState *state;
     CommandQueue &commandQueue;

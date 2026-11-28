@@ -11,6 +11,8 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QPushButton>
 #include <QMap>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -211,6 +213,7 @@ void ClipPropertiesPanel::rebuild() {
         layout->addStretch();
         topTabs->addTab(page, root);
     }
+    topTabs->addTab(buildShaderStackPage(), tr("Effects"));
 }
 
 void ClipPropertiesPanel::refreshChangedFields() {
@@ -290,6 +293,212 @@ void ClipPropertiesPanel::refreshChangedFields() {
     }
 
     pendingUpdates.clear();
+}
+
+
+QWidget *ClipPropertiesPanel::buildShaderStackPage() {
+    auto *page = new QWidget();
+    auto *layout = new QVBoxLayout(page);
+
+    auto projectResult = state->getProject();
+    if (projectResult.isError()) {
+        auto err = projectResult.getError();
+        qWarning() << "ClipPropertiesPanel: getProject failed in buildShaderStackPage:"
+                   << QString::fromStdString(*err);
+        layout->addWidget(new QLabel(tr("Shader stack unavailable")));
+        return page;
+    }
+    Project project = std::move(projectResult.unwrap());
+    Timeline timeline = project.timelineOf(timelineId);
+    auto [clip, layerId] = timeline.findClipById(clipIds[0]);
+
+    shaderStack.clear();
+    if (auto stackResult = getShaderStack(clip); stackResult.isOk()) {
+        shaderStack = stackResult.unwrap();
+    } else {
+        auto err = stackResult.getError();
+        qWarning() << "ClipPropertiesPanel: getShaderStack failed:" << QString::fromStdString(*err);
+    }
+
+    computeShaders.clear();
+    if (auto shadersResult = getAvailableComputeShaders(state); shadersResult.isOk()) {
+        computeShaders = shadersResult.unwrap();
+    } else {
+        auto err = shadersResult.getError();
+        qWarning() << "ClipPropertiesPanel: getAvailableComputeShaders failed:"
+                   << QString::fromStdString(*err);
+    }
+
+    stackList = new QListWidget();
+    layout->addWidget(stackList);
+
+    auto *addRow = new QHBoxLayout();
+    auto *shaderCombo = new QComboBox();
+    for (const auto &info : computeShaders) {
+        shaderCombo->addItem(info.name.isEmpty() ? info.shaderId() : info.name, info.shaderId());
+    }
+    addRow->addWidget(shaderCombo);
+    auto *addButton = new QPushButton(tr("Add"));
+    addButton->setEnabled(!computeShaders.isEmpty());
+    addRow->addWidget(addButton);
+    layout->addLayout(addRow);
+
+    auto *editRow = new QHBoxLayout();
+    auto *removeButton = new QPushButton(tr("Remove"));
+    auto *upButton = new QPushButton(tr("Up"));
+    auto *downButton = new QPushButton(tr("Down"));
+    editRow->addWidget(removeButton);
+    editRow->addWidget(upButton);
+    editRow->addWidget(downButton);
+    editRow->addStretch();
+    layout->addLayout(editRow);
+
+    entryProperties = new QWidget();
+    new QVBoxLayout(entryProperties);
+    layout->addWidget(entryProperties);
+    layout->addStretch();
+
+    connect(addButton, &QPushButton::clicked, this, [this, shaderCombo]() {
+        const int index = shaderCombo->currentIndex();
+        if (index < 0 || index >= computeShaders.size()) {
+            return;
+        }
+        const auto &info = computeShaders[index];
+        ShaderStackEntryData entry;
+        entry.pluginId = info.pluginId;
+        entry.localId = info.localId;
+        for (const auto &property : info.properties) {
+            entry.properties[property.key.toStdString()] = property.defaultValue;
+        }
+        shaderStack.append(entry);
+        submitShaderStack();
+        refreshStackList(shaderStack.size() - 1);
+    });
+    connect(removeButton, &QPushButton::clicked, this, [this]() {
+        const int row = stackList->currentRow();
+        if (row < 0 || row >= shaderStack.size()) {
+            return;
+        }
+        shaderStack.removeAt(row);
+        submitShaderStack();
+        refreshStackList(std::min(row, static_cast<int>(shaderStack.size()) - 1));
+    });
+    connect(upButton, &QPushButton::clicked, this, [this]() {
+        const int row = stackList->currentRow();
+        if (row <= 0 || row >= shaderStack.size()) {
+            return;
+        }
+        shaderStack.swapItemsAt(row, row - 1);
+        submitShaderStack();
+        refreshStackList(row - 1);
+    });
+    connect(downButton, &QPushButton::clicked, this, [this]() {
+        const int row = stackList->currentRow();
+        if (row < 0 || row + 1 >= shaderStack.size()) {
+            return;
+        }
+        shaderStack.swapItemsAt(row, row + 1);
+        submitShaderStack();
+        refreshStackList(row + 1);
+    });
+    connect(stackList, &QListWidget::currentRowChanged, this, [this](int) { rebuildEntryProperties(); });
+
+    refreshStackList(shaderStack.isEmpty() ? -1 : 0);
+    return page;
+}
+
+void ClipPropertiesPanel::refreshStackList(int selectIndex) {
+    if (!stackList) {
+        return;
+    }
+    const QSignalBlocker blocker(stackList);
+    stackList->clear();
+    for (const auto &entry : shaderStack) {
+        QString label = entry.shaderId();
+        for (const auto &info : computeShaders) {
+            if (info.pluginId == entry.pluginId && info.localId == entry.localId) {
+                label = info.name.isEmpty() ? label : info.name;
+                break;
+            }
+        }
+        stackList->addItem(label);
+    }
+    if (selectIndex >= 0 && selectIndex < stackList->count()) {
+        stackList->setCurrentRow(selectIndex);
+    }
+    rebuildEntryProperties();
+}
+
+void ClipPropertiesPanel::rebuildEntryProperties() {
+    if (!entryProperties) {
+        return;
+    }
+    auto *layout = qobject_cast<QVBoxLayout *>(entryProperties->layout());
+    if (!layout) {
+        return;
+    }
+    QLayoutItem *item;
+    while ((item = layout->takeAt(0)) != nullptr) {
+        if (item->widget()) {
+            item->widget()->deleteLater();
+        }
+        delete item;
+    }
+
+    const int row = stackList ? stackList->currentRow() : -1;
+    if (row < 0 || row >= shaderStack.size()) {
+        return;
+    }
+    const auto &entry = shaderStack[row];
+    const ComputeShaderInfoData *info = nullptr;
+    for (const auto &candidate : computeShaders) {
+        if (candidate.pluginId == entry.pluginId && candidate.localId == entry.localId) {
+            info = &candidate;
+            break;
+        }
+    }
+    if (!info) {
+        layout->addWidget(new QLabel(tr("Shader not loaded: %1").arg(entry.shaderId())));
+        return;
+    }
+    for (const auto &property : info->properties) {
+        auto *rowWidget = new QWidget();
+        auto *rowLayout = new QHBoxLayout(rowWidget);
+        rowLayout->setContentsMargins(0, 0, 0, 0);
+        rowLayout->addWidget(new QLabel(property.label));
+        rowLayout->addStretch();
+
+        const QString key = property.key;
+        widget::FieldBinding binding;
+        binding.getValue = [this, row, key, defaultValue = property.defaultValue]() -> FieldValue {
+            if (row < 0 || row >= shaderStack.size()) {
+                return defaultValue;
+            }
+            const auto it = shaderStack[row].properties.find(key.toStdString());
+            return it != shaderStack[row].properties.end() ? it->second : defaultValue;
+        };
+        binding.setValue = [this, row, key](const FieldValue &value) {
+            if (row < 0 || row >= shaderStack.size()) {
+                return;
+            }
+            shaderStack[row].properties[key.toStdString()] = value;
+            submitShaderStack();
+        };
+        rowLayout->addWidget(widget::FieldControlFactory::createControl(property, binding));
+        layout->addWidget(rowWidget);
+    }
+}
+
+void ClipPropertiesPanel::submitShaderStack() {
+    for (const auto &clipId : clipIds) {
+        auto result = setShaderStack(commandQueue, timelineId, clipId, shaderStack);
+        if (result.isError()) {
+            auto err = result.getError();
+            qWarning() << "ClipPropertiesPanel: setShaderStack failed:"
+                       << QString::fromStdString(err.value_or("unknown error"));
+        }
+    }
+    commandQueue.sendAll();
 }
 
 } // namespace esotereel::window
