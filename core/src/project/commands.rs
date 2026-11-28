@@ -164,6 +164,40 @@ pub fn command_to_history(
                 new_value: value,
             }
         }
+        CommandRequest::SetShaderStackPropertyValue {
+            clip_id,
+            stack_index,
+            key,
+            value,
+        } => {
+            if key.starts_with("core:") {
+                anyhow::bail!("core parameter `{key}` is supplied by lib and cannot be edited");
+            }
+            let timeline = project
+                .timeline_ref(timeline_id)
+                .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+
+            let clip = timeline
+                .get_clip(clip_id)
+                .ok_or(EsotereelError::ClipNotFound(clip_id))?;
+
+            let entry = clip
+                .shader_stack
+                .get(stack_index as usize)
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "shader stack index {stack_index} out of range for clip {clip_id}"
+                    )
+                })?;
+
+            CommandHistory::SetShaderStackPropertyValue {
+                clip_id,
+                stack_index,
+                old_value: entry.properties.get(&key).cloned(),
+                key,
+                new_value: value,
+            }
+        }
     };
 
     Ok(history)
@@ -263,6 +297,32 @@ pub fn execute_command(
                 )))?
                 .clone();
             timeline.touch_property_changed(*clip_id, key.root().clone(), root_value);
+        }
+        CommandHistory::SetShaderStackPropertyValue {
+            clip_id,
+            stack_index,
+            key,
+            old_value: _,
+            new_value,
+        } => {
+            let timeline = project
+                .timeline_mut(timeline_id)
+                .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+
+            let clip = timeline
+                .get_clip_mut(*clip_id)
+                .ok_or(EsotereelError::ClipNotFound(*clip_id))?;
+
+            let entry = clip
+                .shader_stack
+                .get_mut(*stack_index as usize)
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "shader stack index {stack_index} out of range for clip {clip_id}"
+                    )
+                })?;
+            entry.properties.insert(key.clone(), new_value.clone());
+            timeline.touch_clip_upserted(*clip_id);
         }
     };
     Ok(())
@@ -383,6 +443,40 @@ pub fn execute_command_undo(
                 )))?
                 .clone();
             timeline.touch_property_changed(clip_id, key.root().clone(), root_value);
+        }
+        CommandHistory::SetShaderStackPropertyValue {
+            clip_id,
+            stack_index,
+            key,
+            old_value,
+            new_value: _,
+        } => {
+            let timeline = project
+                .timeline_mut(timeline_id)
+                .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+
+            let clip = timeline
+                .get_clip_mut(clip_id)
+                .ok_or(EsotereelError::ClipNotFound(clip_id))?;
+
+            let entry = clip
+                .shader_stack
+                .get_mut(stack_index as usize)
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "shader stack index {stack_index} out of range for clip {clip_id}"
+                    )
+                })?;
+            match old_value {
+                Some(value) => {
+                    entry.properties.insert(key.clone(), value.clone());
+                }
+                // 未設定だった場合はキーを除去し、シェーダ定義のデフォルトへ戻す。
+                None => {
+                    entry.properties.remove(&key);
+                }
+            }
+            timeline.touch_clip_upserted(clip_id);
         }
     }
     Ok(())

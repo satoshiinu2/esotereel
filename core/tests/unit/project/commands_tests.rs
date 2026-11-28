@@ -388,3 +388,95 @@ fn clip_add_rewrites_media_source_to_asset_ref() {
         std::path::Path::new("/tmp/movie.mp4")
     );
 }
+
+#[test]
+fn shader_stack_property_edit_roundtrips_and_undo_restores_unset() {
+    use esotereel_lib::project::clip::ShaderStackEntry;
+
+    let mut project = Project::new();
+    let timeline_id = project.insert_timeline(60.0);
+    let layer_id = *project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .iter_layers()
+        .next()
+        .unwrap()
+        .0;
+    let clip_id = project
+        .new_clip_in_timeline(
+            timeline_id,
+            layer_id,
+            0,
+            60,
+            NamespacedID::new("test", "clip").unwrap(),
+            HashMap::new(),
+        )
+        .unwrap();
+    project
+        .timeline_mut(timeline_id)
+        .unwrap()
+        .get_clip_mut(clip_id)
+        .unwrap()
+        .set_shader_stack(vec![ShaderStackEntry {
+            shader_id: NamespacedID::new("std", "wave_compute").unwrap(),
+            properties: HashMap::new(),
+        }]);
+
+    let request = CommandRequest::SetShaderStackPropertyValue {
+        clip_id,
+        stack_index: 0,
+        key: "amplitude".to_string(),
+        value: FieldValue::Float(25.0),
+    };
+    // 新しいコマンドバリアントがワイヤ形式を往復できること。
+    let wire = esotereel_lib::requests::Request::Command {
+        commands: std::collections::VecDeque::from([(timeline_id, request)]),
+    };
+    let bytes = rkyv::to_bytes::<_, 1024>(&wire).unwrap();
+    let decoded = rkyv::from_bytes::<esotereel_lib::requests::Request>(&bytes).unwrap();
+    let esotereel_lib::requests::Request::Command { mut commands } = decoded else {
+        panic!("command")
+    };
+    let (_, request) = commands.pop_front().unwrap();
+
+    let mut history = command_to_history(&mut project, timeline_id, request).unwrap();
+    execute_command(&mut project, timeline_id, &mut history, None).unwrap();
+    let clip = project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .get_clip(clip_id)
+        .unwrap();
+    assert_eq!(
+        clip.shader_stack()[0].properties.get("amplitude"),
+        Some(&FieldValue::Float(25.0))
+    );
+
+    // 未設定だったキーへの編集の undo は、値を消してデフォルトへ戻す。
+    execute_command_undo(&mut project, timeline_id, history.clone(), None).unwrap();
+    let clip = project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .get_clip(clip_id)
+        .unwrap();
+    assert!(!clip.shader_stack()[0].properties.contains_key("amplitude"));
+
+    execute_command(&mut project, timeline_id, &mut history, None).unwrap();
+    let clip = project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .get_clip(clip_id)
+        .unwrap();
+    assert_eq!(
+        clip.shader_stack()[0].properties.get("amplitude"),
+        Some(&FieldValue::Float(25.0))
+    );
+
+    // core: パラメータは lib が供給するため編集対象にできない。
+    let core_request = CommandRequest::SetShaderStackPropertyValue {
+        clip_id,
+        stack_index: 0,
+        key: "core:time".to_string(),
+        value: FieldValue::Float(1.0),
+    };
+    assert!(command_to_history(&mut project, timeline_id, core_request).is_err());
+}
