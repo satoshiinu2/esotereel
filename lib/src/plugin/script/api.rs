@@ -1,5 +1,6 @@
 use std::{
     ops::Range,
+    path::Path,
     sync::{Arc, Mutex, RwLock},
 };
 
@@ -593,9 +594,17 @@ pub(crate) fn register_render_api(engine: &mut rhai::Engine, permissions: &[Plug
 /// 自プラグインの読み取りに権限が要らないため常時登録し、他プラグインの
 /// 読み取りは実行時に `property_read` でゲートする。どの権限も無い
 /// プラグインには ActionContext 自体を登録しない。
-pub fn register_fn_for<T: HostState>(engine: &mut rhai::Engine, permissions: &[PluginPermission]) {
+pub fn register_fn_for<T: HostState>(
+    engine: &mut rhai::Engine,
+    plugin_id: &str,
+    plugin_dir: &Path,
+    permissions: &[PluginPermission],
+) {
     type NetworkHandlerT<T: HostState> = <T as HostState>::NetworkHandler;
     register_render_api(engine, permissions);
+    if allows(permissions, PluginPermission::Wasm) {
+        crate::plugin::wasm::register_wasm_api(engine, plugin_id, plugin_dir);
+    }
 
     let property_write = allows(permissions, PluginPermission::PropertyWrite);
     let property_read = allows(permissions, PluginPermission::PropertyRead);

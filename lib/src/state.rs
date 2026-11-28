@@ -71,12 +71,16 @@ impl CommonState {
         &self,
         plugin_id: &str,
     ) -> anyhow::Result<Arc<rhai::Engine>> {
-        let permissions = {
+        let (permissions, plugin_dir) = {
             let loader = self.plugin_loader.read_or_err()?;
-            loader
+            let permissions = loader
                 .plugin_permissions(plugin_id)
                 .map(<[PluginPermission]>::to_vec)
-                .ok_or_else(|| anyhow::anyhow!("Plugin '{}' not found", plugin_id))?
+                .ok_or_else(|| anyhow::anyhow!("Plugin '{}' not found", plugin_id))?;
+            let plugin_dir = loader
+                .plugin_dir(plugin_id)
+                .ok_or_else(|| anyhow::anyhow!("Plugin '{}' not found", plugin_id))?;
+            (permissions, plugin_dir)
         };
         if let Some(engine) = self
             .action_engines
@@ -88,7 +92,7 @@ impl CommonState {
             return Ok(engine);
         }
         let mut engine = new_script_engine();
-        register_fn_for::<T>(&mut engine, &permissions);
+        register_fn_for::<T>(&mut engine, plugin_id, &plugin_dir, &permissions);
         let engine = Arc::new(engine);
         self.action_engines
             .write_or_err()?
