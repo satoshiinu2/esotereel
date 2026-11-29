@@ -194,7 +194,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.0-latest-${{ matrix.ffmpeg_arch }}-lgpl-shared-9.0.zip"
+          $url = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-${{ matrix.ffmpeg_arch }}-lgpl-shared-9.1.zip"
           Invoke-WebRequest -Uri $url -OutFile ffmpeg.zip
           Expand-Archive -Path ffmpeg.zip -DestinationPath C:\ffmpeg
           $dir = Get-ChildItem C:\ffmpeg | Select-Object -First 1
