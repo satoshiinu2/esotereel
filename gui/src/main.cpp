@@ -74,7 +74,12 @@ int main(int argc, char **argv) {
 }
 
 void startInternalServer() {
-    addr = "127.0.0.1:12345";
+    // The internal server listens on ESOTEREEL_SERVER_ADDR when set, and
+    // falls back to the previous localhost address when it is unset or blank.
+    // The same address is passed back to the client on startup, so set a
+    // connectable address (for example 127.0.0.1:23456).
+    const QString envAddr = qEnvironmentVariable("ESOTEREEL_SERVER_ADDR").trimmed();
+    addr = envAddr.isEmpty() ? QStringLiteral("127.0.0.1:12345") : envAddr;
     QString stdPluginDir = qEnvironmentVariable("ESOTEREEL_PLUGIN_DIR");
     QString workingDir = qEnvironmentVariable("ESOTEREEL_WORKING_DIR");
 
