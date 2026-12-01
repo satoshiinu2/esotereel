@@ -50,9 +50,17 @@ impl ServerNetworkHandler {
     {
         let listener = match TcpListener::bind(&addr).await {
             Ok(l) => {
+                // Report the address the OS actually bound. This matters
+                // when addr requests an ephemeral port (e.g. 127.0.0.1:0):
+                // the caller must connect to the assigned port, not port 0.
+                let bound_addr = l
+                    .local_addr()
+                    .map(|a| a.to_string())
+                    .unwrap_or_else(|_| addr.to_string());
                 if let Some(f) = on_server_ready {
-                    f(true, addr);
+                    f(true, &bound_addr);
                 }
+                log::info!("Server listening on {}", bound_addr);
                 Ok(l)
             }
             Err(e) => {
@@ -62,8 +70,6 @@ impl ServerNetworkHandler {
                 Err(e)
             }
         }?;
-
-        log::info!("Server listening on {}", addr);
 
         let mut client_id_counter = 0;
 
