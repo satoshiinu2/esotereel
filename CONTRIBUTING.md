@@ -1,0 +1,162 @@
+# Contributing to Esotereel
+
+Thanks for your interest in Esotereel. This document covers the development
+environment, the workflow, and the rules pull requests are expected to
+follow. The rules are strict on purpose: they keep the Rust/C++ boundary
+and the dependency set under control.
+
+## Development environment
+
+Supported platforms (all built in CI, on x86_64 and ARM64 where
+applicable): Windows, macOS, and Linux.
+
+You need:
+
+- **CMake 3.16 or later** and **Ninja**. The GUI is C++23.
+- **Rust, stable toolchain.** There is no pinned Rust version; CI tracks
+  stable. The workspace uses Rust edition 2024, so Rust 1.85 or newer is
+  required. You also need `cbindgen` (`cargo install cbindgen --locked`),
+  which generates the FFI header for the GUI.
+- **Qt 6.12.0** (the version CI builds against) with these modules:
+  **Core, Gui, Widgets, Network, LinguistTools**. The Qt Advanced Docking
+  System is fetched automatically by CMake. If CMake cannot find Qt, set
+  the `Qt6_DIR` or `QT_DIR` environment variable to your Qt installation.
+- **FFmpeg development libraries**: libavcodec, libavformat, libavutil,
+  libswscale, and libavdevice.
+  - Linux: `libavcodec-dev libavformat-dev libavutil-dev libswscale-dev
+    libavdevice-dev` (plus the X11/Wayland development packages listed in
+    `.github/workflows/ci.yml`)
+  - macOS: `brew install ffmpeg pkg-config`
+  - Windows: use a BtbN FFmpeg-Builds 9.1 shared build and set
+    `FFMPEG_DIR` to its location
+
+Build:
+
+```bash
+cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build
+```
+
+### Environment variables
+
+The built binaries read these variables at runtime:
+
+| Variable | Meaning |
+| --- | --- |
+| `ESOTEREEL_SERVER_ADDR` | Listen address of the core server. The standalone server defaults to `0.0.0.0:12345`; the GUI's internal server binds an ephemeral loopback port (`127.0.0.1:0`) when unset. |
+| `ESOTEREEL_PLUGIN_DIR` | Path of the standard plugin directory. |
+| `ESOTEREEL_WORKING_DIR` | Working directory for the server and GUI. |
+
+## Workflow
+
+- Branch from `master`, one topic per branch. Do not push directly to
+  `master`; open a pull request instead.
+- Keep each change focused. Unrelated fixes belong in separate pull
+  requests.
+- Make sure the build and the existing tests pass before opening a pull
+  request:
+
+  ```bash
+  cargo test --workspace
+  ```
+
+### Pull request descriptions
+
+Every pull request description must state:
+
+- **What** changed and **why**.
+- **How it was verified**: which builds and tests you ran, and their
+  results.
+
+If something was not verified — a platform you could not test, a test you
+did not run — say so explicitly. Do not present an unverified change as
+verified.
+
+## Commit messages
+
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/):
+
+```
+type(scope): description
+```
+
+- `type` is one of:
+  - `feat` — a new feature
+  - `fix` — a bug fix
+  - `refactor` — a change that neither fixes a bug nor adds a feature
+  - `perf` — a performance improvement
+  - `docs` — documentation only
+  - `build` — build system, dependencies, editor/tooling configuration
+  - `ci` — CI configuration
+  - `chore` — anything else that does not modify source or tests
+- `scope` names the area you touched, for example `core`, `lib`, `gui`,
+  `guihlp`, `plugin`, `network`, `project`, or `render`. It may be omitted
+  when a change spans areas.
+- `description` is a short, lowercase summary of the change. Reference
+  issues and pull requests with `#123` where relevant.
+
+Examples from the history:
+
+```
+feat(core): make server address configurable via ESOTEREEL_SERVER_ADDR
+fix: rotate the GUI internal server port
+build: add Zed build and debug configurations
+docs: remove ISSUES.md and REFACTORING_AUDIT.md
+```
+
+One commit per feature or fix. Do not mix unrelated changes in a single
+commit.
+
+## Dependency policy
+
+Do not add new dependencies — Rust crates, Qt modules, or system
+libraries — unless the pull request justifies why the existing
+dependencies and the standard library are not enough. Every dependency
+is a long-term maintenance and build cost on three platforms.
+
+## API compatibility
+
+The Rust/C++ FFI surface (the cbindgen-generated header and the types
+that cross it) and the client–server network protocol are public
+interfaces. Do not change them without a clear reason. When a change is
+necessary, update the callers on both sides in the same pull request and
+call the interface change out in the description.
+
+## Error handling
+
+- Fail visibly: return an error, log it, or reject the operation. Do not
+  silently fall back to a default and continue as if nothing happened.
+- Never let a panic cross the FFI boundary. Production Rust code avoids
+  `panic!`, `unwrap()`, and `expect()` outside genuinely unrecoverable
+  states; propagate errors with `Result` instead.
+
+## Code style
+
+- C++ code is formatted with `.clang-format` in the repository root.
+- Match the style of the surrounding code, and keep comments minimal.
+
+## Issues
+
+Report bugs as GitHub Issues. Include reproduction steps and what you
+expected to happen; a minimal project or log output helps a lot.
+
+## AI-assisted contributions
+
+Contributions written with the help of AI agents are welcome — the
+maintainer uses them too. Agents working on this repository must follow
+these rules (also stated in [AGENTS.md](AGENTS.md), which is the full
+rulebook):
+
+- Do not introduce new dependencies without justification.
+- Do not make unrelated changes.
+- Do not modify public interfaces without a clear reason.
+- Do not commit or push changes unless explicitly requested.
+
+You are responsible for the code you submit, whether or not an agent
+wrote it: make sure you understand it and that it builds and passes
+tests.
+
+## License
+
+Esotereel is licensed under the GNU General Public License v3.0.
+By submitting a contribution, you agree that it is included under the
+same license.
