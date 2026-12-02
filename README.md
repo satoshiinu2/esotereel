@@ -15,7 +15,6 @@ cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build
 ## TODO
 
 ### High Priority
-- use macro or function to construct PropertySchema in core_settings_schema()
 - Project save/load
 - Export functionality (FFmpeg integration)
 - Error handling UI
