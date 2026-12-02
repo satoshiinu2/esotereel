@@ -4,7 +4,7 @@ Esotereel is a video editing application with a client-server architecture.
 
 I use AI agents to fix bugs and write tests.
 
-###### ⚠️ This project is under constructing!
+###### ⚠️ This project is still under active development. Expect breaking changes, frequent API changes, and potential instability. Backward compatibility is not guaranteed.
 
 ## Build
 
