@@ -10,25 +10,37 @@
 //! 残りのエントリで変形を続行します。パラメータのパッキングに失敗した場合は
 //! そのバッチの変形全体を中止し、変形なしで描画します。
 //!
-//! 四隅オフセット変形（`render::corner`）もこの経路に乗り、クリップの
-//! スタック先頭に `std:corner_deform` のエントリを合成してから実行します。
+//! 変換スクリプト（`script`）を持つシェーダは、入力値をスクリプトの
+//! `build_inputs` が組み立てます。スクリプトへ渡る props は、シェーダの
+//! `[[requires]]` をクリップ種別の構成に対して capability で解決した値
+//! （エイリアス名）、スタックエントリ自身のプロパティ、`core:` 供給値です。
+//! スクリプトは WGSL のグローバル変数名をキーにした Map を返し、それを
+//! naga パッカー（`plugin::shader::pack`）がバイト列へ詰めます。
+//! 解決・スクリプト・パックのいずれかが失敗した場合は警告を出して
+//! そのバッチを変形なしで描画します（見える失敗）。
 
 use std::{collections::HashMap, sync::Arc};
 
+use anyhow::{Context, bail};
 use glam::Mat4;
+use rhai::{Dynamic, Map};
 
 use crate::{
     plugin::{
         NamespacedID,
+        clip::component::RequirementResolution,
+        property::value::FieldValue,
+        script::{
+            CompiledScript, bridge::{binding_value_to_dynamic, field_value_to_dynamic},
+            new_script_engine,
+        },
         shader::{
-            ComputePass, CoreParamValue, ShaderDefinition, ShaderKind, ShaderProperty, pack_params,
+            ComputePass, CoreParamValue, ShaderDefinition, ShaderKind, ShaderProperty, pack_bindings,
+            pack_params,
         },
     },
     project::clip::ShaderStackEntry,
-    render::{
-        RenderBatch, RenderContext, corner::corner_deform_shader_id,
-        video::builder::ClipDeformation, wgpuutil::WGpuUtil,
-    },
+    render::{RenderBatch, RenderContext, video::builder::ClipDeformation, wgpuutil::WGpuUtil},
     util::result::LockExt,
 };
 
@@ -50,54 +62,43 @@ pub fn apply_shader_stacks(
         return;
     }
 
-    // 参照されるシェーダ定義への `Arc` を集め、ロックを解放してから GPU 処理する。
-    let definitions: HashMap<NamespacedID, Arc<ShaderDefinition>> = {
+    // 参照されるシェーダ定義と変換スクリプトへの参照を集め、
+    // ロックを解放してから GPU 処理する。
+    let (definitions, scripts): (
+        HashMap<NamespacedID, Arc<ShaderDefinition>>,
+        HashMap<NamespacedID, CompiledScript>,
+    ) = {
         let Ok(loader) = ctx.plugin_loader.read_or_err() else {
             log::warn!("plugin_loader lock poisoned, skipping shader stacks");
             return;
         };
-        let mut definitions: HashMap<NamespacedID, Arc<ShaderDefinition>> = deformations
-            .iter()
-            .flat_map(|d| d.shader_stack.iter().map(|e| &e.shader_id))
-            .filter_map(|id| loader.get_shader(id).map(|def| (id.clone(), def)))
-            .collect();
-        // 四隅変形の対象がある場合は、そのシェーダ定義も集める。
-        if deformations.iter().any(|d| d.corner_offsets.is_some()) {
-            if let Some(id) = corner_deform_shader_id() {
-                if let Some(def) = loader.get_shader(&id) {
-                    definitions.insert(id, def);
+        let mut definitions: HashMap<NamespacedID, Arc<ShaderDefinition>> = HashMap::new();
+        let mut scripts: HashMap<NamespacedID, CompiledScript> = HashMap::new();
+        for deformation in deformations {
+            for entry in deformation.shader_stack {
+                if definitions.contains_key(&entry.shader_id) {
+                    continue;
+                }
+                if let Some(def) = loader.get_shader(&entry.shader_id) {
+                    if def.script.is_some() {
+                        if let Some(script) = loader.get_shader_script(&entry.shader_id) {
+                            scripts.insert(entry.shader_id.clone(), script.clone());
+                        }
+                    }
+                    definitions.insert(entry.shader_id.clone(), def);
                 }
             }
         }
-        definitions
+        (definitions, scripts)
     };
+
+    // 変換スクリプト用のエンジン（描画 API を持たない純粋な変換用）。
+    let engine = new_script_engine();
 
     for deformation in deformations {
         // スタックに載せられるのは compute シェーダだけです。
         // 見つからない定義と render 用シェーダは警告して読み飛ばします。
         let mut entries: Vec<(ShaderStackEntry, Arc<ShaderDefinition>)> = Vec::new();
-
-        // 四隅変形はスタックの先頭に合成し、利用者のスタックより先に適用する。
-        if let Some(offsets) = deformation.corner_offsets {
-            match corner_deform_shader_id().and_then(|id| {
-                definitions.get(&id).map(|def| (id, def))
-            }) {
-                Some((id, definition)) => {
-                    if matches!(definition.kind, ShaderKind::Compute { .. }) {
-                        entries.push((offsets.stack_entry(id), Arc::clone(definition)));
-                    } else {
-                        log::warn!(
-                            "shader `{}` is not a compute shader, skipping corner deformation",
-                            definition.id.full()
-                        );
-                    }
-                }
-                None => log::warn!(
-                    "corner deform shader not found, skipping corner deformation"
-                ),
-            }
-        }
-
         for entry in deformation.shader_stack {
             let Some(definition) = definitions.get(&entry.shader_id) else {
                 log::warn!(
@@ -138,11 +139,29 @@ pub fn apply_shader_stacks(
                     view_projection,
                     batch.transform,
                 );
-                match pack_params(definition, &core_values, &entry.properties) {
-                    Ok(params) => passes.push(ComputePass { definition, params }),
+                let pass = if definition.script.is_some() {
+                    build_script_pass(
+                        &engine,
+                        &scripts,
+                        deformation,
+                        entry,
+                        definition,
+                        &core_values,
+                    )
+                } else {
+                    pack_params(definition, &core_values, &entry.properties).map(|params| {
+                        ComputePass {
+                            definition,
+                            params,
+                            packed: None,
+                        }
+                    })
+                };
+                match pass {
+                    Ok(pass) => passes.push(pass),
                     Err(e) => {
                         log::warn!(
-                            "failed to pack params for shader `{}`: {e}",
+                            "failed to prepare shader `{}`: {e:#}",
                             definition.id.full()
                         );
                         pack_failed = true;
@@ -163,6 +182,143 @@ pub fn apply_shader_stacks(
                 Err(e) => log::warn!("shader stack failed for clip batch, drawing undeformed: {e}"),
             }
         }
+    }
+}
+
+/// 変換スクリプトを持つシェーダのパスを組み立てます。
+///
+/// props の構築（requires 解決）→ `build_inputs` 呼び出し → naga パック、
+/// の順に行い、いずれかの失敗はエラーとして返します。
+fn build_script_pass<'a>(
+    engine: &rhai::Engine,
+    scripts: &HashMap<NamespacedID, CompiledScript>,
+    deformation: &ClipDeformation<'_>,
+    entry: &ShaderStackEntry,
+    definition: &'a ShaderDefinition,
+    core_values: &HashMap<String, CoreParamValue>,
+) -> anyhow::Result<ComputePass<'a>> {
+    let script = scripts.get(&definition.id).with_context(|| {
+        format!(
+            "shader `{}` declares a conversion script but none was loaded",
+            definition.id.full()
+        )
+    })?;
+    let props = build_script_props(deformation, entry, definition, core_values)?;
+    let values: Map = script
+        .call(engine, "build_inputs", (props,))
+        .with_context(|| {
+            format!(
+                "conversion script for shader `{}` failed",
+                definition.id.full()
+            )
+        })?;
+    let packed = pack_bindings(definition, &values)?;
+    Ok(ComputePass {
+        definition,
+        params: Vec::new(),
+        packed: Some(packed),
+    })
+}
+
+/// 変換スクリプトへ渡す props を組み立てます。
+///
+/// 中身は `core:` 供給値、スタックエントリ自身のプロパティ、
+/// `[[requires]]` のエイリアス（capability で解決した値）の順に入れます。
+/// 必須の requires が満たせない場合はエラーにします。
+fn build_script_props(
+    deformation: &ClipDeformation<'_>,
+    entry: &ShaderStackEntry,
+    definition: &ShaderDefinition,
+    core_values: &HashMap<String, CoreParamValue>,
+) -> anyhow::Result<Map> {
+    let mut props = Map::new();
+    for (key, value) in core_values {
+        props.insert(key.as_str().into(), core_value_to_dynamic(*value));
+    }
+    for (key, value) in &entry.properties {
+        props.insert(key.as_str().into(), field_value_to_dynamic(value));
+    }
+    for require in &definition.requires {
+        let value = match deformation
+            .runtime_def
+            .resolve_shader_requirement(require)
+        {
+            Some(RequirementResolution::Property { schema, .. }) => {
+                match deformation.properties.get(&schema.key) {
+                    Some(value) => binding_value_to_dynamic(value),
+                    None => field_value_to_dynamic(&schema.default),
+                }
+            }
+            Some(RequirementResolution::Member {
+                schema, member, ..
+            }) => {
+                let base = deformation
+                    .properties
+                    .get(&schema.key)
+                    .and_then(|v| v.in_frame_of().cloned())
+                    .unwrap_or_else(|| schema.default.clone());
+                match member_value(&base, &schema.default, member) {
+                    Some(value) => field_value_to_dynamic(&value),
+                    None if require.required => {
+                        bail!(
+                            "shader `{}` requires member `{member}` of property `{}` but it has no value",
+                            definition.id.full(),
+                            schema.key
+                        );
+                    }
+                    None => Dynamic::UNIT,
+                }
+            }
+            Some(RequirementResolution::DeclaredOnly { .. }) => Dynamic::UNIT,
+            None => {
+                if require.required {
+                    bail!(
+                        "shader `{}` requires capability `{}` as `{}` but it is not satisfied",
+                        definition.id.full(),
+                        require.capability.as_str(),
+                        require.name
+                    );
+                }
+                Dynamic::UNIT
+            }
+        };
+        props.insert(require.name.as_str().into(), value);
+    }
+    Ok(props)
+}
+
+/// グループ型の値からメンバーを取り出します。実値に無ければスキーマの
+/// デフォルト側から補います。
+fn member_value(base: &FieldValue, default: &FieldValue, member: &str) -> Option<FieldValue> {
+    if let FieldValue::Map(values) = base {
+        if let Some(value) = values.get(member) {
+            return Some(value.clone());
+        }
+    }
+    if let FieldValue::Map(values) = default {
+        if let Some(value) = values.get(member) {
+            return Some(value.clone());
+        }
+    }
+    None
+}
+
+/// `core:` 供給値をスクリプト用の値へ変換します。
+///
+/// 行列はパッカーの行列規約（列ベクトルの配列）に合わせます。
+fn core_value_to_dynamic(value: CoreParamValue) -> Dynamic {
+    match value {
+        CoreParamValue::Float32(v) => Dynamic::from(v as f64),
+        CoreParamValue::Vec2F32(v) => {
+            Dynamic::from_array(v.iter().map(|f| Dynamic::from(*f as f64)).collect())
+        }
+        CoreParamValue::Mat4x4F32(v) => Dynamic::from_array(
+            v.chunks(4)
+                .map(|col| {
+                    Dynamic::from_array(col.iter().map(|f| Dynamic::from(*f as f64)).collect())
+                })
+                .collect(),
+        ),
     }
 }
 
