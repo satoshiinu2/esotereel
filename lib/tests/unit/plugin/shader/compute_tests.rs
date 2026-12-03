@@ -108,6 +108,7 @@ fn wave_compute_deforms_vertices() {
             &[ComputePass {
                 definition: &definition,
                 params: params.clone(),
+                packed: None,
             }],
         )
         .unwrap();
@@ -134,10 +135,12 @@ fn wave_compute_deforms_vertices() {
                 ComputePass {
                     definition: &definition,
                     params: params.clone(),
+                    packed: None,
                 },
                 ComputePass {
                     definition: &definition,
                     params,
+                    packed: None,
                 },
             ],
         )
@@ -156,7 +159,7 @@ fn wave_compute_deforms_vertices() {
 #[test]
 #[ignore = "requires a wgpu adapter; run explicitly to verify compute deform dispatch"]
 fn corner_compute_deforms_vertices() {
-    use crate::render::corner::{CornerOffsets, corner_deform_shader_id};
+    use crate::plugin::shader::pack_bindings;
 
     let mut loader = PluginLoader::new();
     loader
@@ -165,7 +168,7 @@ fn corner_compute_deforms_vertices() {
             "/../plugins/std"
         )))
         .unwrap();
-    let id = corner_deform_shader_id().unwrap();
+    let id = NamespacedID::new("std", "corner_deform").unwrap();
     let definition = loader.get_shader(&id).unwrap();
 
     let (device, queue) = create_device();
@@ -179,14 +182,20 @@ fn corner_compute_deforms_vertices() {
     });
     let input_bytes = bytemuck::cast_slice(&input);
 
-    let offsets = CornerOffsets {
-        top_left: [0.5, 0.0],
-        top_right: [0.0, 0.5],
-        bottom_right: [-0.5, 0.0],
-        bottom_left: [0.0, -0.5],
+    // 変換スクリプト経路を通す: requires エイリアス（四隅の [x, y] 配列）を
+    // props として渡し、build_inputs の返した Map を naga パッカーで詰める。
+    let corner = |x: f64, y: f64| {
+        rhai::Dynamic::from_array(vec![rhai::Dynamic::from(x), rhai::Dynamic::from(y)])
     };
-    let entry = offsets.stack_entry(id);
-    let params = pack_params(&definition, &HashMap::new(), &entry.properties).unwrap();
+    let mut props = rhai::Map::new();
+    props.insert("top_left".into(), corner(0.5, 0.0));
+    props.insert("top_right".into(), corner(0.0, 0.5));
+    props.insert("bottom_right".into(), corner(-0.5, 0.0));
+    props.insert("bottom_left".into(), corner(0.0, -0.5));
+    let script = loader.get_shader_script(&id).unwrap();
+    let engine = rhai::Engine::new();
+    let values: rhai::Map = script.call(&engine, "build_inputs", (props,)).unwrap();
+    let packed = pack_bindings(&definition, &values).unwrap();
 
     let mut runner = ComputeStackRunner::new();
     let out = runner
@@ -196,7 +205,8 @@ fn corner_compute_deforms_vertices() {
             input_bytes,
             &[ComputePass {
                 definition: &definition,
-                params,
+                params: Vec::new(),
+                packed: Some(packed),
             }],
         )
         .unwrap();
@@ -209,4 +219,3 @@ fn corner_compute_deforms_vertices() {
     // 中心は四隅オフセットの平均（この組み合わせでは 0）だけ移動する
     assert_eq!(result[6].position, [0.5, 0.5, 0.0]);
 }
-
