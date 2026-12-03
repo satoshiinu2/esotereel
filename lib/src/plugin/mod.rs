@@ -214,6 +214,7 @@ pub struct Plugin {
     pub component_definitions: HashMap<NamespacedID, ComponentDefinition>,
     pub component_scripts: HashMap<NamespacedID, CompiledScript>,
     pub shader_definitions: HashMap<NamespacedID, Arc<ShaderDefinition>>,
+    pub shader_scripts: HashMap<NamespacedID, CompiledScript>,
     pub toolbar_buttons: Vec<ToolbarButtonSpec>,
     pub toolbar_button_scripts: HashMap<NamespacedID, CompiledScript>,
     pub script: Option<CompiledScript>,
@@ -233,7 +234,8 @@ impl Plugin {
         let clip_kinds = Self::load_clip_kinds(&manifest, &dir.join("clips"))?;
         let (component_definitions, mut component_scripts) =
             Self::load_components(&manifest, &dir.join("components"))?;
-        let shader_definitions = Self::load_shaders(&manifest, &dir.join("shaders"))?;
+        let (shader_definitions, shader_scripts) =
+            Self::load_shaders(&manifest, &dir.join("shaders"))?;
         let toolbar_buttons = Self::load_toolbar(&manifest, &dir.join("toolbars.toml"))?;
         let mut toolbar_button_scripts = HashMap::new();
         for button in &toolbar_buttons {
@@ -265,6 +267,7 @@ impl Plugin {
             component_definitions,
             component_scripts,
             shader_definitions,
+            shader_scripts,
             toolbar_buttons,
             toolbar_button_scripts,
             script,
@@ -475,12 +478,18 @@ impl Plugin {
     }
 
     /// shaders/ 配下の全TOMLからシェーダ定義を集め、WGSLをコンパイルする。
+    ///
+    /// 定義が `script` を宣言している場合は変換スクリプトもコンパイルして
+    /// 返します（コンポーネントのスクリプトと同じ方式）。
     fn load_shaders(
         manifest: &PluginManifest,
         shaders_dir: &Path,
-    ) -> anyhow::Result<HashMap<NamespacedID, Arc<ShaderDefinition>>> {
+    ) -> anyhow::Result<(
+        HashMap<NamespacedID, Arc<ShaderDefinition>>,
+        HashMap<NamespacedID, CompiledScript>,
+    )> {
         if !shaders_dir.exists() {
-            return Ok(HashMap::new());
+            return Ok((HashMap::new(), HashMap::new()));
         }
 
         // import 解決用に、配下の全 WGSL を package:: モジュールとして登録する。
@@ -526,6 +535,7 @@ impl Plugin {
         toml_paths.sort();
 
         let mut all_shaders = HashMap::new();
+        let mut all_scripts = HashMap::new();
         for path in toml_paths {
             // 1ファイルの失敗でプラグイン全体を落とさない（load_clip_kinds と同じ方針）。
             let loaded = (|| -> anyhow::Result<ShaderDefinition> {
@@ -564,15 +574,43 @@ impl Plugin {
             };
 
             let id = def.id.clone();
-            if all_shaders.insert(id.clone(), Arc::new(def)).is_some() {
+            if all_shaders.contains_key(&id) {
                 log::error!(
                     "duplicate shader definition id `{id}` across files in `{}`; keeping the first",
                     manifest.id
                 );
+                continue;
             }
+            // 変換スクリプトは shaders/ を解決ルートとしてコンパイルする
+            // （コンポーネントが components/ をルートにするのと同じ方式）。
+            if let Some(script_rel) = &def.script {
+                let script_path = shaders_dir.join(script_rel);
+                if script_path.exists() {
+                    match CompiledScript::compile(shaders_dir, &script_path) {
+                        Ok(compiled) => {
+                            all_scripts.insert(id.clone(), compiled);
+                        }
+                        Err(error) => {
+                            log::error!(
+                                "failed to compile shader script `{}` for plugin `{}`: {error:#}",
+                                script_path.display(),
+                                manifest.id
+                            );
+                        }
+                    }
+                } else {
+                    log::error!(
+                        "shader script `{}` declared by `{}` not found in `{}`",
+                        script_rel,
+                        id.full(),
+                        manifest.id
+                    );
+                }
+            }
+            all_shaders.insert(id.clone(), Arc::new(def));
         }
 
-        Ok(all_shaders)
+        Ok((all_shaders, all_scripts))
     }
 }
 
@@ -611,6 +649,7 @@ pub struct PluginLoader {
     // インデックスで検索コストを最小化
     scripts_index: HashMap<String, CompiledScript>,
     component_scripts_index: HashMap<NamespacedID, CompiledScript>,
+    shader_scripts_index: HashMap<NamespacedID, CompiledScript>,
     toolbar_button_scripts_index: HashMap<NamespacedID, CompiledScript>,
     schemas_index: Vec<PropertySchema>,
     toolbars_index: Vec<(String, ToolbarButtonSpec)>,
@@ -627,6 +666,7 @@ impl PluginLoader {
             resolved_definitions: RwLock::new(HashMap::new()),
             scripts_index: HashMap::new(),
             component_scripts_index: HashMap::new(),
+            shader_scripts_index: HashMap::new(),
             toolbar_button_scripts_index: HashMap::new(),
             schemas_index: Vec::new(),
             toolbars_index: Vec::new(),
@@ -830,6 +870,7 @@ impl PluginLoader {
 
         let mut scripts_index: HashMap<String, CompiledScript> = HashMap::new();
         let mut component_scripts_index: HashMap<NamespacedID, CompiledScript> = HashMap::new();
+        let mut shader_scripts_index: HashMap<NamespacedID, CompiledScript> = HashMap::new();
         let mut toolbar_button_scripts_index: HashMap<NamespacedID, CompiledScript> =
             HashMap::new();
         let mut schemas_index: Vec<PropertySchema> = Vec::new();
@@ -844,6 +885,12 @@ impl PluginLoader {
             for (id, script) in &plugin.component_scripts {
                 if !component_scripts_index.contains_key(id) {
                     component_scripts_index.insert(id.clone(), script.clone());
+                }
+            }
+            // シェーダごとの変換スクリプト（定義側の先勝ちに合わせる）
+            for (id, script) in &plugin.shader_scripts {
+                if !shader_scripts_index.contains_key(id) {
+                    shader_scripts_index.insert(id.clone(), script.clone());
                 }
             }
             // ツールバーボタンごとの個別スクリプト
@@ -870,6 +917,7 @@ impl PluginLoader {
         self.shader_registry = shader_registry;
         self.scripts_index = scripts_index;
         self.component_scripts_index = component_scripts_index;
+        self.shader_scripts_index = shader_scripts_index;
         self.toolbar_button_scripts_index = toolbar_button_scripts_index;
         self.schemas_index = schemas_index;
         self.toolbars_index = toolbars_index;
@@ -1074,6 +1122,11 @@ impl PluginLoader {
     /// コンポーネントごとの個別 Rhai スクリプトを返します。
     pub fn get_component_script(&self, id: &NamespacedID) -> Option<&CompiledScript> {
         self.component_scripts_index.get(id)
+    }
+
+    /// シェーダごとの変換 Rhai スクリプトを返します。
+    pub fn get_shader_script(&self, id: &NamespacedID) -> Option<&CompiledScript> {
+        self.shader_scripts_index.get(id)
     }
 
     /// ツールバーボタンごとの個別 Rhai スクリプトを返します。

@@ -5,7 +5,8 @@ use serde::Deserialize;
 
 use crate::plugin::{
     NamespacedID,
-    property::{PropertySchema, parse::PropertySchemaRaw},
+    clip::component::ComponentRequire,
+    property::{PropertySchema, parse::PropertySchemaRaw, validate_local_name},
     shader::{ShaderDefinition, ShaderKind, ShaderProperty, core_param_type},
 };
 
@@ -14,6 +15,10 @@ struct ShaderFileRaw {
     id: String,
     name: String,
     source: String,
+    #[serde(default)]
+    script: Option<String>,
+    #[serde(default)]
+    requires: Vec<ShaderRequireRaw>,
     #[serde(default)]
     kind: Option<String>,
     #[serde(default)]
@@ -24,6 +29,15 @@ struct ShaderFileRaw {
     entry_compute: Option<String>,
     #[serde(default)]
     properties: Vec<ShaderPropertyRaw>,
+}
+
+/// TOML の `[[requires]]` の中間表現。コンポーネント側の `ComponentRequireRaw` と同形です。
+#[derive(Debug, Deserialize)]
+struct ShaderRequireRaw {
+    name: String,
+    capability: String,
+    #[serde(default)]
+    required: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -86,11 +100,43 @@ pub fn parse_shader_definition(text: &str, plugin_id: &str) -> anyhow::Result<Sh
         properties.push(parse_shader_property(prop, &raw.id, plugin_id)?);
     }
 
+    // requires はコンポーネント側と同じ検証（名前の文字種・重複・capability の実在）を行う。
+    let mut require_names = HashSet::new();
+    let mut requires = Vec::with_capacity(raw.requires.len());
+    for require in &raw.requires {
+        validate_local_name(&require.name).with_context(|| {
+            format!(
+                "invalid require name `{}` in shader `{}`",
+                require.name, raw.id
+            )
+        })?;
+        if !require_names.insert(require.name.clone()) {
+            bail!(
+                "duplicate require name `{}` in shader `{}`",
+                require.name,
+                raw.id
+            );
+        }
+        let capability = require.capability.parse().with_context(|| {
+            format!(
+                "invalid require capability `{}` in shader `{}`",
+                require.capability, raw.id
+            )
+        })?;
+        requires.push(ComponentRequire {
+            name: require.name.clone(),
+            capability,
+            required: require.required,
+        });
+    }
+
     Ok(ShaderDefinition {
         id: NamespacedID::new(plugin_id, &raw.id)?,
         name: raw.name,
         kind,
         source: raw.source,
+        script: raw.script,
+        requires,
         properties,
         compiled_wgsl: String::new(),
     })

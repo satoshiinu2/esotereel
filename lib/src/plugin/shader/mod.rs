@@ -14,12 +14,17 @@ use std::{collections::HashMap, path::Path, sync::Arc};
 use anyhow::Context;
 use wesl::{Compiler, resolver::VirtualResolver, syntax::ModulePath};
 
-use crate::plugin::{NamespacedID, property::PropertySchema, registry::PluginDefinitionRegistry};
+use crate::plugin::{
+    NamespacedID, clip::component::ComponentRequire, property::PropertySchema,
+    registry::PluginDefinitionRegistry,
+};
 
 pub mod compute;
+pub mod pack;
 pub mod params;
 pub mod parse;
 pub use compute::{ComputePass, ComputeStackRunner};
+pub use pack::{PackedBinding, pack_bindings};
 pub use params::{CoreParamValue, pack_params};
 pub use parse::parse_shader_definition;
 
@@ -99,6 +104,18 @@ pub struct ShaderDefinition {
     pub kind: ShaderKind,
     /// `shaders/` からの相対ソースファイル名（TOML の `source`）。
     pub source: String,
+    /// 変換スクリプト（`shaders/` からの相対パス、TOML の `script`）。
+    ///
+    /// 指定があるシェーダは、入力値をこの Rhai スクリプトの `build_inputs`
+    /// が組み立てる（`render::deform` 参照）。コンパイル済みスクリプトは
+    /// ローダーが ID で引ける形で保持し、定義自体にはパスだけを持ちます。
+    pub script: Option<String>,
+    /// コンポーネントプロパティへの依存宣言（TOML の `[[requires]]`）。
+    ///
+    /// 意味はコンポーネントの `[[requires]]` と同じで、解決規則も
+    /// `RuntimeDefinition::resolve_shader_requirement` として共有します。
+    /// 解決した値は変換スクリプトへエイリアス名で渡ります。
+    pub requires: Vec<ComponentRequire>,
     /// 宣言順のプロパティ一覧。
     pub properties: Vec<ShaderProperty>,
     /// wesl 解決・naga 検証済みの WGSL。読み込み時に設定されます。
