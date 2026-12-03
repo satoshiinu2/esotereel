@@ -93,7 +93,7 @@ capability は「コンポーネントが何を提供できるか」の宣言で
 | `media-source` | メディアソースのファイルパスを提供する（主にマップ型プロパティのメンバーに対して使う） | ― | Evaluate |
 | `media-offset-provider` | メディアオフセット（ソース時間オフセット）を提供する（主にメンバーに対して使う） | ― | Evaluate |
 | `file-drop-handler` | ファイルドロップ時に初期プロパティを返す | `handle_file_drop` | Prepare |
-| `corner-deformable` | 四隅オフセットによるクワッド変形を提供する（グループ型プロパティに対して使う）。変形は lib が compute シェーダ `std:corner_deform` で適用する | ― | ― |
+| `corner-deformable` | 四隅オフセットによるクワッド変形を提供する（グループ型プロパティに対して使う）。値の消費はシェーダ側が行う: compute シェーダ `std:corner_deform` が `[[requires]]` でメンバー能力（`corner-top-left` 等）を宣言し、変換スクリプトがオフセットをシェーダ入力へ変換する | ― | ― |
 | `corner-top-left` | 左上の隅オフセットを提供する（グループ型プロパティのメンバーに対して使う） | ― | ― |
 | `corner-top-right` | 右上の隅オフセットを提供する（グループ型プロパティのメンバーに対して使う） | ― | ― |
 | `corner-bottom-right` | 右下の隅オフセットを提供する（グループ型プロパティのメンバーに対して使う） | ― | ― |
