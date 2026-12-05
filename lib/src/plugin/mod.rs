@@ -488,7 +488,7 @@ impl Plugin {
     /// shaders/ 配下の全TOMLからシェーダ定義を集め、WGSLをコンパイルする。
     ///
     /// 定義が `script` を宣言している場合は変換スクリプトもコンパイルして
-    /// 返します（コンポーネントのスクリプトと同じ方式）。`[[depends]]` を
+    /// 返します（コンポーネントのスクリプトと同じ方式）。`[[requires]]` を
     /// 宣言している場合は依存先コンポーネントの検証とスクリプトの合流まで
     /// 行い、検証に失敗したシェーダは登録しません。
     fn load_shaders(
@@ -601,7 +601,7 @@ impl Plugin {
                 if script_path.exists() {
                     match CompiledScript::compile(shaders_dir, &script_path) {
                         Ok(compiled) => {
-                            // [[depends]] の依存先コンポーネントのスクリプトを合流させ、
+                            // [[requires]] の依存先コンポーネントのスクリプトを合流させ、
                             // 変換スクリプトから依存先の関数を呼べるようにする。
                             // 依存の検証（同一プラグイン・実在・関数衝突）に失敗した
                             // シェーダは登録しない（見える失敗）。
@@ -641,10 +641,10 @@ impl Plugin {
                         manifest.id
                     );
                 }
-            } else if !def.depends.is_empty() {
-                // [[depends]] は変換スクリプトがあって初めて意味を持つ。
+            } else if !def.requires.is_empty() {
+                // [[requires]] は変換スクリプトがあって初めて意味を持つ。
                 log::warn!(
-                    "shader `{}` declares [[depends]] but no conversion script; dependencies are ignored",
+                    "shader `{}` declares [[requires]] but no conversion script; dependencies are ignored",
                     id.full()
                 );
             }
@@ -656,7 +656,7 @@ impl Plugin {
         Ok((all_shaders, all_scripts))
     }
 
-    /// シェーダの `[[depends]]` を検証し、依存先コンポーネントのスクリプトを
+    /// シェーダの `[[requires]]` を検証し、依存先コンポーネントのスクリプトを
     /// 変換スクリプトへ合流させます。
     ///
     /// 依存先はシェーダと同じプラグインのコンポーネントに限ります。他プラグインの
@@ -672,26 +672,26 @@ impl Plugin {
         component_scripts: &HashMap<NamespacedID, CompiledScript>,
     ) -> anyhow::Result<CompiledScript> {
         let mut merged = script;
-        for dep in &def.depends {
-            if dep.component.plugin_id() != manifest.id {
+        for req in &def.requires {
+            if req.component.plugin_id() != manifest.id {
                 anyhow::bail!(
-                    "shader `{}` depends on component `{}` of another plugin; only same-plugin dependencies are supported",
+                    "shader `{}` requires component `{}` of another plugin; only same-plugin dependencies are supported",
                     def.id.full(),
-                    dep.component.full()
+                    req.component.full()
                 );
             }
-            if !component_definitions.contains_key(&dep.component) {
+            if !component_definitions.contains_key(&req.component) {
                 anyhow::bail!(
-                    "shader `{}` depends on unknown component `{}`",
+                    "shader `{}` requires unknown component `{}`",
                     def.id.full(),
-                    dep.component.full()
+                    req.component.full()
                 );
             }
-            if let Some(component_script) = component_scripts.get(&dep.component) {
+            if let Some(component_script) = component_scripts.get(&req.component) {
                 merged = merged.merged_with(component_script).with_context(|| {
                     format!(
                         "failed to merge script of component `{}` into shader `{}`",
-                        dep.component.full(),
+                        req.component.full(),
                         def.id.full()
                     )
                 })?;
