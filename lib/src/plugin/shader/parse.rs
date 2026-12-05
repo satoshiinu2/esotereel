@@ -6,7 +6,7 @@ use serde::Deserialize;
 use crate::plugin::{
     NamespacedID,
     property::{PropertySchema, parse::PropertySchemaRaw, validate_local_name},
-    shader::{ShaderDefinition, ShaderDependency, ShaderKind, ShaderProperty, core_param_type},
+    shader::{ShaderDefinition, ShaderKind, ShaderProperty, ShaderRequire, core_param_type},
 };
 
 #[derive(Debug, Deserialize)]
@@ -17,7 +17,7 @@ struct ShaderFileRaw {
     #[serde(default)]
     script: Option<String>,
     #[serde(default)]
-    depends: Vec<ShaderDependRaw>,
+    requires: Vec<ShaderRequireRaw>,
     #[serde(default)]
     kind: Option<String>,
     #[serde(default)]
@@ -30,18 +30,15 @@ struct ShaderFileRaw {
     properties: Vec<ShaderPropertyRaw>,
 }
 
-/// TOML の `[[depends]]` の中間表現です。
+/// TOML の `[[requires]]` の中間表現です。
+///
+/// `name` は依存先コンポーネントの ID そのもので、`required` の既定値は
+/// コンポーネントの `ComponentRequire` と同じく false です。
 #[derive(Debug, Deserialize)]
-struct ShaderDependRaw {
-    component: String,
+struct ShaderRequireRaw {
+    name: String,
     #[serde(default)]
-    name: Option<String>,
-    #[serde(default = "default_required")]
     required: bool,
-}
-
-fn default_required() -> bool {
-    true
 }
 
 #[derive(Debug, Deserialize)]
@@ -104,38 +101,40 @@ pub fn parse_shader_definition(text: &str, plugin_id: &str) -> anyhow::Result<Sh
         properties.push(parse_shader_property(prop, &raw.id, plugin_id)?);
     }
 
-    // depends はエイリアス名の検証（文字種・重複）を行う。依存先コンポーネントの
-    // 実在と同一プラグインかどうかの検証は、定義一式が揃うローダー側で行う。
-    let mut depend_names = HashSet::new();
-    let mut depends = Vec::with_capacity(raw.depends.len());
-    for depend in &raw.depends {
-        // `component` は名前空間付き ID（`plugin:local`）でも、同一プラグイン内の
-        // ローカル ID だけでも書ける。
-        let component = if depend.component.contains(':') {
-            NamespacedID::parse(&depend.component)
+    // requires は依存先コンポーネント ID の検証（文字種・重複）を行う。
+    // 依存先コンポーネントの実在と同一プラグインかどうかの検証は、
+    // 定義一式が揃うローダー側で行う。
+    let mut required_components = HashSet::new();
+    let mut requires = Vec::with_capacity(raw.requires.len());
+    for require in &raw.requires {
+        // `name` は名前空間付き ID（`plugin:local`）でも、同一プラグイン内の
+        // ローカル ID だけでも書ける。props のキーはローカル ID になる。
+        let component = if require.name.contains(':') {
+            NamespacedID::parse(&require.name)
         } else {
-            NamespacedID::new(plugin_id, &depend.component)
+            NamespacedID::new(plugin_id, &require.name)
         }
         .with_context(|| {
             format!(
-                "invalid depend component `{}` in shader `{}`",
-                depend.component, raw.id
+                "invalid require name `{}` in shader `{}`",
+                require.name, raw.id
             )
         })?;
-        let name = depend
-            .name
-            .clone()
-            .unwrap_or_else(|| component.local_id().to_string());
-        validate_local_name(&name).with_context(|| {
-            format!("invalid depend name `{}` in shader `{}`", name, raw.id)
+        validate_local_name(component.local_id()).with_context(|| {
+            format!(
+                "invalid require name `{}` in shader `{}`",
+                require.name, raw.id
+            )
         })?;
-        if !depend_names.insert(name.clone()) {
-            bail!("duplicate depend name `{}` in shader `{}`", name, raw.id);
+        if !required_components.insert(component.clone()) {
+            bail!(
+                "duplicate require `{}` in shader `{}`",
+                require.name, raw.id
+            );
         }
-        depends.push(ShaderDependency {
-            name,
+        requires.push(ShaderRequire {
             component,
-            required: depend.required,
+            required: require.required,
         });
     }
 
@@ -145,7 +144,7 @@ pub fn parse_shader_definition(text: &str, plugin_id: &str) -> anyhow::Result<Sh
         kind,
         source: raw.source,
         script: raw.script,
-        depends,
+        requires,
         properties,
         compiled_wgsl: String::new(),
     })

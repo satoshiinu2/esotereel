@@ -201,7 +201,7 @@ fn load_std_loader() -> PluginLoader {
 fn corner_script_imports_call_component_function() {
     // imports の FnPtr を `imports.<関数名>()` と直接呼ぶ構文と、読み込み時の
     // AST 合流（依存先コンポーネントの関数が変換スクリプトから見えること）は
-    // [[depends]] 機構の要の契約。GPU テストは ignored のため、この契約は
+    // [[requires]] 機構の要の契約。GPU テストは ignored のため、この契約は
     // 通常のテストでも担保する。
     let loader = load_std_loader();
     let id = NamespacedID::new("std", "corner_deform").unwrap();
@@ -240,7 +240,7 @@ fn corner_compute_deforms_vertices() {
     });
     let input_bytes = bytemuck::cast_slice(&input);
 
-    // 変換スクリプト経路を通す: [[depends]] 先コンポーネントのプロパティを
+    // 変換スクリプト経路を通す: [[requires]] 先コンポーネントのプロパティを
     // props、関数を imports として渡し、build_inputs の返した Map を
     // naga パッカーで詰める。
     let (props, imports) = corner_script_inputs();

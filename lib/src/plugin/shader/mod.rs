@@ -92,22 +92,31 @@ impl ShaderProperty {
     }
 }
 
-/// シェーダが依存するコンポーネントの宣言（TOML の `[[depends]]`）です。
+/// シェーダが依存するコンポーネントの宣言（TOML の `[[requires]]`）です。
 ///
+/// 宣言の形はコンポーネントの `[[components.requires]]` に揃えていますが、
+/// capability は持たず、`name` が依存先コンポーネントの ID そのものです。
 /// 依存先はシェーダと同じプラグインのコンポーネントに限ります。描画時に
-/// 依存先コンポーネントのプロパティが変換スクリプトの `props` へエイリアス名で
-/// 渡り、依存先のスクリプト関数は `imports` 経由で呼び出せます
-/// （`render::deform` 参照）。lib は依存先の意味（何の値か）を知らず、
-/// コンポーネント ID による明示的な結び付けだけを行います。
+/// 依存先コンポーネントのプロパティが変換スクリプトの `props` へ
+/// コンポーネントのローカル ID をキーにして渡り、依存先のスクリプト関数は
+/// `imports` 経由で呼び出せます（`render::deform` 参照）。lib は依存先の
+/// 意味（何の値か）を知らず、コンポーネント ID による明示的な結び付け
+/// だけを行います。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ShaderDependency {
-    /// 変換スクリプト内で依存先を参照するエイリアス名。
-    pub name: String,
+pub struct ShaderRequire {
     /// 依存先コンポーネントの名前空間付き ID。
     pub component: NamespacedID,
     /// 必須依存かどうか。クリップ種別の構成に依存先が含まれず、必須の場合は
     /// 変換が失敗します（警告を出して変形なしで描画）。
     pub required: bool,
+}
+
+impl ShaderRequire {
+    /// 変換スクリプトの `props` で依存先を参照するキー
+    /// （依存先コンポーネントのローカル ID）です。
+    pub fn name(&self) -> &str {
+        self.component.local_id()
+    }
 }
 
 /// 読み込まれたシェーダ定義です。
@@ -127,12 +136,13 @@ pub struct ShaderDefinition {
     /// が組み立てる（`render::deform` 参照）。コンパイル済みスクリプトは
     /// ローダーが ID で引ける形で保持し、定義自体にはパスだけを持ちます。
     pub script: Option<String>,
-    /// コンポーネントへの依存宣言（TOML の `[[depends]]`）。
+    /// コンポーネントへの依存宣言（TOML の `[[requires]]`）。
     ///
     /// 依存先コンポーネントのプロパティとスクリプト関数が、変換スクリプトの
-    /// `props` / `imports` として渡ります。コンポーネントの `[[requires]]`
-    /// （capability 解決）とは別の機構です。
-    pub depends: Vec<ShaderDependency>,
+    /// `props` / `imports` として渡ります。コンポーネントの
+    /// `[[components.requires]]`（capability 解決）とは別の機構で、こちらは
+    /// `name` が依存先コンポーネントの ID そのものです。
+    pub requires: Vec<ShaderRequire>,
     /// 宣言順のプロパティ一覧。
     pub properties: Vec<ShaderProperty>,
     /// wesl 解決・naga 検証済みの WGSL。読み込み時に設定されます。

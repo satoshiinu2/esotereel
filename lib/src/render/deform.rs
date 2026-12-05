@@ -12,8 +12,8 @@
 //!
 //! 変換スクリプト（`script`）を持つシェーダは、入力値をスクリプトの
 //! `build_inputs(props, imports)` が組み立てます。props は、シェーダの
-//! `[[depends]]` で宣言した依存先コンポーネントのプロパティ（エイリアス名で
-//! 引く Map）、スタックエントリ自身のプロパティ、`core:` 供給値です。
+//! `[[requires]]` で宣言した依存先コンポーネントのプロパティ（コンポーネントの
+//! ローカル ID で引く Map）、スタックエントリ自身のプロパティ、`core:` 供給値です。
 //! imports は依存先コンポーネントのスクリプト関数を FnPtr として集めた
 //! Map で、各関数はそのコンポーネントのプロパティ Map を curry 済みのため、
 //! スクリプトからは `imports.<関数名>()` と引数なしで呼べます。依存先の
@@ -89,12 +89,12 @@ pub fn apply_shader_stacks(
                         if let Some(script) = loader.get_shader_script(&entry.shader_id) {
                             scripts.insert(entry.shader_id.clone(), script.clone());
                         }
-                        for dep in &def.depends {
-                            if component_scripts.contains_key(&dep.component) {
+                        for req in &def.requires {
+                            if component_scripts.contains_key(&req.component) {
                                 continue;
                             }
-                            if let Some(script) = loader.get_component_script(&dep.component) {
-                                component_scripts.insert(dep.component.clone(), script.clone());
+                            if let Some(script) = loader.get_component_script(&req.component) {
+                                component_scripts.insert(req.component.clone(), script.clone());
                             }
                         }
                     }
@@ -239,12 +239,12 @@ fn build_script_pass<'a>(
 /// 変換スクリプトへ渡す props と imports を組み立てます。
 ///
 /// props の中身は `core:` 供給値、スタックエントリ自身のプロパティ、
-/// `[[depends]]` のエイリアス（依存先コンポーネントのプロパティ Map）の
+/// `[[requires]]` のキー（依存先コンポーネントのプロパティ Map）の
 /// 順に入れます。imports には依存先コンポーネントのスクリプト関数を
 /// FnPtr として入れます。各 FnPtr にはそのコンポーネントのプロパティ
 /// Map を curry 済みのため、スクリプト側は引数なしで呼べます。
-/// 必須の depends が満たせない場合はエラーにします。任意の依存が
-/// 満たせない場合は、エイリアスも関数も渡りません。
+/// 必須の requires が満たせない場合はエラーにします。任意の依存が
+/// 満たせない場合は、キーも関数も渡りません。
 fn build_script_inputs(
     deformation: &ClipDeformation<'_>,
     entry: &ShaderStackEntry,
@@ -260,18 +260,18 @@ fn build_script_inputs(
         props.insert(key.as_str().into(), field_value_to_dynamic(value));
     }
     let mut imports = Map::new();
-    for dep in &definition.depends {
+    for req in &definition.requires {
         let Some(component) = deformation
             .runtime_def
             .components
             .iter()
-            .find(|c| c.id == dep.component)
+            .find(|c| c.id == req.component)
         else {
-            if dep.required {
+            if req.required {
                 bail!(
-                    "shader `{}` depends on component `{}` but the clip kind does not include it",
+                    "shader `{}` requires component `{}` but the clip kind does not include it",
                     definition.id.full(),
-                    dep.component.full()
+                    req.component.full()
                 );
             }
             continue;
@@ -287,13 +287,13 @@ fn build_script_inputs(
             component_map.insert(schema.key.local_name().into(), value);
         }
         props.insert(
-            dep.name.as_str().into(),
+            req.name().into(),
             Dynamic::from_map(component_map.clone()),
         );
         // 依存先の関数は読み込み時に合流済みの AST 上にあるため、FnPtr で
         // 名前参照するだけで呼べる。同名関数の衝突は読み込み時に弾かれて
         // いるが、ここでも二重登録はエラーとして扱う。
-        if let Some(component_script) = component_scripts.get(&dep.component) {
+        if let Some(component_script) = component_scripts.get(&req.component) {
             for fn_name in &component_script.available_functions {
                 if imports.contains_key(fn_name.as_str()) {
                     bail!(
