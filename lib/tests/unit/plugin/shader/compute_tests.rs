@@ -156,11 +156,37 @@ fn wave_compute_deforms_vertices() {
     }
 }
 
-#[test]
-#[ignore = "requires a wgpu adapter; run explicitly to verify compute deform dispatch"]
-fn corner_compute_deforms_vertices() {
-    use crate::plugin::shader::pack_bindings;
+/// corner_deform の変換スクリプトへ渡す props / imports を、`render::deform`
+/// の build_script_inputs と同じ形で組み立てます。
+///
+/// props には依存先コンポーネントのプロパティ Map をエイリアス
+/// `corner_deform` で入れ、imports にはそのプロパティ Map を curry した
+/// `get_offsets` の FnPtr を入れます。
+fn corner_script_inputs() -> (rhai::Map, rhai::Map) {
+    let corner = |x: f64, y: f64| {
+        rhai::Dynamic::from_array(vec![rhai::Dynamic::from(x), rhai::Dynamic::from(y)])
+    };
+    let mut group = rhai::Map::new();
+    group.insert("top_left".into(), corner(0.5, 0.0));
+    group.insert("top_right".into(), corner(0.0, 0.5));
+    group.insert("bottom_right".into(), corner(-0.5, 0.0));
+    group.insert("bottom_left".into(), corner(0.0, -0.5));
+    let mut component_props = rhai::Map::new();
+    component_props.insert("corner_deform".into(), rhai::Dynamic::from_map(group));
 
+    let mut props = rhai::Map::new();
+    props.insert(
+        "corner_deform".into(),
+        rhai::Dynamic::from_map(component_props.clone()),
+    );
+    let mut imports = rhai::Map::new();
+    let mut get_offsets = rhai::FnPtr::new("get_offsets").unwrap();
+    get_offsets.add_curry(rhai::Dynamic::from_map(component_props));
+    imports.insert("get_offsets".into(), rhai::Dynamic::from(get_offsets));
+    (props, imports)
+}
+
+fn load_std_loader() -> PluginLoader {
     let mut loader = PluginLoader::new();
     loader
         .load_additional_plugin(Path::new(concat!(
@@ -168,6 +194,38 @@ fn corner_compute_deforms_vertices() {
             "/../plugins/std"
         )))
         .unwrap();
+    loader
+}
+
+#[test]
+fn corner_script_imports_call_component_function() {
+    // imports の FnPtr を `imports.<関数名>()` と直接呼ぶ構文と、読み込み時の
+    // AST 合流（依存先コンポーネントの関数が変換スクリプトから見えること）は
+    // [[depends]] 機構の要の契約。GPU テストは ignored のため、この契約は
+    // 通常のテストでも担保する。
+    let loader = load_std_loader();
+    let id = NamespacedID::new("std", "corner_deform").unwrap();
+    let script = loader.get_shader_script(&id).unwrap();
+    let engine = rhai::Engine::new();
+    let (props, imports) = corner_script_inputs();
+    let values: rhai::Map = script
+        .call(&engine, "build_inputs", (props, imports))
+        .unwrap();
+    let params = values["params"].clone().cast::<rhai::Map>();
+    assert_eq!(params["top_left_x"].as_float().unwrap(), 0.5);
+    assert_eq!(params["top_left_y"].as_float().unwrap(), 0.0);
+    assert_eq!(params["top_right_x"].as_float().unwrap(), 0.0);
+    assert_eq!(params["top_right_y"].as_float().unwrap(), 0.5);
+    assert_eq!(params["bottom_right_x"].as_float().unwrap(), -0.5);
+    assert_eq!(params["bottom_left_y"].as_float().unwrap(), -0.5);
+}
+
+#[test]
+#[ignore = "requires a wgpu adapter; run explicitly to verify compute deform dispatch"]
+fn corner_compute_deforms_vertices() {
+    use crate::plugin::shader::pack_bindings;
+
+    let loader = load_std_loader();
     let id = NamespacedID::new("std", "corner_deform").unwrap();
     let definition = loader.get_shader(&id).unwrap();
 
@@ -182,19 +240,15 @@ fn corner_compute_deforms_vertices() {
     });
     let input_bytes = bytemuck::cast_slice(&input);
 
-    // 変換スクリプト経路を通す: requires エイリアス（四隅の [x, y] 配列）を
-    // props として渡し、build_inputs の返した Map を naga パッカーで詰める。
-    let corner = |x: f64, y: f64| {
-        rhai::Dynamic::from_array(vec![rhai::Dynamic::from(x), rhai::Dynamic::from(y)])
-    };
-    let mut props = rhai::Map::new();
-    props.insert("top_left".into(), corner(0.5, 0.0));
-    props.insert("top_right".into(), corner(0.0, 0.5));
-    props.insert("bottom_right".into(), corner(-0.5, 0.0));
-    props.insert("bottom_left".into(), corner(0.0, -0.5));
+    // 変換スクリプト経路を通す: [[depends]] 先コンポーネントのプロパティを
+    // props、関数を imports として渡し、build_inputs の返した Map を
+    // naga パッカーで詰める。
+    let (props, imports) = corner_script_inputs();
     let script = loader.get_shader_script(&id).unwrap();
     let engine = rhai::Engine::new();
-    let values: rhai::Map = script.call(&engine, "build_inputs", (props,)).unwrap();
+    let values: rhai::Map = script
+        .call(&engine, "build_inputs", (props, imports))
+        .unwrap();
     let packed = pack_bindings(&definition, &values).unwrap();
 
     let mut runner = ComputeStackRunner::new();
