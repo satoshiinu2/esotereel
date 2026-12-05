@@ -50,9 +50,10 @@ pub struct ClipDeformation<'a> {
     /// クリップのシェーダスタック（適用順）。クリップ本体からの借用で、
     /// フレーム構築中だけ使われる。
     pub shader_stack: &'a [ShaderStackEntry],
-    /// クリップのプロパティ（借用）。シェーダの `[[requires]]` 解決に使います。
+    /// クリップのプロパティ（借用）。シェーダの `[[depends]]` 先コンポーネントの
+    /// プロパティ Map の構築に使います。
     pub properties: &'a HashMap<PropertyKey, ClipBindingValue>,
-    /// クリップ種別のコンポーネント構成。`[[requires]]` 解決に使います。
+    /// クリップ種別のコンポーネント構成。`[[depends]]` 先の解決に使います。
     pub runtime_def: Arc<RuntimeDefinition>,
 }
 

@@ -234,8 +234,12 @@ impl Plugin {
         let clip_kinds = Self::load_clip_kinds(&manifest, &dir.join("clips"))?;
         let (component_definitions, mut component_scripts) =
             Self::load_components(&manifest, &dir.join("components"))?;
-        let (shader_definitions, shader_scripts) =
-            Self::load_shaders(&manifest, &dir.join("shaders"))?;
+        let (shader_definitions, shader_scripts) = Self::load_shaders(
+            &manifest,
+            &dir.join("shaders"),
+            &component_definitions,
+            &component_scripts,
+        )?;
         let toolbar_buttons = Self::load_toolbar(&manifest, &dir.join("toolbars.toml"))?;
         let mut toolbar_button_scripts = HashMap::new();
         for button in &toolbar_buttons {
@@ -480,10 +484,14 @@ impl Plugin {
     /// shaders/ 配下の全TOMLからシェーダ定義を集め、WGSLをコンパイルする。
     ///
     /// 定義が `script` を宣言している場合は変換スクリプトもコンパイルして
-    /// 返します（コンポーネントのスクリプトと同じ方式）。
+    /// 返します（コンポーネントのスクリプトと同じ方式）。`[[depends]]` を
+    /// 宣言している場合は依存先コンポーネントの検証とスクリプトの合流まで
+    /// 行い、検証に失敗したシェーダは登録しません。
     fn load_shaders(
         manifest: &PluginManifest,
         shaders_dir: &Path,
+        component_definitions: &HashMap<NamespacedID, ComponentDefinition>,
+        component_scripts: &HashMap<NamespacedID, CompiledScript>,
     ) -> anyhow::Result<(
         HashMap<NamespacedID, Arc<ShaderDefinition>>,
         HashMap<NamespacedID, CompiledScript>,
@@ -583,12 +591,35 @@ impl Plugin {
             }
             // 変換スクリプトは shaders/ を解決ルートとしてコンパイルする
             // （コンポーネントが components/ をルートにするのと同じ方式）。
+            let mut register = true;
             if let Some(script_rel) = &def.script {
                 let script_path = shaders_dir.join(script_rel);
                 if script_path.exists() {
                     match CompiledScript::compile(shaders_dir, &script_path) {
                         Ok(compiled) => {
-                            all_scripts.insert(id.clone(), compiled);
+                            // [[depends]] の依存先コンポーネントのスクリプトを合流させ、
+                            // 変換スクリプトから依存先の関数を呼べるようにする。
+                            // 依存の検証（同一プラグイン・実在・関数衝突）に失敗した
+                            // シェーダは登録しない（見える失敗）。
+                            match Self::merge_shader_dependencies(
+                                manifest,
+                                &def,
+                                compiled,
+                                component_definitions,
+                                component_scripts,
+                            ) {
+                                Ok(merged) => {
+                                    all_scripts.insert(id.clone(), merged);
+                                }
+                                Err(error) => {
+                                    log::error!(
+                                        "skipping shader `{}` in plugin `{}`: {error:#}",
+                                        id.full(),
+                                        manifest.id
+                                    );
+                                    register = false;
+                                }
+                            }
                         }
                         Err(error) => {
                             log::error!(
@@ -606,11 +637,63 @@ impl Plugin {
                         manifest.id
                     );
                 }
+            } else if !def.depends.is_empty() {
+                // [[depends]] は変換スクリプトがあって初めて意味を持つ。
+                log::warn!(
+                    "shader `{}` declares [[depends]] but no conversion script; dependencies are ignored",
+                    id.full()
+                );
             }
-            all_shaders.insert(id.clone(), Arc::new(def));
+            if register {
+                all_shaders.insert(id.clone(), Arc::new(def));
+            }
         }
 
         Ok((all_shaders, all_scripts))
+    }
+
+    /// シェーダの `[[depends]]` を検証し、依存先コンポーネントのスクリプトを
+    /// 変換スクリプトへ合流させます。
+    ///
+    /// 依存先はシェーダと同じプラグインのコンポーネントに限ります。他プラグインの
+    /// コンポーネントへの依存や、存在しないコンポーネントへの依存はエラーに
+    /// します（AST 合流がプラグインのサンドボックスを壊さないための制限）。
+    /// スクリプトを持たないコンポーネントへの依存はプロパティ読みだけに
+    /// なるため、合流する対象はありません。
+    fn merge_shader_dependencies(
+        manifest: &PluginManifest,
+        def: &ShaderDefinition,
+        script: CompiledScript,
+        component_definitions: &HashMap<NamespacedID, ComponentDefinition>,
+        component_scripts: &HashMap<NamespacedID, CompiledScript>,
+    ) -> anyhow::Result<CompiledScript> {
+        let mut merged = script;
+        for dep in &def.depends {
+            if dep.component.plugin_id() != manifest.id {
+                anyhow::bail!(
+                    "shader `{}` depends on component `{}` of another plugin; only same-plugin dependencies are supported",
+                    def.id.full(),
+                    dep.component.full()
+                );
+            }
+            if !component_definitions.contains_key(&dep.component) {
+                anyhow::bail!(
+                    "shader `{}` depends on unknown component `{}`",
+                    def.id.full(),
+                    dep.component.full()
+                );
+            }
+            if let Some(component_script) = component_scripts.get(&dep.component) {
+                merged = merged.merged_with(component_script).with_context(|| {
+                    format!(
+                        "failed to merge script of component `{}` into shader `{}`",
+                        dep.component.full(),
+                        def.id.full()
+                    )
+                })?;
+            }
+        }
+        Ok(merged)
     }
 }
 

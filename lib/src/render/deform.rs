@@ -11,12 +11,16 @@
 //! そのバッチの変形全体を中止し、変形なしで描画します。
 //!
 //! 変換スクリプト（`script`）を持つシェーダは、入力値をスクリプトの
-//! `build_inputs` が組み立てます。スクリプトへ渡る props は、シェーダの
-//! `[[requires]]` をクリップ種別の構成に対して capability で解決した値
-//! （エイリアス名）、スタックエントリ自身のプロパティ、`core:` 供給値です。
+//! `build_inputs(props, imports)` が組み立てます。props は、シェーダの
+//! `[[depends]]` で宣言した依存先コンポーネントのプロパティ（エイリアス名で
+//! 引く Map）、スタックエントリ自身のプロパティ、`core:` 供給値です。
+//! imports は依存先コンポーネントのスクリプト関数を FnPtr として集めた
+//! Map で、各関数はそのコンポーネントのプロパティ Map を curry 済みのため、
+//! スクリプトからは `imports.<関数名>()` と引数なしで呼べます。依存先の
+//! 関数は `fn(props) -> value` という純粋な規約に従います（ctx は渡りません）。
 //! スクリプトは WGSL のグローバル変数名をキーにした Map を返し、それを
 //! naga パッカー（`plugin::shader::pack`）がバイト列へ詰めます。
-//! 解決・スクリプト・パックのいずれかが失敗した場合は警告を出して
+//! 依存解決・スクリプト・パックのいずれかが失敗した場合は警告を出して
 //! そのバッチを変形なしで描画します（見える失敗）。
 
 use std::{collections::HashMap, sync::Arc};
@@ -28,8 +32,6 @@ use rhai::{Dynamic, Map};
 use crate::{
     plugin::{
         NamespacedID,
-        clip::component::RequirementResolution,
-        property::value::FieldValue,
         script::{
             CompiledScript, bridge::{binding_value_to_dynamic, field_value_to_dynamic},
             new_script_engine,
@@ -63,9 +65,11 @@ pub fn apply_shader_stacks(
     }
 
     // 参照されるシェーダ定義と変換スクリプトへの参照を集め、
-    // ロックを解放してから GPU 処理する。
-    let (definitions, scripts): (
+    // ロックを解放してから GPU 処理する。依存先コンポーネントのスクリプトは
+    // imports の FnPtr を作るために（関数名の一覧として）併せて集める。
+    let (definitions, scripts, component_scripts): (
         HashMap<NamespacedID, Arc<ShaderDefinition>>,
+        HashMap<NamespacedID, CompiledScript>,
         HashMap<NamespacedID, CompiledScript>,
     ) = {
         let Ok(loader) = ctx.plugin_loader.read_or_err() else {
@@ -74,6 +78,7 @@ pub fn apply_shader_stacks(
         };
         let mut definitions: HashMap<NamespacedID, Arc<ShaderDefinition>> = HashMap::new();
         let mut scripts: HashMap<NamespacedID, CompiledScript> = HashMap::new();
+        let mut component_scripts: HashMap<NamespacedID, CompiledScript> = HashMap::new();
         for deformation in deformations {
             for entry in deformation.shader_stack {
                 if definitions.contains_key(&entry.shader_id) {
@@ -84,12 +89,20 @@ pub fn apply_shader_stacks(
                         if let Some(script) = loader.get_shader_script(&entry.shader_id) {
                             scripts.insert(entry.shader_id.clone(), script.clone());
                         }
+                        for dep in &def.depends {
+                            if component_scripts.contains_key(&dep.component) {
+                                continue;
+                            }
+                            if let Some(script) = loader.get_component_script(&dep.component) {
+                                component_scripts.insert(dep.component.clone(), script.clone());
+                            }
+                        }
                     }
                     definitions.insert(entry.shader_id.clone(), def);
                 }
             }
         }
-        (definitions, scripts)
+        (definitions, scripts, component_scripts)
     };
 
     // 変換スクリプト用のエンジン（描画 API を持たない純粋な変換用）。
@@ -143,6 +156,7 @@ pub fn apply_shader_stacks(
                     build_script_pass(
                         &engine,
                         &scripts,
+                        &component_scripts,
                         deformation,
                         entry,
                         definition,
@@ -187,11 +201,12 @@ pub fn apply_shader_stacks(
 
 /// 変換スクリプトを持つシェーダのパスを組み立てます。
 ///
-/// props の構築（requires 解決）→ `build_inputs` 呼び出し → naga パック、
+/// props / imports の構築 → `build_inputs` 呼び出し → naga パック、
 /// の順に行い、いずれかの失敗はエラーとして返します。
 fn build_script_pass<'a>(
     engine: &rhai::Engine,
     scripts: &HashMap<NamespacedID, CompiledScript>,
+    component_scripts: &HashMap<NamespacedID, CompiledScript>,
     deformation: &ClipDeformation<'_>,
     entry: &ShaderStackEntry,
     definition: &'a ShaderDefinition,
@@ -203,9 +218,10 @@ fn build_script_pass<'a>(
             definition.id.full()
         )
     })?;
-    let props = build_script_props(deformation, entry, definition, core_values)?;
+    let (props, imports) =
+        build_script_inputs(deformation, entry, definition, core_values, component_scripts)?;
     let values: Map = script
-        .call(engine, "build_inputs", (props,))
+        .call(engine, "build_inputs", (props, imports))
         .with_context(|| {
             format!(
                 "conversion script for shader `{}` failed",
@@ -220,17 +236,22 @@ fn build_script_pass<'a>(
     })
 }
 
-/// 変換スクリプトへ渡す props を組み立てます。
+/// 変換スクリプトへ渡す props と imports を組み立てます。
 ///
-/// 中身は `core:` 供給値、スタックエントリ自身のプロパティ、
-/// `[[requires]]` のエイリアス（capability で解決した値）の順に入れます。
-/// 必須の requires が満たせない場合はエラーにします。
-fn build_script_props(
+/// props の中身は `core:` 供給値、スタックエントリ自身のプロパティ、
+/// `[[depends]]` のエイリアス（依存先コンポーネントのプロパティ Map）の
+/// 順に入れます。imports には依存先コンポーネントのスクリプト関数を
+/// FnPtr として入れます。各 FnPtr にはそのコンポーネントのプロパティ
+/// Map を curry 済みのため、スクリプト側は引数なしで呼べます。
+/// 必須の depends が満たせない場合はエラーにします。任意の依存が
+/// 満たせない場合は、エイリアスも関数も渡りません。
+fn build_script_inputs(
     deformation: &ClipDeformation<'_>,
     entry: &ShaderStackEntry,
     definition: &ShaderDefinition,
     core_values: &HashMap<String, CoreParamValue>,
-) -> anyhow::Result<Map> {
+    component_scripts: &HashMap<NamespacedID, CompiledScript>,
+) -> anyhow::Result<(Map, Map)> {
     let mut props = Map::new();
     for (key, value) in core_values {
         props.insert(key.as_str().into(), core_value_to_dynamic(*value));
@@ -238,69 +259,57 @@ fn build_script_props(
     for (key, value) in &entry.properties {
         props.insert(key.as_str().into(), field_value_to_dynamic(value));
     }
-    for require in &definition.requires {
-        let value = match deformation
+    let mut imports = Map::new();
+    for dep in &definition.depends {
+        let Some(component) = deformation
             .runtime_def
-            .resolve_shader_requirement(require)
-        {
-            Some(RequirementResolution::Property { schema, .. }) => {
-                match deformation.properties.get(&schema.key) {
-                    Some(value) => binding_value_to_dynamic(value),
-                    None => field_value_to_dynamic(&schema.default),
-                }
+            .components
+            .iter()
+            .find(|c| c.id == dep.component)
+        else {
+            if dep.required {
+                bail!(
+                    "shader `{}` depends on component `{}` but the clip kind does not include it",
+                    definition.id.full(),
+                    dep.component.full()
+                );
             }
-            Some(RequirementResolution::Member {
-                schema, member, ..
-            }) => {
-                let base = deformation
-                    .properties
-                    .get(&schema.key)
-                    .and_then(|v| v.in_frame_of().cloned())
-                    .unwrap_or_else(|| schema.default.clone());
-                match member_value(&base, &schema.default, member) {
-                    Some(value) => field_value_to_dynamic(&value),
-                    None if require.required => {
-                        bail!(
-                            "shader `{}` requires member `{member}` of property `{}` but it has no value",
-                            definition.id.full(),
-                            schema.key
-                        );
-                    }
-                    None => Dynamic::UNIT,
-                }
-            }
-            Some(RequirementResolution::DeclaredOnly { .. }) => Dynamic::UNIT,
-            None => {
-                if require.required {
+            continue;
+        };
+        // 依存先コンポーネントのプロパティを、ローカル名をキーにした
+        // Map として渡す。値が無いプロパティはスキーマのデフォルトを使う。
+        let mut component_map = Map::new();
+        for schema in &component.properties {
+            let value = match deformation.properties.get(&schema.key) {
+                Some(value) => binding_value_to_dynamic(value),
+                None => field_value_to_dynamic(&schema.default),
+            };
+            component_map.insert(schema.key.local_name().into(), value);
+        }
+        props.insert(
+            dep.name.as_str().into(),
+            Dynamic::from_map(component_map.clone()),
+        );
+        // 依存先の関数は読み込み時に合流済みの AST 上にあるため、FnPtr で
+        // 名前参照するだけで呼べる。同名関数の衝突は読み込み時に弾かれて
+        // いるが、ここでも二重登録はエラーとして扱う。
+        if let Some(component_script) = component_scripts.get(&dep.component) {
+            for fn_name in &component_script.available_functions {
+                if imports.contains_key(fn_name.as_str()) {
                     bail!(
-                        "shader `{}` requires capability `{}` as `{}` but it is not satisfied",
-                        definition.id.full(),
-                        require.capability.as_str(),
-                        require.name
+                        "shader `{}`: function `{fn_name}` is provided by more than one depended component",
+                        definition.id.full()
                     );
                 }
-                Dynamic::UNIT
+                let mut fn_ptr = rhai::FnPtr::new(fn_name.as_str()).map_err(|e| {
+                    anyhow::anyhow!("invalid function name `{fn_name}` in imports: {e}")
+                })?;
+                fn_ptr.add_curry(Dynamic::from_map(component_map.clone()));
+                imports.insert(fn_name.as_str().into(), Dynamic::from(fn_ptr));
             }
-        };
-        props.insert(require.name.as_str().into(), value);
-    }
-    Ok(props)
-}
-
-/// グループ型の値からメンバーを取り出します。実値に無ければスキーマの
-/// デフォルト側から補います。
-fn member_value(base: &FieldValue, default: &FieldValue, member: &str) -> Option<FieldValue> {
-    if let FieldValue::Map(values) = base {
-        if let Some(value) = values.get(member) {
-            return Some(value.clone());
         }
     }
-    if let FieldValue::Map(values) = default {
-        if let Some(value) = values.get(member) {
-            return Some(value.clone());
-        }
-    }
-    None
+    Ok((props, imports))
 }
 
 /// `core:` 供給値をスクリプト用の値へ変換します。

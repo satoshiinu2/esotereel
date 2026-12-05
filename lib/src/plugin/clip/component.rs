@@ -145,18 +145,6 @@ impl RuntimeDefinition {
         self.search_requirement(require, Some(&owner.id))
     }
 
-    /// シェーダの `[[requires]]` を解決します。
-    ///
-    /// シェーダはコンポーネントではないため依存元自身の除外は無く、それ以外は
-    /// `resolve_requirement` と同じ規則（宣言順に走査し、プロパティ capability →
-    /// メンバー capability → コンポーネント capability の順に照合）を共有します。
-    pub fn resolve_shader_requirement<'a>(
-        &'a self,
-        require: &ComponentRequire,
-    ) -> Option<RequirementResolution<'a>> {
-        self.search_requirement(require, None)
-    }
-
     fn search_requirement<'a>(
         &'a self,
         require: &ComponentRequire,

@@ -10,7 +10,7 @@ fn definition(wgsl: &str) -> ShaderDefinition {
         },
         source: "pack.wgsl".to_string(),
         script: Some("pack.rhai".to_string()),
-        requires: Vec::new(),
+        depends: Vec::new(),
         properties: Vec::new(),
         compiled_wgsl: wgsl.to_string(),
     }
