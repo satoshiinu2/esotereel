@@ -142,8 +142,16 @@ impl RuntimeDefinition {
         owner: &ComponentDefinition,
         require: &ComponentRequire,
     ) -> Option<RequirementResolution<'a>> {
+        self.search_requirement(require, Some(&owner.id))
+    }
+
+    fn search_requirement<'a>(
+        &'a self,
+        require: &ComponentRequire,
+        exclude: Option<&NamespacedID>,
+    ) -> Option<RequirementResolution<'a>> {
         for component in &self.components {
-            if component.id == owner.id {
+            if Some(&component.id) == exclude {
                 continue;
             }
             for schema in &component.properties {

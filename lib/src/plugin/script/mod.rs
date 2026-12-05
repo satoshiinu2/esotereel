@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
@@ -94,6 +94,39 @@ impl CompiledScript {
                 ast,
                 available_functions,
             })
+        })
+    }
+
+    /// 別のコンパイル済みスクリプトを合流させた新しいスクリプトを返します。
+    ///
+    /// シェーダの変換スクリプトへ依存先コンポーネントのスクリプトを取り込む
+    /// ために使います。衝突規則は `compile` のファイル間規則と同じで、
+    /// （関数名, 引数の数）が両側に存在する場合はエラーにします。
+    pub fn merged_with(&self, other: &CompiledScript) -> anyhow::Result<CompiledScript> {
+        let mut signatures: HashSet<(String, usize)> = self
+            .ast
+            .iter_functions()
+            .map(|f| (f.name.to_string(), f.params.len()))
+            .collect();
+        for func in other.ast.iter_functions() {
+            let key = (func.name.to_string(), func.params.len());
+            if !signatures.insert(key.clone()) {
+                anyhow::bail!(
+                    "Duplicate function '{}' ({} args) across merged scripts",
+                    key.0,
+                    key.1
+                );
+            }
+        }
+        let mut available_functions = self.available_functions.clone();
+        for name in &other.available_functions {
+            if !available_functions.contains(name) {
+                available_functions.push(name.clone());
+            }
+        }
+        Ok(CompiledScript {
+            ast: self.ast.clone().merge(&other.ast),
+            available_functions,
         })
     }
 

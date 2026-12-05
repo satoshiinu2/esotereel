@@ -8,6 +8,10 @@
 //! バインドレイアウトはフェーズ 1 の契約どおり、@group(0) が Params uniform、
 //! @group(1) の binding 0 / 1 が入力（read）/ 出力（read_write）の頂点バッファです。
 //! レンダーループからは `render::deform` 経由で使われます。
+//!
+//! 変換スクリプトを持つシェーダについては、頂点バッファ以外のグローバルを
+//! naga の列挙から自動生成したレイアウトでバインドします（`pack` 参照）。
+//! 頂点バッファはどちらの経路でもランナーが ping-pong で管理します。
 
 use std::collections::HashMap;
 
@@ -16,7 +20,10 @@ use wgpu::util::DeviceExt;
 
 use crate::{
     plugin::{
-        shader::{ShaderDefinition, ShaderKind},
+        shader::{
+            ShaderDefinition, ShaderKind,
+            pack::{BoundGlobal, PackedBinding, PackedBindingKind},
+        },
         NamespacedID,
     },
     render::vertex::Vertex,
@@ -30,13 +37,29 @@ pub struct ComputePass<'a> {
     /// 適用する compute シェーダ定義。
     pub definition: &'a ShaderDefinition,
     /// `pack_params` で生成した Params uniform のバイト列。
+    /// スクリプト経路（`packed` が `Some`）では使いません。
     pub params: Vec<u8>,
+    /// 変換スクリプト経路のパック済みバインディング（頂点バッファ以外）。
+    /// `Some` の場合は自動レイアウトでバインドします。
+    pub packed: Option<Vec<PackedBinding>>,
+}
+
+enum PipelineLayouts {
+    /// 従来経路: group(0) = Params、group(1) = 頂点バッファ。
+    Legacy {
+        params_layout: wgpu::BindGroupLayout,
+        vertices_layout: wgpu::BindGroupLayout,
+    },
+    /// スクリプト経路: グローバル列挙から生成したグループ別レイアウト。
+    Auto {
+        group_layouts: Vec<wgpu::BindGroupLayout>,
+        globals: Vec<BoundGlobal>,
+    },
 }
 
 struct CachedPipeline {
     pipeline: wgpu::ComputePipeline,
-    params_layout: wgpu::BindGroupLayout,
-    vertices_layout: wgpu::BindGroupLayout,
+    layouts: PipelineLayouts,
     workgroup_size: u32,
 }
 
@@ -103,48 +126,160 @@ impl ComputeStackRunner {
         });
         for (i, pass) in passes.iter().enumerate() {
             let cached = self.pipeline_for(device, pass.definition)?;
-            // プロパティの無いシェーダでも group(0) のバインドは必要で、
-            // サイズ 0 のバッファは作れないため最小サイズで代替する。
-            let params_data: &[u8] = if pass.params.is_empty() {
-                &[0u8; 4]
-            } else {
-                &pass.params
+            let bind_groups: Vec<(u32, wgpu::BindGroup)> = match &cached.layouts {
+                PipelineLayouts::Legacy {
+                    params_layout,
+                    vertices_layout,
+                } => {
+                    // プロパティの無いシェーダでも group(0) のバインドは必要で、
+                    // サイズ 0 のバッファは作れないため最小サイズで代替する。
+                    let params_data: &[u8] = if pass.params.is_empty() {
+                        &[0u8; 4]
+                    } else {
+                        &pass.params
+                    };
+                    let params_buffer =
+                        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("compute stack params"),
+                            contents: params_data,
+                            usage: wgpu::BufferUsages::UNIFORM,
+                        });
+                    let params_bind_group =
+                        device.create_bind_group(&wgpu::BindGroupDescriptor {
+                            label: Some("compute stack params bind group"),
+                            layout: params_layout,
+                            entries: &[wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: params_buffer.as_entire_binding(),
+                            }],
+                        });
+                    let vertices_bind_group =
+                        device.create_bind_group(&wgpu::BindGroupDescriptor {
+                            label: Some("compute stack vertices bind group"),
+                            layout: vertices_layout,
+                            entries: &[
+                                wgpu::BindGroupEntry {
+                                    binding: 0,
+                                    resource: buffers[i % 2].as_entire_binding(),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 1,
+                                    resource: buffers[(i + 1) % 2].as_entire_binding(),
+                                },
+                            ],
+                        });
+                    vec![(0, params_bind_group), (1, vertices_bind_group)]
+                }
+                PipelineLayouts::Auto {
+                    group_layouts,
+                    globals,
+                } => {
+                    let packed = pass.packed.as_ref().with_context(|| {
+                        format!(
+                            "shader `{}` uses the script path but the pass has no packed bindings",
+                            pass.definition.id.full()
+                        )
+                    })?;
+                    let mut groups = Vec::with_capacity(group_layouts.len());
+                    for (group_index, layout) in group_layouts.iter().enumerate() {
+                        // 先にこのグループのバッファをすべて作り切ってから
+                        // エントリを組み立てる（Vec の再確保で参照が壊れないように）。
+                        // バインドグループがバッファを参照し続けるため、生成後に
+                        // ハンドルを drop しても wgpu 側の保持で問題ない。
+                        let mut owned_buffers: Vec<wgpu::Buffer> = Vec::new();
+                        // (binding, バッファの所在)。所在は頂点バッファ in / out、
+                        // または owned_buffers のインデックス。
+                        enum Source {
+                            VertexIn,
+                            VertexOut,
+                            Owned(usize),
+                        }
+                        let mut plan: Vec<(u32, Source)> = Vec::new();
+                        for global in globals
+                            .iter()
+                            .filter(|g| g.group as usize == group_index)
+                        {
+                            if global.reserved {
+                                let source = if global.name == "vertices_in" {
+                                    Source::VertexIn
+                                } else {
+                                    Source::VertexOut
+                                };
+                                plan.push((global.binding, source));
+                                continue;
+                            }
+                            let data = packed
+                                .iter()
+                                .find(|p| {
+                                    p.group == global.group && p.binding == global.binding
+                                })
+                                .with_context(|| {
+                                    format!(
+                                        "no packed binding for global `{}` of shader `{}`",
+                                        global.name,
+                                        pass.definition.id.full()
+                                    )
+                                })?;
+                            // サイズ 0 のバッファは作れないため最小サイズで代替する
+                            // （要素数 0 の runtime-sized array 用）。
+                            let contents: &[u8] = if data.bytes.is_empty() {
+                                &[0u8; 4]
+                            } else {
+                                &data.bytes
+                            };
+                            let usage = match data.kind {
+                                PackedBindingKind::Uniform => wgpu::BufferUsages::UNIFORM,
+                                PackedBindingKind::Storage { .. } => {
+                                    wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST
+                                }
+                            };
+                            owned_buffers.push(device.create_buffer_init(
+                                &wgpu::util::BufferInitDescriptor {
+                                    label: Some("compute stack packed binding"),
+                                    contents,
+                                    usage,
+                                },
+                            ));
+                            plan.push((data.binding, Source::Owned(owned_buffers.len() - 1)));
+                        }
+                        let entries: Vec<wgpu::BindGroupEntry> = plan
+                            .iter()
+                            .map(|(binding, source)| {
+                                let resource = match source {
+                                    Source::VertexIn => buffers[i % 2].as_entire_binding(),
+                                    Source::VertexOut => {
+                                        buffers[(i + 1) % 2].as_entire_binding()
+                                    }
+                                    Source::Owned(index) => {
+                                        owned_buffers[*index].as_entire_binding()
+                                    }
+                                };
+                                wgpu::BindGroupEntry {
+                                    binding: *binding,
+                                    resource,
+                                }
+                            })
+                            .collect();
+                        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                            label: Some("compute stack auto bind group"),
+                            layout,
+                            entries: &entries,
+                        });
+                        drop(owned_buffers);
+                        groups.push((group_index as u32, bind_group));
+                    }
+                    groups
+                }
             };
-            let params_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("compute stack params"),
-                contents: params_data,
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
-            let params_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("compute stack params bind group"),
-                layout: &cached.params_layout,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: params_buffer.as_entire_binding(),
-                }],
-            });
-            let vertices_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("compute stack vertices bind group"),
-                layout: &cached.vertices_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: buffers[i % 2].as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: buffers[(i + 1) % 2].as_entire_binding(),
-                    },
-                ],
-            });
 
             let mut cpass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("compute stack pass"),
                 timestamp_writes: None,
             });
             cpass.set_pipeline(&cached.pipeline);
-            cpass.set_bind_group(0, &params_bind_group, &[]);
-            cpass.set_bind_group(1, &vertices_bind_group, &[]);
+            for (index, bind_group) in &bind_groups {
+                cpass.set_bind_group(*index, bind_group, &[]);
+            }
             cpass.dispatch_workgroups(vertex_count.div_ceil(cached.workgroup_size), 1, 1);
             drop(cpass);
         }
@@ -187,22 +322,76 @@ impl ComputeStackRunner {
             },
             count: None,
         };
-        let params_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("compute stack params layout"),
-            entries: &[buffer_entry(0, wgpu::BufferBindingType::Uniform)],
-        });
-        let vertices_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("compute stack vertices layout"),
-            entries: &[
-                buffer_entry(0, wgpu::BufferBindingType::Storage { read_only: true }),
-                buffer_entry(1, wgpu::BufferBindingType::Storage { read_only: false }),
-            ],
-        });
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("compute stack pipeline layout"),
-            bind_group_layouts: &[Some(&params_layout), Some(&vertices_layout)],
-            immediate_size: 0,
-        });
+
+        let (layouts, layout) = if definition.script.is_some() {
+            // スクリプト経路: バインド対象グローバルを列挙し、グループごとに
+            // レイアウトを自動生成する。グローバルの無いグループは空レイアウトで埋める。
+            let globals = crate::plugin::shader::pack::bound_globals(definition)?;
+            let max_group = globals.iter().map(|g| g.group).max().unwrap_or(0);
+            let mut group_layouts = Vec::with_capacity(max_group as usize + 1);
+            for group_index in 0..=max_group {
+                let entries: Vec<wgpu::BindGroupLayoutEntry> = globals
+                    .iter()
+                    .filter(|g| g.group == group_index)
+                    .map(|g| {
+                        let ty = match g.kind {
+                            PackedBindingKind::Uniform => wgpu::BufferBindingType::Uniform,
+                            PackedBindingKind::Storage { read_only } => {
+                                wgpu::BufferBindingType::Storage { read_only }
+                            }
+                        };
+                        buffer_entry(g.binding, ty)
+                    })
+                    .collect();
+                group_layouts.push(device.create_bind_group_layout(
+                    &wgpu::BindGroupLayoutDescriptor {
+                        label: Some("compute stack auto layout"),
+                        entries: &entries,
+                    },
+                ));
+            }
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("compute stack pipeline layout"),
+                bind_group_layouts: &group_layouts
+                    .iter()
+                    .map(Some)
+                    .collect::<Vec<_>>(),
+                immediate_size: 0,
+            });
+            (
+                PipelineLayouts::Auto {
+                    group_layouts,
+                    globals,
+                },
+                layout,
+            )
+        } else {
+            let params_layout =
+                device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("compute stack params layout"),
+                    entries: &[buffer_entry(0, wgpu::BufferBindingType::Uniform)],
+                });
+            let vertices_layout =
+                device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("compute stack vertices layout"),
+                    entries: &[
+                        buffer_entry(0, wgpu::BufferBindingType::Storage { read_only: true }),
+                        buffer_entry(1, wgpu::BufferBindingType::Storage { read_only: false }),
+                    ],
+                });
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("compute stack pipeline layout"),
+                bind_group_layouts: &[Some(&params_layout), Some(&vertices_layout)],
+                immediate_size: 0,
+            });
+            (
+                PipelineLayouts::Legacy {
+                    params_layout,
+                    vertices_layout,
+                },
+                layout,
+            )
+        };
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some(definition.id.full()),
             layout: Some(&layout),
@@ -215,8 +404,7 @@ impl ComputeStackRunner {
 
         Ok(CachedPipeline {
             pipeline,
-            params_layout,
-            vertices_layout,
+            layouts,
             workgroup_size,
         })
     }

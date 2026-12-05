@@ -1,14 +1,18 @@
+use std::collections::HashMap;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
 use crate::{
     plugin::{
-        clip::component::Scheduler,
-        property::{ComponentCapability, value::FieldValue},
+        clip::component::{RuntimeDefinition, Scheduler},
+        property::{ComponentCapability, PropertyKey, value::FieldValue},
         script::api::PluginRenderContext,
     },
-    project::{Clip, Project, clip::ShaderStackEntry},
+    project::{
+        Clip, Project,
+        clip::{ClipBindingValue, ShaderStackEntry},
+    },
     render::{RenderContext, vertex::Vertex},
     util::result::LockExt,
 };
@@ -46,6 +50,11 @@ pub struct ClipDeformation<'a> {
     /// クリップのシェーダスタック（適用順）。クリップ本体からの借用で、
     /// フレーム構築中だけ使われる。
     pub shader_stack: &'a [ShaderStackEntry],
+    /// クリップのプロパティ（借用）。シェーダの `[[depends]]` 先コンポーネントの
+    /// プロパティ Map の構築に使います。
+    pub properties: &'a HashMap<PropertyKey, ClipBindingValue>,
+    /// クリップ種別のコンポーネント構成。`[[depends]]` 先の解決に使います。
+    pub runtime_def: Arc<RuntimeDefinition>,
 }
 
 /// レンダリングコンテキストから頂点バッチを構築します。
@@ -194,12 +203,16 @@ pub fn build_vertices<'a>(ctx: &RenderContext<'a>) -> VertexBuildOutput<'a> {
             ctx.media_fetch_cache.record_init_request(path);
         }
 
-        // シェーダスタックを持つクリップは、生成したバッチ範囲を変形対象として記録する。
+        // シェーダスタックを持つクリップは、生成したバッチ範囲を
+        // 変形対象として記録する。`[[requires]]` 解決のため、プロパティと
+        // コンポーネント構成も一緒に渡す。
         if !clip.shader_stack.is_empty() && batches.len() > batch_start {
             deformations.push(ClipDeformation {
                 batch_range: batch_start..batches.len(),
                 media_time,
                 shader_stack: &clip.shader_stack,
+                properties: &clip.properties,
+                runtime_def: Arc::clone(&runtime_def),
             });
         }
     }
