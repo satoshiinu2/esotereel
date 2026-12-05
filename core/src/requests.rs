@@ -5,38 +5,38 @@ use std::{
 };
 
 use esotereel_lib::{
+    StreamState,
     decode::videostreamer::VideoStreamer,
     plugin::{
-        clip::component::Scheduler, script::api::PluginActionContext, NamespacedID, PluginLoader,
-        PluginPermission,
+        NamespacedID, PluginLoader, PluginPermission, clip::component::Scheduler,
+        script::api::PluginActionContext,
     },
     project::{
+        Project,
         command::{CommandHistory, CommandRequest},
         ids::TimelineId,
-        Project,
     },
     requests::{AddClipFromAsset, ArchivedAddClipFromAsset, ArchivedRequest, Request},
     responces::Response,
     util::result::{EsotereelError, EsotereelResult, LockExt, MutexExt},
-    StreamState,
 };
 use uuid::Uuid;
 
 use crate::{
     network::ServerNetworkHandler,
     project::{
-        clip_add_core,
+        MediaPropertyPaths, clip_add_core,
         commands::command_to_history,
-        history::{execute_command_with_history, redo_command, undo_command, HistoryStack},
-        MediaPropertyPaths,
+        history::{HistoryStack, execute_command_with_history, redo_command, undo_command},
     },
+    save,
     state::ServerState,
 };
 
 pub fn on_request_receive(
     request: &ArchivedRequest,
     client_id: u32,
-    state: &ServerState,
+    state: &Arc<ServerState>,
 ) -> EsotereelResult<()> {
     match request {
         ArchivedRequest::Test => {}
@@ -57,27 +57,43 @@ pub fn on_request_receive(
             // Timeline::new()ですでに4つのデフォルトレイヤーを作成しているので、
             // ここで重複して挿入する必要はない
 
-            let timelines = new_project.timelines_meta();
-
-            // project の差し替えと履歴クリアは Project の write ロック
-            // 保持中に一体で行い、ビュー更新と送信は解放後に行う
-            // （lock-order.md）。差し替えは Arc の付け替えではなく既存の
-            // RwLock へのインプレース書き込みで行う。
-            let network = {
-                let mut project_guard = state.project.write_or_err()?;
-                state.histories.lock_or_err()?.clear();
-                *project_guard = Some(new_project);
-
-                Arc::clone(&state.network)
-            };
-
-            // クライアントのビューを初期化：すべてのタイムラインを見ているとみなす
-            for timeline in &timelines {
-                network.update_client_view(client_id, timeline.id, i64::MIN..i64::MAX);
+            // 設定のチャンク幅が実行時幅と違う場合は、黙って無視せず
+            // 警告を残す（実行時幅は CHUNK_TICKS 固定で、設定キーは
+            // 新規プロジェクトの既定値として宣言されている）。
+            let settings = save::load_app_settings(state);
+            if settings.chunk_default_width_ticks != esotereel_lib::project::chunk::CHUNK_TICKS {
+                log::warn!(
+                    "settings chunk.default_width_ticks={} differs from the runtime chunk width {}; dynamic chunk width is not supported yet",
+                    settings.chunk_default_width_ticks,
+                    esotereel_lib::project::chunk::CHUNK_TICKS
+                );
             }
 
-            let cmd = Response::ProjectMeta { timelines };
-            network.send(client_id, &cmd);
+            // 新規プロジェクトは仮フォルダ（data_dir/temp/<ID>）で開始し、
+            // 標準形式で書き出してからチャンクストアを付けます。
+            let folder = match save::temp_project_folder(state, new_project.id()) {
+                Ok(folder) => {
+                    new_project.attach_folder_chunk_stores(&folder);
+                    if let Err(error) =
+                        esotereel_lib::project::save::save_project(&new_project, &folder)
+                    {
+                        log::error!(
+                            "failed to write new project into temp folder {}: {error:#}",
+                            folder.display()
+                        );
+                    }
+                    Some(folder)
+                }
+                Err(error) => {
+                    log::error!("failed to create temp project folder: {error:#}");
+                    None
+                }
+            };
+
+            save::install_project(state, client_id, new_project, folder)?;
+            state
+                .project_dirty
+                .store(true, std::sync::atomic::Ordering::SeqCst);
         }
         ArchivedRequest::ProjectAll => {
             // 読み取り専用なので write ではなく read ロックでよい。
@@ -99,6 +115,38 @@ pub fn on_request_receive(
 
             let cmd = Response::ProjectMeta { timelines };
             network.send(client_id, &cmd);
+            save::send_kind_table_sync(state, client_id)?;
+            save::send_asset_table_sync(state, client_id)?;
+        }
+        ArchivedRequest::InspectProject { path } => {
+            save::handle_inspect_project(state, client_id, path);
+        }
+        ArchivedRequest::OpenProject { path, backup } => {
+            save::handle_open_project(state, client_id, path, *backup);
+        }
+        ArchivedRequest::SaveProject { overwrite } => {
+            save::handle_save_project(state, client_id, *overwrite);
+        }
+        ArchivedRequest::SaveProjectAs { path, overwrite } => {
+            save::handle_save_project_as(state, client_id, path, *overwrite);
+        }
+        ArchivedRequest::ListAutosaveGenerations => {
+            save::handle_list_autosave_generations(state, client_id);
+        }
+        ArchivedRequest::RestoreAutosaveGeneration { generation_id } => {
+            save::handle_restore_autosave_generation(state, client_id, generation_id);
+        }
+        ArchivedRequest::RenameAsset { asset_id, name } => {
+            save::handle_rename_asset(state, client_id, asset_id, name);
+        }
+        ArchivedRequest::RemoveAsset { asset_id } => {
+            save::handle_remove_asset(state, client_id, asset_id);
+        }
+        ArchivedRequest::RelinkAsset { asset_id, path } => {
+            save::handle_relink_asset(state, client_id, asset_id, path);
+        }
+        ArchivedRequest::ConvertAssetToManaged { asset_id } => {
+            save::handle_convert_asset_to_managed(state, client_id, asset_id);
         }
         ArchivedRequest::RegisterAssetReference {
             asset_id,
@@ -141,6 +189,10 @@ pub fn on_request_receive(
                             asset_id: asset_id_raw.to_string(),
                         },
                     );
+                    // External 登録時は fingerprint の hash を後埋めする。
+                    save::spawn_fingerprint_backfill(state);
+                    // 登録を他のクライアントへも増分配信する。
+                    save::broadcast_asset_updates(state);
                     if clip_added {
                         network.notify_dirty();
                     }
@@ -195,7 +247,7 @@ pub fn on_request_receive(
                 let add_clip = deserialize_add_clip(add_clip)?;
                 // 先にアップロード側で完了を検証してセッションを閉じ、
                 // その後でプロジェクトの台帳へ登録する（ロックの保持範囲を分ける）。
-                let (name, path) = {
+                let (name, path, hash) = {
                     let mut uploads = uploads.lock_or_err()?;
                     uploads.complete(asset_uuid)?
                 };
@@ -204,6 +256,9 @@ pub fn on_request_receive(
                     .as_mut()
                     .ok_or_else(|| anyhow::anyhow!("no active project"))?;
                 project.register_managed_asset(asset_uuid, name, path.clone())?;
+                project
+                    .assets_mut()
+                    .set_fingerprint_hash(asset_uuid, hash)?;
                 let mut clip_added = false;
                 if let Some(add_clip) = add_clip {
                     let source = path
@@ -222,6 +277,8 @@ pub fn on_request_receive(
                             asset_id: asset_id_raw.to_string(),
                         },
                     );
+                    // 登録を他のクライアントへも増分配信する。
+                    save::broadcast_asset_updates(state);
                     if clip_added {
                         network.notify_dirty();
                     }
@@ -300,8 +357,7 @@ pub fn on_request_receive(
                                 .ok_or(EsotereelError::TimelineNotFound(*timeline_id))?
                                 .get_clip(clips[0].clip_id)
                                 .ok_or(EsotereelError::ClipNotFound(clips[0].clip_id))?;
-                            let runtime_def =
-                                loader.resolve_component_definition(&clip.kind_id)?;
+                            let runtime_def = loader.resolve_component_definition(&clip.kind_id)?;
                             Ok(MediaPropertyPaths::resolve(&runtime_def))
                         })();
                         match resolved {
@@ -455,22 +511,24 @@ pub fn on_request_receive(
             );
             let range: Range<i64> = deserialize_validated(range);
 
-            // query_range は読み取り専用なので
-            // Project は read ロックでよい。送信は全ガード解放後に行う。
+            // アンロード済みチャンクは範囲を読み込んでから引くため
+            // Project は write ロックを取る。送信は全ガード解放後に行う。
             let (project_arc, network) = (Arc::clone(&state.project), Arc::clone(&state.network));
 
             // クライアントの表示範囲をサーバーに記憶させる
             network.update_client_view(client_id, *timeline_key, range.clone());
 
             let clips = {
-                let project_guard = project_arc.read_or_err()?;
+                let mut project_guard = project_arc.write_or_err()?;
                 let project = project_guard
-                    .as_ref()
+                    .as_mut()
                     .ok_or(EsotereelError::ProjectNotFound)?;
 
                 let timeline = project
-                    .timeline_ref(*timeline_key)
+                    .timeline_mut(*timeline_key)
                     .ok_or(EsotereelError::TimelineNotFound(*timeline_key))?;
+
+                timeline.ensure_range_loaded(range.clone())?;
 
                 timeline
                     .query_range(range)
@@ -801,11 +859,8 @@ fn add_clip_from_asset(
     source_path: &str,
 ) -> anyhow::Result<()> {
     let loader_guard = loader_arc.read_or_err()?;
-    let properties = Scheduler::new().file_drop_properties(
-        &loader_guard,
-        &add_clip.kind_id,
-        source_path,
-    )?;
+    let properties =
+        Scheduler::new().file_drop_properties(&loader_guard, &add_clip.kind_id, source_path)?;
     let media_paths = loader_guard
         .resolve_component_definition(&add_clip.kind_id)
         .map(|def| MediaPropertyPaths::resolve(&def))

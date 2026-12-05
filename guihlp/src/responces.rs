@@ -1,20 +1,17 @@
 use std::{
     ops::Range,
-    path::Path,
     sync::{Arc, RwLock},
 };
 
 use colored::Colorize;
 use esotereel_lib::{
     decode::streamplayer::{FetchState, StreamPlayer},
-    plugin::{
-        clip::component::{ComponentCapability, RuntimeDefinition},
-        property::{value::FieldValue, PropertyKey},
-        NamespacedID, PluginLoader,
-    },
+    plugin::{property::PropertyKey, NamespacedID},
     project::{
+        asset::AssetEntry,
+        autosave::AutosaveGeneration,
         clip::{Clip, ClipBindingValue},
-        ids::{ClipId, LayerFolderId, LayerId, TimelineId},
+        ids::{AssetRef, ClipId, LayerFolderId, LayerId, TimelineId},
         layer::LayerMeta,
         layer_outline::{Meta, OutlineNode},
         timeline::TimelineMeta,
@@ -48,11 +45,6 @@ fn project_and_callback(
     state: &ClientState,
 ) -> (Arc<RwLock<Option<Project>>>, extern "C" fn(TimelineId)) {
     (state.project_arc(), state.gui_callbacks.mark_dirty_timeline)
-}
-
-/// `plugin_loader` の `Arc` だけを取り出す。
-fn plugin_loader_of(state: &ClientState) -> Arc<RwLock<PluginLoader>> {
-    state.plugin_loader_arc()
 }
 
 /// デコード等の重い処理を他のロックなしで行うため、stream_players の
@@ -115,26 +107,18 @@ pub(super) fn on_responce_recveve(
         }
         ArchivedResponse::UpdateClip { timeline_id, clips } => {
             let (project_arc, fn_ptr) = project_and_callback(state);
-            let loader = plugin_loader_of(state);
 
-            // Project ロックを取る前にデシリアライズと動画ソースの解決を済ませる。
-            // ソースパスはクリップ種別の能力宣言から解決し、プロパティ ID を
-            // ハードコードしない（AGENTS.md 第9条）。
-            let mut deserialized: Vec<(LayerId, Clip)> = Vec::new();
-            let mut sources = Vec::new();
-            let loader_guard = loader.read_or_err().ok();
-            for (layer_id, archived_clip) in clips.iter() {
-                let clip: Clip = deserialize_validated(archived_clip);
-                if let Some(loader_guard) = loader_guard.as_ref() {
-                    if let Ok(definition) = loader_guard.resolve_component_definition(&clip.kind_id)
-                    {
-                        if let Some(source) = video_source_path(&definition, &clip) {
-                            sources.push(source);
-                        }
-                    }
-                }
-                deserialized.push((*layer_id, clip));
-            }
+            // Project ロックを取る前にデシリアライズを済ませる。
+            // ミラーのアセットレジストリはアセットテーブル同期
+            // （AssetTableSync / AssetTableUpdated）で収束させるため、
+            // クリップの source から個別に登録することはしない。source は
+            // AssetRef 型の値で届くので、文字列の解釈も要らない。
+            let deserialized: Vec<(LayerId, Clip)> = clips
+                .iter()
+                .map(|(layer_id, archived_clip)| {
+                    (*layer_id, deserialize_validated(archived_clip))
+                })
+                .collect();
 
             let mut project_guard = project_arc.write_or_err()?;
             let project = project_guard
@@ -149,15 +133,6 @@ pub(super) fn on_responce_recveve(
                 for (layer_id, clip) in deserialized {
                     timeline.upsert_clip_from_network(layer_id, clip);
                 }
-                // クライアント側のアセットレジストリにも動画ソースを登録し、
-                // Project.assets をサーバーと整合したカタログとして保つ。
-                // ソースがアセット参照（UUID）の場合は登録時のエントリが既に
-                // あるはずで、参照文字列をパスとして登録し直してはいけない。
-                for source in sources {
-                    if !is_asset_ref(&source) {
-                        let _ = project.register_asset(Path::new(&source));
-                    }
-                }
             }
 
             drop(project_guard);
@@ -170,13 +145,11 @@ pub(super) fn on_responce_recveve(
             value,
         } => {
             let (project_arc, fn_ptr) = project_and_callback(state);
-            let loader = plugin_loader_of(state);
             let mut project_guard = project_arc.write_or_err()?;
             let project = project_guard
                 .as_mut()
                 .ok_or(EsotereelError::ProjectNotFound)?;
 
-            let mut new_source = None;
             {
                 let timeline = project
                     .timeline_mut(*timeline_id)
@@ -186,28 +159,8 @@ pub(super) fn on_responce_recveve(
                 let key: PropertyKey = deserialize_validated(key);
                 let value: ClipBindingValue = deserialize_validated(value);
 
-                // プロパティ変更が動画ソースなら、タイムライン貸し出しを解放した後に
-                // クライアントのアセットレジストリにも反映する。対象かどうかは
-                // クリップ種別の能力宣言から解決する（AGENTS.md 第9条）。
-                // ロック順序は Project → PluginLoader（docs/architecture/lock-order.md）。
-                if let Some(clip) = timeline.get_clip(clip_id) {
-                    if let Ok(loader_guard) = loader.read_or_err() {
-                        if let Ok(definition) =
-                            loader_guard.resolve_component_definition(&clip.kind_id)
-                        {
-                            new_source = video_source_from_property(&definition, &key, &value);
-                        }
-                    }
-                }
-
                 if let Some(clip) = timeline.get_clip_mut(clip_id) {
                     clip.set_property_value(key, value)?;
-                }
-            }
-
-            if let Some(source) = new_source {
-                if !is_asset_ref(&source) {
-                    let _ = project.register_asset(Path::new(&source));
                 }
             }
 
@@ -256,10 +209,14 @@ pub(super) fn on_responce_recveve(
                 .ok_or(EsotereelError::TimelineNotFound(*timeline_id))?;
 
             // サーバーが通知した正しい状態でローカルのクリップを上書きし、
-            // 次の操作でステールネスエラーが再発しないようにする
-            if let Some(clip) = timeline.get_clip_mut(*clip_id) {
-                clip.set_position(*current_position);
-                clip.duration = *current_duration;
+            // 次の操作でステールネスエラーが再発しないようにする。
+            // 配置（レイヤー索引・チャンク所有）ごと更新するため、
+            // 実体だけを書き換えず set_clip_placement を経由する。
+            if !timeline.set_clip_placement(*clip_id, *current_position, *current_duration) {
+                log::warn!(
+                    "CommandRejected: clip {} not found in local timeline",
+                    *clip_id
+                );
             }
 
             drop(project_guard);
@@ -458,6 +415,11 @@ pub(super) fn on_responce_recveve(
         }
         ArchivedResponse::Failed { error } => {
             let error: EsotereelError = deserialize_validated(error);
+            // ログだけでなく GUI が回収する非同期エラー置き場にも残し、
+            // ステータスバーで失敗が見えるようにする。
+            if let Ok(mut slot) = state.async_error.lock() {
+                *slot = Some(error.to_string());
+            }
             return Err(error.into());
         }
         ArchivedResponse::DebugProjectStruct(server_str) => {
@@ -478,57 +440,173 @@ pub(super) fn on_responce_recveve(
                 info!("Server project is None");
             }
         }
+        ArchivedResponse::ProjectInspected {
+            path,
+            version,
+            status,
+            project_id,
+        } => {
+            let inspection = crate::state::ProjectInspection {
+                path: path.to_string(),
+                version_major: version.major,
+                version_minor: version.minor,
+                version_revision: version.revision,
+                status: deserialize_validated(status),
+                project_id: project_id.to_string(),
+            };
+            info!(
+                "project inspected: {} (version {}.{}.{}, status {:?})",
+                inspection.path,
+                inspection.version_major,
+                inspection.version_minor,
+                inspection.version_revision,
+                inspection.status
+            );
+            if let Ok(mut slot) = state.project_inspection.lock() {
+                *slot = Some(inspection);
+            }
+        }
+        ArchivedResponse::ProjectOpened {
+            path,
+            version,
+            status,
+        } => {
+            let opened = crate::state::ProjectOpenedInfo {
+                path: path.to_string(),
+                version_major: version.major,
+                version_minor: version.minor,
+                version_revision: version.revision,
+                status: deserialize_validated(status),
+            };
+            info!("project opened: {}", opened.path);
+            if let Ok(mut folder) = state.current_project_folder.write_or_err() {
+                *folder = Some(opened.path.clone());
+            }
+            if let Ok(mut slot) = state.project_opened.lock() {
+                *slot = Some(opened);
+            }
+        }
+        ArchivedResponse::ProjectSaved { path } => {
+            info!("project saved: {path}");
+            if let Ok(mut folder) = state.current_project_folder.write_or_err() {
+                *folder = Some(path.to_string());
+            }
+            if let Ok(mut slot) = state.project_saved.lock() {
+                *slot = Some(path.to_string());
+            }
+        }
+        ArchivedResponse::KindTableSync { entries } => {
+            // 権威（core）からの全量配信でミラーの表を置き換える。
+            let (project_arc, _) = project_and_callback(state);
+            let project_guard = project_arc.read_or_err()?;
+            if let Some(project) = project_guard.as_ref() {
+                let parsed = parse_kind_entries(entries.iter().map(|name| name.as_str()));
+                project.replace_kind_table(parsed);
+            }
+        }
+        ArchivedResponse::KindTableAppended { start, entries } => {
+            let (project_arc, _) = project_and_callback(state);
+            let project_guard = project_arc.read_or_err()?;
+            if let Some(project) = project_guard.as_ref() {
+                let parsed = parse_kind_entries(entries.iter().map(|name| name.as_str()));
+                if !project.append_kind_entries(*start, &parsed) {
+                    log::error!(
+                        "kind table append from server disagrees with the local mirror (start {start}); keeping local table"
+                    );
+                }
+            }
+        }
+        ArchivedResponse::AutosaveGenerations { generations } => {
+            let generations: Vec<AutosaveGeneration> = deserialize_validated(generations);
+            info!("autosave generations received: {}", generations.len());
+            if let Ok(mut slot) = state.autosave_generations.lock() {
+                *slot = generations;
+            }
+        }
+        ArchivedResponse::AutosaveRestored { generation_id } => {
+            info!("autosave generation restored: {generation_id}");
+        }
+        ArchivedResponse::AssetTableSync { entries, in_use } => {
+            let entries: Vec<AssetEntry> = deserialize_validated(entries);
+            let in_use: Vec<AssetRef> = deserialize_validated(in_use);
+            info!("asset table sync received: {} entries", entries.len());
+            // 同期済みアセット表を差し替える（一覧表示用の FFI が読む）。
+            if let Ok(mut slot) = state.synced_assets.lock() {
+                *slot = entries.clone();
+            }
+            if let Ok(mut slot) = state.synced_assets_in_use.lock() {
+                *slot = in_use.into_iter().collect();
+            }
+            // ミラーのレジストリを権威側の内容へ収束させる。全量配信は
+            // プロジェクト開始時に限られ、その時点のミラーは ProjectMeta
+            // で作り直された直後なので、丸ごと置き換えてよい（ローカルで
+            // 登録した分もサーバー側の登録として増分で再配信される）。
+            let (project_arc, _) = project_and_callback(state);
+            let mut project_guard = project_arc.write_or_err()?;
+            if let Some(project) = project_guard.as_mut() {
+                project.assets_mut().replace_all(entries);
+            }
+            (state.gui_callbacks.on_assets_changed)();
+        }
+        ArchivedResponse::AssetTableUpdated {
+            upserts,
+            in_use,
+            removed,
+        } => {
+            let upserts: Vec<AssetEntry> = deserialize_validated(upserts);
+            let in_use: Vec<AssetRef> = deserialize_validated(in_use);
+            let removed: Vec<AssetRef> = deserialize_validated(removed);
+            if let Ok(mut slot) = state.synced_assets.lock() {
+                for entry in &upserts {
+                    match slot.iter_mut().find(|existing| existing.id == entry.id) {
+                        Some(existing) => *existing = entry.clone(),
+                        None => slot.push(entry.clone()),
+                    }
+                }
+                if !removed.is_empty() {
+                    slot.retain(|entry| !removed.contains(&entry.id));
+                }
+            }
+            if let Ok(mut slot) = state.synced_assets_in_use.lock() {
+                for entry in &upserts {
+                    if in_use.contains(&entry.id) {
+                        slot.insert(entry.id);
+                    } else {
+                        slot.remove(&entry.id);
+                    }
+                }
+                for id in &removed {
+                    slot.remove(id);
+                }
+            }
+            let (project_arc, _) = project_and_callback(state);
+            let mut project_guard = project_arc.write_or_err()?;
+            if let Some(project) = project_guard.as_mut() {
+                for entry in upserts {
+                    project.assets_mut().upsert_entry(entry);
+                }
+                for id in &removed {
+                    let _ = project.assets_mut().remove(*id);
+                }
+            }
+            (state.gui_callbacks.on_assets_changed)();
+        }
     }
     Ok(())
 }
 
-/// ソース文字列がアセット参照（UUID 形式）かどうか。
-fn is_asset_ref(source: &str) -> bool {
-    uuid::Uuid::parse_str(source).is_ok()
-}
-
-/// クリッププロパティから動画ソースのパス文字列を取り出す。
-///
-/// パスはクリップ種別の能力宣言（`FrameProvider` プロパティの `media-source`
-/// メンバー）から解決し、プロパティ ID をハードコードしない（AGENTS.md 第9条）。
-fn video_source_path(definition: &RuntimeDefinition, clip: &Clip) -> Option<String> {
-    let path = definition.member_path(
-        &ComponentCapability::FrameProvider,
-        &ComponentCapability::MediaSource,
-    )?;
-    let FieldValue::String(source) = clip.get_property_path(&path)? else {
-        return None;
-    };
-    if source.is_empty() {
-        return None;
-    }
-    Some(source.clone())
-}
-
-/// プロパティ変更（ルートキー + 値）から動画ソースパスを取り出す。
-/// `key` が `FrameProvider` プロパティのルートで、`value` がそのマップ値である
-/// 場合にのみ `media-source` メンバーを返す。ルートとメンバーはクリップ種別の
-/// 能力宣言から解決する（AGENTS.md 第9条）。
-fn video_source_from_property(
-    definition: &RuntimeDefinition,
-    key: &PropertyKey,
-    value: &ClipBindingValue,
-) -> Option<String> {
-    let property = definition.property_by_capability(&ComponentCapability::FrameProvider)?;
-    if key != &property.key {
-        return None;
-    }
-    let member = definition.member_key_by_capability(&ComponentCapability::MediaSource)?;
-    let FieldValue::Map(media_map) = value.in_frame_of()? else {
-        return None;
-    };
-    let FieldValue::String(source) = media_map.get(member)? else {
-        return None;
-    };
-    if source.is_empty() {
-        return None;
-    }
-    Some(source.clone())
+/// 配信された kind 名一覧を解釈します。解釈できない名前は警告を残して
+/// 除きます（連番がずれるため、以降の追加配信は整合チェックで弾かれます）。
+fn parse_kind_entries<'a>(entries: impl Iterator<Item = &'a str>) -> Vec<NamespacedID> {
+    entries
+        .filter_map(|name| match NamespacedID::parse(name) {
+            Ok(kind) => Some(kind),
+            Err(error) => {
+                log::warn!("ignoring unparseable kind name `{name}` from server: {error}");
+                None
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

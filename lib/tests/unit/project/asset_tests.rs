@@ -38,3 +38,72 @@ fn resolve_by_path_returns_id_for_registered_path() {
     let id = registry.get_or_add_external(path).unwrap();
     assert_eq!(registry.resolve_by_path(path), Some(id));
 }
+
+/// 登録時に実在ファイルのサイズが fingerprint に記録されること。
+/// 存在しないパスの登録は成功し、fingerprint は None のままになること。
+#[test]
+fn registration_records_file_size_in_fingerprint() {
+    let path = std::env::temp_dir().join(format!(
+        "esotereel-fingerprint-test-{}.mp4",
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::write(&path, vec![0u8; 1234]).unwrap();
+
+    let mut registry = AssetRegistry::default();
+    let id = registry.get_or_add_external(&path).unwrap();
+    let entry = registry.get(id).unwrap();
+    assert_eq!(
+        entry.fingerprint.as_ref().map(|f| f.size),
+        Some(1234),
+        "登録時に stat したサイズが残るべき"
+    );
+    assert_eq!(
+        entry.fingerprint.as_ref().and_then(|f| f.hash),
+        None,
+        "hash は登録時には計算しない"
+    );
+
+    let missing = Path::new("/tmp/esotereel-no-such-file.mp4");
+    let missing_id = registry.get_or_add_external(missing).unwrap();
+    assert_eq!(
+        registry.get(missing_id).unwrap().fingerprint,
+        None,
+        "存在しないパスは fingerprint なしで登録できるべき"
+    );
+
+    std::fs::remove_file(&path).unwrap();
+}
+
+/// hash が無いエントリはファイルをハッシュして埋められ、2回目は
+/// 何もしないこと。External のバックグラウンド後埋めの土台。
+#[test]
+fn fill_fingerprint_hash_computes_blake3_once() {
+    let path = std::env::temp_dir().join(format!(
+        "esotereel-fill-hash-test-{}.mp4",
+        uuid::Uuid::new_v4()
+    ));
+    let bytes = b"hello esotereel";
+    std::fs::write(&path, bytes).unwrap();
+
+    let mut registry = AssetRegistry::default();
+    let id = registry.get_or_add_external(&path).unwrap();
+    assert_eq!(
+        registry.get(id).unwrap().fingerprint.as_ref().and_then(|f| f.hash),
+        None
+    );
+
+    assert!(registry.fill_fingerprint_hash(id).unwrap());
+    let entry = registry.get(id).unwrap();
+    assert_eq!(
+        entry.fingerprint.as_ref().and_then(|f| f.hash),
+        Some(blake3::hash(bytes)),
+        "BLAKE3 ハッシュが埋まるべき"
+    );
+
+    assert!(
+        !registry.fill_fingerprint_hash(id).unwrap(),
+        "2回目は再計算しない"
+    );
+
+    std::fs::remove_file(&path).unwrap();
+}

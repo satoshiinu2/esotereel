@@ -3,15 +3,18 @@ use std::ops::Range;
 use rkyv::{Archive, CheckBytes, Deserialize, Serialize, bytecheck};
 
 use crate::plugin::property::PropertyKey;
-use crate::util::result::EsotereelError;
 use crate::project::{
     Clip, TimelineTick,
+    asset::AssetEntry,
+    autosave::AutosaveGeneration,
     clip::ClipBindingValue,
-    ids::{ClipId, LayerFolderId, LayerId, ResourceId, TimelineId},
+    ids::{AssetRef, ClipId, LayerFolderId, LayerId, ResourceId, TimelineId},
     layer::LayerMeta,
     layer_outline::{Meta, OutlineNode},
+    save::{ProjectVersion, VersionStatus},
     timeline::TimelineMeta,
 };
+use crate::util::result::EsotereelError;
 
 /// サーバーからクライアントへ送信されるレスポンスの種類です。
 ///
@@ -102,6 +105,50 @@ pub enum Response {
     },
     /// デバッグ用：プロジェクト構造（オプションの文字列）。
     DebugProjectStruct(Option<String>),
+    /// プロジェクトフォルダの事前確認結果（バージョン判定）。
+    ProjectInspected {
+        path: String,
+        version: ProjectVersion,
+        status: VersionStatus,
+        project_id: String,
+    },
+    /// プロジェクトフォルダを開いた結果。メタ情報と kind 表は
+    /// 別途 `ProjectMeta` / `KindTableSync` で届く。
+    ProjectOpened {
+        path: String,
+        version: ProjectVersion,
+        status: VersionStatus,
+    },
+    /// プロジェクトを保存した先のフォルダ。
+    ProjectSaved { path: String },
+    /// kind 表の全量配信（プロジェクト開始時）。インデックスが連番。
+    KindTableSync { entries: Vec<String> },
+    /// kind 表への追加採番の配信。`start` が先頭エントリの連番。
+    KindTableAppended { start: u32, entries: Vec<String> },
+    /// オートセーブ世代の一覧。
+    AutosaveGenerations {
+        generations: Vec<AutosaveGeneration>,
+    },
+    /// オートセーブ世代から復元して開いた通知。メタ情報と kind 表は
+    /// 別途届く。
+    AutosaveRestored { generation_id: String },
+    /// アセット表の全量配信（プロジェクト開始時）。レジストリの
+    /// 表示順そのままの並びです。`in_use` はいずれかのクリップが
+    /// メディア source として参照しているアセットの ID 集合です
+    /// （使用判定はクリップ側の走査が要るため、エントリ本体とは
+    /// 別に載せます）。
+    AssetTableSync {
+        entries: Vec<AssetEntry>,
+        in_use: Vec<AssetRef>,
+    },
+    /// アセット表への増分配信。`upserts` は新規・変更分、
+    /// `in_use` は `upserts` のうち使用中のものの ID 集合、
+    /// `removed` は削除されたアセット ID です。
+    AssetTableUpdated {
+        upserts: Vec<AssetEntry>,
+        in_use: Vec<AssetRef>,
+        removed: Vec<AssetRef>,
+    },
 }
 
 #[cfg(test)]
