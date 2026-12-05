@@ -495,6 +495,12 @@ impl Timeline {
         self.changes.mark_clip_upserted(id);
     }
 
+    /// クリップ全体（シェーダスタック等、プロパティキーで表せない変更を含む）を
+    /// 変更済みとしてマークします。同期時はクリップ全体が再送されます。
+    pub fn touch_clip_upserted(&mut self, clip_id: ClipId) {
+        self.touch_upsert(clip_id);
+    }
+
     pub fn touch_property_changed(
         &mut self,
         clip_id: ClipId,

@@ -139,6 +139,22 @@ pub struct ShaderDefinition {
     pub compiled_wgsl: String,
 }
 
+impl ShaderDefinition {
+    /// シェーダ固有プロパティのスキーマを宣言順に返します（`core:` 項目は含みません）。
+    pub fn own_properties(&self) -> impl Iterator<Item = &PropertySchema> {
+        self.properties.iter().filter_map(|property| match property {
+            ShaderProperty::Own(schema) => Some(schema),
+            ShaderProperty::Core { .. } => None,
+        })
+    }
+
+    /// ローカルキーでシェーダ固有プロパティのスキーマを返します。存在しなければ `None`。
+    pub fn own_property(&self, local_key: &str) -> Option<&PropertySchema> {
+        self.own_properties()
+            .find(|schema| schema.key.local_name() == local_key)
+    }
+}
+
 /// lib がプラグインへ提供する共通モジュールのパスです。
 pub const CORE_COMMON_MODULE_PATH: &str = "core::common";
 

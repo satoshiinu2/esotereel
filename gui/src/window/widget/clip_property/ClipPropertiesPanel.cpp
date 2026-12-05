@@ -48,6 +48,67 @@ QWidget *ClipPropertiesPanel::buildRow(const ClipPropertySchema &field) {
     const QString key = field.key;
 
     widget::FieldBinding binding;
+    const auto shaderIt = shaderFields.find(key);
+    if (shaderIt != shaderFields.end()) {
+        const quint32 stackIndex = shaderIt->second.stackIndex;
+        const QString localKey = shaderIt->second.localKey;
+        binding.getValue = [this, stackIndex, localKey, defaultValue = field.defaultValue]() -> FieldValue {
+            if (clipIds.empty()) {
+                return defaultValue;
+            }
+            auto projectResult = state->getProject();
+            if (projectResult.isError()) {
+                auto err = projectResult.getError();
+                qWarning() << "ClipPropertiesPanel: getProject failed in shader getValue:"
+                           << QString::fromStdString(*err);
+                return defaultValue;
+            }
+            Project project = std::move(projectResult.unwrap());
+            Timeline timeline = project.timelineOf(timelineId);
+            auto [clip, layerId] = timeline.findClipById(clipIds[0]);
+
+            auto result = getShaderStackValue(clip, stackIndex, localKey);
+            if (result.isError()) {
+                auto err = result.getError();
+                qWarning() << "ClipPropertiesPanel: getShaderStackValue failed:" << QString::fromStdString(*err);
+                return defaultValue;
+            }
+            auto opt = result.unwrap();
+            if (opt.has_value()) {
+                return opt.value();
+            }
+            return defaultValue;
+        };
+        binding.setValue = [this, key, stackIndex, localKey](const FieldValue &value) {
+            auto projectResult = state->getProject();
+            if (projectResult.isError()) {
+                auto err = projectResult.getError();
+                qWarning() << "ClipPropertiesPanel: getProject failed in shader setValue:"
+                           << QString::fromStdString(*err);
+                return;
+            }
+            Project project = std::move(projectResult.unwrap());
+            Timeline timeline = project.timelineOf(timelineId);
+            for (const auto &clipId : clipIds) {
+                auto [clip, layerId] = timeline.findClipById(clipId);
+                auto result = setShaderStackValue(state, clip, commandQueue, timelineId, clipId, stackIndex,
+                                                  localKey, value);
+                if (result.isError()) {
+                    auto err = result.getError();
+                    qWarning() << "ClipPropertiesPanel: setShaderStackValue failed:"
+                               << QString::fromStdString(*err);
+                }
+            }
+            commandQueue.sendAll();
+            pendingUpdates.insert(key);
+        };
+
+        QWidget *control = widget::FieldControlFactory::createControl(field, binding);
+        rowLayout->addWidget(control);
+        fieldControls[key] = control;
+        return row;
+    }
+
     binding.getValue = [this, key, defaultValue = field.defaultValue]() -> FieldValue {
         if (clipIds.empty()) {
             return defaultValue;
@@ -96,6 +157,7 @@ void ClipPropertiesPanel::rebuild() {
     topTabs->clear();
     fieldControls.clear();
     pendingUpdates.clear();
+    shaderFields.clear();
 
     if (clipIds.empty()) {
         return;
@@ -123,7 +185,23 @@ void ClipPropertiesPanel::rebuild() {
         qWarning() << "Failed to get common clip fields:" << QString::fromStdString(*err);
         return;
     }
-    const QVector<ClipPropertySchema> fields = fieldsResult.unwrap();
+    QVector<ClipPropertySchema> fields = fieldsResult.unwrap();
+
+    // シェーダスタックの固有プロパティも同じスキーマ経路へ合流させる
+    // （カテゴリ "Shader > <シェーダ名>" でタブ/セクション化される）。
+    if (!clips.empty()) {
+        auto shaderResult = getShaderStackFields(state, clips[0]);
+        if (!shaderResult.isOk()) {
+            auto err = shaderResult.getError();
+            assert(err.has_value());
+            qWarning() << "Failed to get shader stack fields:" << QString::fromStdString(*err);
+        } else {
+            for (const auto &shaderField : shaderResult.unwrap()) {
+                shaderFields[shaderField.schema.key] = shaderField;
+                fields.append(shaderField.schema);
+            }
+        }
+    }
 
     // Map型もFieldControlFactoryで簡易表示（読み取り専用）に対応済みのため、
     // フィルタリングせずすべてのフィールドを編集パネルに表示する。
@@ -229,18 +307,34 @@ void ClipPropertiesPanel::refreshChangedFields() {
     auto [clip, layerId] = timeline.findClipById(clipIds[0]);
 
     for (const QString &key : pendingUpdates) {
-        auto result = getValue(clip, key);
-        if (result.isError()) {
-            auto err = result.getError();
-            qWarning() << "ClipPropertiesPanel: getValue failed in refreshChangedFields:" << QString::fromStdString(*err);
-            continue;
+        FieldValue value;
+        const auto shaderIt = shaderFields.find(key);
+        if (shaderIt != shaderFields.end()) {
+            auto result = getShaderStackValue(clip, shaderIt->second.stackIndex, shaderIt->second.localKey);
+            if (result.isError()) {
+                auto err = result.getError();
+                qWarning() << "ClipPropertiesPanel: getShaderStackValue failed in refreshChangedFields:"
+                           << QString::fromStdString(*err);
+                continue;
+            }
+            auto opt = result.unwrap();
+            if (!opt.has_value()) {
+                continue;
+            }
+            value = opt.value();
+        } else {
+            auto result = getValue(clip, key);
+            if (result.isError()) {
+                auto err = result.getError();
+                qWarning() << "ClipPropertiesPanel: getValue failed in refreshChangedFields:" << QString::fromStdString(*err);
+                continue;
+            }
+            auto opt = result.unwrap();
+            if (!opt.has_value() || !opt->isStatic()) {
+                continue;
+            }
+            value = opt->asStatic();
         }
-        auto opt = result.unwrap();
-        if (!opt.has_value() || !opt->isStatic()) {
-            continue;
-        }
-
-        FieldValue value = opt->asStatic();
         auto it = fieldControls.find(key);
         if (it == fieldControls.end()) {
             continue;
