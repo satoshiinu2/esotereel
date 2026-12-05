@@ -13,7 +13,7 @@ pub struct PropertySchemaRaw {
     pub kind: toml::Value,
     #[serde(default)]
     pub default: Option<toml::Value>,
-    /// このプロパティが提供する能力（例: "frame-provider", "transformable"）。
+    /// このプロパティが提供する能力（例: "frame-provider"）。
     /// 設定スキーマなど能力に関係ないプロパティは省略可能。
     #[serde(default)]
     pub capability: Option<String>,

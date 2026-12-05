@@ -91,8 +91,6 @@ component_capabilities! {
     FrameProvider: "frame-provider", CapabilityCall::Scheduler { fn_name: "render_frame", hook: ComponentHook::Evaluate };
     /// 音声データを供給する。
     AudioProvider: "audio-provider", CapabilityCall::Scheduler { fn_name: "render_audio", hook: ComponentHook::Evaluate };
-    /// 位置・回転・拡大縮小を提供する。
-    Transformable: "transformable", CapabilityCall::Scheduler { fn_name: "get_transform", hook: ComponentHook::Process };
     /// タイムライン上での位置・長さ編集を提供する。
     TimelinePositionable: "timeline-positionable", CapabilityCall::Scheduler { fn_name: "get_timeline_position", hook: ComponentHook::Process };
     /// データの先読みを提供する。
