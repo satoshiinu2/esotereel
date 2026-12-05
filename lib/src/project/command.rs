@@ -7,7 +7,7 @@ use crate::{
     plugin::NamespacedID,
     project::{
         TimelineTick,
-        clip::ClipBindingValue,
+        clip::{ClipBindingValue, ShaderStackEntry},
         ids::{ClipId, LayerFolderId, LayerId},
     },
 };
@@ -128,6 +128,11 @@ pub enum CommandRequest {
         key: String,
         value: FieldValue,
     },
+    /// クリップのシェーダスタックを丸ごと差し替えます。
+    SetClipShaderStack {
+        clip_id: ClipId,
+        stack: Vec<ShaderStackEntry>,
+    },
 }
 
 /// コマンドの履歴エントリです。Undo/Redo で使用します。
@@ -177,5 +182,11 @@ pub enum CommandHistory {
         key: String,
         old_value: Option<FieldValue>,
         new_value: FieldValue,
+    },
+    /// シェーダスタック差し替えの履歴。
+    SetClipShaderStack {
+        clip_id: ClipId,
+        old_stack: Vec<ShaderStackEntry>,
+        new_stack: Vec<ShaderStackEntry>,
     },
 }

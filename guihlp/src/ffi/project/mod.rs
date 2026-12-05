@@ -4,6 +4,7 @@ pub mod clip;
 pub mod clip_property;
 pub mod clip_render_info;
 pub mod layer;
+pub mod shader_stack;
 pub mod timeline;
 
 #[unsafe(no_mangle)]

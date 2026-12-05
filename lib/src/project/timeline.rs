@@ -489,7 +489,7 @@ impl Timeline {
             .collect()
     }
 
-    pub(crate) fn touch_upsert(&mut self, id: ClipId) {
+    pub fn touch_upsert(&mut self, id: ClipId) {
         self.invalidate_index();
         self.changes.clips_upserted.retain(|_| true); // no-op placeholder, see below
         self.changes.mark_clip_upserted(id);

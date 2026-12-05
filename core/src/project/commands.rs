@@ -137,6 +137,21 @@ pub fn command_to_history(
                 name,
             }
         }
+        CommandRequest::SetClipShaderStack { clip_id, stack } => {
+            let timeline = project
+                .timeline_ref(timeline_id)
+                .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+
+            let clip = timeline
+                .get_clip(clip_id)
+                .ok_or(EsotereelError::ClipNotFound(clip_id))?;
+
+            CommandHistory::SetClipShaderStack {
+                clip_id,
+                old_stack: clip.shader_stack().to_vec(),
+                new_stack: stack,
+            }
+        }
         CommandRequest::SetClipPropertyValue {
             clip_id,
             key,
@@ -273,6 +288,22 @@ pub fn execute_command(
             )?;
             // 履歴のIDを実際のIDで更新
             *folder_id = Some(actual_folder_id);
+        }
+        CommandHistory::SetClipShaderStack {
+            clip_id,
+            old_stack: _,
+            new_stack,
+        } => {
+            let timeline = project
+                .timeline_mut(timeline_id)
+                .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+
+            let clip = timeline
+                .get_clip_mut(*clip_id)
+                .ok_or(EsotereelError::ClipNotFound(*clip_id))?;
+
+            clip.set_shader_stack(new_stack.clone());
+            timeline.touch_upsert(*clip_id);
         }
         CommandHistory::SetClipPropertyValue {
             clip_id,
@@ -417,6 +448,22 @@ pub fn execute_command_undo(
             if let Some(id) = folder_id {
                 timeline.remove_folder(id, LayerRemoveStrategy::Recursive)?;
             }
+        }
+        CommandHistory::SetClipShaderStack {
+            clip_id,
+            old_stack,
+            new_stack: _,
+        } => {
+            let timeline = project
+                .timeline_mut(timeline_id)
+                .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+
+            let clip = timeline
+                .get_clip_mut(clip_id)
+                .ok_or(EsotereelError::ClipNotFound(clip_id))?;
+
+            clip.set_shader_stack(old_stack);
+            timeline.touch_upsert(clip_id);
         }
         CommandHistory::SetClipPropertyValue {
             clip_id,
