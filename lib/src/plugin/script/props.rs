@@ -6,11 +6,11 @@ use rhai::{Dynamic, Engine, EvalAltResult, ImmutableString};
 use crate::plugin::clip::component::{
     ClipInstance, ComponentDefinition, RequirementResolution, RuntimeDefinition,
 };
-use crate::plugin::property::{PropertyKey, value::FieldValue};
+use crate::plugin::property::PropertyKey;
 use crate::plugin::NamespacedID;
 use crate::project::clip::ClipBindingValue;
 
-use super::bridge::{binding_value_to_dynamic, field_value_to_dynamic};
+use super::bridge::binding_value_to_dynamic;
 
 /// スクリプトへ渡す props のハンドル。
 ///
@@ -31,14 +31,21 @@ pub struct ComponentProps {
 #[derive(Clone)]
 enum PropsValue {
     Binding(ClipBindingValue),
-    Field(FieldValue),
+    /// 複数プロパティを持つ依存先の、プロパティ名から値への対応。
+    Map(HashMap<String, PropsValue>),
 }
 
 impl PropsValue {
     fn to_dynamic(&self) -> Dynamic {
         match self {
             PropsValue::Binding(value) => binding_value_to_dynamic(value),
-            PropsValue::Field(value) => field_value_to_dynamic(value),
+            PropsValue::Map(values) => {
+                let mut map = rhai::Map::new();
+                for (name, value) in values {
+                    map.insert(name.into(), value.to_dynamic());
+                }
+                Dynamic::from_map(map)
+            }
         }
     }
 }
@@ -46,9 +53,9 @@ impl PropsValue {
 /// `[[requires]]` 依存の解決状態。
 #[derive(Clone)]
 enum Dependency {
-    /// capability に紐づく値がある。
+    /// 依存先から渡す値がある。
     Value(PropsValue),
-    /// コンポーネント自体が capability を持つ。満たされているが渡す値はない。
+    /// 依存先がプロパティを持たない。満たされているが渡す値はない。
     DeclaredOnly,
     /// 任意依存が満たされていない（必須なら構築時にエラーになる）。
     Unsatisfied,
@@ -58,8 +65,9 @@ impl ComponentProps {
     /// `component` のスクリプトへ渡す props を構築する。
     ///
     /// 自コンポーネントのプロパティを `:#` 形式のローカル名で、`[[requires]]`
-    /// で宣言した依存先は capability に紐づく値だけを依存名で解決できる
-    /// ようにする（依存先の全プロパティは渡らない）。
+    /// で宣言した依存先はそのプロパティを依存名で解決できるようにする
+    /// （依存先がプロパティを1つだけ持つ場合はその値、複数の場合は
+    /// プロパティ名をキーとする Map が渡る）。
     /// 必須依存が満たせなければエラー。
     pub fn build(
         definition: &RuntimeDefinition,
@@ -93,25 +101,34 @@ impl ComponentProps {
                         None => Dependency::Unsatisfied,
                     }
                 }
-                Some(RequirementResolution::Member { schema, member, .. }) => {
-                    let member_value = match properties.get(&schema.key) {
-                        Some(ClipBindingValue::Static(FieldValue::Map(values))) => {
-                            values.get(member).cloned()
-                        }
-                        _ => None,
-                    };
-                    match member_value {
-                        Some(value) => Dependency::Value(PropsValue::Field(value)),
-                        None => Dependency::Unsatisfied,
+                Some(RequirementResolution::Properties { component: target }) => {
+                    let values: HashMap<String, PropsValue> = target
+                        .properties
+                        .iter()
+                        .filter_map(|schema| {
+                            properties
+                                .get(&schema.key)
+                                .map(|value| {
+                                    (
+                                        schema.key.name().to_owned(),
+                                        PropsValue::Binding(value.clone()),
+                                    )
+                                })
+                        })
+                        .collect();
+                    if values.is_empty() {
+                        Dependency::Unsatisfied
+                    } else {
+                        Dependency::Value(PropsValue::Map(values))
                     }
                 }
                 Some(RequirementResolution::DeclaredOnly { .. }) => Dependency::DeclaredOnly,
                 None => {
                     if require.required {
                         bail!(
-                            "component `{}` requires capability `{:?}` as `{}` but it is not satisfied",
+                            "component `{}` requires component `{}` as `{}` but it is not satisfied",
                             component.id.full(),
-                            require.capability,
+                            require.component.full(),
                             require.name
                         );
                     }

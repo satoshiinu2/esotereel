@@ -4,7 +4,7 @@ use rhai::{Engine, Scope};
 
 use super::*;
 use crate::plugin::clip::component::ComponentRequire;
-use crate::plugin::property::value::FieldTypeKind;
+use crate::plugin::property::value::{FieldTypeKind, FieldValue};
 use crate::plugin::property::{ComponentCapability, PropertyKey, PropertySchema};
 
 fn int_schema(
@@ -42,8 +42,8 @@ fn component(
     }
 }
 
-/// owner（自プロパティ `own` = 7）と、Transformable なプロパティ
-/// `provided` = 42 を持つ provider からなる定義とインスタンス。
+/// owner（自プロパティ `own` = 7）と、プロパティ `provided` = 42 を
+/// 1つだけ持つ provider からなる定義とインスタンス。
 fn fixture(
     requires: Vec<ComponentRequire>,
     extra_components: Vec<ComponentDefinition>,
@@ -59,11 +59,7 @@ fn fixture(
     let provider = component(
         &provider_id,
         &[],
-        vec![int_schema(
-            &provider_id,
-            "provided",
-            Some(ComponentCapability::Transformable),
-        )],
+        vec![int_schema(&provider_id, "provided", None)],
         vec![],
     );
     let mut components = vec![owner.clone(), provider];
@@ -102,7 +98,7 @@ fn resolves_self_relative_and_dependency_values() {
     let (definition, instance, owner) = fixture(
         vec![ComponentRequire {
             name: "dep".to_string(),
-            capability: ComponentCapability::Transformable,
+            component: NamespacedID::new("test", "provider").unwrap(),
             required: false,
         }],
         vec![],
@@ -140,7 +136,7 @@ fn unsatisfied_optional_dependency_is_unit_and_has_is_false() {
     let (definition, instance, owner) = fixture(
         vec![ComponentRequire {
             name: "maybe".to_string(),
-            capability: ComponentCapability::Keyframeable,
+            component: NamespacedID::new("test", "missing").unwrap(),
             required: false,
         }],
         vec![],
@@ -155,7 +151,7 @@ fn unsatisfied_required_dependency_fails_build() {
     let (definition, instance, owner) = fixture(
         vec![ComponentRequire {
             name: "need".to_string(),
-            capability: ComponentCapability::Keyframeable,
+            component: NamespacedID::new("test", "missing").unwrap(),
             required: true,
         }],
         vec![],
@@ -175,7 +171,7 @@ fn declared_only_dependency_has_no_value_but_counts_as_satisfied() {
     let (definition, instance, owner) = fixture(
         vec![ComponentRequire {
             name: "marker".to_string(),
-            capability: ComponentCapability::Prefetchable,
+            component: marker_id.clone(),
             required: false,
         }],
         vec![marker],

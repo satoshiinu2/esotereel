@@ -5,7 +5,7 @@ fn make_def(id_local: &str) -> ComponentDefinition {
     ComponentDefinition {
         id: NamespacedID::new("std", id_local).unwrap(),
         name: id_local.to_string(),
-        capabilities: BTreeSet::from([ComponentCapability::Transformable]),
+        capabilities: BTreeSet::from([ComponentCapability::Prefetchable]),
         editor: Some("transform".to_string()),
         script: None,
         requires: Vec::new(),
@@ -33,10 +33,7 @@ fn by_capability_filter() {
     let media = ComponentDefinition {
         id: NamespacedID::new("std", "video").unwrap(),
         name: "Video".to_string(),
-        capabilities: BTreeSet::from([
-            ComponentCapability::FrameProvider,
-            ComponentCapability::Prefetchable,
-        ]),
+        capabilities: BTreeSet::from([ComponentCapability::FrameProvider]),
         editor: Some("video".to_string()),
         script: None,
         requires: Vec::new(),
@@ -58,7 +55,7 @@ fn by_capability_filter() {
     assert_eq!(providers, vec![media_id]);
 
     let ids: Vec<_> = registry
-        .ids_by_capability(&ComponentCapability::Transformable)
+        .ids_by_capability(&ComponentCapability::Prefetchable)
         .iter()
         .cloned()
         .collect();
@@ -92,7 +89,7 @@ editor = "video"
 [[components]]
 id = "transform"
 name = "Transform"
-capabilities = ["transformable"]
+capabilities = ["timeline-positionable"]
 editor = "transform"
 "#;
     let map = parse_component_definitions(text, "std").unwrap();
@@ -127,7 +124,7 @@ editor = "transform"
     assert!(
         transform
             .capabilities
-            .contains(&ComponentCapability::Transformable)
+            .contains(&ComponentCapability::TimelinePositionable)
     );
 }
 
@@ -201,13 +198,6 @@ fn capability_call_mappings() {
         CapabilityCall::Scheduler {
             fn_name: "prefetch",
             hook: ComponentHook::Prefetch
-        }
-    );
-    assert_eq!(
-        ComponentCapability::Transformable.call(),
-        CapabilityCall::Scheduler {
-            fn_name: "get_transform",
-            hook: ComponentHook::Process
         }
     );
     assert_eq!(
@@ -319,7 +309,7 @@ fn resolve_definition_expands_kind_components_in_order() {
     let transform = ComponentDefinition {
         id: NamespacedID::new("std", "transform").unwrap(),
         name: "Transform".to_string(),
-        capabilities: BTreeSet::from([ComponentCapability::Transformable]),
+        capabilities: BTreeSet::new(),
         editor: None,
         script: None,
         requires: Vec::new(),

@@ -131,7 +131,7 @@ pub struct ShaderDefinition {
     ///
     /// 依存先コンポーネントのプロパティとスクリプト関数が、変換スクリプトの
     /// `props` / `imports` として渡ります。コンポーネントの `[[requires]]`
-    /// （capability 解決）とは別の機構です。
+    /// （コンポーネント間の依存）とは別の機構です。
     pub depends: Vec<ShaderDependency>,
     /// 宣言順のプロパティ一覧。
     pub properties: Vec<ShaderProperty>,
