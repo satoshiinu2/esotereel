@@ -349,6 +349,9 @@ impl ComponentDefinitionRaw {
         for raw in &self.properties {
             properties.push(PropertySchema::parse_for_component(raw.clone(), &id)?);
         }
+        PropertySchema::validate_properties(&properties).with_context(|| {
+            format!("invalid properties in component `{}`", id.full())
+        })?;
         let mut requires = Vec::new();
         let mut require_names = HashSet::new();
         for raw in &self.requires {
