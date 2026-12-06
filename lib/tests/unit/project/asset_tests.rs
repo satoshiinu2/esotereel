@@ -107,3 +107,29 @@ fn fill_fingerprint_hash_computes_blake3_once() {
 
     std::fs::remove_file(&path).unwrap();
 }
+
+#[test]
+fn rename_rejects_empty_and_whitespace_only_names() {
+    let mut registry = AssetRegistry::default();
+    let id = registry
+        .get_or_add_external(Path::new("/tmp/video.mp4"))
+        .unwrap();
+    let original_name = registry.get(id).unwrap().name.clone();
+
+    assert!(
+        registry.rename(id, String::new()).is_err(),
+        "空名は拒否する"
+    );
+    assert!(
+        registry.rename(id, "   ".to_string()).is_err(),
+        "空白のみの名前は拒否する"
+    );
+    assert_eq!(
+        registry.get(id).unwrap().name,
+        original_name,
+        "拒否された場合は名前が変わらない"
+    );
+
+    registry.rename(id, "renamed".to_string()).unwrap();
+    assert_eq!(registry.get(id).unwrap().name, "renamed");
+}
