@@ -9,6 +9,9 @@ CollapsibleSection::CollapsibleSection(const QString &title, QWidget *parent) : 
 
     headerButton = new QToolButton();
     headerButton->setText(title);
+    headerButton->setToolTip(title);
+    // 狭いときは見出し側が省略され、セクション全体の最小幅を押し上げない。
+    headerButton->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     headerButton->setCheckable(true);
     headerButton->setChecked(true);
     headerButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
@@ -18,7 +21,7 @@ CollapsibleSection::CollapsibleSection(const QString &title, QWidget *parent) : 
 
     contentWidget = new QWidget();
     contentLayout_ = new QVBoxLayout(contentWidget);
-    contentLayout_->setContentsMargins(12, 0, 0, 8);
+    contentLayout_->setContentsMargins(8, 0, 0, 8);
     outer->addWidget(contentWidget);
 
     connect(headerButton, &QToolButton::toggled, this, [this](bool checked) {

@@ -1,6 +1,7 @@
 #include "AssetsPanel.h"
 #include "ffi/ClientState.h"
 #include "ffi/Requests.h"
+#include "window/FlowLayout.h"
 #include "window/widget/timeline/drop.h"
 
 #include <QDragEnterEvent>
@@ -9,7 +10,6 @@
 #include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QLabel>
@@ -126,6 +126,8 @@ QString sizeText(const std::optional<uint64_t> &size) {
 
 AssetsPanel::AssetsPanel(ClientState *state, QWidget *parent) : QWidget(parent), state(state) {
     setAcceptDrops(true);
+    // 狭くしても表とボタンが操作できる下限。これ以下には潰れない。
+    setMinimumWidth(200);
 
     auto *mainLayout = new QVBoxLayout(this);
     mainLayout->setContentsMargins(4, 4, 4, 4);
@@ -156,14 +158,21 @@ AssetsPanel::AssetsPanel(ClientState *state, QWidget *parent) : QWidget(parent),
         return entry.id;
     };
     table->verticalHeader()->setVisible(false);
+    // Name が残り幅を取り、他列は内容に必要な幅だけ使う。
+    // 狭いときは Name が省略表示になり、表自体は横スクロールで全列に届く。
     table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    for (int column = 1; column < table->columnCount(); ++column) {
+        table->horizontalHeader()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+    }
     mainLayout->addWidget(table);
 
     emptyHintLabel = new QLabel(tr("Drop files here to register them as assets"), this);
     emptyHintLabel->setAlignment(Qt::AlignCenter);
+    emptyHintLabel->setWordWrap(true);
     mainLayout->addWidget(emptyHintLabel);
 
-    auto *buttonLayout = new QHBoxLayout();
+    // ボタン列は幅が足りなければ折り返す（狭いパネルではみ出さない）。
+    auto *buttonLayout = new FlowLayout();
     renameButton = new QPushButton(tr("Rename"));
     removeButton = new QPushButton(tr("Remove"));
     relinkButton = new QPushButton(tr("Relink..."));
@@ -172,7 +181,6 @@ AssetsPanel::AssetsPanel(ClientState *state, QWidget *parent) : QWidget(parent),
     buttonLayout->addWidget(removeButton);
     buttonLayout->addWidget(relinkButton);
     buttonLayout->addWidget(convertButton);
-    buttonLayout->addStretch();
     mainLayout->addLayout(buttonLayout);
 
     connect(table, &QTableWidget::itemSelectionChanged, this, &AssetsPanel::updateButtonStates);
