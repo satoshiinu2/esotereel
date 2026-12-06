@@ -2,7 +2,7 @@
 
 ## 概要
 
-ファイルドロップ時、GUI はパスを含む `AddClipFromFile` をサーバーへ送ります。サーバーはクリップ定義から `FileDropHandler` を持つコンポーネントを解決して `handle_file_drop(source_path)` を呼び出し、戻り値のプロパティを検証して初期値に適用します。その後は通常の `AddClip` として処理します。
+ファイルドロップ時、GUI はパスを含む `AddClipFromFile` をサーバーへ送ります。サーバーはクリップ定義から `FileDropHandler` を持つコンポーネントを解決して `handle_file_drop(ctx)` を呼び出し、戻り値のプロパティを検証して初期値に適用します。`ctx` はパスだけでなく素材の寸法・長さと配置設定を持つコンテキストです（後述）。その後は通常の `AddClip` として処理します。
 
 プロパティの初期値はプラグインが決め、検証・適用とクリップ作成はサーバーが担当します。プラグインは既存プロパティを直接変更しません。
 
@@ -11,14 +11,24 @@
 Handler はプロパティ ID をキー、プロパティ値を値とする Rhai map を返します。キーはプロパティアドレスの正規形（`std:media#media`）で、Handler 自身のプロパティについては所有者を省略した相対形（`:#media`）でも書けます。値は `FieldValue` に変換可能な値で、グループ／マップの部分指定もできます。指定しなかったプロパティやメンバーはスキーマのデフォルト値を保ちます。
 
 ```rhai
-fn handle_file_drop(source_path) {
+fn handle_file_drop(ctx) {
     #{
         "std:media#media": #{
-            source: source_path,
+            source: ctx.path,
         },
     }
 }
 ```
+
+引数の `ctx`（FileDropContext）からは次が参照できます。素材の寸法・長さはサーバーがプローブして渡しますが、`media` 権限が無いプラグインやプローブに失敗した場合は `()` になります。
+
+- `ctx.path`: ドロップされたファイルのパス
+- `ctx.width` / `ctx.height`: 素材の寸法（ピクセル）
+- `ctx.duration`: 素材の長さ（秒）
+- `ctx.fit_to_screen`: 配置設定 `clip.drop_fit_to_screen`（画面いっぱいに配置するか、素材のピクセル数で配置するか）
+- `ctx.canvas_width` / `ctx.canvas_height`: 画面いっぱいの基準寸法（設定 `clip.canvas_width` / `clip.canvas_height`、既定 1920×1080。プロジェクト解像度の概念がまだ無いため設定値を使う）
+
+クリップの長さはプロパティではないため、戻り値のマップでは指定できません。代わりに `ctx.set_clip_duration(seconds)` で秒数を指定すると、サーバーがタイムラインの tps で tick に変換してクリップ長にします。指定しなかった場合はクライアントが送った長さのままです。標準の media ハンドラは、素材の長さが取れた場合にクリップ長を素材に合わせ、寸法が取れた場合に表示サイズ（`std:transform#transform` の `scale`）を設定に従ってセットします。
 
 Video コンポーネントの定義では `file-drop-handler` を宣言し、`script` に対応するコンポーネントスクリプトを指定します。標準 Video のソースメンバーは引き続き `media-source` capability で宣言し、レンダラーが値を読むために使います。`media-offset-provider` も編集・描画時に参照する能力であり、ドロップ時の書き込み先指定ではありません。
 
