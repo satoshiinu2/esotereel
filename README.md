@@ -35,7 +35,6 @@ ESOTEREEL_WORKING_DIR="$PWD/build/working" \
 - Network conflict handling
 - Plugin security
 - LOD clip view
-- Timeline toolbar button icons (gui/src/window/widget/timeline/TimelineToolbarWidget.cpp:56)
 
 ### Low Priority
 - Variable and Formula
