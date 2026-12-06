@@ -1,5 +1,4 @@
 #include "FieldControlFactory.h"
-#include "window/FlowLayout.h"
 
 #include <QCheckBox>
 #include <QColor>
@@ -299,17 +298,32 @@ QWidget *FieldControlFactory::createControl(const SettingsField &field, const Fi
             return unsupported;
         }
         auto *container = new QWidget();
-        // 成分が多い配列（vec3 等）は狭いパネルで折り返す。
-        auto *layout = new FlowLayout(container);
+        // 成分は折り返さず1行に横並びにする（縦積みだと X/Y/Z の対応が
+        // 分かりづらい）。狭いパネルでも収まるよう、成分名ラベルを付けた上で
+        // スピンボックス側の最小幅を絞り、余った幅は均等に分ける。
+        auto *layout = new QHBoxLayout(container);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(2);
+        // vec2/vec3/vec4 は軸名、それ以外の長さの配列はラベルなし。
+        static constexpr std::array<const char *, 4> axisNames = {"X", "Y", "Z", "W"};
+        const bool labelled = values->size() >= 2 && values->size() <= axisNames.size();
         for (size_t index = 0; index < values->size(); ++index) {
+            if (labelled) {
+                auto *axisLabel = new QLabel(QString::fromLatin1(axisNames[index]), container);
+                layout->addWidget(axisLabel);
+            }
             auto *spinBox = new QDoubleSpinBox(container);
-            spinBox->setMinimumWidth(60);
+            spinBox->setMinimumWidth(44);
+            spinBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            // 上下ボタンは幅を食って値が切れるので付けない（キー入力と
+            // ホイール、矢印キーで調整できる）。
+            spinBox->setButtonSymbols(QAbstractSpinBox::NoButtons);
             spinBox->setRange(-1.0e9, 1.0e9);
             const auto &value = (*values)[index];
             const bool isInteger = value.asInt().has_value();
             spinBox->setDecimals(isInteger ? 0 : 3);
             spinBox->setValue(isInteger ? static_cast<double>(*value.asInt()) : *value.asFloat());
-            layout->addWidget(spinBox);
+            layout->addWidget(spinBox, 1);
             QObject::connect(spinBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), spinBox,
                              [binding, index, isInteger](double number) {
                                  auto latest = binding.getValue().asArray();

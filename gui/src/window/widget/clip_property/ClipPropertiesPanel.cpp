@@ -66,11 +66,20 @@ void ClipPropertiesPanel::setClips(const TimelineId timelineId, const std::vecto
 // 今はそれぞれ独立した行として並ぶ(ペアで1行にまとめるのは将来の改善点)。
 QWidget *ClipPropertiesPanel::buildRow(const ClipPropertySchema &field) {
     auto *row = new QWidget();
-    auto *rowLayout = new QHBoxLayout(row);
+    // 配列（vec3 等）は成分を1行に並べる幅が要るので、ラベルを上段に置いて
+    // コントロールを行の全幅に広げる。それ以外はラベル左＋コントロール右。
+    const bool fullWidth = field.kindType == esotereel_gui_helper::SettingsFieldType::Array;
+    QBoxLayout *rowLayout = fullWidth ? static_cast<QBoxLayout *>(new QVBoxLayout(row))
+                                      : static_cast<QBoxLayout *>(new QHBoxLayout(row));
     rowLayout->setContentsMargins(0, 0, 0, 0);
+    if (fullWidth) {
+        rowLayout->setSpacing(2);
+    }
 
     rowLayout->addWidget(rowLabel(field.label));
-    rowLayout->addStretch();
+    if (!fullWidth) {
+        rowLayout->addStretch();
+    }
 
     const QString key = field.key;
 
@@ -603,10 +612,18 @@ void ClipPropertiesPanel::rebuildEntryProperties() {
     }
     for (const auto &property : info->properties) {
         auto *rowWidget = new QWidget();
-        auto *rowLayout = new QHBoxLayout(rowWidget);
+        // buildRow と同じく、配列はラベル上段＋コントロール全幅。
+        const bool fullWidth = property.kindType == esotereel_gui_helper::SettingsFieldType::Array;
+        QBoxLayout *rowLayout = fullWidth ? static_cast<QBoxLayout *>(new QVBoxLayout(rowWidget))
+                                          : static_cast<QBoxLayout *>(new QHBoxLayout(rowWidget));
         rowLayout->setContentsMargins(0, 0, 0, 0);
+        if (fullWidth) {
+            rowLayout->setSpacing(2);
+        }
         rowLayout->addWidget(rowLabel(property.label));
-        rowLayout->addStretch();
+        if (!fullWidth) {
+            rowLayout->addStretch();
+        }
 
         const QString key = property.key;
         widget::FieldBinding binding;
