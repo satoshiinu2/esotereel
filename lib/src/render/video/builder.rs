@@ -73,8 +73,8 @@ pub struct ClipDeformation<'a> {
 /// # スケジューラ
 ///
 /// 従来の `script.rhai` + `kind.render_script` 経由ではなく、コンポーネントが
-/// 宣言する能力（`frame-provider`, `prefetchable`, `transformable` 等）に基づき、
-/// 各標準関数（`render_frame`, `prefetch`, `get_transform` …）をフックタイミング順に
+/// 宣言する能力（`frame-provider`, `prefetchable` 等）に基づき、
+/// 各標準関数（`render_frame`, `prefetch` …）をフックタイミング順に
 /// 呼び出します。
 pub fn build_vertices<'a>(ctx: &RenderContext<'a>) -> VertexBuildOutput<'a> {
     let mut batches = vec![];

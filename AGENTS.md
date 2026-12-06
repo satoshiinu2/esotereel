@@ -103,7 +103,7 @@
 
 ### プロパティIDのハードコード禁止
 
-プロパティ関連のID（コンポーネント種別ID、プロパティキー、NamespacedIDなど）をコード中にリテラルでハードコードしてはならない。参照はコンポーネントが宣言する能力（`ComponentCapability`）から解決すること。
+プロパティ関連のID（コンポーネント種別ID、プロパティキー、NamespacedIDなど）をコード中にリテラルでハードコードしてはならない。参照はコンポーネントが宣言する能力（`ComponentCapability`）から解決すること。ただしコンポーネント間の依存宣言（`[[requires]]`）はこの限りではなく、依存先をコンポーネントIDで直接指定する（宣言自体が結び付けの明示であるため）。
 
 - 違反例: `builder.rs` で `known_id("std:video:media")` のように特定プラグインのプロパティIDを直接指定する
 - 正しい例: コンポーネント定義から `capability == FrameProvider` を持つプロパティを逆引きし、そのキーで値を参照する
@@ -119,7 +119,7 @@
 
 ### 能力ベースプロパティ参照
 
-`ComponentCapability`（`frame-provider`, `transformable` 等）は `lib/src/plugin/property/mod.rs` に定義され、`PropertySchema.capability` でプロパティと紐付けられる。レンダラー等は能力からプロパティキーを解決し、ハードコードされたIDに依存しない。
+`ComponentCapability`（`frame-provider` 等）は `lib/src/plugin/property/mod.rs` に定義され、`PropertySchema.capability` でプロパティと紐付けられる。レンダラー等は能力からプロパティキーを解決し、ハードコードされたIDに依存しない。
 
 ## 10. Rustのimportとalias
 

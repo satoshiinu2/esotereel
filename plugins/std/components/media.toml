@@ -17,5 +17,4 @@ properties = [
 
 [[components.requires]]
 name = "transform"
-capability = "transformable"
 required = true

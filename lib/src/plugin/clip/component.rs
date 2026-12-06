@@ -49,26 +49,28 @@ pub struct ComponentDefinition {
     /// コンポーネントが自身のプロパティを宣言し、ClipInstance は各コンポーネントの
     /// プロパティを保持する。スケジューラがスクリプトへ渡す props は
     /// サンドボックス化されており、自コンポーネントのプロパティ（ローカル名）と、
-    /// `[[requires]]` で宣言した依存先の capability に紐づくプロパティだけが解決できる。
+    /// `[[requires]]` で宣言した依存先コンポーネントのプロパティだけが解決できる。
     #[serde(default)]
     pub properties: Vec<PropertySchema>,
     /// 他コンポーネントへの依存宣言（`[[requires]]`）。
-    /// スクリプトへ渡る props では、自プロパティに加えて、ここで宣言した依存先の
-    /// capability に紐づくプロパティだけが `name` で参照できる。
+    /// スクリプトへ渡る props では、自プロパティに加えて、ここで宣言した
+    /// 依存先コンポーネントのプロパティが `name` で参照できる。
     #[serde(default)]
     pub requires: Vec<ComponentRequire>,
 }
 
 /// コンポーネントが他のコンポーネントへ宣言する依存。
 ///
-/// 依存先はコンポーネント ID ではなく capability で解決する（AGENTS.md §9）。
+/// 依存先は capability ではなくコンポーネント ID で直接指定する。
 /// デフォルトは任意依存で、満たせない場合は props に現れない。
 /// `required = true` の依存が kind の構成で満たせなければ定義解決時にエラーになる。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ComponentRequire {
-    /// 依存先の値を props に混ぜるときのローカル名。
+    /// 依存先の値を props に混ぜるときのローカル名
+    /// （依存先コンポーネントのローカル ID）。
     pub name: String,
-    pub capability: ComponentCapability,
+    /// 依存先コンポーネントの名前空間付き ID。
+    pub component: NamespacedID,
     #[serde(default)]
     pub required: bool,
 }
@@ -132,63 +134,38 @@ impl RuntimeDefinition {
         PropertyPath::from(property.key.clone()).child(member).ok()
     }
 
-    /// `[[requires]]` の依存先を capability で解決する単一の規則。
+    /// `[[requires]]` の依存先をコンポーネント ID で解決する単一の規則。
     ///
-    /// 構成コンポーネントを宣言順に（依存元自身を除いて）探し、最初に一致したものを
-    /// 返す。Scheduler の props 構築と、必須依存の検証（`resolve_definition`）は
-    /// この規則を共有する。満たせない場合は `None`。
+    /// 構成コンポーネントの中から、依存元自身を除いて、依存先 ID に一致する
+    /// コンポーネントを探す。Scheduler の props 構築と、必須依存の検証
+    /// （`resolve_definition`）はこの規則を共有する。満たせない場合は `None`。
     pub fn resolve_requirement<'a>(
         &'a self,
         owner: &ComponentDefinition,
         require: &ComponentRequire,
     ) -> Option<RequirementResolution<'a>> {
-        self.search_requirement(require, Some(&owner.id))
-    }
-
-    fn search_requirement<'a>(
-        &'a self,
-        require: &ComponentRequire,
-        exclude: Option<&NamespacedID>,
-    ) -> Option<RequirementResolution<'a>> {
-        for component in &self.components {
-            if Some(&component.id) == exclude {
-                continue;
-            }
-            for schema in &component.properties {
-                if schema.capability.as_ref() == Some(&require.capability) {
-                    return Some(RequirementResolution::Property { component, schema });
-                }
-                if let Some(member) = schema.member_key_by_capability(&require.capability) {
-                    return Some(RequirementResolution::Member {
-                        component,
-                        schema,
-                        member,
-                    });
-                }
-            }
-            if component.capabilities.contains(&require.capability) {
-                return Some(RequirementResolution::DeclaredOnly { component });
-            }
-        }
-        None
+        let component = self
+            .components
+            .iter()
+            .find(|component| component.id != owner.id && component.id == require.component)?;
+        Some(match component.properties.as_slice() {
+            [] => RequirementResolution::DeclaredOnly { component },
+            [schema] => RequirementResolution::Property { component, schema },
+            _ => RequirementResolution::Properties { component },
+        })
     }
 }
 
-/// `[[requires]]` の解決結果。依存先コンポーネントと、capability に紐づく対象を示す。
+/// `[[requires]]` の解決結果。依存先コンポーネントと、渡す値を示す。
 pub enum RequirementResolution<'a> {
-    /// プロパティ自体が capability を宣言している。値全体が依存先として渡る。
+    /// 依存先がプロパティを1つだけ持つ。その値全体が依存先として渡る。
     Property {
         component: &'a ComponentDefinition,
         schema: &'a PropertySchema,
     },
-    /// グループプロパティのメンバーが capability を宣言している。
-    /// そのメンバーの値だけが依存先として渡る。
-    Member {
-        component: &'a ComponentDefinition,
-        schema: &'a PropertySchema,
-        member: &'a str,
-    },
-    /// コンポーネント自体が capability を持つ。渡す値はないが必須依存は満たす。
+    /// 依存先が複数のプロパティを持つ。プロパティキーを名前とする Map が渡る。
+    Properties { component: &'a ComponentDefinition },
+    /// 依存先がプロパティを持たない。渡す値はないが必須依存は満たす。
     DeclaredOnly { component: &'a ComponentDefinition },
 }
 
@@ -304,9 +281,9 @@ impl ComponentRegistry {
                     && definition.resolve_requirement(component, require).is_none()
                 {
                     bail!(
-                        "component `{}` requires capability `{:?}` as `{}` but no component of kind `{}` provides it",
+                        "component `{}` requires component `{}` as `{}` but no component of kind `{}` provides it",
                         component.id.full(),
-                        require.capability,
+                        require.component.full(),
                         require.name,
                         kind_id.full()
                     );
@@ -344,10 +321,12 @@ pub(crate) struct ComponentDefinitionRaw {
 }
 
 /// TOML の `[[requires]]` の中間表現。
+///
+/// `name` が依存先コンポーネントの ID そのもの（ローカル ID、または
+/// `plugin:local` 形式の名前空間付き ID）で、props での参照名にもなる。
 #[derive(Debug, Clone, serde::Deserialize)]
 pub(crate) struct ComponentRequireRaw {
     pub name: String,
-    pub capability: String,
     #[serde(default)]
     pub required: bool,
 }
@@ -373,29 +352,29 @@ impl ComponentDefinitionRaw {
         let mut requires = Vec::new();
         let mut require_names = HashSet::new();
         for raw in &self.requires {
-            crate::plugin::property::validate_local_name(&raw.name).with_context(|| {
+            // `name` は依存先コンポーネントの ID（同一プラグイン内ならローカル
+            // ID、他プラグインなら名前空間付き ID）。props での参照名はその
+            // ローカル ID になる。
+            let component = resolve_namespaced(&raw.name, plugin_id).with_context(|| {
+                format!("invalid require component `{}` in `{}`", raw.name, id.full())
+            })?;
+            let name = component.local_id().to_string();
+            crate::plugin::property::validate_local_name(&name).with_context(|| {
                 format!("invalid require name `{}` in `{}`", raw.name, id.full())
             })?;
-            if properties.iter().any(|p| p.key.name() == raw.name) {
+            if properties.iter().any(|p| p.key.name() == name) {
                 bail!(
                     "require name `{}` collides with a property of `{}`",
-                    raw.name,
+                    name,
                     id.full()
                 );
             }
-            if !require_names.insert(raw.name.clone()) {
-                bail!("duplicate require name `{}` in `{}`", raw.name, id.full());
+            if !require_names.insert(name.clone()) {
+                bail!("duplicate require name `{}` in `{}`", name, id.full());
             }
-            let capability = raw.capability.parse().with_context(|| {
-                format!(
-                    "invalid require capability `{}` in `{}`",
-                    raw.capability,
-                    id.full()
-                )
-            })?;
             requires.push(ComponentRequire {
-                name: raw.name.clone(),
-                capability,
+                name,
+                component,
                 required: raw.required,
             });
         }

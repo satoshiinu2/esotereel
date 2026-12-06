@@ -1,7 +1,6 @@
 [[components]]
 id = "transform"
 name = "Transform"
-capabilities = ["transformable"]
 editor = "transform"
 properties = [
   { key = "transform", label = "Transform",
@@ -11,6 +10,5 @@ properties = [
       { key = "rotation", label = "Rotation", kind = { type = "array", item_kind = { type = "float", step = 0.1 } }, default = [0.0, 0.0, 0.0] },
       { key = "scale", label = "Scale", kind = { type = "array", item_kind = { type = "float", step = 0.1 } }, default = [1.0, 1.0, 1.0] },
     ],
-    capability = "transformable",
     default = { position = [0.0, 0.0, 0.0], rotation = [0.0, 0.0, 0.0], scale = [1.0, 1.0, 1.0] } },
 ]
