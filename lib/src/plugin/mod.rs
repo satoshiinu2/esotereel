@@ -824,6 +824,12 @@ impl PluginLoader {
         log::info!("Starting plugin loading");
         let plugin_dirs = Self::discover_all_plugin_dirs(dirs_def)?;
         log::info!("Discovered {} plugin directories", plugin_dirs.len());
+        if plugin_dirs.is_empty() {
+            log::warn!(
+                "No plugin directories were discovered; no plugins will be loaded. \
+                 Check the plugin directory configuration (e.g. ESOTEREEL_PLUGIN_DIR)"
+            );
+        }
 
         let mut tasks = vec![];
         for dir in plugin_dirs {
@@ -1020,6 +1026,12 @@ impl PluginLoader {
             self.toolbars_index.len(),
             self.shader_registry.len()
         );
+        if self.clip_kinds.registry.iter().count() == 0 {
+            log::warn!(
+                "No clip kinds are registered; plugins may not have loaded correctly. \
+                 Clips cannot be created until at least one plugin provides a clip kind"
+            );
+        }
 
         Ok(())
     }
