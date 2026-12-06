@@ -15,12 +15,15 @@
 #endif
 #include "widget/timeline/TimelineCanvasWidget.h"
 #include "widget/timeline/TimelineWidget.h"
+#include <DockAreaWidget.h>
 #include <DockManager.h>
+#include <DockSplitter.h>
 #include <QAction>
 #include <QCheckBox>
 #include <QDir>
 #include <QFileDialog>
 #include <QHBoxLayout>
+#include <QHash>
 #include <QLabel>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -37,6 +40,27 @@
 #endif
 
 namespace esotereel::window {
+namespace {
+
+// anchor を含むスプリッタの各エリアへ希望サイズを割り当てる。
+// 希望値の無いエリア（非表示の DebugStreams など）は現在のサイズを保つ。
+void applySplitterSizes(ads::CDockWidget *anchor,
+                        const QHash<ads::CDockAreaWidget *, int> &desiredSizes) {
+    auto *area = anchor ? anchor->dockAreaWidget() : nullptr;
+    auto *splitter = area ? area->parentSplitter() : nullptr;
+    if (!splitter) {
+        return;
+    }
+    const QList<int> currentSizes = splitter->sizes();
+    QList<int> sizes;
+    for (int i = 0; i < splitter->count(); ++i) {
+        auto *widgetArea = qobject_cast<ads::CDockAreaWidget *>(splitter->widget(i));
+        sizes.append(desiredSizes.value(widgetArea, currentSizes.value(i)));
+    }
+    splitter->setSizes(sizes);
+}
+
+} // namespace
 
 void MainWindow::setupWindowState() {
     this->windowState.camera = new CameraInfo{};
@@ -62,7 +86,9 @@ void MainWindow::setupDockManager() {
 }
 
 void MainWindow::setupWidgets(WidgetManager &widgetManager) {
-    // Preview widget
+    // 配置: 左 Assets / 中央 Preview（大きめ）/ 右 Clip Properties、
+    // Timeline は下段全幅。
+    // Preview widget（中央）
 #ifdef ESOTEREEL_ENABLE_GPU_PREVIEW
     widgetManager.createWidget<GpuPreviewWidget>("Preview", ads::TopDockWidgetArea, &windowState);
 #else
@@ -82,16 +108,30 @@ void MainWindow::setupWidgets(WidgetManager &widgetManager) {
         "DebugStreams", ads::RightDockWidgetArea, widgetManager.getDock("Preview"), false, &windowState);
 #endif
 
-    // Clip Properties panel (requires CommandQueue)
+    // Clip Properties panel (requires CommandQueue)（右）
     this->commandQueue = new esotereel::CommandQueue(windowState.state);
     this->clipPropertiesPanel = new ClipPropertiesPanel(windowState.state, *this->commandQueue);
     widgetManager.createDock(clipPropertiesPanel, "Clip Properties", ads::RightDockWidgetArea,
                              widgetManager.getDock("Preview"));
 
-    // Assets panel (synced asset table from the server)
+    // Assets panel (synced asset table from the server)（左）
     this->assetsPanel = new AssetsPanel(windowState.state);
-    widgetManager.createDock(assetsPanel, "Assets", ads::RightDockWidgetArea,
-                             widgetManager.getDock("Clip Properties"));
+    widgetManager.createDock(assetsPanel, "Assets", ads::LeftDockWidgetArea,
+                             widgetManager.getDock("Preview"));
+
+    // 初期サイズ: Preview を大きく取り、左右パネルは控えめにする。
+    // スプリッタの実サイズはウィンドウ表示後に確定するため、
+    // イベントループ開始後に適用する。
+    auto *previewDock = widgetManager.getDock("Preview");
+    auto *timelineDock = widgetManager.getDock("Timeline");
+    auto *propertiesDock = widgetManager.getDock("Clip Properties");
+    auto *assetsDock = widgetManager.getDock("Assets");
+    QTimer::singleShot(0, this, [previewDock, timelineDock, propertiesDock, assetsDock]() {
+        applySplitterSizes(assetsDock, {{assetsDock->dockAreaWidget(), 260},
+                                        {previewDock->dockAreaWidget(), 720},
+                                        {propertiesDock->dockAreaWidget(), 300}});
+        applySplitterSizes(timelineDock, {{timelineDock->dockAreaWidget(), 240}});
+    });
 
     // default timeline
     this->windowState.focusedTimeline = timelineWidget;
