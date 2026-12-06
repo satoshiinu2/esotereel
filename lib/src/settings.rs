@@ -53,6 +53,15 @@ pub struct AppSettings {
     pub autosave_generations: u32,
     /// オートセーブ全体の容量上限（バイト）。超えたら古い世代から削除します。
     pub autosave_max_total_bytes: u64,
+    /// ファイルドロップ時にクリップを画面（キャンバス）いっぱいに
+    /// 配置するかどうか。`false` なら素材のピクセル数の大きさで配置します。
+    pub clip_drop_fit_to_screen: bool,
+    /// 「画面いっぱい」の基準になるキャンバスの幅（ピクセル）。
+    /// プロジェクト解像度の概念がまだ無いため、ドロップ時の配置計算に
+    /// だけ使います。
+    pub clip_canvas_width: u64,
+    /// 「画面いっぱい」の基準になるキャンバスの高さ（ピクセル）。
+    pub clip_canvas_height: u64,
 }
 
 impl Default for AppSettings {
@@ -65,6 +74,9 @@ impl Default for AppSettings {
             autosave_interval_secs: 300,
             autosave_generations: 5,
             autosave_max_total_bytes: 1024 * 1024 * 1024,
+            clip_drop_fit_to_screen: false,
+            clip_canvas_width: 1920,
+            clip_canvas_height: 1080,
         }
     }
 }
@@ -97,6 +109,7 @@ impl SettingScope {
 struct PartialAppSettings {
     chunk: Option<PartialChunkSettings>,
     autosave: Option<PartialAutosaveSettings>,
+    clip: Option<PartialClipSettings>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -114,6 +127,14 @@ struct PartialAutosaveSettings {
     interval_secs: Option<u64>,
     generations: Option<u32>,
     max_total_bytes: Option<u64>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct PartialClipSettings {
+    drop_fit_to_screen: Option<bool>,
+    canvas_width: Option<u64>,
+    canvas_height: Option<u64>,
 }
 
 impl AppSettings {
@@ -208,6 +229,32 @@ impl AppSettings {
                 path,
                 autosave.max_total_bytes,
                 |settings, value| settings.autosave_max_total_bytes = value,
+            );
+        }
+        if let Some(clip) = partial.clip {
+            self.apply_if_allowed(
+                SettingScope::Overridable,
+                layer,
+                "clip.drop_fit_to_screen",
+                path,
+                clip.drop_fit_to_screen,
+                |settings, value| settings.clip_drop_fit_to_screen = value,
+            );
+            self.apply_if_allowed(
+                SettingScope::Overridable,
+                layer,
+                "clip.canvas_width",
+                path,
+                clip.canvas_width,
+                |settings, value| settings.clip_canvas_width = value,
+            );
+            self.apply_if_allowed(
+                SettingScope::Overridable,
+                layer,
+                "clip.canvas_height",
+                path,
+                clip.canvas_height,
+                |settings, value| settings.clip_canvas_height = value,
             );
         }
     }
@@ -325,6 +372,24 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             kind: SettingValueKind::UInt,
             default_value: Some(SettingValue::UInt(defaults.autosave_max_total_bytes)),
         },
+        SettingKeyInfo {
+            key: "clip.drop_fit_to_screen",
+            scope: SettingScope::Overridable,
+            kind: SettingValueKind::Bool,
+            default_value: Some(SettingValue::Bool(defaults.clip_drop_fit_to_screen)),
+        },
+        SettingKeyInfo {
+            key: "clip.canvas_width",
+            scope: SettingScope::Overridable,
+            kind: SettingValueKind::UInt,
+            default_value: Some(SettingValue::UInt(defaults.clip_canvas_width)),
+        },
+        SettingKeyInfo {
+            key: "clip.canvas_height",
+            scope: SettingScope::Overridable,
+            kind: SettingValueKind::UInt,
+            default_value: Some(SettingValue::UInt(defaults.clip_canvas_height)),
+        },
     ]
 }
 
@@ -341,6 +406,9 @@ impl AppSettings {
             "autosave.interval_secs" => Some(SettingValue::UInt(self.autosave_interval_secs)),
             "autosave.generations" => Some(SettingValue::UInt(u64::from(self.autosave_generations))),
             "autosave.max_total_bytes" => Some(SettingValue::UInt(self.autosave_max_total_bytes)),
+            "clip.drop_fit_to_screen" => Some(SettingValue::Bool(self.clip_drop_fit_to_screen)),
+            "clip.canvas_width" => Some(SettingValue::UInt(self.clip_canvas_width)),
+            "clip.canvas_height" => Some(SettingValue::UInt(self.clip_canvas_height)),
             _ => None,
         }
     }
@@ -446,7 +514,7 @@ fn load_partial(path: &Path) -> anyhow::Result<PartialAppSettings> {
     let value: toml::Value = toml::from_str(&text)?;
     if let Some(table) = value.as_table() {
         for key in table.keys() {
-            if key != "chunk" && key != "autosave" {
+            if key != "chunk" && key != "autosave" && key != "clip" {
                 log::warn!("ignoring unknown settings section `{key}` in {}", path.display());
             }
         }
@@ -472,6 +540,19 @@ fn load_partial(path: &Path) -> anyhow::Result<PartialAppSettings> {
                 {
                     log::warn!(
                         "ignoring unknown setting `autosave.{key}` in {}",
+                        path.display()
+                    );
+                }
+            }
+        }
+        if let Some(clip) = table.get("clip").and_then(|v| v.as_table()) {
+            for key in clip.keys() {
+                if !matches!(
+                    key.as_str(),
+                    "drop_fit_to_screen" | "canvas_width" | "canvas_height"
+                ) {
+                    log::warn!(
+                        "ignoring unknown setting `clip.{key}` in {}",
                         path.display()
                     );
                 }
