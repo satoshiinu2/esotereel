@@ -213,7 +213,8 @@ class TimelineCanvasWidget : public QWidget {
 
     // selection (select.cpp)
     // clipSelectionChanged の接続先 (ClipPropertiesPanel::setClips -> rebuild)
-    // は getProject() を呼ぶため、Project ガード保持中に直接 emit すると、
+    // はスナップショット FFI 内で Project の read ロックを取るため、
+    // Project ガード保持中に直接 emit すると、
     // 同一スレッド・同一 RwLock の read を入れ子に取得してしまう
     // (Qt の同一スレッド接続は同期実行)。イベントループへ遅延させ、
     // ガード解放後にスロットが走るようにするためのヘルパー。

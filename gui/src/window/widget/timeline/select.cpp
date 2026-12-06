@@ -7,7 +7,8 @@ namespace esotereel::window {
 // clipSelectionChanged を次のイベントループ周回へ遅延して emit する。
 // 呼び出し元 (handleSelectClip / handleAreaSelEnd) は Project の read
 // ガードを保持したまま呼ばれる。接続先の ClipPropertiesPanel::setClips
-// -> rebuild() は getProject() を呼ぶため、ここで直接 emit すると
+// -> rebuild() はスナップショット FFI 内で Project の read ロックを取るため、
+// ここで直接 emit すると
 // ガード保持中のまま同一 RwLock の read を入れ子に取得してしまう。
 // 選択内容は値でキャプチャするので、遅延実行時点の状態には依存しない。
 void TimelineCanvasWidget::emitClipSelectionChangedDeferred() {
