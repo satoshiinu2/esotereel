@@ -5,7 +5,7 @@ use std::{
 
 use esotereel_lib::{
     plugin::{
-        NamespacedID,
+        NamespacedID, PluginLoader,
         property::value::FieldValue,
         shader::ShaderProperty,
     },
@@ -62,7 +62,7 @@ pub struct CShaderStackEntry {
 }
 
 impl CShaderStackEntry {
-    fn wrap_ffi(entry: &ShaderStackEntry) -> Self {
+    pub(crate) fn wrap_ffi(entry: &ShaderStackEntry) -> Self {
         let properties: BTreeMap<String, FieldValue> = entry
             .properties
             .iter()
@@ -177,38 +177,43 @@ pub unsafe extern "C" fn clip_get_available_compute_shaders(
         }
         let state = ClientStateHandle::from_ptr(ptr_state);
         let plugin_loader = state.plugin_loader.read_or_err()?;
-        let infos = plugin_loader
-            .get_compute_shaders()
-            .iter()
-            .map(|definition| {
-                let properties = definition
-                    .properties
-                    .iter()
-                    .filter_map(|property| match property {
-                        ShaderProperty::Own(schema) => {
-                            let mut ffi_schema = FfiPropertySchema::from_schema(schema);
-                            unsafe {
-                                ffi_schema.key.free();
-                            }
-                            ffi_schema.key =
-                                FfiOwnedString::from_string(schema.key.local_name().to_string());
-                            Some(ffi_schema)
-                        }
-                        ShaderProperty::Core { .. } => None,
-                    })
-                    .collect();
-                CComputeShaderInfo {
-                    shader_id: CNamespacedId::wrap_ffi(&definition.id),
-                    name: FfiOwnedString::from_string(definition.name.clone()),
-                    properties: FfiArray::from_vec(properties),
-                }
-            })
-            .collect();
-        Ok(FfiArray::from_vec(infos))
+        Ok(FfiArray::from_vec(compute_shader_infos(&plugin_loader)))
     }
 
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state))) {
         Ok(r) => FfiResult::from_result(r),
         Err(panic) => FfiResult::err_panic(panic),
     }
+}
+
+/// 追加可能な compute シェーダの一覧を所有値で返します。
+/// スナップショット取得（`clip_get_properties_snapshot`）と共有します。
+pub(crate) fn compute_shader_infos(plugin_loader: &PluginLoader) -> Vec<CComputeShaderInfo> {
+    plugin_loader
+        .get_compute_shaders()
+        .iter()
+        .map(|definition| {
+            let properties = definition
+                .properties
+                .iter()
+                .filter_map(|property| match property {
+                    ShaderProperty::Own(schema) => {
+                        let mut ffi_schema = FfiPropertySchema::from_schema(schema);
+                        unsafe {
+                            ffi_schema.key.free();
+                        }
+                        ffi_schema.key =
+                            FfiOwnedString::from_string(schema.key.local_name().to_string());
+                        Some(ffi_schema)
+                    }
+                    ShaderProperty::Core { .. } => None,
+                })
+                .collect();
+            CComputeShaderInfo {
+                shader_id: CNamespacedId::wrap_ffi(&definition.id),
+                name: FfiOwnedString::from_string(definition.name.clone()),
+                properties: FfiArray::from_vec(properties),
+            }
+        })
+        .collect()
 }
