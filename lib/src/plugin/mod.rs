@@ -1109,13 +1109,23 @@ impl PluginLoader {
     ///
     /// プロパティはクリップ種別側ではなく、その種別を構成する各コンポーネントが
     /// 提供します。種別の宣言順にコンポーネントをたどり、スキーマを合成します。
-    /// 種別または構成コンポーネントが存在しない場合は `None` を返します。
+    /// 種別が存在しない場合は `None` を返します。構成コンポーネントが見つからない
+    /// 場合は、そのコンポーネントを警告ログに残してスキップし、解決できた分の
+    /// スキーマを返します。
     pub fn get_clip_properties(&self, id: &NamespacedID) -> Option<Vec<PropertySchema>> {
         let kind = self.clip_kinds.get(id)?;
         let mut schemas = Vec::new();
         for component_id in &kind.components {
-            let component = self.component_registry.get(component_id)?;
-            schemas.extend(component.properties.iter().cloned());
+            match self.component_registry.get(component_id) {
+                Some(component) => schemas.extend(component.properties.iter().cloned()),
+                None => {
+                    log::warn!(
+                        "clip kind `{}` references missing component `{}`; skipping its properties",
+                        id.full(),
+                        component_id.full()
+                    );
+                }
+            }
         }
         Some(schemas)
     }
