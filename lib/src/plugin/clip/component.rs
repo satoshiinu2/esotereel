@@ -8,11 +8,14 @@ pub use crate::plugin::property::{
     CapabilityCall, ComponentCapability, PropertyKey, PropertySchema, parse::PropertySchemaRaw,
     value::FieldValue,
 };
+use crate::decode::probe::probe_media;
 use crate::plugin::property::path::PropertyPath;
 use crate::plugin::script::api::PluginRenderContext;
+use crate::plugin::script::file_drop::FileDropContext;
 use crate::plugin::script::props::ComponentProps;
-use crate::plugin::{NamespacedID, PluginLoader};
+use crate::plugin::{NamespacedID, PluginLoader, PluginPermission};
 use crate::project::clip::ClipBindingValue;
+use crate::settings::AppSettings;
 
 /// コンポーネントが実行する処理のタイミング（フック）。
 ///
@@ -423,6 +426,16 @@ pub fn parse_component_definitions(
     Ok(map)
 }
 
+/// FileDropHandler の実行結果です。
+#[derive(Debug)]
+pub struct FileDropOutcome {
+    /// 初期プロパティ（既定値にハンドラの戻り値をマージ済み）。
+    pub properties: HashMap<PropertyKey, ClipBindingValue>,
+    /// ハンドラが `ctx.set_clip_duration` で指定したクリップ長（秒）。
+    /// 未指定なら `None` で、呼び出し側が既定の長さを使います。
+    pub clip_duration_seconds: Option<f64>,
+}
+
 /// コンポーネントの能力を順に実行するスケジューラ。
 ///
 /// ComponentDefinition に登録された能力（frame-provider, prefetchable など）を、
@@ -482,13 +495,21 @@ impl Scheduler {
         }
     }
 
-    /// FileDropHandler の戻り値を初期プロパティとして適用します。
+    /// FileDropHandler を実行し、戻り値を初期プロパティとして適用します。
+    ///
+    /// ハンドラにはパスだけでなく素材の寸法・長さと配置設定を持つ
+    /// `FileDropContext` を渡します。メディア情報のプローブは `media`
+    /// 権限がある場合だけ行い、無い場合は寸法・長さが `()` になります。
+    /// クリップ長はプロパティではないため、ハンドラが
+    /// `ctx.set_clip_duration` で指定した秒数を結果に含めて返します
+    /// （tick への変換はタイムラインの tps を知る呼び出し側の責務です）。
     pub fn file_drop_properties(
         &self,
         loader: &PluginLoader,
         kind_id: &NamespacedID,
         source_path: &str,
-    ) -> anyhow::Result<HashMap<PropertyKey, ClipBindingValue>> {
+        settings: &AppSettings,
+    ) -> anyhow::Result<FileDropOutcome> {
         let definition = loader.resolve_component_definition(kind_id)?;
         let handlers: Vec<_> = definition
             .components
@@ -519,8 +540,21 @@ impl Scheduler {
         let engine = loader
             .plugin_engine(handler.id.plugin_id())
             .ok_or_else(|| anyhow::anyhow!("plugin `{}` not found", handler.id.plugin_id()))?;
+        let media = if loader.plugin_allows(handler.id.plugin_id(), PluginPermission::Media) {
+            let media = probe_media(std::path::Path::new(source_path));
+            if media.is_none() {
+                log::warn!(
+                    "could not probe media info for dropped file `{source_path}`; \
+                     size and duration will be unavailable to the handler"
+                );
+            }
+            media
+        } else {
+            None
+        };
+        let context = FileDropContext::new(source_path.to_owned(), media, settings);
         let result = script
-            .call::<Dynamic>(engine, fn_name, (source_path.to_owned(),))
+            .call::<Dynamic>(engine, fn_name, (context.clone(),))
             .with_context(|| format!("file-drop-handler `{}` failed", handler.id.full()))?;
         let FieldValue::Map(returned_properties) = dynamic_to_field_value(result)? else {
             anyhow::bail!(
@@ -570,7 +604,10 @@ impl Scheduler {
             merge_field_value(default_value, value, &schema.key.to_string())?;
         }
 
-        Ok(properties)
+        Ok(FileDropOutcome {
+            properties,
+            clip_duration_seconds: context.clip_duration_seconds(),
+        })
     }
 
     fn run_component(

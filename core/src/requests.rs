@@ -12,12 +12,13 @@ use esotereel_lib::{
         script::api::PluginActionContext,
     },
     project::{
-        Project,
+        Project, TimelineTick,
         command::{CommandHistory, CommandRequest},
         ids::TimelineId,
     },
     requests::{AddClipFromAsset, ArchivedAddClipFromAsset, ArchivedRequest, Request},
     responces::Response,
+    settings::AppSettings,
     util::result::{EsotereelError, EsotereelResult, LockExt, MutexExt},
 };
 use uuid::Uuid;
@@ -161,6 +162,8 @@ pub fn on_request_receive(
             );
             let asset_id_raw: &str = asset_id;
             let path_str: &str = path;
+            // ファイルドロップ時の配置設定。プロジェクトのロックを取る前に読む。
+            let settings = save::load_app_settings(state);
             let result = (|| -> anyhow::Result<bool> {
                 let asset_uuid = parse_asset_ref(asset_id_raw)?;
                 let source_path = std::path::Path::new(path_str);
@@ -175,7 +178,7 @@ pub fn on_request_receive(
                 project.register_external_asset(asset_uuid, source_path)?;
                 let mut clip_added = false;
                 if let Some(add_clip) = add_clip {
-                    add_clip_from_asset(project, &loader_arc, &add_clip, path_str)?;
+                    add_clip_from_asset(project, &loader_arc, &add_clip, path_str, &settings)?;
                     clip_added = true;
                 }
                 Ok(clip_added)
@@ -242,6 +245,8 @@ pub fn on_request_receive(
                 Arc::clone(&state.common.plugin_loader),
             );
             let asset_id_raw: &str = asset_id;
+            // ファイルドロップ時の配置設定。プロジェクトのロックを取る前に読む。
+            let settings = save::load_app_settings(state);
             let result = (|| -> anyhow::Result<bool> {
                 let asset_uuid = parse_asset_ref(asset_id_raw)?;
                 let add_clip = deserialize_add_clip(add_clip)?;
@@ -264,7 +269,7 @@ pub fn on_request_receive(
                     let source = path
                         .to_str()
                         .ok_or_else(|| anyhow::anyhow!("asset path is not valid UTF-8"))?;
-                    add_clip_from_asset(project, &loader_arc, &add_clip, source)?;
+                    add_clip_from_asset(project, &loader_arc, &add_clip, source, &settings)?;
                     clip_added = true;
                 }
                 Ok(clip_added)
@@ -294,6 +299,8 @@ pub fn on_request_receive(
                 Arc::clone(&state.histories),
                 Arc::clone(&state.common.plugin_loader),
             );
+            // ファイルドロップ時の配置設定。プロジェクトのロックを取る前に読む。
+            let settings = save::load_app_settings(state);
             let mut project_guard = project_arc.write_or_err()?;
             let project = project_guard
                 .as_mut()
@@ -315,12 +322,13 @@ pub fn on_request_receive(
                         kind_id,
                         source_path,
                     } => {
-                        let properties = match Scheduler::new().file_drop_properties(
+                        let outcome = match Scheduler::new().file_drop_properties(
                             &loader,
                             &kind_id,
                             &source_path,
+                            &settings,
                         ) {
-                            Ok(properties) => properties,
+                            Ok(outcome) => outcome,
                             Err(error) => {
                                 log::error!("File drop handler failed: {error:#}");
                                 pending_file_drop_failures.push(Response::Failed {
@@ -331,12 +339,21 @@ pub fn on_request_receive(
                                 continue;
                             }
                         };
+                        // ハンドラがクリップ長を指定したら、素材の長さに
+                        // 合わせて tick へ変換する。未指定ならクライアントの
+                        // 指定した長さのまま。
+                        let duration = clip_duration_ticks(
+                            project,
+                            *timeline_id,
+                            outcome.clip_duration_seconds,
+                            duration,
+                        );
                         CommandRequest::AddClip {
                             layer_id,
                             position,
                             duration,
                             kind_id,
-                            properties,
+                            properties: outcome.properties,
                         }
                     }
                     command => command,
@@ -851,28 +868,61 @@ fn deserialize_add_clip(
     }
 }
 
+/// ハンドラが指定したクリップ長（秒）を tick へ変換します。
+/// 未指定、またはタイムラインが引けない場合は `fallback` を返します。
+fn clip_duration_ticks(
+    project: &Project,
+    timeline_id: TimelineId,
+    clip_duration_seconds: Option<f64>,
+    fallback: TimelineTick,
+) -> TimelineTick {
+    let Some(seconds) = clip_duration_seconds else {
+        return fallback;
+    };
+    let Some(timeline) = project.timeline_ref(timeline_id) else {
+        return fallback;
+    };
+    let ticks = (seconds * timeline.tps).round();
+    if ticks.is_finite() && ticks >= 1.0 {
+        ticks as TimelineTick
+    } else {
+        fallback
+    }
+}
+
 /// FileDropHandler で初期プロパティを生成し、アセットを指すクリップを追加する。
 fn add_clip_from_asset(
     project: &mut Project,
     loader_arc: &Arc<RwLock<PluginLoader>>,
     add_clip: &AddClipFromAsset,
     source_path: &str,
+    settings: &AppSettings,
 ) -> anyhow::Result<()> {
     let loader_guard = loader_arc.read_or_err()?;
-    let properties =
-        Scheduler::new().file_drop_properties(&loader_guard, &add_clip.kind_id, source_path)?;
+    let outcome = Scheduler::new().file_drop_properties(
+        &loader_guard,
+        &add_clip.kind_id,
+        source_path,
+        settings,
+    )?;
     let media_paths = loader_guard
         .resolve_component_definition(&add_clip.kind_id)
         .map(|def| MediaPropertyPaths::resolve(&def))
         .ok();
+    let duration = clip_duration_ticks(
+        project,
+        add_clip.timeline_id,
+        outcome.clip_duration_seconds,
+        add_clip.duration,
+    );
     clip_add_core(
         project,
         add_clip.timeline_id,
         add_clip.layer_id,
         add_clip.position,
-        add_clip.duration,
+        duration,
         add_clip.kind_id.clone(),
-        properties,
+        outcome.properties,
         media_paths.as_ref(),
         None,
     )?;
