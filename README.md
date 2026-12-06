@@ -24,7 +24,6 @@ ESOTEREEL_WORKING_DIR="$PWD/build/working" \
 ## TODO
 
 ### High Priority
-- Project save/load
 - Export functionality (FFmpeg integration)
 - Error handling UI
 - Clip split
