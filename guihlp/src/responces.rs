@@ -255,6 +255,30 @@ pub(super) fn on_responce_recveve(
             drop(project_guard);
             (fn_ptr)(*timeline_id);
         }
+        ArchivedResponse::UpdateTimelineResolution {
+            timeline_id,
+            width,
+            height,
+        } => {
+            let (project_arc, fn_ptr) = project_and_callback(state);
+            let mut project_guard = project_arc.write_or_err()?;
+            let project = project_guard
+                .as_mut()
+                .ok_or(EsotereelError::ProjectNotFound)?;
+
+            {
+                let timeline = project
+                    .timeline_mut(*timeline_id)
+                    .ok_or(EsotereelError::TimelineNotFound(*timeline_id))?;
+
+                // ミラー側の差分記録は使わない（クライアントは差分を送らない）が、
+                // 解像度の反映は set_resolution に一本化する。
+                timeline.set_resolution(Size::new(*width, *height));
+            }
+
+            drop(project_guard);
+            (fn_ptr)(*timeline_id);
+        }
         ArchivedResponse::RemoveLayer {
             timeline_id,
             layer_ids,

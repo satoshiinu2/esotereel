@@ -6,7 +6,7 @@ use rkyv::{Archive, CheckBytes, Deserialize, Serialize, bytecheck};
 use crate::{
     plugin::NamespacedID,
     project::{
-        TimelineTick,
+        Size, TimelineTick,
         clip::{ClipBindingValue, ShaderStackEntry},
         ids::{ClipId, LayerFolderId, LayerId},
     },
@@ -133,6 +133,11 @@ pub enum CommandRequest {
         clip_id: ClipId,
         stack: Vec<ShaderStackEntry>,
     },
+    /// タイムラインの解像度を設定します。
+    SetTimelineResolution {
+        width: u32,
+        height: u32,
+    },
 }
 
 /// コマンドの履歴エントリです。Undo/Redo で使用します。
@@ -188,5 +193,10 @@ pub enum CommandHistory {
         clip_id: ClipId,
         old_stack: Vec<ShaderStackEntry>,
         new_stack: Vec<ShaderStackEntry>,
+    },
+    /// タイムライン解像度変更の履歴。
+    SetTimelineResolution {
+        old_resolution: Size,
+        new_resolution: Size,
     },
 }

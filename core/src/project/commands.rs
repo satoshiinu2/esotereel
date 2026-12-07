@@ -1,7 +1,7 @@
 use esotereel_lib::{
     plugin::property::{PropertyPath, value::FieldValue},
     project::{
-        Project,
+        Project, Size,
         clip::ClipBindingValue,
         command::{ClipMoveHistoryCtx, ClipResizeHistoryCtx, CommandHistory, CommandRequest},
         ids::TimelineId,
@@ -135,6 +135,16 @@ pub fn command_to_history(
                 parent_layer_id,
                 insert_index,
                 name,
+            }
+        }
+        CommandRequest::SetTimelineResolution { width, height } => {
+            let timeline = project
+                .timeline_ref(timeline_id)
+                .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+
+            CommandHistory::SetTimelineResolution {
+                old_resolution: timeline.resolution(),
+                new_resolution: Size::new(width, height),
             }
         }
         CommandRequest::SetClipShaderStack { clip_id, stack } => {
@@ -288,6 +298,16 @@ pub fn execute_command(
             )?;
             // 履歴のIDを実際のIDで更新
             *folder_id = Some(actual_folder_id);
+        }
+        CommandHistory::SetTimelineResolution {
+            old_resolution: _,
+            new_resolution,
+        } => {
+            let timeline = project
+                .timeline_mut(timeline_id)
+                .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+
+            timeline.set_resolution(*new_resolution);
         }
         CommandHistory::SetClipShaderStack {
             clip_id,
@@ -448,6 +468,16 @@ pub fn execute_command_undo(
             if let Some(id) = folder_id {
                 timeline.remove_folder(id, LayerRemoveStrategy::Recursive)?;
             }
+        }
+        CommandHistory::SetTimelineResolution {
+            old_resolution,
+            new_resolution: _,
+        } => {
+            let timeline = project
+                .timeline_mut(timeline_id)
+                .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+
+            timeline.set_resolution(old_resolution);
         }
         CommandHistory::SetClipShaderStack {
             clip_id,
