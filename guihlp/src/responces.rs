@@ -15,7 +15,7 @@ use esotereel_lib::{
         layer::LayerMeta,
         layer_outline::{Meta, OutlineNode},
         timeline::TimelineMeta,
-        Project,
+        Project, Size,
     },
     responces::ArchivedResponse,
     util::result::{EsotereelError, EsotereelResult, LockExt},
@@ -80,6 +80,10 @@ pub(super) fn on_responce_recveve(
                     TimelineMeta {
                         id: archived.id,
                         fps: archived.fps,
+                        resolution: Size {
+                            width: archived.resolution.width,
+                            height: archived.resolution.height,
+                        },
                         layers: layer_metas,
                         outline,
                     }

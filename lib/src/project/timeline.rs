@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use crate::plugin::{property::PropertyKey, NamespacedID};
 use crate::project::change::{ChangeSet, RemovedClipInfo};
+use crate::project::size::Size;
 use crate::project::chunk::{
     chunk_of, Chunk, ChunkId, ChunkPlacement, ChunkResidencyConfig, ChunkState, ChunkStore,
 };
@@ -59,6 +60,12 @@ pub struct ClipPlacement {
 pub struct Timeline {
     pub id: u64,
     pub tps: f64,
+    /// このタイムラインの解像度（幅・高さ、ピクセル）。
+    ///
+    /// fps（`tps`）と同じくタイムラインごとの所有物で、プレビュー・
+    /// 描画の基準サイズと、ファイルドロップ時の `ctx.canvas` になります。
+    /// 保存対象で、旧ファイル読み込み時は既定解像度で補完します。
+    pub resolution: Size,
     layers: HashMap<LayerId, Layer>,
 
     /// クリップ実体と配置の所有者。開始位置が属するチャンクに分かれます。
@@ -100,6 +107,7 @@ impl Clone for Timeline {
         Self {
             id: self.id,
             tps: self.tps,
+            resolution: self.resolution,
             layers: self.layers.clone(),
             outline: self.outline.clone(),
             chunks: self.chunks.clone(),
@@ -117,10 +125,23 @@ impl Clone for Timeline {
 
 impl Timeline {
     /// 新しいタイムラインを作成し、デフォルトで 4 つのレイヤーを挿入します。
+    /// 解像度は既定（1920x1080）です。既定以外で作る場合は
+    /// `new_with_resolution` を使います。
     pub fn new(id: u64, fps: f64, ids: &mut IdGenerator) -> Self {
+        Self::new_with_resolution(id, fps, Size::DEFAULT_RESOLUTION, ids)
+    }
+
+    /// 解像度を指定して新しいタイムラインを作成します。
+    pub fn new_with_resolution(
+        id: u64,
+        fps: f64,
+        resolution: Size,
+        ids: &mut IdGenerator,
+    ) -> Self {
         let mut tl = Self {
             id,
             tps: fps,
+            resolution: resolution.or_default(),
             layers: HashMap::new(),
             chunks: BTreeMap::new(),
             locator: HashMap::new(),
@@ -143,6 +164,7 @@ impl Timeline {
         Self {
             id,
             tps,
+            resolution: Size::DEFAULT_RESOLUTION,
             layers: HashMap::new(),
             outline: LayerOutline::default(),
             chunks: BTreeMap::new(),
@@ -151,6 +173,21 @@ impl Timeline {
             chunk_store: None,
             chunk_activity: Mutex::new(HashMap::new()),
             changes: ChangeSet::default(),
+        }
+    }
+
+    /// このタイムラインの解像度を返します。
+    pub fn resolution(&self) -> Size {
+        self.resolution
+    }
+
+    /// 解像度を変更します。無効な寸法（幅・高さのどちらかが 0）は
+    /// 既定解像度に置き換えます。変更は同期用の差分に記録します。
+    pub fn set_resolution(&mut self, resolution: Size) {
+        let resolution = resolution.or_default();
+        if self.resolution != resolution {
+            self.resolution = resolution;
+            self.changes.mark_timeline_resolution_changed();
         }
     }
 
@@ -1213,6 +1250,7 @@ impl Timeline {
         Self {
             id: meta.id,
             tps: meta.fps,
+            resolution: meta.resolution,
             layers,
             outline: meta.outline.clone(),
             chunks: BTreeMap::new(),
@@ -1312,6 +1350,8 @@ impl Timeline {
 pub struct TimelineMeta {
     pub id: u64,
     pub fps: f64,
+    /// タイムラインの解像度（幅・高さ、ピクセル）。
+    pub resolution: Size,
     pub layers: Vec<LayerMeta>,
     pub outline: LayerOutline,
 }
@@ -1321,6 +1361,7 @@ impl From<&Timeline> for TimelineMeta {
         Self {
             id: tl.id,
             fps: tl.tps,
+            resolution: tl.resolution,
             layers: tl.layers_meta(),
             outline: tl.outline.clone(),
         }

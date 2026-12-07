@@ -12,7 +12,7 @@ use esotereel_lib::{
         script::api::PluginActionContext,
     },
     project::{
-        Project, TimelineTick,
+        Project, Size, TimelineTick,
         command::{CommandHistory, CommandRequest},
         ids::TimelineId,
     },
@@ -49,7 +49,17 @@ pub fn on_request_receive(
 
             let mut new_project = Project::new();
             let placeholder_fps = 60.0;
-            let timeline_key = new_project.insert_timeline(placeholder_fps);
+            // 新規タイムラインの初期解像度は設定のキャンバス寸法
+            // （`clip.canvas_width` / `clip.canvas_height`）から取ります。
+            // 無効な値なら既定解像度になります。
+            let settings = save::load_app_settings(state);
+            let initial_resolution = Size::new(
+                u32::try_from(settings.clip_canvas_width).unwrap_or(0),
+                u32::try_from(settings.clip_canvas_height).unwrap_or(0),
+            )
+            .or_default();
+            let timeline_key =
+                new_project.insert_timeline_with_resolution(placeholder_fps, initial_resolution);
 
             if timeline_key != 0 {
                 anyhow::bail!("main timeline should be first, got key {timeline_key}");
@@ -61,7 +71,6 @@ pub fn on_request_receive(
             // 設定のチャンク幅が実行時幅と違う場合は、黙って無視せず
             // 警告を残す（実行時幅は CHUNK_TICKS 固定で、設定キーは
             // 新規プロジェクトの既定値として宣言されている）。
-            let settings = save::load_app_settings(state);
             if settings.chunk_default_width_ticks != esotereel_lib::project::chunk::CHUNK_TICKS {
                 log::warn!(
                     "settings chunk.default_width_ticks={} differs from the runtime chunk width {}; dynamic chunk width is not supported yet",

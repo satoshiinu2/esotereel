@@ -38,6 +38,7 @@ use crate::project::ids::{ClipId, LayerId, TimelineId};
 use crate::project::layer::LayerMeta;
 use crate::project::layer_outline::LayerOutline;
 use crate::project::project::Project;
+use crate::project::size::Size;
 use crate::project::timeline::Timeline;
 
 /// プロジェクトファイル形式の現行バージョンです。
@@ -45,10 +46,13 @@ use crate::project::timeline::Timeline;
 /// 1.1.0: メディア source の値が文字列から `AssetRef` 型の値になった。
 /// 旧リーダー（1.0.x）は新しい値表現を読めないため minor を上げています。
 /// 旧形式の文字列 source は、開く側（core）が読み込み時に変換します。
+/// 1.1.1: タイムラインごとに解像度を持った（`timeline.json` に
+/// `resolution` を追加）。旧ファイルは既定解像度で補完し、旧リーダーは
+/// 未知フィールドを無視して読めるため revision の上げに留めています。
 pub const CURRENT_PROJECT_VERSION: ProjectVersion = ProjectVersion {
     major: 1,
     minor: 1,
-    revision: 0,
+    revision: 1,
 };
 
 /// プロジェクトファイル形式のバージョン（major.minor.revision の3要素）。
@@ -162,6 +166,10 @@ struct ProjectFile {
 struct TimelineFile {
     id: TimelineId,
     tps: f64,
+    /// タイムラインの解像度。1.1.1 で追加。旧ファイルには無いため
+    /// 既定解像度で補完します。
+    #[serde(default)]
+    resolution: Size,
     layers: Vec<LayerMeta>,
     outline: LayerOutline,
     chunk_ticks: i64,
@@ -339,6 +347,7 @@ fn build_timeline_files(
     let timeline_file = TimelineFile {
         id,
         tps: timeline.tps,
+        resolution: timeline.resolution,
         layers,
         outline: timeline.outline.clone(),
         chunk_ticks: CHUNK_TICKS,
@@ -437,6 +446,7 @@ fn load_timeline(dir: &Path, timeline_id: TimelineId) -> Result<Timeline, SaveEr
     }
 
     let mut timeline = Timeline::new_empty(timeline_id, timeline_file.tps);
+    timeline.resolution = timeline_file.resolution.or_default();
     timeline.outline = timeline_file.outline;
     let mut seen_layers = std::collections::HashSet::new();
     for layer_meta in &timeline_file.layers {
