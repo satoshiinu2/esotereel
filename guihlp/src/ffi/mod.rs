@@ -16,7 +16,6 @@ pub mod project_files;
 pub mod render;
 pub mod requests;
 pub mod result;
-pub mod settings;
 pub mod state;
 pub mod stringview;
 pub mod toolbar;

@@ -11,19 +11,34 @@
 //! キーはそれぞれ、どのスコープで設定できるかを宣言します
 //! （`SettingScope` を参照）。スコープ外の層にある値は無視します。
 //!
+//! キーはドットキー（`chunk.unload_after_secs`）と名前空間付きキー
+//! （`core:clip.canvas_width`）の両方を扱います。ドットキーは TOML 内で
+//! `[section]`＋`leaf` として読み書きし、名前空間付きキーは引用符付き
+//! フラットキー（`"core:clip.canvas_width" = 1920`）として読み書きします。
+//! 名前空間付きキーをドットで割ってセクション化してはいけません
+//! （`[core:clip]` は不正な TOML になるため）。
+//!
+//! 値の型はクリッププロパティと同じ `FieldValue` です。宣言済みキーの一覧
+//! （`declared_keys`）がレジストリで、プラグインの設定スキーマもここに
+//! 載ります（`SettingsStore` が `PropertySchema` から変換して追加する）。
+//! プラグインのキーはスコープを明示的に宣言しなければなりません。
+//!
 //! 注意: チャンク幅のように保存形式に効く値は、正はプロジェクト側の
 //! 記録（`timeline.json` の `chunk_ticks`）で、ユーザー設定の値は
 //! 新規プロジェクト作成時の既定値としてだけ効きます。
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-use serde::Deserialize;
+use anyhow::Context;
 
+use crate::plugin::property::value::{FieldTypeKind, FieldValue};
 use crate::project::chunk::CHUNK_TICKS;
 
 /// キーがどのスコープで設定できるかの宣言です。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SettingScope {
     /// ユーザー設定でのみ設定できます。プロジェクト／サーバー側の値は無視します。
     UserOnly,
@@ -34,7 +49,25 @@ pub enum SettingScope {
     Overridable,
 }
 
-/// 解決済みのアプリ設定です。
+impl SettingScope {
+    /// TOML に書く文字列（`user_only` 等）からパースします。
+    pub fn from_str(text: &str) -> anyhow::Result<Self> {
+        match text {
+            "user_only" => Ok(SettingScope::UserOnly),
+            "project_or_server_only" => Ok(SettingScope::ProjectOrServerOnly),
+            "overridable" => Ok(SettingScope::Overridable),
+            other => anyhow::bail!(
+                "invalid setting scope `{other}`: expected user_only, project_or_server_only or overridable"
+            ),
+        }
+    }
+}
+
+/// 解決済みのアプリ設定です（組み込みキーのみ）。
+///
+/// サーバー側が `AppSettings::load` で読む、組み込みキーの解決済みビューです。
+/// クライアント側の実行時ストアは `SettingsStore` で、こちらは組み込みキー
+/// にプラグインのキーを加えた同じレジストリで解決します。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppSettings {
     /// 新規プロジェクト作成時のチャンク幅の既定値（tick）。
@@ -90,30 +123,497 @@ impl SettingScope {
     }
 }
 
-/// TOML から読む部分設定です。すべてのフィールドが `Option` で、
-/// 指定されたキーだけが上書きします。未知のキーは無視されます。
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct PartialAppSettings {
-    chunk: Option<PartialChunkSettings>,
-    autosave: Option<PartialAutosaveSettings>,
+/// 宣言済みキー1件の情報です（レジストリの1行）。
+///
+/// 組み込みキーは `declared_keys()` が宣言し、プラグインのキーは
+/// `SettingsStore` が `PropertySchema` から変換して追加します。
+#[derive(Debug, Clone)]
+pub struct SettingKeyInfo {
+    /// キー文字列。ドットキー（`chunk.unload_after_secs`）か
+    /// 名前空間付きキー（`core:clip.canvas_width`）。
+    pub key: String,
+    /// このキーが設定できるスコープ。
+    pub scope: SettingScope,
+    /// 値の型。
+    pub kind: FieldTypeKind,
+    /// 既定値。`chunk.width_ticks` のように「未設定」が既定のキーは `None`。
+    pub default_value: Option<FieldValue>,
+    /// 表示用のカテゴリ（`SettingsDialog` が表示に使う）。
+    pub category: Vec<String>,
+    /// 表示用のラベル。
+    pub label: String,
+    /// `core:log.level` のように、層ファイルではなく別ファイル
+    /// （PreBootstrapSettings）で永続化するキー。
+    pub core_backed: bool,
 }
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct PartialChunkSettings {
-    default_width_ticks: Option<i64>,
-    width_ticks: Option<i64>,
-    unload_after_secs: Option<u64>,
-    keep_frequently_used: Option<bool>,
+impl SettingKeyInfo {
+    /// 名前空間付きキー（`:` を含む）かどうか。
+    pub fn is_namespaced(&self) -> bool {
+        self.key.contains(':')
+    }
 }
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct PartialAutosaveSettings {
-    interval_secs: Option<u64>,
-    generations: Option<u32>,
-    max_total_bytes: Option<u64>,
+fn log_level_kind() -> FieldTypeKind {
+    FieldTypeKind::Enum {
+        options: ["Off", "Error", "Warn", "Info", "Debug", "Trace"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+    }
+}
+
+/// 宣言済みの全組み込みキーを返します。
+pub fn declared_keys() -> Vec<SettingKeyInfo> {
+    vec![
+        SettingKeyInfo {
+            key: "chunk.default_width_ticks".to_string(),
+            scope: SettingScope::UserOnly,
+            kind: FieldTypeKind::Int {
+                min: None,
+                max: None,
+            },
+            default_value: Some(FieldValue::Int(CHUNK_TICKS)),
+            category: vec!["Chunk".to_string()],
+            label: "Default chunk width (ticks)".to_string(),
+            core_backed: false,
+        },
+        SettingKeyInfo {
+            key: "chunk.width_ticks".to_string(),
+            scope: SettingScope::ProjectOrServerOnly,
+            kind: FieldTypeKind::Int {
+                min: None,
+                max: None,
+            },
+            default_value: None,
+            category: vec!["Chunk".to_string()],
+            label: "Chunk width for next save (ticks)".to_string(),
+            core_backed: false,
+        },
+        SettingKeyInfo {
+            key: "chunk.unload_after_secs".to_string(),
+            scope: SettingScope::Overridable,
+            kind: FieldTypeKind::Int {
+                min: Some(0),
+                max: None,
+            },
+            default_value: Some(FieldValue::Int(600)),
+            category: vec!["Chunk".to_string()],
+            label: "Unload idle chunks after (seconds)".to_string(),
+            core_backed: false,
+        },
+        SettingKeyInfo {
+            key: "chunk.keep_frequently_used".to_string(),
+            scope: SettingScope::Overridable,
+            kind: FieldTypeKind::Bool,
+            default_value: Some(FieldValue::Bool(true)),
+            category: vec!["Chunk".to_string()],
+            label: "Keep frequently used chunks loaded".to_string(),
+            core_backed: false,
+        },
+        SettingKeyInfo {
+            key: "autosave.interval_secs".to_string(),
+            scope: SettingScope::UserOnly,
+            kind: FieldTypeKind::Int {
+                min: Some(0),
+                max: None,
+            },
+            default_value: Some(FieldValue::Int(300)),
+            category: vec!["Autosave".to_string()],
+            label: "Autosave interval (seconds)".to_string(),
+            core_backed: false,
+        },
+        SettingKeyInfo {
+            key: "autosave.generations".to_string(),
+            scope: SettingScope::Overridable,
+            kind: FieldTypeKind::Int {
+                min: Some(0),
+                max: None,
+            },
+            default_value: Some(FieldValue::Int(5)),
+            category: vec!["Autosave".to_string()],
+            label: "Autosave generations kept".to_string(),
+            core_backed: false,
+        },
+        SettingKeyInfo {
+            key: "autosave.max_total_bytes".to_string(),
+            scope: SettingScope::UserOnly,
+            kind: FieldTypeKind::Int {
+                min: Some(0),
+                max: None,
+            },
+            default_value: Some(FieldValue::Int(1024 * 1024 * 1024)),
+            category: vec!["Autosave".to_string()],
+            label: "Autosave total size limit (bytes)".to_string(),
+            core_backed: false,
+        },
+        SettingKeyInfo {
+            key: "core:clip.canvas_width".to_string(),
+            scope: SettingScope::Overridable,
+            kind: FieldTypeKind::Int {
+                min: Some(1),
+                max: None,
+            },
+            default_value: Some(FieldValue::Int(1920)),
+            category: vec!["Clip".to_string()],
+            label: "Canvas width (pixels)".to_string(),
+            core_backed: false,
+        },
+        SettingKeyInfo {
+            key: "core:clip.canvas_height".to_string(),
+            scope: SettingScope::Overridable,
+            kind: FieldTypeKind::Int {
+                min: Some(1),
+                max: None,
+            },
+            default_value: Some(FieldValue::Int(1080)),
+            category: vec!["Clip".to_string()],
+            label: "Canvas height (pixels)".to_string(),
+            core_backed: false,
+        },
+        SettingKeyInfo {
+            key: "core:log.level".to_string(),
+            scope: SettingScope::UserOnly,
+            kind: log_level_kind(),
+            default_value: Some(FieldValue::Enum("Info".to_string())),
+            category: vec!["Core".to_string(), "Logging".to_string()],
+            label: "Default Log Level".to_string(),
+            core_backed: true,
+        },
+        SettingKeyInfo {
+            key: "core:log.filters".to_string(),
+            scope: SettingScope::UserOnly,
+            kind: FieldTypeKind::Map {
+                value_kind: Box::new(log_level_kind()),
+                known_keys: None,
+            },
+            default_value: Some(FieldValue::Map(Default::default())),
+            category: vec!["Core".to_string(), "Logging".to_string()],
+            label: "Log ID Filters".to_string(),
+            core_backed: true,
+        },
+    ]
+}
+
+/// 層ファイル1つ分の読み取り結果です。
+#[derive(Debug, Default)]
+pub struct LayerValues {
+    /// 宣言済みキーの値（キー文字列 → 値）。
+    pub values: HashMap<String, FieldValue>,
+    /// 宣言済みキーに属さない最上位エントリ（キー文字列 → 生 TOML 値）。
+    /// 書き込み時に保持します。`core:` で始まるキーはここに残ります
+    /// （層ファイルでは読まず、PreBootstrapSettings が正です）。
+    pub pending: HashMap<String, toml::Value>,
+}
+
+/// 層ファイル（`settings.toml`）を読みます。
+///
+/// ファイルが無ければ空です。宣言済みキーの型に合わない値は警告を残して
+/// 除きます。ドットキーは `[section]`＋`leaf` から、名前空間付きキーは
+/// 引用符付きフラットキーから読みます。
+pub fn read_layer_file(path: &Path, registry: &[SettingKeyInfo]) -> anyhow::Result<LayerValues> {
+    let mut out = LayerValues::default();
+    if !path.exists() {
+        return Ok(out);
+    }
+    let text = fs::read_to_string(path)
+        .with_context(|| format!("failed to read settings file {}", path.display()))?;
+    let value: toml::Value = toml::from_str(&text)
+        .with_context(|| format!("failed to parse settings file {}", path.display()))?;
+    let Some(table) = value.as_table() else {
+        anyhow::bail!("settings file {} root is not a table", path.display());
+    };
+
+    // pending は最上位エントリをすべて引き継ぎ、宣言済みキーの分だけ削る。
+    let mut pending: HashMap<String, toml::Value> =
+        table.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+
+    for info in registry {
+        if info.core_backed {
+            // PreBootstrapSettings が正。層ファイルに書かれていても読まない。
+            continue;
+        }
+        let raw = if info.is_namespaced() {
+            table.get(&info.key)
+        } else {
+            let Some((section, leaf)) = info.key.split_once('.') else {
+                continue;
+            };
+            table.get(section).and_then(|s| s.get(leaf))
+        };
+        let Some(raw) = raw else {
+            continue;
+        };
+        match info.kind.parse_toml_to(raw) {
+            Ok(parsed) => {
+                out.values.insert(info.key.clone(), parsed);
+                // pending から消費した分を削る。
+                if info.is_namespaced() {
+                    pending.remove(&info.key);
+                } else if let Some((section, leaf)) = info.key.split_once('.') {
+                    if let Some(toml::Value::Table(section_table)) = pending.get_mut(section) {
+                        section_table.remove(leaf);
+                        if section_table.is_empty() {
+                            pending.remove(section);
+                        }
+                    }
+                }
+            }
+            Err(error) => {
+                log::warn!(
+                    "ignoring setting `{}` in {}: {}",
+                    info.key,
+                    path.display(),
+                    error
+                );
+            }
+        }
+    }
+
+    out.pending = pending;
+    Ok(out)
+}
+
+/// `FieldValue` が宣言された型に合うか検証します。
+///
+/// 型の不一致、Int／Float の範囲外、Enum の選択肢外はエラーです。
+/// `FieldValue::String` は Enum の値としても受け付けます
+/// （`field_value_to_toml` と同じ扱い）。
+pub fn check_value_against_kind(kind: &FieldTypeKind, value: &FieldValue) -> anyhow::Result<()> {
+    match (kind, value) {
+        (FieldTypeKind::Bool, FieldValue::Bool(_)) => Ok(()),
+        (FieldTypeKind::Int { min, max }, FieldValue::Int(v)) => check_int_range(*v, *min, *max),
+        (FieldTypeKind::Float { min, max, .. }, FieldValue::Float(v)) => {
+            check_float_range(*v, *min, *max)
+        }
+        (FieldTypeKind::Enum { options }, FieldValue::Enum(v))
+        | (FieldTypeKind::Enum { options }, FieldValue::String(v)) => {
+            if options.contains(v) {
+                Ok(())
+            } else {
+                anyhow::bail!("value {v:?} is not one of the allowed options {options:?}")
+            }
+        }
+        (FieldTypeKind::String, FieldValue::String(_)) => Ok(()),
+        (FieldTypeKind::FilePath { .. }, FieldValue::String(_))
+        | (FieldTypeKind::FilePath { .. }, FieldValue::Path(_)) => Ok(()),
+        (FieldTypeKind::Color, FieldValue::Color(_))
+        | (FieldTypeKind::Color, FieldValue::String(_)) => Ok(()),
+        (FieldTypeKind::AssetRef, FieldValue::AssetRef(_)) => Ok(()),
+        (FieldTypeKind::Array { item_kind }, FieldValue::Array(items)) => {
+            for item in items {
+                check_value_against_kind(item_kind, item)?;
+            }
+            Ok(())
+        }
+        (FieldTypeKind::Map { value_kind, .. }, FieldValue::Map(map)) => {
+            for value in map.values() {
+                check_value_against_kind(value_kind, value)?;
+            }
+            Ok(())
+        }
+        (FieldTypeKind::Group { fields }, FieldValue::Map(map)) => {
+            for field in fields {
+                if let Some(value) = map.get(field.key.local_name()) {
+                    check_value_against_kind(&field.kind, value)?;
+                }
+            }
+            Ok(())
+        }
+        _ => anyhow::bail!("value type does not match the declared setting kind"),
+    }
+}
+
+fn check_int_range(value: i64, min: Option<i64>, max: Option<i64>) -> anyhow::Result<()> {
+    if let Some(min) = min {
+        if value < min {
+            anyhow::bail!("value {value} is below the minimum {min}");
+        }
+    }
+    if let Some(max) = max {
+        if value > max {
+            anyhow::bail!("value {value} is above the maximum {max}");
+        }
+    }
+    Ok(())
+}
+
+fn check_float_range(value: f64, min: Option<f64>, max: Option<f64>) -> anyhow::Result<()> {
+    if let Some(min) = min {
+        if value < min {
+            anyhow::bail!("value {value} is below the minimum {min}");
+        }
+    }
+    if let Some(max) = max {
+        if value > max {
+            anyhow::bail!("value {value} is above the maximum {max}");
+        }
+    }
+    Ok(())
+}
+
+/// `FieldValue` を TOML 値に変換します。
+pub fn field_value_to_toml(
+    kind: &FieldTypeKind,
+    value: &FieldValue,
+) -> anyhow::Result<toml::Value> {
+    use crate::plugin::property::value::FieldTypeKind as Kind;
+
+    let value = match (kind, value) {
+        (Kind::Bool, FieldValue::Bool(value)) => toml::Value::Boolean(*value),
+        (Kind::Int { .. }, FieldValue::Int(value)) => toml::Value::Integer(*value),
+        (Kind::Float { .. }, FieldValue::Float(value)) => toml::Value::Float(*value),
+        (Kind::Enum { .. }, FieldValue::Enum(value) | FieldValue::String(value))
+        | (Kind::String, FieldValue::String(value))
+        | (Kind::FilePath { .. }, FieldValue::String(value))
+        | (Kind::Color, FieldValue::String(value)) => toml::Value::String(value.clone()),
+        (Kind::AssetRef, FieldValue::AssetRef(value)) => toml::Value::String(value.to_string()),
+        (Kind::FilePath { .. }, FieldValue::Path(paths)) => toml::Value::Array(
+            paths
+                .iter()
+                .map(|path| toml::Value::String(path.to_string_lossy().into_owned()))
+                .collect(),
+        ),
+        (Kind::Color, FieldValue::Color(color)) => toml::Value::String(format!(
+            "#{:02X}{:02X}{:02X}{:02X}",
+            (color.r * 255.0) as u8,
+            (color.g * 255.0) as u8,
+            (color.b * 255.0) as u8,
+            (color.a * 255.0) as u8
+        )),
+        (Kind::Array { item_kind }, FieldValue::Array(values)) => toml::Value::Array(
+            values
+                .iter()
+                .map(|value| field_value_to_toml(item_kind, value))
+                .collect::<anyhow::Result<Vec<_>>>()?,
+        ),
+        (Kind::Map { value_kind, .. }, FieldValue::Map(values)) => {
+            let mut map = toml::map::Map::new();
+            for (key, value) in values {
+                map.insert(key.clone(), field_value_to_toml(value_kind, value)?);
+            }
+            toml::Value::Table(map)
+        }
+        (Kind::Group { fields }, FieldValue::Map(values)) => {
+            let mut map = toml::map::Map::new();
+            for field in fields {
+                if let Some(value) = values.get(field.key.local_name()) {
+                    map.insert(
+                        field.key.local_name().to_string(),
+                        field_value_to_toml(&field.kind, value)?,
+                    );
+                }
+            }
+            toml::Value::Table(map)
+        }
+        _ => anyhow::bail!("field value does not match its setting kind"),
+    };
+    Ok(value)
+}
+
+/// 層ファイルへキーを書き込みます（`None` でそのキーを削除＝既定値へ
+/// リセット）。他のキー（未知のキーを含む）は保持します。
+///
+/// ドットキーは `[section]`＋`leaf` に、名前空間付きキーは引用符付き
+/// フラットキーに書きます。値の型は `kind` で検証します。
+pub fn write_layer_value(
+    path: &Path,
+    key: &str,
+    kind: &FieldTypeKind,
+    value: Option<&FieldValue>,
+) -> anyhow::Result<()> {
+    if let Some(value) = value {
+        check_value_against_kind(kind, value)?;
+    }
+    let mut doc = if path.exists() {
+        fs::read_to_string(path)?.parse::<toml_edit::DocumentMut>()?
+    } else {
+        toml_edit::DocumentMut::new()
+    };
+    match value {
+        Some(value) => {
+            let toml_value = field_value_to_toml(kind, value)?;
+            let toml_value = toml_value_to_edit_value(toml_value);
+            if key.contains(':') {
+                doc[key] = toml_edit::Item::Value(toml_value);
+            } else {
+                let (section, leaf) = key
+                    .split_once('.')
+                    .ok_or_else(|| anyhow::anyhow!("invalid setting key `{key}`"))?;
+                let table = doc
+                    .entry(section)
+                    .or_insert_with(|| toml_edit::Item::Table(toml_edit::Table::new()))
+                    .as_table_mut()
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("settings section `{section}` is not a table")
+                    })?;
+                table[leaf] = toml_edit::Item::Value(toml_value);
+            }
+        }
+        None => {
+            if key.contains(':') {
+                doc.remove(key);
+            } else if let Some((section, leaf)) = key.split_once('.') {
+                if let Some(table) = doc.get_mut(section).and_then(|item| item.as_table_mut()) {
+                    table.remove(leaf);
+                }
+            }
+        }
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, doc.to_string())?;
+    Ok(())
+}
+
+fn toml_value_to_edit_value(value: toml::Value) -> toml_edit::Value {
+    match value {
+        toml::Value::String(v) => toml_edit::Value::from(v),
+        toml::Value::Integer(v) => toml_edit::Value::from(v),
+        toml::Value::Float(v) => toml_edit::Value::from(v),
+        toml::Value::Boolean(v) => toml_edit::Value::from(v),
+        toml::Value::Datetime(v) => toml_edit::Value::from(v.to_string()),
+        toml::Value::Array(items) => {
+            let items: Vec<toml_edit::Value> =
+                items.into_iter().map(toml_value_to_edit_value).collect();
+            toml_edit::Value::Array(toml_edit::Array::from_iter(items))
+        }
+        toml::Value::Table(map) => {
+            let mut inline = toml_edit::InlineTable::new();
+            for (k, v) in map {
+                inline.insert(k, toml_value_to_edit_value(v));
+            }
+            toml_edit::Value::InlineTable(inline)
+        }
+    }
+}
+
+/// レジストリと層（適用順に並べたもの）から実効値を解決します。
+///
+/// 既定値の上に、スコープが許す層の値を順に重ねます。既定値が無く
+/// どの層にも無いキーは結果に含まれません。
+pub fn resolve_effective(
+    registry: &[SettingKeyInfo],
+    layers: &[(Layer, &LayerValues)],
+) -> HashMap<String, FieldValue> {
+    let mut out: HashMap<String, FieldValue> = HashMap::new();
+    for info in registry {
+        if let Some(default) = &info.default_value {
+            out.insert(info.key.clone(), default.clone());
+        }
+    }
+    for (layer, values) in layers {
+        for info in registry {
+            if !info.scope.allows(*layer) {
+                continue;
+            }
+            if let Some(value) = values.values.get(&info.key) {
+                out.insert(info.key.clone(), value.clone());
+            }
+        }
+    }
+    out
 }
 
 impl AppSettings {
@@ -132,354 +632,67 @@ impl AppSettings {
         project_dir: Option<&Path>,
         server_path: Option<&Path>,
     ) -> anyhow::Result<Self> {
-        let mut settings = Self::default();
+        let registry = declared_keys();
+        let mut layers: Vec<(Layer, LayerValues)> = Vec::new();
         if let Some(path) = user_path {
-            let partial = load_partial(path)?;
-            settings.apply(partial, Layer::User, path);
+            layers.push((Layer::User, read_layer_file(path, &registry)?));
         }
         if let Some(dir) = project_dir {
-            let path = dir.join("settings.toml");
-            let partial = load_partial(&path)?;
-            settings.apply(partial, Layer::Project, &path);
+            layers.push((
+                Layer::Project,
+                read_layer_file(&dir.join("settings.toml"), &registry)?,
+            ));
         }
         if let Some(path) = server_path {
-            let partial = load_partial(path)?;
-            settings.apply(partial, Layer::Server, path);
+            layers.push((Layer::Server, read_layer_file(path, &registry)?));
         }
-        Ok(settings)
+        let resolved = resolve_effective(
+            &registry,
+            &layers.iter().map(|(l, v)| (*l, v)).collect::<Vec<_>>(),
+        );
+        Ok(Self::from_resolved(&resolved))
     }
 
-    fn apply(&mut self, partial: PartialAppSettings, layer: Layer, path: &Path) {
-        if let Some(chunk) = partial.chunk {
-            self.apply_if_allowed(
-                SettingScope::UserOnly,
-                layer,
+    fn from_resolved(resolved: &HashMap<String, FieldValue>) -> Self {
+        let int = |key: &str, fallback: i64| -> i64 {
+            match resolved.get(key) {
+                Some(FieldValue::Int(v)) => *v,
+                _ => fallback,
+            }
+        };
+        let defaults = Self::default();
+        Self {
+            chunk_default_width_ticks: int(
                 "chunk.default_width_ticks",
-                path,
-                chunk.default_width_ticks,
-                |settings, value| settings.chunk_default_width_ticks = value,
-            );
-            self.apply_if_allowed(
-                SettingScope::ProjectOrServerOnly,
-                layer,
-                "chunk.width_ticks",
-                path,
-                chunk.width_ticks,
-                |settings, value| settings.chunk_width_ticks = Some(value),
-            );
-            self.apply_if_allowed(
-                SettingScope::Overridable,
-                layer,
+                defaults.chunk_default_width_ticks,
+            ),
+            chunk_width_ticks: match resolved.get("chunk.width_ticks") {
+                Some(FieldValue::Int(v)) => Some(*v),
+                _ => None,
+            },
+            chunk_unload_after_secs: int(
                 "chunk.unload_after_secs",
-                path,
-                chunk.unload_after_secs,
-                |settings, value| settings.chunk_unload_after_secs = value,
-            );
-            self.apply_if_allowed(
-                SettingScope::Overridable,
-                layer,
-                "chunk.keep_frequently_used",
-                path,
-                chunk.keep_frequently_used,
-                |settings, value| settings.chunk_keep_frequently_used = value,
-            );
-        }
-        if let Some(autosave) = partial.autosave {
-            self.apply_if_allowed(
-                SettingScope::UserOnly,
-                layer,
+                defaults.chunk_unload_after_secs as i64,
+            )
+            .max(0) as u64,
+            chunk_keep_frequently_used: match resolved.get("chunk.keep_frequently_used") {
+                Some(FieldValue::Bool(v)) => *v,
+                _ => defaults.chunk_keep_frequently_used,
+            },
+            autosave_interval_secs: int(
                 "autosave.interval_secs",
-                path,
-                autosave.interval_secs,
-                |settings, value| settings.autosave_interval_secs = value,
-            );
-            self.apply_if_allowed(
-                SettingScope::Overridable,
-                layer,
-                "autosave.generations",
-                path,
-                autosave.generations,
-                |settings, value| settings.autosave_generations = value,
-            );
-            self.apply_if_allowed(
-                SettingScope::UserOnly,
-                layer,
+                defaults.autosave_interval_secs as i64,
+            )
+            .max(0) as u64,
+            autosave_generations: int("autosave.generations", defaults.autosave_generations as i64)
+                .max(0) as u32,
+            autosave_max_total_bytes: int(
                 "autosave.max_total_bytes",
-                path,
-                autosave.max_total_bytes,
-                |settings, value| settings.autosave_max_total_bytes = value,
-            );
+                defaults.autosave_max_total_bytes as i64,
+            )
+            .max(0) as u64,
         }
     }
-
-    /// スコープが許す場合だけ値を適用します。
-    /// スコープ外の値は警告ログに残して無視します。
-    fn apply_if_allowed<T>(
-        &mut self,
-        scope: SettingScope,
-        layer: Layer,
-        key: &'static str,
-        path: &Path,
-        value: Option<T>,
-        apply: impl FnOnce(&mut Self, T),
-    ) {
-        let Some(value) = value else {
-            return;
-        };
-        if !scope.allows(layer) {
-            log::warn!(
-                "ignoring setting `{key}` in {}: not allowed in the {:?} scope",
-                path.display(),
-                layer
-            );
-            return;
-        }
-        apply(self, value);
-    }
-}
-
-/// 設定値の型です。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SettingValueKind {
-    Int,
-    UInt,
-    Bool,
-}
-
-/// 設定値です（層ファイルの読み書きに使います）。
-/// GUI へは guihlp の FFI で `FieldValue` に変換して渡します。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SettingValue {
-    Int(i64),
-    UInt(u64),
-    Bool(bool),
-}
-
-impl SettingValue {
-    /// この値の型を返します。
-    pub fn kind(&self) -> SettingValueKind {
-        match self {
-            SettingValue::Int(_) => SettingValueKind::Int,
-            SettingValue::UInt(_) => SettingValueKind::UInt,
-            SettingValue::Bool(_) => SettingValueKind::Bool,
-        }
-    }
-}
-
-/// 宣言済みキーの情報です（エディタが一覧表示に使います）。
-#[derive(Debug, Clone, Copy)]
-pub struct SettingKeyInfo {
-    /// ドット区切りのキー名（例: `chunk.unload_after_secs`）。
-    pub key: &'static str,
-    /// このキーが設定できるスコープ。
-    pub scope: SettingScope,
-    /// 値の型。
-    pub kind: SettingValueKind,
-    /// 既定値。`chunk.width_ticks` のように「未設定」が既定のキーは `None`。
-    pub default_value: Option<SettingValue>,
-}
-
-/// 宣言済みの全キーを返します。
-pub fn declared_keys() -> Vec<SettingKeyInfo> {
-    let defaults = AppSettings::default();
-    vec![
-        SettingKeyInfo {
-            key: "chunk.default_width_ticks",
-            scope: SettingScope::UserOnly,
-            kind: SettingValueKind::Int,
-            default_value: Some(SettingValue::Int(defaults.chunk_default_width_ticks)),
-        },
-        SettingKeyInfo {
-            key: "chunk.width_ticks",
-            scope: SettingScope::ProjectOrServerOnly,
-            kind: SettingValueKind::Int,
-            default_value: None,
-        },
-        SettingKeyInfo {
-            key: "chunk.unload_after_secs",
-            scope: SettingScope::Overridable,
-            kind: SettingValueKind::UInt,
-            default_value: Some(SettingValue::UInt(defaults.chunk_unload_after_secs)),
-        },
-        SettingKeyInfo {
-            key: "chunk.keep_frequently_used",
-            scope: SettingScope::Overridable,
-            kind: SettingValueKind::Bool,
-            default_value: Some(SettingValue::Bool(defaults.chunk_keep_frequently_used)),
-        },
-        SettingKeyInfo {
-            key: "autosave.interval_secs",
-            scope: SettingScope::UserOnly,
-            kind: SettingValueKind::UInt,
-            default_value: Some(SettingValue::UInt(defaults.autosave_interval_secs)),
-        },
-        SettingKeyInfo {
-            key: "autosave.generations",
-            scope: SettingScope::Overridable,
-            kind: SettingValueKind::UInt,
-            default_value: Some(SettingValue::UInt(u64::from(defaults.autosave_generations))),
-        },
-        SettingKeyInfo {
-            key: "autosave.max_total_bytes",
-            scope: SettingScope::UserOnly,
-            kind: SettingValueKind::UInt,
-            default_value: Some(SettingValue::UInt(defaults.autosave_max_total_bytes)),
-        },
-    ]
-}
-
-impl AppSettings {
-    /// 解決済みの実効値をキー名で引きます。未知のキーは `None` です。
-    pub fn value_of(&self, key: &str) -> Option<SettingValue> {
-        match key {
-            "chunk.default_width_ticks" => Some(SettingValue::Int(self.chunk_default_width_ticks)),
-            "chunk.width_ticks" => self.chunk_width_ticks.map(SettingValue::Int),
-            "chunk.unload_after_secs" => Some(SettingValue::UInt(self.chunk_unload_after_secs)),
-            "chunk.keep_frequently_used" => {
-                Some(SettingValue::Bool(self.chunk_keep_frequently_used))
-            }
-            "autosave.interval_secs" => Some(SettingValue::UInt(self.autosave_interval_secs)),
-            "autosave.generations" => Some(SettingValue::UInt(u64::from(self.autosave_generations))),
-            "autosave.max_total_bytes" => Some(SettingValue::UInt(self.autosave_max_total_bytes)),
-            _ => None,
-        }
-    }
-}
-
-/// 層ファイル（`settings.toml`）から、宣言済みキーの生値を読みます。
-///
-/// ファイルが無ければ空です。型が宣言と違う値は警告を残して除きます。
-pub fn read_layer_values(path: &Path) -> anyhow::Result<Vec<(String, SettingValue)>> {
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-    let text = fs::read_to_string(path)?;
-    let value: toml::Value = toml::from_str(&text)?;
-    let mut values = Vec::new();
-    for info in declared_keys() {
-        let Some((section, leaf)) = info.key.split_once('.') else {
-            continue;
-        };
-        let Some(raw) = value.get(section).and_then(|s| s.get(leaf)) else {
-            continue;
-        };
-        let parsed = match info.kind {
-            SettingValueKind::Int => raw.as_integer().map(SettingValue::Int),
-            SettingValueKind::UInt => raw
-                .as_integer()
-                .and_then(|v| u64::try_from(v).ok())
-                .map(SettingValue::UInt),
-            SettingValueKind::Bool => raw.as_bool().map(SettingValue::Bool),
-        };
-        match parsed {
-            Some(parsed) => values.push((info.key.to_string(), parsed)),
-            None => {
-                log::warn!(
-                    "ignoring setting `{}` in {}: type does not match the declaration",
-                    info.key,
-                    path.display()
-                );
-            }
-        }
-    }
-    Ok(values)
-}
-
-/// 層ファイルへキーを書き込みます（`None` でそのキーを削除＝既定値へ
-/// リセット）。他のキー（未知のキーを含む）は保持します。
-pub fn write_layer_value(
-    path: &Path,
-    key: &str,
-    value: Option<SettingValue>,
-) -> anyhow::Result<()> {
-    let (section, leaf) = key
-        .split_once('.')
-        .ok_or_else(|| anyhow::anyhow!("invalid setting key `{key}`"))?;
-    if !declared_keys().iter().any(|info| info.key == key) {
-        anyhow::bail!("unknown setting key `{key}`");
-    }
-    let mut doc = if path.exists() {
-        fs::read_to_string(path)?.parse::<toml_edit::DocumentMut>()?
-    } else {
-        toml_edit::DocumentMut::new()
-    };
-    match value {
-        Some(value) => {
-            let toml_value = match value {
-                SettingValue::Int(v) => toml_edit::Value::from(v),
-                SettingValue::UInt(v) => {
-                    let v = i64::try_from(v)
-                        .map_err(|_| anyhow::anyhow!("value {v} does not fit in TOML integers"))?;
-                    toml_edit::Value::from(v)
-                }
-                SettingValue::Bool(v) => toml_edit::Value::from(v),
-            };
-            let table = doc
-                .entry(section)
-                .or_insert_with(|| toml_edit::Item::Table(toml_edit::Table::new()))
-                .as_table_mut()
-                .ok_or_else(|| anyhow::anyhow!("settings section `{section}` is not a table"))?;
-            table[leaf] = toml_edit::Item::Value(toml_value);
-        }
-        None => {
-            if let Some(table) = doc.get_mut(section).and_then(|item| item.as_table_mut()) {
-                table.remove(leaf);
-            }
-        }
-    }
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(path, doc.to_string())?;
-    Ok(())
-}
-
-/// TOML ファイルを部分設定として読み込みます。
-///
-/// 存在しないファイルは空（何も指定なし）として扱います。
-/// 未知のキーは無視します（警告ログに残します）。
-fn load_partial(path: &Path) -> anyhow::Result<PartialAppSettings> {
-    if !path.exists() {
-        return Ok(PartialAppSettings::default());
-    }
-    let text = fs::read_to_string(path)?;
-    let value: toml::Value = toml::from_str(&text)?;
-    if let Some(table) = value.as_table() {
-        for key in table.keys() {
-            if key != "chunk" && key != "autosave" {
-                log::warn!("ignoring unknown settings section `{key}` in {}", path.display());
-            }
-        }
-        if let Some(chunk) = table.get("chunk").and_then(|v| v.as_table()) {
-            for key in chunk.keys() {
-                if !matches!(
-                    key.as_str(),
-                    "default_width_ticks"
-                        | "width_ticks"
-                        | "unload_after_secs"
-                        | "keep_frequently_used"
-                ) {
-                    log::warn!(
-                        "ignoring unknown setting `chunk.{key}` in {}",
-                        path.display()
-                    );
-                }
-            }
-        }
-        if let Some(autosave) = table.get("autosave").and_then(|v| v.as_table()) {
-            for key in autosave.keys() {
-                if !matches!(key.as_str(), "interval_secs" | "generations" | "max_total_bytes")
-                {
-                    log::warn!(
-                        "ignoring unknown setting `autosave.{key}` in {}",
-                        path.display()
-                    );
-                }
-            }
-        }
-    }
-    let partial: PartialAppSettings = value.try_into()?;
-    Ok(partial)
 }
 
 #[cfg(test)]

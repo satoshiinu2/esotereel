@@ -52,6 +52,7 @@ fn clip_default_properties_from_schema() {
         },
         default: FieldValue::Float(0.5),
         capability: None,
+        settings_scope: None,
     }];
     let defaults = ClipBindingValue::default_properties(&schema);
     assert_eq!(defaults.len(), 1);
@@ -136,6 +137,7 @@ fn clip_get_set_property_path() {
                 },
                 default: FieldValue::Float(10.0),
                 capability: None,
+                settings_scope: None,
             }],
         )]),
     );

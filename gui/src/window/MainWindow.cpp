@@ -2,7 +2,6 @@
 #include "WidgetManager.h"
 #include "ads_globals.h"
 #include "dialog/project/RecoveryDialog.h"
-#include "dialog/settings/AppSettingsDialog.h"
 #include "dialog/settings/SettingsDialog.h"
 #include "esotereel_gui_helper.h"
 #include "ffi/ProjectFiles.h"
@@ -125,10 +124,8 @@ void MainWindow::setupMenus(WidgetManager &widgetManager) {
     widgetManager.addToMenu(viewMenu, widgetManager.getDock("Assets"));
 
     QMenu *toolsMenu = menuBar()->addMenu(tr("Tools"));
-    QAction *settingsAction = toolsMenu->addAction(tr("Settings"));
+    QAction *settingsAction = toolsMenu->addAction(tr("Settings..."));
     connect(settingsAction, &QAction::triggered, this, &MainWindow::openSettingsDialog);
-    QAction *appSettingsAction = toolsMenu->addAction(tr("App Settings..."));
-    connect(appSettingsAction, &QAction::triggered, this, &MainWindow::openAppSettingsDialog);
 }
 
 MainWindow::MainWindow(ClientState &network, QWidget *parent) : QMainWindow(parent), windowState{&network} {
@@ -173,11 +170,6 @@ void MainWindow::refreshAssets() {
 void MainWindow::openSettingsDialog() {
     dialog::SettingsDialog settingsDialog(windowState, this);
     settingsDialog.exec();
-}
-
-void MainWindow::openAppSettingsDialog() {
-    dialog::AppSettingsDialog appSettingsDialog(windowState, this);
-    appSettingsDialog.exec();
 }
 
 void MainWindow::showRecoveryDialog() {

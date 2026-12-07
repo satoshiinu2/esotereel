@@ -7,7 +7,6 @@
 #include <map>
 #include <set>
 
-#include "ffi/Settings.h"
 #include "ffi/project/ClipProperty.h"
 #include "ffi/project/ShaderStack.h"
 

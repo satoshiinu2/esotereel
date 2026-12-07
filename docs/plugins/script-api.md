@@ -153,9 +153,11 @@ category = []
 label = "Test Int"
 default = 0
 kind = { type = "int", min = 0, max = 100 }
+scope = "user_only"
 ```
 
 - `key` にはプラグイン ID が補われ、`std:test_int` のような名前空間付き ID になります
+- `scope` は必須です。`user_only`（ユーザー設定のみ）／`project_or_server_only`（プロジェクト／サーバー設定のみ）／`overridable`（どの層でも設定可）のいずれかを宣言します
 - 設定値はユーザーの設定ファイルに名前空間付き ID をキーとして保存されます
 - プラグインが読み込まれる前に設定ファイルに書かれていた値は保持され、プラグインの読み込み後に適用されます
 

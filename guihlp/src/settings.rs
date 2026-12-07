@@ -1,9 +1,4 @@
-use std::collections::HashSet;
-
-use esotereel_lib::plugin::{
-    NamespacedID,
-    property::{PropertySchema, value::FieldTypeKind},
-};
+use esotereel_lib::plugin::property::{PropertySchema, value::FieldTypeKind};
 
 use crate::ffi::{field_value::CFieldValue, stringview::FfiOwnedString};
 
@@ -78,49 +73,4 @@ impl FfiPropertySchema {
             default_value,
         }
     }
-}
-
-pub fn get_all_fields(
-    settings: &esotereel_lib::plugin::settings::SettingsStore,
-) -> Vec<FfiPropertySchema> {
-    settings
-        .schema
-        .fields()
-        .iter()
-        .map(FfiPropertySchema::from_schema)
-        .collect()
-}
-
-pub fn get_value(
-    settings: &esotereel_lib::plugin::settings::SettingsStore,
-    key: &str,
-) -> anyhow::Result<Option<CFieldValue>> {
-    let key = NamespacedID::parse(key)?;
-    let value = settings
-        .get_value(&key)
-        .map(|value| CFieldValue::wrap_ffi(value));
-    Ok(value)
-}
-
-pub fn set_value(
-    settings: &mut esotereel_lib::plugin::settings::SettingsStore,
-    key: &str,
-    value: CFieldValue,
-) -> anyhow::Result<()> {
-    let key = NamespacedID::parse(key)?;
-    let field_value = value.unwrap_ffi()?;
-    settings.set_value(key, field_value)?;
-    Ok(())
-}
-
-pub fn get_categories(settings: &esotereel_lib::plugin::settings::SettingsStore) -> Vec<String> {
-    let mut categories = HashSet::new();
-    for field in settings.schema.fields() {
-        for cat in &field.category {
-            categories.insert(cat.clone());
-        }
-    }
-    let mut cats: Vec<_> = categories.into_iter().collect();
-    cats.sort();
-    cats
 }

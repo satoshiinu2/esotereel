@@ -1,309 +1,339 @@
-use std::{borrow::Cow, collections::HashMap, fs, path::Path};
+//! 統一された設定ストアです。
+//!
+//! 組み込みキー（`declared_keys`）とプラグインの設定スキーマを1つの
+//! レジストリに載せ、ユーザー層・プロジェクト層の2層で解決します。
+//! 値の型は `FieldValue` で、層ファイルは `settings.toml` です。
+//! ドットキー（`chunk.unload_after_secs`）は `[section]`＋`leaf`、
+//! 名前空間付きキー（`core:clip.canvas_width`）は引用符付きフラットキー
+//! として読み書きします（`lib::settings` 参照）。
+//!
+//! `core:log.level`／`core:log.filters` は起動前に要るため、層ファイル
+//! ではなく PreBootstrapSettings で永続化します（`core_backed`）。
+//! このストアはメモリ上の値を保持し、FFI 側が prebootstrap ファイルへの
+//! 保存を行います。
+
+use std::{collections::HashMap, path::Path};
 
 use anyhow::Context;
 
-use crate::plugin::{
-    NamespacedID,
-    property::{PropertyHost, PropertyKey, PropertySchema, value::FieldValue},
+use crate::{
+    plugin::property::{PropertySchema, value::FieldValue},
+    settings::{
+        Layer, LayerValues, SettingKeyInfo, SettingScope, check_value_against_kind, declared_keys,
+        read_layer_file, resolve_effective, write_layer_value,
+    },
 };
 
-/// 設定スキーマのレジストリです。
+/// 設定ストアです。
 ///
-/// プロパティスキーマのリストを保持し、フィールド情報を提供します。
-#[derive(Debug, Default)]
-pub struct SettingsSchemaRegistry {
-    fields: Vec<PropertySchema>,
-}
-
-impl SettingsSchemaRegistry {
-    /// 登録されているフィールドスライスを返します。
-    pub fn fields(&self) -> &[PropertySchema] {
-        &self.fields
-    }
-
-    /// フィールドリストからレジストリを構築します。
-    pub fn from_fields(fields: Vec<PropertySchema>) -> Self {
-        Self { fields }
-    }
-}
-
-/// 設定値のストアです。
-///
-/// スキーマと値のマップ、保留中の値を管理し、設定ファイルの読み書きを行います。
-#[derive(Debug, Default)]
+/// レジストリ（宣言済みキー）と、ユーザー層・プロジェクト層の値を保持します。
+/// 実効値は既定値の上にスコープが許す層の値を重ねて解決します。
+#[derive(Debug)]
 pub struct SettingsStore {
-    pub schema: SettingsSchemaRegistry,
-    values: HashMap<PropertyKey, FieldValue>,
-    pending_values: HashMap<String, toml::Value>,
+    registry: Vec<SettingKeyInfo>,
+    user: LayerValues,
+    project: LayerValues,
+    /// `project` がどのプロジェクトフォルダから読んだものか。
+    /// フォルダが変わったら `sync_project_layer` で読み直します。
+    loaded_project_folder: Option<String>,
 }
 
 impl SettingsStore {
-    /// フィールドリストからストアを構築します。
-    pub fn from_fields(fields: Vec<PropertySchema>) -> Self {
+    /// 組み込みキーだけのレジストリでストアを作ります。
+    pub fn new() -> Self {
         Self {
-            schema: SettingsSchemaRegistry::from_fields(fields),
-            values: HashMap::new(),
-            pending_values: HashMap::new(),
+            registry: declared_keys(),
+            user: LayerValues::default(),
+            project: LayerValues::default(),
+            loaded_project_folder: None,
         }
     }
 
-    /// プラグインフィールドからストアを構築します。
-    pub fn from_plugin_fields(plugin_fields: Vec<PropertySchema>) -> Self {
-        Self::from_fields(plugin_fields)
+    /// レジストリへの参照を返します。
+    pub fn registry(&self) -> &[SettingKeyInfo] {
+        &self.registry
     }
 
-    /// スキーマに基づき、まだ値が設定されていないキーにデフォルト値を設定します。
-    pub fn add_missing_from_schema(&mut self) {
-        for f in self.schema.fields() {
-            self.values
-                .entry(f.key.clone())
-                .or_insert_with(|| f.default.clone());
-        }
-        self.apply_pending_values();
-    }
-
-    /// 既存の設定スキーマと値を保ったまま、新しいスキーマを追加します。
+    /// プラグインの設定スキーマをレジストリへ追加します。
     ///
-    /// 重複するキーがある場合はエラーを返します。
+    /// スキーマはスコープを明示的に宣言しなければならず、未宣言はエラーです。
+    /// 重複するキーがある場合もエラーを返します。
     pub fn merge_fields(&mut self, fields: Vec<PropertySchema>) -> anyhow::Result<()> {
         for field in fields {
-            if self
-                .schema
-                .fields
-                .iter()
-                .any(|existing| existing.key == field.key)
-            {
-                anyhow::bail!("duplicate settings key: {}", field.key);
+            let scope = field.settings_scope.ok_or_else(|| {
+                anyhow::anyhow!(
+                    "setting key {} must declare a scope explicitly (user_only, project_or_server_only or overridable)",
+                    field.key
+                )
+            })?;
+            let key = field.key.address();
+            if self.registry.iter().any(|info| info.key == key) {
+                anyhow::bail!("duplicate settings key: {}", key);
             }
-            self.values
-                .entry(field.key.clone())
-                .or_insert_with(|| field.default.clone());
-            self.schema.fields.push(field);
+            self.registry.push(SettingKeyInfo {
+                key: key.clone(),
+                scope,
+                kind: field.kind.clone(),
+                default_value: Some(field.default.clone()),
+                category: field.category.clone(),
+                label: field.label.clone(),
+                core_backed: false,
+            });
+            // ファイルに先に書かれていた保留中の値を適用します。
+            self.apply_pending_for_key(&key);
         }
-        self.apply_pending_values();
         Ok(())
     }
 
-    /// 未知のキーは保留し、後からプラグインスキーマが追加された時に適用します。
-    pub async fn load_from_path(&mut self, path: &Path) -> anyhow::Result<()> {
-        self.pending_values = load_settings_values(path).await?;
-        self.apply_pending_values();
-        Ok(())
-    }
-
-    /// プラグイン読み込み後の通常設定を同期的に読み込みます。
-    pub fn load_from_path_sync(&mut self, path: &Path) -> anyhow::Result<()> {
-        if !path.exists() {
-            self.pending_values.clear();
-            return Ok(());
-        }
-        let text = fs::read_to_string(path)
-            .with_context(|| format!("failed to read settings file {}", path.display()))?;
-        let table: toml::Value = toml::from_str(&text)
-            .with_context(|| format!("failed to parse settings file {}", path.display()))?;
-        self.pending_values = table
-            .as_table()
-            .context("settings file root is not a table")?
-            .iter()
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect();
-        self.apply_pending_values();
-        Ok(())
-    }
-
-    fn apply_pending_values(&mut self) {
-        for field in &self.schema.fields {
-            if field.key.owner().plugin_id() == "core" {
-                continue;
-            }
-            let Some(value) = self.pending_values.get(&field.key.address()) else {
+    /// 保留中の生値を、レジストリにあるキーへ適用します。
+    fn apply_pending_for_key(&mut self, key: &str) {
+        let Some(info) = self.registry.iter().find(|info| info.key == key) else {
+            return;
+        };
+        for layer_values in [&mut self.user, &mut self.project] {
+            let Some(raw) = layer_values.pending.remove(key) else {
                 continue;
             };
-            match field.kind.parse_toml_to(value) {
+            match info.kind.parse_toml_to(&raw) {
                 Ok(value) => {
-                    self.values.insert(field.key.clone(), value);
+                    layer_values.values.insert(key.to_string(), value);
                 }
                 Err(error) => {
-                    log::warn!("Ignoring invalid setting {}: {}", field.key, error);
+                    log::warn!("Ignoring invalid setting {key}: {error}");
                 }
             }
         }
     }
 
-    /// 現在認識している値と未知キーをまとめて TOML へ保存します。
-    pub fn save_to_path(&self, path: &Path) -> anyhow::Result<()> {
-        let mut table = toml::map::Map::new();
-        for (key, value) in &self.pending_values {
-            if key.starts_with("core:") {
-                continue;
-            }
-            table.insert(key.clone(), value.clone());
-        }
-        for field in &self.schema.fields {
-            if field.key.owner().plugin_id() == "core" {
-                continue;
-            }
-            let Some(value) = self.values.get(&field.key) else {
-                continue;
-            };
-            let value = field_value_to_toml(&field.kind, value)
-                .with_context(|| format!("cannot serialize setting {}", field.key))?;
-            table.insert(field.key.address(), value);
-        }
+    /// レジストリからキー情報を引きます。
+    pub fn info(&self, key: &str) -> Option<&SettingKeyInfo> {
+        self.registry.iter().find(|info| info.key == key)
+    }
 
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).with_context(|| {
-                format!("failed to create settings directory {}", parent.display())
-            })?;
+    /// ユーザー層ファイルを読み込みます。
+    ///
+    /// `core:` で始まるキー（prebootstrap 永続化）のメモリ上の値は
+    /// 層ファイルには無いため、読み直しで消えないよう保持します。
+    pub fn load_user_layer(&mut self, path: &Path) -> anyhow::Result<()> {
+        let fresh = read_layer_file(path, &self.registry)
+            .with_context(|| format!("failed to load user settings from {}", path.display()))?;
+        let mut user = fresh;
+        for (key, value) in std::mem::take(&mut self.user.values) {
+            if self
+                .registry
+                .iter()
+                .any(|info| info.key == key && info.core_backed)
+            {
+                user.values.insert(key, value);
+            }
         }
-        let text = toml::to_string_pretty(&toml::Value::Table(table))?;
-        fs::write(path, text)
-            .with_context(|| format!("failed to write settings file {}", path.display()))?;
+        self.user = user;
         Ok(())
     }
 
-    /// ディスクから読み込めた値だけ上書きします。存在しないキーはデフォルトのまま残ります。
-    pub fn apply_loaded_setting(&mut self, loaded: HashMap<NamespacedID, FieldValue>) {
-        for (k, v) in loaded {
-            self.values.insert(PropertyKey::from_namespaced(k), v);
+    /// プロジェクトフォルダが変わっていたら、プロジェクト層ファイルを
+    /// 読み直します。フォルダが無ければプロジェクト層は空になります。
+    pub fn sync_project_layer(&mut self, project_dir: Option<&Path>) -> anyhow::Result<()> {
+        let folder = project_dir.map(|dir| dir.to_string_lossy().into_owned());
+        if folder == self.loaded_project_folder {
+            return Ok(());
         }
-    }
-
-    pub fn get_all_fields(&self) -> Vec<PropertySchema> {
-        self.schema.fields().to_vec()
-    }
-
-    /// 指定キーの値への参照を返します。
-    pub fn get_value(&self, key: &NamespacedID) -> Option<&FieldValue> {
-        self.values.get(&PropertyKey::from_namespaced(key.clone()))
-    }
-
-    /// 指定キーの値を設定します。スキーマに存在しないキーの場合はエラー。
-    pub fn set_value(&mut self, key: NamespacedID, value: FieldValue) -> anyhow::Result<()> {
-        let key = PropertyKey::from_namespaced(key);
-        // スキーマに存在するキーかチェック
-        if !self.schema.fields().iter().any(|f| f.key == key) {
-            anyhow::bail!("unknown settings key: {}", key);
-        }
-        self.values.insert(key, value);
+        self.loaded_project_folder = folder;
+        self.project = match project_dir {
+            Some(dir) => {
+                read_layer_file(&dir.join("settings.toml"), &self.registry).with_context(|| {
+                    format!(
+                        "failed to load project settings from {}",
+                        dir.join("settings.toml").display()
+                    )
+                })?
+            }
+            None => LayerValues::default(),
+        };
         Ok(())
     }
 
-    /// 登録されているカテゴリの一覧を返します。
+    /// 解決済みの実効値をすべて返します。
+    pub fn effective_values(&self) -> HashMap<String, FieldValue> {
+        resolve_effective(
+            &self.registry,
+            &[(Layer::User, &self.user), (Layer::Project, &self.project)],
+        )
+    }
+
+    /// 指定キーの実効値を返します。未宣言のキーは `None` です。
+    pub fn effective_value(&self, key: &str) -> Option<FieldValue> {
+        self.effective_values().get(key).cloned()
+    }
+
+    /// 指定した層の生値を返します。未設定・未宣言のキーは `None` です。
+    pub fn layer_value(&self, layer: Layer, key: &str) -> Option<FieldValue> {
+        match layer {
+            Layer::User => self.user.values.get(key).cloned(),
+            Layer::Project => self.project.values.get(key).cloned(),
+            Layer::Server => None,
+        }
+    }
+
+    /// ある層から見た全エントリを返します（FFI の一覧表示用）。
+    pub fn list_for_layer(&self, layer: Layer) -> Vec<ListedSetting> {
+        let effective = self.effective_values();
+        self.registry
+            .iter()
+            .map(|info| ListedSetting {
+                key: info.key.clone(),
+                scope: info.scope,
+                editable_here: info.scope.allows(layer),
+                is_set: match layer {
+                    Layer::User => self.user.values.contains_key(&info.key),
+                    Layer::Project => self.project.values.contains_key(&info.key),
+                    Layer::Server => false,
+                },
+                layer_value: self.layer_value(layer, &info.key),
+                effective_value: effective.get(&info.key).cloned(),
+                default_value: info.default_value.clone(),
+                category: info.category.clone(),
+                label: info.label.clone(),
+                kind: info.kind.clone(),
+            })
+            .collect()
+    }
+
+    /// 層に値を設定します。層ファイルへ書き込み、メモリ上の層値も更新します。
+    ///
+    /// スコープ外の層・未宣言のキー・型に合わない値はエラーです。
+    /// `core:` で始まるキー（prebootstrap 永続化）はここでは扱わず、
+    /// `set_memory_value` を使ってください。
+    pub fn set_layer_value(
+        &mut self,
+        layer: Layer,
+        key: &str,
+        value: FieldValue,
+        file: &Path,
+    ) -> anyhow::Result<()> {
+        let info = self
+            .registry
+            .iter()
+            .find(|info| info.key == key)
+            .ok_or_else(|| anyhow::anyhow!("unknown setting key `{key}`"))?;
+        if info.core_backed {
+            anyhow::bail!(
+                "setting `{key}` is stored in the prebootstrap file, not in a layer file"
+            );
+        }
+        if !info.scope.allows(layer) {
+            anyhow::bail!("setting `{key}` cannot be set in this layer (scope)");
+        }
+        check_value_against_kind(&info.kind, &value)?;
+        write_layer_value(file, key, &info.kind, Some(&value))?;
+        match layer {
+            Layer::User => {
+                self.user.values.insert(key.to_string(), value);
+            }
+            Layer::Project => {
+                self.project.values.insert(key.to_string(), value);
+            }
+            Layer::Server => {
+                anyhow::bail!("server settings are not editable from the client");
+            }
+        }
+        Ok(())
+    }
+
+    /// 層からキーを削除します（＝既定値へリセット）。層ファイルとメモリ上の
+    /// 層値の両方から消します。
+    pub fn reset_layer_value(
+        &mut self,
+        layer: Layer,
+        key: &str,
+        file: &Path,
+    ) -> anyhow::Result<()> {
+        let info = self
+            .registry
+            .iter()
+            .find(|info| info.key == key)
+            .ok_or_else(|| anyhow::anyhow!("unknown setting key `{key}`"))?;
+        if info.core_backed {
+            anyhow::bail!(
+                "setting `{key}` is stored in the prebootstrap file, not in a layer file"
+            );
+        }
+        if !info.scope.allows(layer) {
+            anyhow::bail!("setting `{key}` cannot be set in this layer (scope)");
+        }
+        write_layer_value(file, key, &info.kind, None)?;
+        match layer {
+            Layer::User => {
+                self.user.values.remove(key);
+            }
+            Layer::Project => {
+                self.project.values.remove(key);
+            }
+            Layer::Server => {
+                anyhow::bail!("server settings are not editable from the client");
+            }
+        }
+        Ok(())
+    }
+
+    /// メモリ上のユーザー層の値を直接設定します（ファイルには書きません）。
+    ///
+    /// 起動時に PreBootstrapSettings から `core:log.*` の初期値を入れる場合と、
+    /// FFI が `core:` キーを prebootstrap ファイルへ保存する場合に使います。
+    pub fn set_memory_value(&mut self, key: &str, value: FieldValue) -> anyhow::Result<()> {
+        let info = self
+            .registry
+            .iter()
+            .find(|info| info.key == key)
+            .ok_or_else(|| anyhow::anyhow!("unknown setting key `{key}`"))?;
+        check_value_against_kind(&info.kind, &value)?;
+        self.user.values.insert(key.to_string(), value);
+        Ok(())
+    }
+
+    /// メモリ上のユーザー層の値を消します（実効値は既定値に戻ります）。
+    ///
+    /// `core:` キーのリセットに使います（prebootstrap ファイルへの保存は
+    /// 呼び出し側が行います）。
+    pub fn reset_memory_value(&mut self, key: &str) -> anyhow::Result<()> {
+        if self.registry.iter().find(|info| info.key == key).is_none() {
+            anyhow::bail!("unknown setting key `{key}`");
+        }
+        self.user.values.remove(key);
+        Ok(())
+    }
+
+    /// 登録されているカテゴリ（` > ` で連結したもの）の一覧を返します。
     pub fn get_categories(&self) -> Vec<String> {
         let mut categories = std::collections::HashSet::new();
-        for field in self.schema.fields() {
-            for cat in &field.category {
-                categories.insert(cat.clone());
+        for info in &self.registry {
+            if !info.category.is_empty() {
+                categories.insert(info.category.join(" > "));
             }
         }
         let mut cats: Vec<_> = categories.into_iter().collect();
         cats.sort();
         cats
     }
+}
 
-    /// 指定カテゴリに属するフィールドの一覧を返します。
-    pub fn get_fields_by_category(&self, category: &str) -> Vec<PropertySchema> {
-        self.schema
-            .fields()
-            .iter()
-            .filter(|f| f.category.contains(&category.to_string()))
-            .cloned()
-            .collect()
-    }
-
-    /// スキーマに基づき、まだ値が設定されていないキーにデフォルト値を設定します。
-    pub fn fill_missing_defaults(&mut self, schema: &SettingsSchemaRegistry) {
-        for f in schema.fields() {
-            self.values
-                .entry(f.key.clone())
-                .or_insert_with(|| f.default.clone());
-        }
+impl Default for SettingsStore {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
-/// `FieldValue` を TOML 値に変換します。
-fn field_value_to_toml(
-    kind: &crate::plugin::property::value::FieldTypeKind,
-    value: &FieldValue,
-) -> anyhow::Result<toml::Value> {
-    use crate::plugin::property::value::FieldTypeKind;
-
-    let value = match (kind, value) {
-        (FieldTypeKind::Bool, FieldValue::Bool(value)) => toml::Value::Boolean(*value),
-        (FieldTypeKind::Int { .. }, FieldValue::Int(value)) => toml::Value::Integer(*value),
-        (FieldTypeKind::Float { .. }, FieldValue::Float(value)) => toml::Value::Float(*value),
-        (FieldTypeKind::Enum { .. }, FieldValue::Enum(value) | FieldValue::String(value))
-        | (FieldTypeKind::String, FieldValue::String(value))
-        | (FieldTypeKind::FilePath { .. }, FieldValue::String(value))
-        | (FieldTypeKind::Color, FieldValue::String(value)) => toml::Value::String(value.clone()),
-        (FieldTypeKind::AssetRef, FieldValue::AssetRef(value)) => {
-            toml::Value::String(value.to_string())
-        }
-        (FieldTypeKind::FilePath { .. }, FieldValue::Path(paths)) => toml::Value::Array(
-            paths
-                .iter()
-                .map(|path| toml::Value::String(path.to_string_lossy().into_owned()))
-                .collect(),
-        ),
-        (FieldTypeKind::Color, FieldValue::Color(color)) => toml::Value::String(format!(
-            "#{:02X}{:02X}{:02X}{:02X}",
-            (color.r * 255.0) as u8,
-            (color.g * 255.0) as u8,
-            (color.b * 255.0) as u8,
-            (color.a * 255.0) as u8
-        )),
-        (FieldTypeKind::Array { item_kind }, FieldValue::Array(values)) => toml::Value::Array(
-            values
-                .iter()
-                .map(|value| field_value_to_toml(item_kind, value))
-                .collect::<anyhow::Result<Vec<_>>>()?,
-        ),
-        (FieldTypeKind::Map { value_kind, .. }, FieldValue::Map(values)) => {
-            let mut map = toml::map::Map::new();
-            for (key, value) in values {
-                map.insert(key.clone(), field_value_to_toml(value_kind, value)?);
-            }
-            toml::Value::Table(map)
-        }
-        _ => anyhow::bail!("field value does not match its setting kind"),
-    };
-    Ok(value)
-}
-
-impl PropertyHost for SettingsStore {
-    fn properties(&self) -> Cow<'_, [PropertySchema]> {
-        Cow::Borrowed(self.schema.fields())
-    }
-
-    fn get_value(&self, key: &PropertyKey) -> Option<&FieldValue> {
-        self.values.get(key)
-    }
-
-    fn set_value(&mut self, key: PropertyKey, value: FieldValue) -> anyhow::Result<()> {
-        if !self.schema.fields().iter().any(|f| f.key == key) {
-            anyhow::bail!("unknown settings key: {}", key);
-        }
-        self.values.insert(key, value);
-        Ok(())
-    }
-}
-
-/// 設定ファイルから値を非同期で読み込みます。
-pub async fn load_settings_values(path: &Path) -> anyhow::Result<HashMap<String, toml::Value>> {
-    if !path.exists() {
-        return Ok(HashMap::new());
-    }
-    let text = tokio::fs::read_to_string(path)
-        .await
-        .with_context(|| format!("failed to read settings file at {}", path.display()))?;
-    let table: toml::Value = toml::from_str(&text)
-        .with_context(|| format!("failed to parse settings file at {}", path.display()))?;
-    let map = table
-        .as_table()
-        .ok_or_else(|| anyhow::anyhow!("settings file root is not a table"))?
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    Ok(map)
+/// ある層から見た設定エントリ1件です。FFI の `CAppSetting` に対応します。
+#[derive(Debug, Clone)]
+pub struct ListedSetting {
+    pub key: String,
+    pub scope: SettingScope,
+    pub editable_here: bool,
+    pub is_set: bool,
+    pub layer_value: Option<FieldValue>,
+    pub effective_value: Option<FieldValue>,
+    pub default_value: Option<FieldValue>,
+    pub category: Vec<String>,
+    pub label: String,
+    pub kind: crate::plugin::property::value::FieldTypeKind,
 }

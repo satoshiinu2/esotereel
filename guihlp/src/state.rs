@@ -1,6 +1,7 @@
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::HashSet,
     ops::Range,
+    path::PathBuf,
     sync::{Arc, Mutex, RwLock},
 };
 
@@ -9,13 +10,7 @@ use esotereel_lib::{
     decode::streamplayer::StreamPlayer,
     dirs::Directories,
     plugin::{
-        property::{
-            value::{FieldTypeKind, FieldValue},
-            PropertyKey, PropertySchema,
-        },
-        settings::SettingsStore,
-        toolbar::ToolbarStore,
-        NamespacedID, PluginLoader,
+        PluginLoader, property::value::FieldValue, settings::SettingsStore, toolbar::ToolbarStore,
     },
     prebootstrap::PreBootstrapSettings,
     project::{
@@ -116,38 +111,6 @@ pub struct ProjectOpenedInfo {
     pub status: VersionStatus,
 }
 
-fn core_settings_schema() -> anyhow::Result<Vec<PropertySchema>> {
-    let levels = vec!["Off", "Error", "Warn", "Info", "Debug", "Trace"]
-        .into_iter()
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    let level_kind = FieldTypeKind::Enum {
-        options: levels.clone(),
-    };
-
-    Ok(vec![
-        PropertySchema {
-            key: PropertyKey::from_namespaced(NamespacedID::new("core", "log.level")?),
-            category: vec!["Core > Logging".to_owned()],
-            label: "Default Log Level".to_owned(),
-            kind: level_kind.clone(),
-            default: FieldValue::Enum("Info".to_owned()),
-            capability: None,
-        },
-        PropertySchema {
-            key: PropertyKey::from_namespaced(NamespacedID::new("core", "log.filters")?),
-            category: vec!["Core > Logging".to_owned()],
-            label: "Log ID Filters".to_owned(),
-            kind: FieldTypeKind::Map {
-                value_kind: Box::new(level_kind),
-                known_keys: None,
-            },
-            default: FieldValue::Map(BTreeMap::new()),
-            capability: None,
-        },
-    ])
-}
-
 impl ClientState {
     pub fn new(gui_callbacks: GuiCallbacks, dirs_def: Directories) -> Self {
         let prebootstrap_settings = dirs_def
@@ -158,16 +121,12 @@ impl ClientState {
                 PreBootstrapSettings::default()
             });
 
-        let mut settings = SettingsStore::from_fields(
-            core_settings_schema().expect("built-in settings schema must be valid"),
-        );
-        settings.add_missing_from_schema();
-        let log_level_key = NamespacedID::new("core", "log.level").expect("valid core settings ID");
-        let log_filters_key =
-            NamespacedID::new("core", "log.filters").expect("valid core settings ID");
+        // 組み込みキーは SettingsStore::new() のレジストリに含まれる。
+        // core:log.* の初期値は prebootstrap ファイルから入れる。
+        let mut settings = SettingsStore::new();
         settings
-            .set_value(
-                log_level_key,
+            .set_memory_value(
+                "core:log.level",
                 FieldValue::Enum(prebootstrap_settings.logging.level.as_name().to_owned()),
             )
             .expect("built-in log level setting must exist");
@@ -178,7 +137,7 @@ impl ClientState {
             .map(|(target, level)| (target.clone(), FieldValue::Enum(level.as_name().to_owned())))
             .collect();
         settings
-            .set_value(log_filters_key, FieldValue::Map(log_filters))
+            .set_memory_value("core:log.filters", FieldValue::Map(log_filters))
             .expect("built-in log filters setting must exist");
 
         // 異常終了の検知: 正常終了マーカーが残っていれば前回は異常終了。
@@ -240,22 +199,19 @@ impl ClientState {
     }
 
     pub fn apply_logging_settings(&self) {
-        let level_key = NamespacedID::new("core", "log.level").expect("valid core settings ID");
-        let filters_key = NamespacedID::new("core", "log.filters").expect("valid core settings ID");
-
         let Ok(settings) = self.settings.read_or_err() else {
             return;
         };
 
         if let Some(FieldValue::Enum(level) | FieldValue::String(level)) =
-            settings.get_value(&level_key)
+            settings.effective_value("core:log.level").as_ref()
         {
             if let Some(level) = crate::logger::level_filter_from_name(level) {
                 crate::logger::set_default_log_level(level);
             }
         }
 
-        if let Some(FieldValue::Map(filters)) = settings.get_value(&filters_key) {
+        if let Some(FieldValue::Map(filters)) = settings.effective_value("core:log.filters") {
             let filters = filters
                 .iter()
                 .filter_map(|(target, value)| {
@@ -273,19 +229,17 @@ impl ClientState {
 
     pub fn save_prebootstrap_settings(&self) -> anyhow::Result<()> {
         let mut settings = PreBootstrapSettings::default();
-        let level_key = NamespacedID::new("core", "log.level")?;
-        let filters_key = NamespacedID::new("core", "log.filters")?;
 
         let store = self.settings.read_or_err()?;
 
         if let Some(FieldValue::Enum(level) | FieldValue::String(level)) =
-            store.get_value(&level_key)
+            store.effective_value("core:log.level").as_ref()
         {
             if let Some(level) = esotereel_lib::prebootstrap::LogLevel::parse(level) {
                 settings.logging.level = level;
             }
         }
-        if let Some(FieldValue::Map(filters)) = store.get_value(&filters_key) {
+        if let Some(FieldValue::Map(filters)) = store.effective_value("core:log.filters") {
             settings.logging.filters = filters
                 .iter()
                 .filter_map(|(target, value)| {
@@ -359,11 +313,19 @@ impl HostState for ClientState {
         {
             let mut settings = self.settings.write_or_err()?;
             settings.merge_fields(schemas)?;
-            settings.add_missing_from_schema();
             if let Ok(path) = self.dir.client_settings_path() {
-                if let Err(error) = settings.load_from_path_sync(&path) {
+                if let Err(error) = settings.load_user_layer(&path) {
                     log::warn!("Failed to load normal settings: {error}");
                 }
+            }
+            let project_dir = self
+                .current_project_folder
+                .read_or_err()
+                .ok()
+                .and_then(|guard| guard.clone())
+                .map(PathBuf::from);
+            if let Err(error) = settings.sync_project_layer(project_dir.as_deref()) {
+                log::warn!("Failed to load project settings: {error}");
             }
         } // settings の write ガードはここで解放（apply_logging_settings が read を取るため）
         self.apply_logging_settings();

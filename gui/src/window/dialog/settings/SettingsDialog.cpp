@@ -1,228 +1,231 @@
 #include "SettingsDialog.h"
+#include "ffi/AppSettingsFiles.h"
 #include "window/MainWindow.h"
 #include "window/dialog/property/FieldControlFactory.h"
 
-#include <QFont>
-#include <QFormLayout>
-#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
-#include <QScrollArea>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QPushButton>
 #include <QVBoxLayout>
 
 namespace esotereel::window::dialog {
 
-using SettingsFieldType = esotereel_gui_helper::SettingsFieldType;
+namespace {
+constexpr int kLayerUser = 0;
+constexpr int kLayerProject = 1;
 
-SettingsDialog::SettingsDialog(WindowGState &windowState, QWidget *parent) : QDialog(parent), windowState(windowState) {
-    setWindowTitle("Settings");
-    resize(900, 600);
-
-    setupUI();
-    loadSettings();
+QString scopeText(CSettingScope scope) {
+    switch (scope) {
+    case CSettingScope::UserOnly:
+        return QStringLiteral("user only");
+    case CSettingScope::ProjectOrServerOnly:
+        return QStringLiteral("project/server only");
+    case CSettingScope::Overridable:
+        return QStringLiteral("overridable");
+    }
+    return QStringLiteral("overridable");
 }
 
-void SettingsDialog::setupUI() {
-    auto *mainLayout = new QVBoxLayout(this);
+QString valueText(const std::optional<FieldValue> &value) {
+    if (!value.has_value()) {
+        return QString();
+    }
+    if (const auto b = value->asBool()) {
+        return *b ? QStringLiteral("true") : QStringLiteral("false");
+    }
+    if (const auto i = value->asInt()) {
+        return QString::number(*i);
+    }
+    if (const auto f = value->asFloat()) {
+        return QString::number(*f);
+    }
+    if (const auto s = value->asQString()) {
+        return *s;
+    }
+    return QStringLiteral("?");
+}
+} // namespace
 
-    // Search bar
+SettingsDialog::SettingsDialog(WindowGState &windowState, QWidget *parent)
+    : QDialog(parent), windowState(windowState) {
+    setWindowTitle(tr("Settings"));
+    resize(900, 480);
+
+    auto *mainLayout = new QVBoxLayout(this);
+    mainLayout->addWidget(new QLabel(
+        tr("Layered settings (defaults < user < project). Out-of-scope keys are "
+           "disabled in that tab. Resetting a value clears the key in that layer.")));
+
     auto *searchLayout = new QHBoxLayout();
-    searchLayout->addWidget(new QLabel("Search:"));
+    searchLayout->addWidget(new QLabel(tr("Search:")));
     searchEdit = new QLineEdit();
-    searchEdit->setPlaceholderText("Search settings...");
-    connect(searchEdit, &QLineEdit::textChanged, this, &SettingsDialog::onSearchTextChanged);
+    searchEdit->setPlaceholderText(tr("Search settings..."));
+    connect(searchEdit, &QLineEdit::textChanged, this, &SettingsDialog::applySearchFilter);
     searchLayout->addWidget(searchEdit);
     mainLayout->addLayout(searchLayout);
 
-    // Splitter for categories and settings
-    splitter = new QSplitter(Qt::Horizontal);
+    tabs = new QTabWidget();
+    userTable = new QTableWidget();
+    projectTable = new QTableWidget();
+    tabs->addTab(userTable, tr("User"));
+    tabs->addTab(projectTable, tr("Project"));
+    mainLayout->addWidget(tabs);
 
-    // Category tree (left side)
-    categoryTree = new QTreeWidget();
-    categoryTree->setHeaderLabel("Categories");
-    categoryTree->setMaximumWidth(250);
-    categoryTree->setMinimumWidth(150);
-    connect(categoryTree, &QTreeWidget::itemClicked, this, &SettingsDialog::onCategorySelected);
-    splitter->addWidget(categoryTree);
+    auto *closeButton = new QPushButton(tr("Close"));
+    connect(closeButton, &QPushButton::clicked, this, &QDialog::accept);
+    mainLayout->addWidget(closeButton);
 
-    // Settings list (right side)
-    settingsList = new QListWidget();
-    settingsList->setAlternatingRowColors(true);
-    splitter->addWidget(settingsList);
-
-    splitter->setStretchFactor(0, 0);
-    splitter->setStretchFactor(1, 1);
-    mainLayout->addWidget(splitter);
-
-    // Buttons
-    auto *buttonLayout = new QHBoxLayout();
-    buttonLayout->addStretch();
-
-    resetButton = new QPushButton("Reset to Defaults");
-    connect(resetButton, &QPushButton::clicked, this, &SettingsDialog::onResetButtonClicked);
-    buttonLayout->addWidget(resetButton);
-
-    okButton = new QPushButton("OK");
-    connect(okButton, &QPushButton::clicked, this, &SettingsDialog::onOkButtonClicked);
-    buttonLayout->addWidget(okButton);
-
-    applyButton = new QPushButton("Apply");
-    connect(applyButton, &QPushButton::clicked, this, &SettingsDialog::onApplyButtonClicked);
-    buttonLayout->addWidget(applyButton);
-
-    cancelButton = new QPushButton("Cancel");
-    connect(cancelButton, &QPushButton::clicked, this, &QDialog::reject);
-    buttonLayout->addWidget(cancelButton);
-
-    mainLayout->addLayout(buttonLayout);
+    connect(tabs, &QTabWidget::currentChanged, this,
+            [this](int index) { loadLayer(index == 0 ? kLayerUser : kLayerProject); });
+    loadLayer(kLayerUser);
 }
 
-void SettingsDialog::loadSettings() {
-    auto fieldsResult = Settings::getAllFields(windowState.state);
-    if (fieldsResult.isOk()) {
-        allFields = fieldsResult.unwrap();
-    } else {
-        auto err = fieldsResult.getError();
-        assert(err.has_value());
-        qWarning() << "Failed to get fields:" << QString::fromStdString(*err);
-    }
+void SettingsDialog::loadLayer(int layer) {
+    QTableWidget *table = layer == kLayerUser ? userTable : projectTable;
+    table->clear();
+    table->setColumnCount(6);
+    table->setHorizontalHeaderLabels({tr("Setting"), tr("Category"), tr("Value"), tr("Effective"),
+                                      tr("Default"), tr("Scope / Reset")});
+    table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    entries.clear();
+    resetButtons.clear();
 
-    fieldsByCategory.clear();
-    for (const auto &field : allFields) {
-        QString category = field.category.isEmpty() ? "General" : field.category;
-        fieldsByCategory[category].append(field);
-    }
-
-    populateCategories();
-}
-
-void SettingsDialog::populateCategories() {
-    categoryTree->clear();
-
-    QStringList categories;
-    auto categoriesResult = Settings::getCategories(windowState.state);
-    if (categoriesResult.isOk()) {
-        categories = categoriesResult.unwrap();
-    } else {
-        auto err = categoriesResult.getError();
-        assert(err.has_value());
-        qWarning() << "Failed to get categories:" << QString::fromStdString(*err);
-    }
-
-    if (categories.isEmpty()) {
-        categories = fieldsByCategory.keys();
-    }
-
-    for (const QString &category : categories) {
-        auto *item = new QTreeWidgetItem(categoryTree);
-        item->setText(0, category);
-        item->setData(0, Qt::UserRole, category);
-    }
-
-    if (categoryTree->topLevelItemCount() > 0) {
-        categoryTree->setCurrentItem(categoryTree->topLevelItem(0));
-        populateSettings(categoryTree->topLevelItem(0)->text(0));
-    }
-}
-
-void SettingsDialog::populateSettings(const QString &category) {
-    settingsList->clear();
-
-    QString searchCategory = category.isEmpty() ? "General" : category;
-    QVector<SettingsField> fields = fieldsByCategory.value(searchCategory);
-
-    for (const auto &field : fields) {
-        auto *item = new QListWidgetItem(settingsList);
-        item->setText(field.label);
-        item->setData(Qt::UserRole, QVariant::fromValue(field));
-
-        QWidget *widget = createControlForField(field);
-        item->setSizeHint(widget->sizeHint());
-        settingsList->setItemWidget(item, widget);
-    }
-}
-
-// フィールド1つ分の「ラベル + コントロール」の組み立てだけをここで行い、
-// コントロール自体の生成とSettingsへのバインドはFieldControlFactoryに委譲する。
-QWidget *SettingsDialog::createControlForField(const SettingsField &field) {
-    auto *container = new QWidget();
-    auto *layout = new QVBoxLayout(container);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(2);
-
-    auto *nameLabel = new QLabel(field.label);
-    QFont labelFont = nameLabel->font();
-    labelFont.setBold(true);
-    nameLabel->setFont(labelFont);
-    layout->addWidget(nameLabel);
-
-    widget::FieldBinding binding;
-    binding.getValue = [this, field]() {
-        FieldValue value = field.defaultValue;
-        auto result = Settings::getValue(windowState.state, field.key);
-        if (result.isOk()) {
-            value = result.unwrap();
-        }
-        return value;
-    };
-    binding.setValue = [this, field](const FieldValue &value) {
-        Settings::setValue(windowState.state, field.key, value);
-    };
-
-    QWidget *control = widget::FieldControlFactory::createControl(field, binding);
-    layout->addWidget(control);
-
-    return container;
-}
-
-void SettingsDialog::onCategorySelected(QTreeWidgetItem *item, int column) {
-    Q_UNUSED(column);
-    if (item) {
-        QString category = item->data(0, Qt::UserRole).toString();
-        populateSettings(category);
-    }
-}
-
-void SettingsDialog::onSearchTextChanged(const QString &text) {
-    if (text.isEmpty()) {
-        if (categoryTree->currentItem()) {
-            populateSettings(categoryTree->currentItem()->text(0));
-        }
+    auto result = AppSettingsFiles::list(windowState.state, static_cast<uint8_t>(layer));
+    if (result.isError()) {
+        table->setRowCount(1);
+        auto *item = new QTableWidgetItem(
+            tr("Unavailable: %1").arg(QString::fromStdString(*result.getError())));
+        table->setItem(0, 0, item);
+        table->setSpan(0, 0, 1, 6);
         return;
     }
 
-    settingsList->clear();
+    entries = result.unwrap();
+    table->setRowCount(entries.size());
+    for (int row = 0; row < entries.size(); ++row) {
+        const auto &entry = entries[row];
+        auto *keyItem = new QTableWidgetItem(entry.label.isEmpty() ? entry.key : entry.label);
+        keyItem->setFlags(Qt::ItemIsEnabled);
+        keyItem->setToolTip(entry.key);
+        if (!entry.isSet) {
+            keyItem->setToolTip(entry.key + tr("\nNot set in this layer"));
+        }
+        table->setItem(row, 0, keyItem);
 
-    for (const auto &field : allFields) {
-        if (field.label.contains(text, Qt::CaseInsensitive) || field.key.contains(text, Qt::CaseInsensitive)) {
-            auto *item = new QListWidgetItem(settingsList);
-            item->setText(field.label);
-            item->setData(Qt::UserRole, QVariant::fromValue(field));
+        auto *categoryItem = new QTableWidgetItem(entry.category);
+        categoryItem->setFlags(Qt::ItemIsEnabled);
+        table->setItem(row, 1, categoryItem);
 
-            QWidget *widget = createControlForField(field);
-            item->setSizeHint(widget->sizeHint());
-            settingsList->setItemWidget(item, widget);
+        // 値の編集コントロールはクリッププロパティと共通の Factory で作る。
+        // 表示する値は、この層の値 → 実効値 → 既定値の順で最初にあるもの。
+        SettingsField field;
+        field.key = entry.key;
+        field.label = entry.label.isEmpty() ? entry.key : entry.label;
+        field.category = entry.category;
+        field.kindType = entry.kindType;
+        if (entry.defaultValue.has_value()) {
+            field.defaultValue = *entry.defaultValue;
+        }
+        widget::FieldBinding binding;
+        binding.getValue = [this, row]() {
+            const AppSettingEntry &current = entries[row];
+            if (current.layerValue.has_value()) {
+                return *current.layerValue;
+            }
+            if (current.effectiveValue.has_value()) {
+                return *current.effectiveValue;
+            }
+            if (current.defaultValue.has_value()) {
+                return *current.defaultValue;
+            }
+            return FieldValue::fromInt(0);
+        };
+        binding.setValue = [this, layer, key = entry.key](const FieldValue &value) {
+            commitFieldValue(layer, key, value);
+        };
+        QWidget *control = widget::FieldControlFactory::createControl(field, binding);
+        control->setEnabled(entry.editableHere);
+        table->setCellWidget(row, 2, control);
+
+        auto *effectiveItem = new QTableWidgetItem(valueText(entry.effectiveValue));
+        effectiveItem->setFlags(Qt::ItemIsEnabled);
+        table->setItem(row, 3, effectiveItem);
+        auto *defaultItem = new QTableWidgetItem(valueText(entry.defaultValue));
+        defaultItem->setFlags(Qt::ItemIsEnabled);
+        table->setItem(row, 4, defaultItem);
+
+        auto *resetButton = new QPushButton(tr("Reset"));
+        resetButton->setEnabled(entry.editableHere && entry.isSet);
+        resetButton->setToolTip(scopeText(entry.scope));
+        connect(resetButton, &QPushButton::clicked, this,
+                [this, layer, key = entry.key]() { resetKey(layer, key); });
+        table->setCellWidget(row, 5, resetButton);
+        resetButtons.push_back(resetButton);
+    }
+    applySearchFilter();
+}
+
+void SettingsDialog::applySearchFilter() {
+    const QString text = searchEdit ? searchEdit->text() : QString();
+    QTableWidget *table = tabs->currentWidget() == projectTable ? projectTable : userTable;
+    for (int row = 0; row < entries.size(); ++row) {
+        const auto &entry = entries[row];
+        bool visible = text.isEmpty() || entry.key.contains(text, Qt::CaseInsensitive) ||
+                       entry.label.contains(text, Qt::CaseInsensitive) ||
+                       entry.category.contains(text, Qt::CaseInsensitive);
+        table->setRowHidden(row, !visible);
+    }
+}
+
+void SettingsDialog::commitFieldValue(int layer, const QString &key, const FieldValue &value) {
+    auto result =
+        AppSettingsFiles::setValue(windowState.state, static_cast<uint8_t>(layer), key, value);
+    if (result.isError()) {
+        QMessageBox::warning(this, tr("Settings"),
+                             QString::fromStdString(*result.getError()));
+        loadLayer(layer);
+        return;
+    }
+    refreshRowTexts(layer);
+}
+
+void SettingsDialog::refreshRowTexts(int layer) {
+    auto result = AppSettingsFiles::list(windowState.state, static_cast<uint8_t>(layer));
+    if (result.isError()) {
+        return;
+    }
+    const auto fresh = result.unwrap();
+    if (fresh.size() != entries.size()) {
+        return;
+    }
+    entries = fresh;
+    QTableWidget *table = layer == kLayerUser ? userTable : projectTable;
+    for (int row = 0; row < entries.size(); ++row) {
+        const auto &entry = entries[row];
+        if (auto *keyItem = table->item(row, 0)) {
+            keyItem->setToolTip(entry.isSet ? entry.key
+                                            : entry.key + tr("\nNot set in this layer"));
+        }
+        if (auto *effectiveItem = table->item(row, 3)) {
+            effectiveItem->setText(valueText(entry.effectiveValue));
+        }
+        if (row < resetButtons.size()) {
+            resetButtons[row]->setEnabled(entry.editableHere && entry.isSet);
         }
     }
 }
 
-void SettingsDialog::onApplyButtonClicked() {
-    // Settings are already applied in real-time via the bindings above.
-}
-
-void SettingsDialog::onOkButtonClicked() {
-    accept();
-}
-
-void SettingsDialog::onResetButtonClicked() {
-    for (const auto &field : allFields) {
-        Settings::setValue(windowState.state, field.key, field.defaultValue);
+void SettingsDialog::resetKey(int layer, const QString &key) {
+    auto result = AppSettingsFiles::reset(windowState.state, static_cast<uint8_t>(layer), key);
+    if (result.isError()) {
+        QMessageBox::warning(this, tr("Settings"),
+                             QString::fromStdString(*result.getError()));
     }
-
-    if (categoryTree->currentItem()) {
-        populateSettings(categoryTree->currentItem()->text(0));
-    }
+    loadLayer(layer);
 }
 
 } // namespace esotereel::window::dialog

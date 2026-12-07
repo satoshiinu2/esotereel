@@ -4,7 +4,7 @@
 #include "ffi/InternalServer.h"
 #include "ffi/ProjectFiles.h"
 #include "ffi/Requests.h"
-#include "ffi/Settings.h"
+#include "ffi/AppSettingsFiles.h"
 #include "ffi/StringView.h"
 #include "network/boot.h"
 #include "window/MainWindow.h"
@@ -58,7 +58,7 @@ int main(int argc, char **argv) {
         ClientState n(callbacks, stdPluginDir, workingDir);
         state = &n;
 
-        Settings::applyQtLogSettings(&n);
+        AppSettingsFiles::applyQtLogSettings(&n);
         n.logDirectoriesInfo();
         n.bootstrap();
 

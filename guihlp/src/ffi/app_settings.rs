@@ -1,37 +1,37 @@
-//! アプリ設定（lib の階層設定 TOML）の FFI です。
+//! 統一された設定の FFI です。
 //!
-//! プラグイン設定（`ffi::settings` の `SettingsStore`）とは別の仕組みで、
-//! こちらは `settings.toml` ファイルそのものを層ごとに読み書きします。
+//! 組み込みキーとプラグインの設定キーを1つのレジストリ（`SettingsStore`）
+//! で扱い、`settings.toml` ファイルを層ごとに読み書きします。
 //! 層は 0=ユーザー、1=プロジェクトです。プロジェクト層のファイルは、
 //! サーバーが現在開いているプロジェクトフォルダ内の `settings.toml` です。
 //!
 //! 値はクリッププロパティと同じ `CFieldValue` で受け渡しします。
-//! 設定の `UInt` は TOML の整数（i64）の範囲に限られるため、
-//! 境界で `Int` へ checked 変換します（範囲外はエラー）。
+//! `core:log.level`／`core:log.filters` は層ファイルではなく
+//! PreBootstrapSettings で永続化します（`core_backed`）。
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use esotereel_lib::{
-    plugin::property::value::FieldValue,
-    settings::{
-        declared_keys, read_layer_values, write_layer_value, AppSettings, Layer, SettingScope,
-        SettingValue, SettingValueKind,
-    },
+    plugin::property::value::{FieldTypeKind, FieldValue},
+    settings::{Layer, SettingScope},
     util::result::{EsotereelError, LockExt},
 };
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use crate::ffi::{
-    array::FfiArray,
-    field_value::CFieldValue,
-    option::FfiOption,
-    result::{FfiResult, FfiResultVoid},
-    state::ClientStateHandle,
-    stringview::{FfiOwnedString, FfiStringView},
+use crate::{
+    ffi::{
+        array::FfiArray,
+        field_value::CFieldValue,
+        option::FfiOption,
+        result::{FfiResult, FfiResultVoid},
+        state::ClientStateHandle,
+        stringview::{FfiOwnedString, FfiStringView},
+    },
+    settings::SettingsFieldType,
+    state::ClientState,
 };
-use crate::state::ClientState;
 
 /// `SettingScope` の C 表現です。
 #[repr(u8)]
@@ -52,12 +52,30 @@ impl From<SettingScope> for CSettingScope {
     }
 }
 
+fn settings_field_type(kind: &FieldTypeKind) -> SettingsFieldType {
+    match kind {
+        FieldTypeKind::Bool => SettingsFieldType::Bool,
+        FieldTypeKind::Int { .. } => SettingsFieldType::Int,
+        FieldTypeKind::Float { .. } => SettingsFieldType::Float,
+        FieldTypeKind::Enum { .. } => SettingsFieldType::Enum,
+        FieldTypeKind::String => SettingsFieldType::String,
+        FieldTypeKind::AssetRef => SettingsFieldType::AssetRef,
+        FieldTypeKind::FilePath { .. } => SettingsFieldType::FilePath,
+        FieldTypeKind::Color => SettingsFieldType::Color,
+        FieldTypeKind::Array { .. } => SettingsFieldType::Array,
+        FieldTypeKind::Map { .. } | FieldTypeKind::Group { .. } => SettingsFieldType::Map,
+    }
+}
+
 /// 宣言済みキー1件の、ある層から見た状態です。
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct CAppSetting {
     pub key: FfiOwnedString,
+    pub category: FfiOwnedString,
+    pub label: FfiOwnedString,
     pub scope: CSettingScope,
+    pub kind_type: SettingsFieldType,
     /// この層で編集できるかどうか（スコープ外なら false）。
     pub editable_here: bool,
     /// この層に値が設定されているかどうか。
@@ -107,39 +125,23 @@ fn layer_file(state: &ClientState, layer: Layer) -> anyhow::Result<PathBuf> {
     }
 }
 
-/// 設定値をプロパティ値へ変換します。
-///
-/// `UInt` は TOML の整数が i64 のため、設定ファイルに現れる値は
-/// i64 の範囲内に限られます。範囲外は黙って丸めずエラーにします。
-fn field_value_of(value: SettingValue) -> anyhow::Result<FieldValue> {
-    match value {
-        SettingValue::Int(value) => Ok(FieldValue::Int(value)),
-        SettingValue::UInt(value) => i64::try_from(value)
-            .map(FieldValue::Int)
-            .map_err(|_| anyhow::anyhow!("setting value {value} does not fit in i64")),
-        SettingValue::Bool(value) => Ok(FieldValue::Bool(value)),
-    }
+/// 現在開いているプロジェクトフォルダに合わせて、ストアのプロジェクト層を
+/// 読み直します（フォルダが変わっていなければ何もしません）。
+fn sync_project_layer(state: &ClientState) -> anyhow::Result<()> {
+    let project_dir = state
+        .current_project_folder
+        .read_or_err()?
+        .clone()
+        .map(PathBuf::from);
+    let settings_arc = state.settings_arc();
+    let mut settings = settings_arc.write_or_err()?;
+    settings.sync_project_layer(project_dir.as_deref())
 }
 
-fn c_field_value_of(value: Option<SettingValue>) -> anyhow::Result<FfiOption<CFieldValue>> {
+fn c_field_value_of(value: Option<FieldValue>) -> FfiOption<CFieldValue> {
     match value {
-        Some(value) => Ok(FfiOption::some(CFieldValue::wrap_ffi(&field_value_of(
-            value,
-        )?))),
-        None => Ok(FfiOption::none()),
-    }
-}
-
-/// プロパティ値を、宣言された型に合わせて設定値へ変換します。
-/// 型が合わない場合と `UInt` への負値・範囲外はエラーです。
-fn setting_value_of(kind: SettingValueKind, value: FieldValue) -> anyhow::Result<SettingValue> {
-    match (kind, value) {
-        (SettingValueKind::Int, FieldValue::Int(value)) => Ok(SettingValue::Int(value)),
-        (SettingValueKind::UInt, FieldValue::Int(value)) => u64::try_from(value)
-            .map(SettingValue::UInt)
-            .map_err(|_| anyhow::anyhow!("value {value} does not fit in UInt")),
-        (SettingValueKind::Bool, FieldValue::Bool(value)) => Ok(SettingValue::Bool(value)),
-        _ => anyhow::bail!("value type does not match the declared setting kind"),
+        Some(value) => FfiOption::some(CFieldValue::wrap_ffi(&value)),
+        None => FfiOption::none(),
     }
 }
 
@@ -157,34 +159,26 @@ pub extern "C" fn app_settings_list(
         check_ptr(ptr_state)?;
         let state = state_of(ptr_state);
         let layer = layer_of(layer)?;
-        let file = layer_file(&state, layer)?;
-        let layer_values = read_layer_values(&file)?;
-        let user_path = state.dir.client_settings_path().ok();
-        let project_dir = state
-            .current_project_folder
-            .read_or_err()?
-            .clone()
-            .map(PathBuf::from);
-        let effective = AppSettings::load(user_path.as_deref(), project_dir.as_deref(), None)?;
+        sync_project_layer(&state)?;
+        let settings = state.settings_arc();
+        let settings = settings.read_or_err()?;
 
-        let entries: Vec<CAppSetting> = declared_keys()
-            .iter()
-            .map(|info| {
-                let layer_value = layer_values
-                    .iter()
-                    .find(|(key, _)| key == info.key)
-                    .map(|(_, value)| *value);
-                Ok(CAppSetting {
-                    key: FfiOwnedString::from_string(info.key.to_string()),
-                    scope: CSettingScope::from(info.scope),
-                    editable_here: info.scope.allows(layer),
-                    is_set: layer_value.is_some(),
-                    layer_value: c_field_value_of(layer_value)?,
-                    effective_value: c_field_value_of(effective.value_of(info.key))?,
-                    default_value: c_field_value_of(info.default_value)?,
-                })
+        let entries: Vec<CAppSetting> = settings
+            .list_for_layer(layer)
+            .into_iter()
+            .map(|entry| CAppSetting {
+                key: FfiOwnedString::from_string(entry.key),
+                category: FfiOwnedString::from_string(entry.category.join(" > ")),
+                label: FfiOwnedString::from_string(entry.label),
+                scope: CSettingScope::from(entry.scope),
+                kind_type: settings_field_type(&entry.kind),
+                editable_here: entry.editable_here,
+                is_set: entry.is_set,
+                layer_value: c_field_value_of(entry.layer_value),
+                effective_value: c_field_value_of(entry.effective_value),
+                default_value: c_field_value_of(entry.default_value),
             })
-            .collect::<anyhow::Result<Vec<_>>>()?;
+            .collect();
         Ok(FfiArray::from_vec(entries))
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, layer))) {
@@ -192,6 +186,35 @@ pub extern "C" fn app_settings_list(
         Ok(Err(e)) => FfiResult::err(e),
         Err(panic) => FfiResult::err_panic(panic),
     }
+}
+
+pub type CFieldValueResult = FfiResult<FfiOption<CFieldValue>>;
+
+/// 指定キーの実効値を返します。未宣言・未設定のキーは None です。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn app_settings_get_value(
+    ptr_state: *const ClientStateHandle,
+    key: FfiStringView,
+) -> CFieldValueResult {
+    fn inner(
+        ptr_state: *const ClientStateHandle,
+        key: FfiStringView,
+    ) -> anyhow::Result<Option<CFieldValue>> {
+        check_ptr(ptr_state)?;
+        let state = state_of(ptr_state);
+        let key = key.as_str()?;
+        sync_project_layer(&state)?;
+        let settings = state.settings_arc();
+        let settings = settings.read_or_err()?;
+        Ok(settings
+            .effective_value(key)
+            .map(|value| CFieldValue::wrap_ffi(&value)))
+    }
+
+    FfiResult::from_panic_result_result_option(
+        catch_unwind(AssertUnwindSafe(|| inner(ptr_state, key))),
+        FfiOption::from,
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -210,17 +233,35 @@ pub unsafe extern "C" fn app_settings_set(
         check_ptr(ptr_state)?;
         let state = state_of(ptr_state);
         let layer = layer_of(layer)?;
-        let key = key.as_str()?;
-        let info = declared_keys()
-            .into_iter()
-            .find(|info| info.key == key)
-            .ok_or_else(|| anyhow::anyhow!("unknown setting key `{key}`"))?;
-        if !info.scope.allows(layer) {
-            anyhow::bail!("setting `{key}` cannot be set in this layer (scope)");
+        let key = key.as_str()?.to_string();
+        let value = value.unwrap_ffi()?;
+        sync_project_layer(&state)?;
+        let is_core_backed = {
+            let settings = state.settings_arc();
+            let settings = settings.read_or_err()?;
+            settings
+                .info(&key)
+                .map(|info| info.core_backed)
+                .unwrap_or(false)
+        };
+        if is_core_backed {
+            if layer != Layer::User {
+                anyhow::bail!("setting `{key}` cannot be set in this layer (scope)");
+            }
+            // core:log.* は prebootstrap ファイルへ。メモリ上の値は先に更新する。
+            {
+                let settings = state.settings_arc();
+                let mut settings = settings.write_or_err()?;
+                settings.set_memory_value(&key, value)?;
+            }
+            state.save_prebootstrap_settings()?;
+        } else {
+            let file = layer_file(&state, layer)?;
+            let settings = state.settings_arc();
+            let mut settings = settings.write_or_err()?;
+            settings.set_layer_value(layer, &key, value, &file)?;
         }
-        let value = setting_value_of(info.kind, value.unwrap_ffi()?)?;
-        let file = layer_file(&state, layer)?;
-        write_layer_value(&file, key, Some(value))?;
+        state.apply_logging_settings();
         Ok(())
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, layer, key, value))) {
@@ -243,16 +284,33 @@ pub unsafe extern "C" fn app_settings_reset(
         check_ptr(ptr_state)?;
         let state = state_of(ptr_state);
         let layer = layer_of(layer)?;
-        let key = key.as_str()?;
-        let info = declared_keys()
-            .into_iter()
-            .find(|info| info.key == key)
-            .ok_or_else(|| anyhow::anyhow!("unknown setting key `{key}`"))?;
-        if !info.scope.allows(layer) {
-            anyhow::bail!("setting `{key}` cannot be set in this layer (scope)");
+        let key = key.as_str()?.to_string();
+        sync_project_layer(&state)?;
+        let is_core_backed = {
+            let settings = state.settings_arc();
+            let settings = settings.read_or_err()?;
+            settings
+                .info(&key)
+                .map(|info| info.core_backed)
+                .unwrap_or(false)
+        };
+        if is_core_backed {
+            if layer != Layer::User {
+                anyhow::bail!("setting `{key}` cannot be set in this layer (scope)");
+            }
+            {
+                let settings = state.settings_arc();
+                let mut settings = settings.write_or_err()?;
+                settings.reset_memory_value(&key)?;
+            }
+            state.save_prebootstrap_settings()?;
+        } else {
+            let file = layer_file(&state, layer)?;
+            let settings = state.settings_arc();
+            let mut settings = settings.write_or_err()?;
+            settings.reset_layer_value(layer, &key, &file)?;
         }
-        let file = layer_file(&state, layer)?;
-        write_layer_value(&file, key, None)?;
+        state.apply_logging_settings();
         Ok(())
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, layer, key))) {

@@ -22,6 +22,7 @@ fn int_schema(
         },
         default: FieldValue::Int(0),
         capability,
+        settings_scope: None,
     }
 }
 

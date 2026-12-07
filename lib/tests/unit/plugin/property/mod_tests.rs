@@ -16,6 +16,7 @@ fn parse_one_string_with_default() {
         ),
         default: Some(toml::Value::String("default.mp4".to_string())),
         capability: None,
+        scope: None,
         fields: None,
     };
     let schema = PropertySchema::parse_one(raw, "std").unwrap();
@@ -42,6 +43,7 @@ fn parse_one_derives_default_when_omitted() {
         ),
         default: None,
         capability: None,
+        scope: None,
         fields: None,
     };
     let schema = PropertySchema::parse_one(raw, "std").unwrap();
@@ -57,6 +59,7 @@ fn parse_one_rejects_unknown_kind() {
         kind: toml::Value::String("not-a-kind".to_string()),
         default: None,
         capability: None,
+        scope: None,
         fields: None,
     };
     assert!(PropertySchema::parse_one(raw, "std").is_err());
@@ -73,6 +76,7 @@ fn validate_properties_rejects_duplicate_keys() {
             kind: FieldTypeKind::String,
             default: FieldValue::String("a".to_string()),
             capability: None,
+            settings_scope: None,
         },
         PropertySchema {
             key,
@@ -81,6 +85,7 @@ fn validate_properties_rejects_duplicate_keys() {
             kind: FieldTypeKind::String,
             default: FieldValue::String("b".to_string()),
             capability: None,
+            settings_scope: None,
         },
     ];
     assert!(PropertySchema::validate_properties(&props).is_err());
@@ -99,6 +104,7 @@ fn group_constructor_builds_nested_default() {
         },
         default: FieldValue::Float(24.0),
         capability: None,
+        settings_scope: None,
     };
     let group = PropertySchema::group(
         PropertyKey::from_namespaced(NamespacedID::new("std", "style").unwrap()),
@@ -145,6 +151,7 @@ fn leaf_fields_flattens_group_members() {
         },
         default: FieldValue::Int(1),
         capability: None,
+        settings_scope: None,
     };
     let group = PropertySchema::group(
         PropertyKey::from_namespaced(NamespacedID::new("std", "g").unwrap()),

@@ -185,6 +185,7 @@ fn parse_shader_property(
         })?,
         default: raw.default,
         capability: None,
+        scope: None,
         fields: None,
     };
     let schema = PropertySchema::parse_one(schema_raw, plugin_id)

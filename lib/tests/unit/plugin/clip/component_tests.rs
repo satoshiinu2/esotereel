@@ -383,6 +383,7 @@ fn clip_instance_new_populates_component_property_defaults() {
                 kind: FieldTypeKind::String,
                 default: FieldValue::String("default.mp4".to_string()),
                 capability: None,
+                settings_scope: None,
             },
             PropertySchema {
                 key: PropertyKey::from_namespaced(NamespacedID::new("std", "volume").unwrap()),
@@ -395,6 +396,7 @@ fn clip_instance_new_populates_component_property_defaults() {
                 },
                 default: FieldValue::Float(1.0),
                 capability: None,
+                settings_scope: None,
             },
         ],
     };
@@ -433,6 +435,7 @@ fn clip_instance_new_merges_multiple_components_properties() {
             kind: FieldTypeKind::String,
             default: FieldValue::String("a".to_string()),
             capability: None,
+            settings_scope: None,
         }],
     };
     let b = ComponentDefinition {
@@ -452,6 +455,7 @@ fn clip_instance_new_merges_multiple_components_properties() {
             },
             default: FieldValue::Int(42),
             capability: None,
+            settings_scope: None,
         }],
     };
 
