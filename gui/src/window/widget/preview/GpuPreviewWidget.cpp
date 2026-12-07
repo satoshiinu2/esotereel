@@ -1,5 +1,6 @@
 #include "GpuPreviewWidget.h"
 #include "GpuRenderWorker.h"
+#include "ffi/SettingsFiles.h"
 #include "ffi/ClientState.h"
 #include "ffi/Result.h"
 #include "ffi/project/Project.h"
@@ -28,6 +29,29 @@ constexpr qreal kMinZoomScale = 0.05;
 constexpr qreal kMaxZoomScale = 8.00;
 // ペーストボードの色。Premiere のプログラムモニターの灰色の作業領域に相当する。
 constexpr int kPasteboardGray = 0x40;
+// preview.quality_percent が取りうる描画倍率。設定値は自由な整数だが、
+// 描画サイズは 100% / 50% / 25% のいずれかに寄せる（中途半端な倍率は
+// テクスチャ再生成のたびにサイズが変わるのを避けるため）。
+constexpr int kPreviewQualityFull = 100;
+constexpr int kPreviewQualityHalf = 50;
+constexpr int kPreviewQualityQuarter = 25;
+
+// 設定値を最も近い対応倍率に寄せる（範囲外は 1〜100 に丸める）。
+int snappedPreviewQualityPercent(int percent) {
+    const int clamped = qBound(1, percent, kPreviewQualityFull);
+    if (clamped <= (kPreviewQualityQuarter + kPreviewQualityHalf) / 2) {
+        return kPreviewQualityQuarter;
+    }
+    if (clamped <= (kPreviewQualityHalf + kPreviewQualityFull) / 2) {
+        return kPreviewQualityHalf;
+    }
+    return kPreviewQualityFull;
+}
+
+int scaledPreviewDimension(int base, int percent) {
+    const int snapped = snappedPreviewQualityPercent(percent);
+    return qMax(1, (base * snapped + kPreviewQualityFull / 2) / kPreviewQualityFull);
+}
 } // namespace
 
 GpuPreviewWidget::GpuPreviewWidget(WindowGState *windowState, QWidget *parent)
@@ -50,6 +74,10 @@ GpuPreviewWidget::GpuPreviewWidget(WindowGState *windowState, QWidget *parent)
     renderTimer = new QTimer(this);
     connect(renderTimer, &QTimer::timeout, this, &GpuPreviewWidget::triggerRenderFrame);
     renderTimer->start(kRenderIntervalMs);
+
+    // 初期化時の描画サイズに保存済みの画質設定を反映する。
+    // 以後の変更は refreshPreviewQuality() で読み直す。
+    reloadPreviewQuality();
 }
 
 GpuPreviewWidget::~GpuPreviewWidget() {
@@ -76,15 +104,15 @@ void GpuPreviewWidget::ensureInitialized() {
         return;
     }
 
-    const QSize size = desiredRenderSize();
-    if (size.width() == 0 || size.height() == 0) {
+    const QSize target = previewTargetSize();
+    if (target.width() == 0 || target.height() == 0) {
         return;
     }
 
     m_initialized = true; // 楽観的にtrue、失敗したらonInitFailedで戻す
-    m_renderWidth = size.width();
-    m_renderHeight = size.height();
-    emit requestInit(size.width(), size.height());
+    m_renderWidth = target.width();
+    m_renderHeight = target.height();
+    emit requestInit(target.width(), target.height());
 }
 
 QSize GpuPreviewWidget::desiredRenderSize() {
@@ -104,6 +132,17 @@ QSize GpuPreviewWidget::desiredRenderSize() {
 
     const qreal dpr = devicePixelRatioF();
     return QSize(qRound(width() * dpr), qRound(height() * dpr));
+}
+
+// プレビュー描画サイズ: 基準サイズ（desiredRenderSize）にプレビュー倍率を
+// 掛けたもの。エクスポートや最終出力には影響しない。
+QSize GpuPreviewWidget::previewTargetSize() {
+    const QSize base = desiredRenderSize();
+    if (base.width() == 0 || base.height() == 0) {
+        return QSize(0, 0);
+    }
+    return QSize(scaledPreviewDimension(base.width(), m_previewQualityPercent),
+                 scaledPreviewDimension(base.height(), m_previewQualityPercent));
 }
 
 qreal GpuPreviewWidget::zoomScale() const {
@@ -202,6 +241,7 @@ void GpuPreviewWidget::clampPan() {
     m_panOffset = offset;
 }
 
+
 void GpuPreviewWidget::showEvent(QShowEvent *event) {
     QWidget::showEvent(event);
     ensureInitialized();
@@ -292,6 +332,44 @@ void GpuPreviewWidget::contextMenuEvent(QContextMenuEvent *event) {
     menu.exec(event->globalPos());
 }
 
+void GpuPreviewWidget::refreshPreviewQuality() {
+    reloadPreviewQuality();
+    if (!m_initialized) {
+        return;
+    }
+    const QSize target = previewTargetSize();
+    if (target.width() == 0 || target.height() == 0 ||
+        (target.width() == m_renderWidth && target.height() == m_renderHeight)) {
+        return;
+    }
+    m_renderWidth = target.width();
+    m_renderHeight = target.height();
+    emit requestResize(target.width(), target.height());
+}
+
+void GpuPreviewWidget::reloadPreviewQuality() {
+    auto result = SettingsFiles::list(windowState->state, 0);
+    if (result.isError()) {
+        qWarning() << "GpuPreviewWidget: failed to read preview quality:"
+                   << QString::fromStdString(*result.getError());
+        return;
+    }
+    for (const SettingEntry &entry : result.unwrap()) {
+        if (entry.key != QStringLiteral("core:preview.quality_percent")) {
+            continue;
+        }
+        const std::optional<FieldValue> value =
+            entry.effectiveValue.has_value() ? entry.effectiveValue : entry.defaultValue;
+        if (value.has_value()) {
+            if (const auto percent = value->asInt()) {
+                m_previewQualityPercent = static_cast<int>(*percent);
+            }
+        }
+        return;
+    }
+    qWarning() << "GpuPreviewWidget: core:preview.quality_percent is not declared";
+}
+
 void GpuPreviewWidget::triggerRenderFrame() {
     if (!isVisible()) {
         return; // 非表示中は描画しない
@@ -309,7 +387,7 @@ void GpuPreviewWidget::triggerRenderFrame() {
 
     // タイムライン切替や解像度変更でターゲットサイズが変わっていたら
     // 作り直す。このフレームは描かず、次の周期で新しいターゲットで描く。
-    const QSize desired = desiredRenderSize();
+    const QSize desired = previewTargetSize();
     if (desired.width() != m_renderWidth || desired.height() != m_renderHeight) {
         if (desired.width() == 0 || desired.height() == 0) {
             return;
