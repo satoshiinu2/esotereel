@@ -62,7 +62,7 @@ impl SettingsStore {
         for field in fields {
             let scope = field.settings_scope.ok_or_else(|| {
                 anyhow::anyhow!(
-                    "setting key {} must declare a scope explicitly (user_only, project_or_server_only or overridable)",
+                    "setting key {} must declare a scope explicitly (user_only, project_only or overridable)",
                     field.key
                 )
             })?;
@@ -171,7 +171,6 @@ impl SettingsStore {
         match layer {
             Layer::User => self.user.values.get(key).cloned(),
             Layer::Project => self.project.values.get(key).cloned(),
-            Layer::Server => None,
         }
     }
 
@@ -187,7 +186,6 @@ impl SettingsStore {
                 is_set: match layer {
                     Layer::User => self.user.values.contains_key(&info.key),
                     Layer::Project => self.project.values.contains_key(&info.key),
-                    Layer::Server => false,
                 },
                 layer_value: self.layer_value(layer, &info.key),
                 effective_value: effective.get(&info.key).cloned(),
@@ -233,9 +231,6 @@ impl SettingsStore {
             Layer::Project => {
                 self.project.values.insert(key.to_string(), value);
             }
-            Layer::Server => {
-                anyhow::bail!("server settings are not editable from the client");
-            }
         }
         Ok(())
     }
@@ -268,9 +263,6 @@ impl SettingsStore {
             }
             Layer::Project => {
                 self.project.values.remove(key);
-            }
-            Layer::Server => {
-                anyhow::bail!("server settings are not editable from the client");
             }
         }
         Ok(())

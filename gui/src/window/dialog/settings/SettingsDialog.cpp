@@ -21,8 +21,8 @@ QString scopeText(CSettingScope scope) {
     switch (scope) {
     case CSettingScope::UserOnly:
         return QStringLiteral("user only");
-    case CSettingScope::ProjectOrServerOnly:
-        return QStringLiteral("project/server only");
+    case CSettingScope::ProjectOnly:
+        return QStringLiteral("project only");
     case CSettingScope::Overridable:
         return QStringLiteral("overridable");
     }

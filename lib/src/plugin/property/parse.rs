@@ -18,7 +18,7 @@ pub struct PropertySchemaRaw {
     #[serde(default)]
     pub capability: Option<String>,
     /// 設定スキーマとして使う場合のスコープ（`user_only` /
-    /// `project_or_server_only` / `overridable`）。設定として登録するには
+    /// `project_only` / `overridable`）。設定として登録するには
     /// 明示的な宣言が必須。設定以外では省略可。
     #[serde(default)]
     pub scope: Option<String>,

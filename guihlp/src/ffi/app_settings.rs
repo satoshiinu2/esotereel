@@ -38,7 +38,7 @@ use crate::{
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum CSettingScope {
     UserOnly = 0,
-    ProjectOrServerOnly = 1,
+    ProjectOnly = 1,
     Overridable = 2,
 }
 
@@ -46,7 +46,7 @@ impl From<SettingScope> for CSettingScope {
     fn from(scope: SettingScope) -> Self {
         match scope {
             SettingScope::UserOnly => CSettingScope::UserOnly,
-            SettingScope::ProjectOrServerOnly => CSettingScope::ProjectOrServerOnly,
+            SettingScope::ProjectOnly => CSettingScope::ProjectOnly,
             SettingScope::Overridable => CSettingScope::Overridable,
         }
     }
@@ -121,7 +121,6 @@ fn layer_file(state: &ClientState, layer: Layer) -> anyhow::Result<PathBuf> {
                 })?;
             Ok(PathBuf::from(folder).join("settings.toml"))
         }
-        Layer::Server => anyhow::bail!("server settings are not editable from the client"),
     }
 }
 

@@ -1,12 +1,11 @@
 //! アプリ設定です。VS Code 式の階層設定です。
 //!
-//! 解決順は既定値（コード内蔵）＜ ユーザー設定 ＜ プロジェクト設定 ＜
-//! サーバー設定です。形式は TOML で、未知のキーは無視します
-//! （警告ログに残します）。
+//! 設定はクライアントだけのもので、サーバー層はありません。
+//! 解決順は既定値（コード内蔵）＜ ユーザー設定 ＜ プロジェクト設定です。
+//! 形式は TOML で、未知のキーは無視します（警告ログに残します）。
 //!
 //! - ユーザー設定: `config_dir` の `settings.toml`。
 //! - プロジェクト設定: プロジェクトフォルダ内の `settings.toml`。
-//! - サーバー設定: core が渡す TOML ファイル（サーバー側のポリシー）。
 //!
 //! キーはそれぞれ、どのスコープで設定できるかを宣言します
 //! （`SettingScope` を参照）。スコープ外の層にある値は無視します。
@@ -40,11 +39,11 @@ use crate::project::chunk::CHUNK_TICKS;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SettingScope {
-    /// ユーザー設定でのみ設定できます。プロジェクト／サーバー側の値は無視します。
+    /// ユーザー設定でのみ設定できます。プロジェクト側の値は無視します。
     UserOnly,
-    /// プロジェクト設定・サーバー設定でのみ設定できます。
+    /// プロジェクト設定でのみ設定できます。
     /// ユーザー側の値は無視します。
-    ProjectOrServerOnly,
+    ProjectOnly,
     /// どの層でも設定でき、後の層が前の層を上書きします。
     Overridable,
 }
@@ -54,10 +53,10 @@ impl SettingScope {
     pub fn from_str(text: &str) -> anyhow::Result<Self> {
         match text {
             "user_only" => Ok(SettingScope::UserOnly),
-            "project_or_server_only" => Ok(SettingScope::ProjectOrServerOnly),
+            "project_only" => Ok(SettingScope::ProjectOnly),
             "overridable" => Ok(SettingScope::Overridable),
             other => anyhow::bail!(
-                "invalid setting scope `{other}`: expected user_only, project_or_server_only or overridable"
+                "invalid setting scope `{other}`: expected user_only, project_only or overridable"
             ),
         }
     }
@@ -65,7 +64,7 @@ impl SettingScope {
 
 /// 解決済みのアプリ設定です（組み込みキーのみ）。
 ///
-/// サーバー側が `AppSettings::load` で読む、組み込みキーの解決済みビューです。
+/// 設定はクライアントだけのもので、サーバー層はありません。
 /// クライアント側の実行時ストアは `SettingsStore` で、こちらは組み込みキー
 /// にプラグインのキーを加えた同じレジストリで解決します。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,12 +101,12 @@ impl Default for AppSettings {
     }
 }
 
-/// 層（どのファイルから読んだ値か）。
+/// 層（どのファイルから読んだ値か）。設定はクライアントだけのものなので
+/// ユーザー層とプロジェクト層の2層です。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Layer {
     User,
     Project,
-    Server,
 }
 
 impl SettingScope {
@@ -115,8 +114,7 @@ impl SettingScope {
     pub fn allows(self, layer: Layer) -> bool {
         match (self, layer) {
             (SettingScope::UserOnly, Layer::User) => true,
-            (SettingScope::ProjectOrServerOnly, Layer::Project)
-            | (SettingScope::ProjectOrServerOnly, Layer::Server) => true,
+            (SettingScope::ProjectOnly, Layer::Project) => true,
             (SettingScope::Overridable, _) => true,
             _ => false,
         }
@@ -180,7 +178,7 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
         },
         SettingKeyInfo {
             key: "chunk.width_ticks".to_string(),
-            scope: SettingScope::ProjectOrServerOnly,
+            scope: SettingScope::ProjectOnly,
             kind: FieldTypeKind::Int {
                 min: None,
                 max: None,
@@ -249,7 +247,9 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
         },
         SettingKeyInfo {
             key: "core:clip.canvas_width".to_string(),
-            scope: SettingScope::Overridable,
+            // プロジェクトごとの値で、設定は新規プロジェクト作成時の初期値だけに使う
+            // （chunk.default_width_ticks と同じ位置づけ）。
+            scope: SettingScope::UserOnly,
             kind: FieldTypeKind::Int {
                 min: Some(1),
                 max: None,
@@ -261,7 +261,9 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
         },
         SettingKeyInfo {
             key: "core:clip.canvas_height".to_string(),
-            scope: SettingScope::Overridable,
+            // プロジェクトごとの値で、設定は新規プロジェクト作成時の初期値だけに使う
+            // （chunk.default_width_ticks と同じ位置づけ）。
+            scope: SettingScope::UserOnly,
             kind: FieldTypeKind::Int {
                 min: Some(1),
                 max: None,
@@ -622,7 +624,7 @@ impl AppSettings {
         Self::default()
     }
 
-    /// ユーザー・プロジェクト・サーバーの設定ファイルを読み込み、
+    /// ユーザー・プロジェクトの設定ファイルを読み込み、
     /// 階層解決した設定を返します。
     ///
     /// 存在しないファイルは飛ばします。TOML のパースに失敗した場合は
@@ -630,7 +632,6 @@ impl AppSettings {
     pub fn load(
         user_path: Option<&Path>,
         project_dir: Option<&Path>,
-        server_path: Option<&Path>,
     ) -> anyhow::Result<Self> {
         let registry = declared_keys();
         let mut layers: Vec<(Layer, LayerValues)> = Vec::new();
@@ -642,9 +643,6 @@ impl AppSettings {
                 Layer::Project,
                 read_layer_file(&dir.join("settings.toml"), &registry)?,
             ));
-        }
-        if let Some(path) = server_path {
-            layers.push((Layer::Server, read_layer_file(path, &registry)?));
         }
         let resolved = resolve_effective(
             &registry,

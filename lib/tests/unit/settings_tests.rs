@@ -40,13 +40,12 @@ fn defaults_match_documented_values() {
     );
 }
 
-/// 階層解決: 既定値＜ユーザー＜プロジェクト＜サーバーで後の層が勝つこと。
+/// 階層解決: 既定値＜ユーザー＜プロジェクトで後の層が勝つこと。
 #[test]
 fn later_layers_override_earlier_ones() {
     let dir = test_dir("layers");
     let user = dir.join("user.toml");
     let project_dir = dir.join("project");
-    let server = dir.join("server.toml");
     write(
         &user,
         "[chunk]\nunload_after_secs = 100\n[autosave]\ngenerations = 2\n",
@@ -55,12 +54,10 @@ fn later_layers_override_earlier_ones() {
         &project_dir.join("settings.toml"),
         "[chunk]\nunload_after_secs = 200\n",
     );
-    write(&server, "[chunk]\nunload_after_secs = 300\n");
 
-    let settings =
-        AppSettings::load(Some(&user), Some(&project_dir), Some(&server)).unwrap();
-    // Overridable なキーはサーバーが最終的に勝つ。
-    assert_eq!(settings.chunk_unload_after_secs, 300);
+    let settings = AppSettings::load(Some(&user), Some(&project_dir)).unwrap();
+    // Overridable なキーはプロジェクトが最終的に勝つ。
+    assert_eq!(settings.chunk_unload_after_secs, 200);
     // ユーザーだけが指定したキーはユーザーの値が残る。
     assert_eq!(settings.autosave_generations, 2);
 
@@ -70,7 +67,7 @@ fn later_layers_override_earlier_ones() {
 /// スコープ外の層にある値は無視されること。
 ///
 /// `chunk.default_width_ticks` はユーザーオンリーなのでプロジェクト側の
-/// 指定は無視され、`chunk.width_ticks` はプロジェクト／サーバーオンリー
+/// 指定は無視され、`chunk.width_ticks` はプロジェクトオンリー
 /// なのでユーザー側の指定は無視される。
 #[test]
 fn values_outside_declared_scope_are_ignored() {
@@ -83,7 +80,7 @@ fn values_outside_declared_scope_are_ignored() {
         "[chunk]\ndefault_width_ticks = 1000\nwidth_ticks = 45000\n",
     );
 
-    let settings = AppSettings::load(Some(&user), Some(&project_dir), None).unwrap();
+    let settings = AppSettings::load(Some(&user), Some(&project_dir)).unwrap();
     assert_eq!(
         settings.chunk_default_width_ticks, CHUNK_TICKS,
         "プロジェクト側の default_width_ticks は無視されるべき"
@@ -107,7 +104,7 @@ fn unknown_keys_are_ignored() {
         "[chunk]\nunload_after_secs = 123\nunknown_key = true\n[future]\nsomething = 1\n",
     );
 
-    let settings = AppSettings::load(Some(&user), None, None).unwrap();
+    let settings = AppSettings::load(Some(&user), None).unwrap();
     assert_eq!(settings.chunk_unload_after_secs, 123);
 
     fs::remove_dir_all(&dir).unwrap();
@@ -118,13 +115,13 @@ fn unknown_keys_are_ignored() {
 fn missing_files_are_skipped_and_broken_toml_fails() {
     let dir = test_dir("missing");
     let absent = dir.join("no-such-file.toml");
-    let settings = AppSettings::load(Some(&absent), None, None).unwrap();
+    let settings = AppSettings::load(Some(&absent), None).unwrap();
     assert_eq!(settings, AppSettings::default());
 
     let broken = dir.join("broken.toml");
     write(&broken, "[chunk\nunload_after_secs = ");
     assert!(
-        AppSettings::load(Some(&broken), None, None).is_err(),
+        AppSettings::load(Some(&broken), None).is_err(),
         "壊れた TOML は黙って既定値に落ちてはいけない"
     );
 

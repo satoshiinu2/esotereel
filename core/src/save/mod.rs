@@ -553,7 +553,7 @@ pub fn load_app_settings(state: &ServerState) -> AppSettings {
         .read_or_err()
         .ok()
         .and_then(|guard| guard.clone());
-    match AppSettings::load(user_path.as_deref(), project_dir.as_deref(), None) {
+    match AppSettings::load(user_path.as_deref(), project_dir.as_deref()) {
         Ok(settings) => settings,
         Err(error) => {
             log::warn!("failed to load app settings, using defaults: {error:#}");
