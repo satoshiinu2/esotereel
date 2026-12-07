@@ -64,7 +64,8 @@ void MainWindow::setupDockManager() {
 void MainWindow::setupWidgets(WidgetManager &widgetManager) {
     // Preview widget
 #ifdef ESOTEREEL_ENABLE_GPU_PREVIEW
-    widgetManager.createWidget<GpuPreviewWidget>("Preview", ads::TopDockWidgetArea, &windowState);
+    this->previewWidget =
+        widgetManager.createWidget<GpuPreviewWidget>("Preview", ads::TopDockWidgetArea, &windowState);
 #else
     auto *previewPlaceholder = new QLabel(
         tr("GPU preview is disabled.\nConfigure with -DESOTEREEL_ENABLE_GPU_PREVIEW=ON to enable it."));
@@ -178,6 +179,10 @@ void MainWindow::openSettingsDialog() {
 void MainWindow::openAppSettingsDialog() {
     dialog::AppSettingsDialog appSettingsDialog(windowState, this);
     appSettingsDialog.exec();
+    // 画質設定が変わっていたらプレビューの描画サイズを作り直す。
+    if (previewWidget) {
+        previewWidget->refreshPreviewQuality();
+    }
 }
 
 void MainWindow::showRecoveryDialog() {

@@ -1,5 +1,6 @@
 #include "GpuPreviewWidget.h"
 #include "GpuRenderWorker.h"
+#include "ffi/AppSettingsFiles.h"
 #include "ffi/ClientState.h"
 #include "ffi/Result.h"
 #include "ffi/project/Project.h"
@@ -17,6 +18,29 @@ namespace esotereel::window {
 namespace {
 constexpr int kRenderIntervalMs = 16;
 constexpr qint64 kInitRetryIntervalMs = 1000; // 初期化失敗後、再試行までの待ち時間
+// preview.quality_percent が取りうる描画倍率。設定値は自由な整数だが、
+// 描画サイズは 100% / 50% / 25% のいずれかに寄せる（中途半端な倍率は
+// テクスチャ再生成のたびにサイズが変わるのを避けるため）。
+constexpr int kPreviewQualityFull = 100;
+constexpr int kPreviewQualityHalf = 50;
+constexpr int kPreviewQualityQuarter = 25;
+
+// 設定値を最も近い対応倍率に寄せる（範囲外は 1〜100 に丸める）。
+int snappedPreviewQualityPercent(int percent) {
+    const int clamped = qBound(1, percent, kPreviewQualityFull);
+    if (clamped <= (kPreviewQualityQuarter + kPreviewQualityHalf) / 2) {
+        return kPreviewQualityQuarter;
+    }
+    if (clamped <= (kPreviewQualityHalf + kPreviewQualityFull) / 2) {
+        return kPreviewQualityHalf;
+    }
+    return kPreviewQualityFull;
+}
+
+int scaledPreviewDimension(int base, int percent) {
+    const int snapped = snappedPreviewQualityPercent(percent);
+    return qMax(1, (base * snapped + kPreviewQualityFull / 2) / kPreviewQualityFull);
+}
 } // namespace
 
 GpuPreviewWidget::GpuPreviewWidget(WindowGState *windowState, QWidget *parent)
@@ -39,6 +63,10 @@ GpuPreviewWidget::GpuPreviewWidget(WindowGState *windowState, QWidget *parent)
     renderTimer = new QTimer(this);
     connect(renderTimer, &QTimer::timeout, this, &GpuPreviewWidget::triggerRenderFrame);
     renderTimer->start(kRenderIntervalMs);
+
+    // 初期化時の描画サイズに保存済みの画質設定を反映する。
+    // 以後の変更は refreshPreviewQuality() で読み直す。
+    reloadPreviewQuality();
 }
 
 GpuPreviewWidget::~GpuPreviewWidget() {
@@ -63,14 +91,13 @@ void GpuPreviewWidget::ensureInitialized() {
     if (m_initFailTimer.isValid() && !m_initFailTimer.hasExpired(kInitRetryIntervalMs))
         return;
 
-    const qreal dpr = devicePixelRatioF();
-    const int w = qRound(width() * dpr);
-    const int h = qRound(height() * dpr);
-    if (w == 0 || h == 0)
+    const QSize target = previewTargetSize();
+    if (target.width() == 0 || target.height() == 0)
         return;
 
     m_initialized = true; // 楽観的にtrue、失敗したらonInitFailedで戻す
-    emit requestInit(w, h);
+    m_targetSize = target;
+    emit requestInit(target.width(), target.height());
 }
 
 void GpuPreviewWidget::showEvent(QShowEvent *event) {
@@ -84,12 +111,55 @@ void GpuPreviewWidget::resizeEvent(QResizeEvent *event) {
         ensureInitialized();
         return;
     }
-    const qreal dpr = devicePixelRatioF();
-    const int w = qRound(width() * dpr);
-    const int h = qRound(height() * dpr);
-    if (w == 0 || h == 0)
+    const QSize target = previewTargetSize();
+    if (target.width() == 0 || target.height() == 0 || target == m_targetSize)
         return;
-    emit requestResize(w, h);
+    m_targetSize = target;
+    emit requestResize(target.width(), target.height());
+}
+
+void GpuPreviewWidget::refreshPreviewQuality() {
+    reloadPreviewQuality();
+    if (!m_initialized)
+        return;
+    const QSize target = previewTargetSize();
+    if (target.width() == 0 || target.height() == 0 || target == m_targetSize)
+        return;
+    m_targetSize = target;
+    emit requestResize(target.width(), target.height());
+}
+
+void GpuPreviewWidget::reloadPreviewQuality() {
+    auto result = AppSettingsFiles::list(windowState->state, 0);
+    if (result.isError()) {
+        qWarning() << "GpuPreviewWidget: failed to read preview quality:"
+                   << QString::fromStdString(*result.getError());
+        return;
+    }
+    for (const AppSettingEntry &entry : result.unwrap()) {
+        if (entry.key != QStringLiteral("preview.quality_percent")) {
+            continue;
+        }
+        const std::optional<FieldValue> value =
+            entry.effectiveValue.has_value() ? entry.effectiveValue : entry.defaultValue;
+        if (value.has_value()) {
+            if (const auto percent = value->asInt()) {
+                m_previewQualityPercent = static_cast<int>(*percent);
+            }
+        }
+        return;
+    }
+    qWarning() << "GpuPreviewWidget: preview.quality_percent is not declared";
+}
+
+QSize GpuPreviewWidget::previewTargetSize() const {
+    const qreal dpr = devicePixelRatioF();
+    const int baseWidth = qRound(width() * dpr);
+    const int baseHeight = qRound(height() * dpr);
+    if (baseWidth == 0 || baseHeight == 0)
+        return QSize(0, 0);
+    return QSize(scaledPreviewDimension(baseWidth, m_previewQualityPercent),
+                 scaledPreviewDimension(baseHeight, m_previewQualityPercent));
 }
 
 void GpuPreviewWidget::triggerRenderFrame() {

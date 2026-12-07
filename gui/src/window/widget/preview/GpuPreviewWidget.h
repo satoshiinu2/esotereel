@@ -6,6 +6,7 @@
 #include <QImage>
 #include <QResizeEvent>
 #include <QShowEvent>
+#include <QSize>
 #include <QThread>
 #include <QTimer>
 #include <QWidget>
@@ -16,6 +17,10 @@ class GpuPreviewWidget : public QWidget {
   public:
     explicit GpuPreviewWidget(WindowGState *windowState, QWidget *parent = nullptr);
     ~GpuPreviewWidget() override;
+
+    // App Settings でプレビュー画質が変わった後に呼ぶ。設定を読み直し、
+    // 倍率が変わっていればオフスクリーンターゲットを作り直す。
+    void refreshPreviewQuality();
 
   protected:
     void paintEvent(QPaintEvent *event) override;
@@ -36,6 +41,12 @@ class GpuPreviewWidget : public QWidget {
   private:
     void ensureInitialized();
     void triggerRenderFrame();
+    // App Settings から preview.quality_percent の実効値を読み直す。
+    void reloadPreviewQuality();
+    // プレビュー描画サイズ: 基準サイズ（ウィジェット表示サイズ × DPR）に
+    // プレビュー倍率を掛けたもの。基準サイズの取得口はここに集約し、
+    // プロジェクト解像度が入れば基準サイズだけ差し替えられるようにする。
+    QSize previewTargetSize() const;
 
     WindowGState *windowState;
     QThread *m_thread;
@@ -45,5 +56,10 @@ class GpuPreviewWidget : public QWidget {
     bool m_initialized = false;
     bool m_renderInFlight = false;  // GUIスレッドでのみ読み書きする
     QElapsedTimer m_initFailTimer;  // 初期化失敗後のリトライ間隔制御
+    // 現在のオフスクリーンターゲットのサイズ（不要な作り直しを避ける）。
+    QSize m_targetSize;
+    // preview.quality_percent のキャッシュ（既定 100）。設定変更は
+    // refreshPreviewQuality() で読み直す（毎フレームの読み込みはしない）。
+    int m_previewQualityPercent = 100;
 };
 } // namespace esotereel::window
