@@ -23,10 +23,11 @@ fn handle_file_drop(ctx) {
 引数の `ctx`（FileDropContext）からは次が参照できます。素材の寸法・長さはサーバーがプローブして渡しますが、`media` 権限が無いプラグインやプローブに失敗した場合は `()` になります。
 
 - `ctx.path`: ドロップされたファイルのパス
-- `ctx.width` / `ctx.height`: 素材の寸法（ピクセル）
+- `ctx.dropped`: 素材の寸法（`Size`、ピクセル）。取れなければ `()`
+- `ctx.canvas`: ドロップ先タイムラインの解像度（`Size`、ピクセル）
 - `ctx.duration`: 素材の長さ（秒）
 - `ctx.fit_to_screen`: 配置設定 `clip.drop_fit_to_screen`（画面いっぱいに配置するか、素材のピクセル数で配置するか）
-- `ctx.canvas_width` / `ctx.canvas_height`: 画面いっぱいの基準寸法（設定 `clip.canvas_width` / `clip.canvas_height`、既定 1920×1080。プロジェクト解像度の概念がまだ無いため設定値を使う）
+- `ctx.canvas`: ドロップ先タイムラインの解像度（`Size`、ピクセル）。新規タイムラインの初期解像度は設定 `clip.canvas_width` / `clip.canvas_height`（既定 1920×1080）から決まります
 
 クリップの長さはプロパティではないため、戻り値のマップでは指定できません。代わりに `ctx.set_clip_duration(seconds)` で秒数を指定すると、サーバーがタイムラインの tps で tick に変換してクリップ長にします。指定しなかった場合はクライアントが送った長さのままです。標準の media ハンドラは、素材の長さが取れた場合にクリップ長を素材に合わせ、寸法が取れた場合に表示サイズ（`std:transform#transform` の `scale`）を設定に従ってセットします。
 

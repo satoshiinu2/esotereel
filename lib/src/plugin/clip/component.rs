@@ -14,8 +14,8 @@ use crate::plugin::script::api::PluginRenderContext;
 use crate::plugin::script::file_drop::FileDropContext;
 use crate::plugin::script::props::ComponentProps;
 use crate::plugin::{NamespacedID, PluginLoader, PluginPermission};
+use crate::project::Size;
 use crate::project::clip::ClipBindingValue;
-use crate::settings::AppSettings;
 
 /// コンポーネントが実行する処理のタイミング（フック）。
 ///
@@ -500,15 +500,17 @@ impl Scheduler {
     /// ハンドラにはパスだけでなく素材の寸法・長さと配置設定を持つ
     /// `FileDropContext` を渡します。メディア情報のプローブは `media`
     /// 権限がある場合だけ行い、無い場合は寸法・長さが `()` になります。
-    /// クリップ長はプロパティではないため、ハンドラが
-    /// `ctx.set_clip_duration` で指定した秒数を結果に含めて返します
-    /// （tick への変換はタイムラインの tps を知る呼び出し側の責務です）。
+    /// `canvas` はドロップ先タイムラインの解像度です。クリップ長は
+    /// プロパティではないため、ハンドラが `ctx.set_clip_duration` で
+    /// 指定した秒数を結果に含めて返します（tick への変換はタイムラインの
+    /// tps を知る呼び出し側の責務です）。
     pub fn file_drop_properties(
         &self,
         loader: &PluginLoader,
         kind_id: &NamespacedID,
         source_path: &str,
-        settings: &AppSettings,
+        fit_to_screen: bool,
+        canvas: Size,
     ) -> anyhow::Result<FileDropOutcome> {
         let definition = loader.resolve_component_definition(kind_id)?;
         let handlers: Vec<_> = definition
@@ -552,7 +554,7 @@ impl Scheduler {
         } else {
             None
         };
-        let context = FileDropContext::new(source_path.to_owned(), media, settings);
+        let context = FileDropContext::new(source_path.to_owned(), media, fit_to_screen, canvas);
         let result = script
             .call::<Dynamic>(engine, fn_name, (context.clone(),))
             .with_context(|| format!("file-drop-handler `{}` failed", handler.id.full()))?;

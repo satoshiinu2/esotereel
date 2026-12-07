@@ -331,11 +331,17 @@ pub fn on_request_receive(
                         kind_id,
                         source_path,
                     } => {
+                        // ドロップ先タイムラインの解像度をキャンバスとして渡す。
+                        let canvas = project
+                            .timeline_ref(*timeline_id)
+                            .map(|timeline| timeline.resolution())
+                            .unwrap_or_default();
                         let outcome = match Scheduler::new().file_drop_properties(
                             &loader,
                             &kind_id,
                             &source_path,
-                            &settings,
+                            settings.clip_drop_fit_to_screen,
+                            canvas,
                         ) {
                             Ok(outcome) => outcome,
                             Err(error) => {
@@ -908,11 +914,17 @@ fn add_clip_from_asset(
     settings: &AppSettings,
 ) -> anyhow::Result<()> {
     let loader_guard = loader_arc.read_or_err()?;
+    // ドロップ先タイムラインの解像度をキャンバスとして渡す。
+    let canvas = project
+        .timeline_ref(add_clip.timeline_id)
+        .map(|timeline| timeline.resolution())
+        .unwrap_or_default();
     let outcome = Scheduler::new().file_drop_properties(
         &loader_guard,
         &add_clip.kind_id,
         source_path,
-        settings,
+        settings.clip_drop_fit_to_screen,
+        canvas,
     )?;
     let media_paths = loader_guard
         .resolve_component_definition(&add_clip.kind_id)

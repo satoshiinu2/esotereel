@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use rhai::Dynamic;
 
-use crate::{decode::probe::MediaInfo, settings::AppSettings, util::result::MutexExt};
+use crate::{decode::probe::MediaInfo, project::Size, util::result::MutexExt};
 
 /// `handle_file_drop(ctx)` の引数です。
 ///
@@ -17,10 +17,10 @@ use crate::{decode::probe::MediaInfo, settings::AppSettings, util::result::Mutex
 /// 取れなかったメディア情報は `()` になります。
 ///
 /// - `ctx.path`: ドロップされたファイルのパス（文字列）
-/// - `ctx.width` / `ctx.height`: 素材の寸法（ピクセル、整数）
+/// - `ctx.dropped`: 素材の寸法（`Size`、ピクセル）。取れなければ `()`
+/// - `ctx.canvas`: ドロップ先タイムラインの解像度（`Size`、ピクセル）
 /// - `ctx.duration`: 素材の長さ（秒、浮動小数点数）
 /// - `ctx.fit_to_screen`: 配置設定（`clip.drop_fit_to_screen`）
-/// - `ctx.canvas_width` / `ctx.canvas_height`: 画面いっぱいの基準寸法
 /// - `ctx.set_clip_duration(seconds)`: クリップの長さを秒で指定する
 /// - `ctx.clip_duration`: 指定済みのクリップ長（秒）
 #[derive(Clone)]
@@ -28,19 +28,17 @@ pub struct FileDropContext {
     path: String,
     media: Option<MediaInfo>,
     fit_to_screen: bool,
-    canvas_width: u64,
-    canvas_height: u64,
+    canvas: Size,
     clip_duration_seconds: Arc<Mutex<Option<f64>>>,
 }
 
 impl FileDropContext {
-    pub fn new(path: String, media: Option<MediaInfo>, settings: &AppSettings) -> Self {
+    pub fn new(path: String, media: Option<MediaInfo>, fit_to_screen: bool, canvas: Size) -> Self {
         Self {
             path,
             media,
-            fit_to_screen: settings.clip_drop_fit_to_screen,
-            canvas_width: settings.clip_canvas_width,
-            canvas_height: settings.clip_canvas_height,
+            fit_to_screen,
+            canvas,
             clip_duration_seconds: Arc::new(Mutex::new(None)),
         }
     }
@@ -69,18 +67,21 @@ impl FileDropContext {
     }
 }
 
-fn optional_int(value: Option<u32>) -> Dynamic {
-    match value {
-        Some(value) => Dynamic::from(value as i64),
-        None => Dynamic::UNIT,
-    }
-}
-
 fn optional_float(value: Option<f64>) -> Dynamic {
     match value {
         Some(value) => Dynamic::from(value),
         None => Dynamic::UNIT,
     }
+}
+
+/// 寸法（`Size`）を Rhai へ公開します。
+///
+/// `width` / `height` は整数ピクセルで、名前付きでアクセスします
+/// （`size[0]` のようなインデックスアクセスは使いません）。
+fn register_size_type(engine: &mut rhai::Engine) {
+    engine.register_type_with_name::<Size>("Size");
+    engine.register_get("width", |size: &mut Size| size.width as i64);
+    engine.register_get("height", |size: &mut Size| size.height as i64);
 }
 
 /// ファイルドロップ用 API をエンジンへ登録する。
@@ -89,24 +90,20 @@ fn optional_float(value: Option<f64>) -> Dynamic {
 /// メディア情報の取得（プローブ）側は `media` 権限でゲートし、
 /// 権限が無ければ寸法・長さは `()` になる。
 pub(crate) fn register_file_drop_api(engine: &mut rhai::Engine) {
+    register_size_type(engine);
     engine.register_type_with_name::<FileDropContext>("FileDropContext");
     engine.register_get("path", |ctx: &mut FileDropContext| ctx.path.clone());
-    engine.register_get("width", |ctx: &mut FileDropContext| {
-        optional_int(ctx.media.and_then(|media| media.width))
+    engine.register_get("dropped", |ctx: &mut FileDropContext| {
+        match (ctx.media.and_then(|media| media.width), ctx.media.and_then(|media| media.height)) {
+            (Some(width), Some(height)) => Dynamic::from(Size::new(width, height)),
+            _ => Dynamic::UNIT,
+        }
     });
-    engine.register_get("height", |ctx: &mut FileDropContext| {
-        optional_int(ctx.media.and_then(|media| media.height))
-    });
+    engine.register_get("canvas", |ctx: &mut FileDropContext| Dynamic::from(ctx.canvas));
     engine.register_get("duration", |ctx: &mut FileDropContext| {
         optional_float(ctx.media.and_then(|media| media.duration_seconds))
     });
     engine.register_get("fit_to_screen", |ctx: &mut FileDropContext| ctx.fit_to_screen);
-    engine.register_get("canvas_width", |ctx: &mut FileDropContext| {
-        ctx.canvas_width as i64
-    });
-    engine.register_get("canvas_height", |ctx: &mut FileDropContext| {
-        ctx.canvas_height as i64
-    });
     engine.register_get("clip_duration", |ctx: &mut FileDropContext| {
         optional_float(ctx.clip_duration_seconds())
     });
