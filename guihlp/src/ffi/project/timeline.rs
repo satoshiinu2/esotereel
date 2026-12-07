@@ -73,6 +73,28 @@ pub unsafe extern "C" fn timeline_get_fps(ptr: *const Timeline) -> f64 {
     timeline.tps
 }
 
+/// タイムラインの解像度の幅（ピクセル）を返します。null なら 0 です。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn timeline_get_resolution_width(ptr: *const Timeline) -> u32 {
+    if ptr.is_null() {
+        return 0;
+    }
+    let timeline = unsafe { &(*ptr) };
+
+    timeline.resolution.width
+}
+
+/// タイムラインの解像度の高さ（ピクセル）を返します。null なら 0 です。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn timeline_get_resolution_height(ptr: *const Timeline) -> u32 {
+    if ptr.is_null() {
+        return 0;
+    }
+    let timeline = unsafe { &(*ptr) };
+
+    timeline.resolution.height
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn timeline_get_layer_by_id(
     ptr: *const Timeline,

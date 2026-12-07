@@ -67,4 +67,12 @@ bool Timeline::canPlaceClipAt(uint64_t layer_id, int64_t position, int64_t durat
 double_t Timeline::fps() const noexcept {
     return esotereel_gui_helper::timeline_get_fps(raw_ptr);
 }
+
+uint32_t Timeline::resolutionWidth() const noexcept {
+    return esotereel_gui_helper::timeline_get_resolution_width(raw_ptr);
+}
+
+uint32_t Timeline::resolutionHeight() const noexcept {
+    return esotereel_gui_helper::timeline_get_resolution_height(raw_ptr);
+}
 } // namespace esotereel
