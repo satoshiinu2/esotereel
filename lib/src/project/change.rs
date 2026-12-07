@@ -47,12 +47,18 @@ pub struct ChangeSet {
     pub outline_children_changed: HashSet<Option<LayerFolderId>>,
     /// 削除されたフォルダー ID の集合
     pub outline_folders_removed: HashSet<LayerFolderId>,
+
+    /// タイムラインの解像度が変更されたかどうか
+    pub timeline_resolution_changed: bool,
 }
 
 impl ChangeSet {
     /// すべての変更カテゴリが空かどうかを返します。
     pub fn is_empty(&self) -> bool {
-        self.is_clip_empty() && self.is_layer_empty() && self.is_outline_empty()
+        self.is_clip_empty()
+            && self.is_layer_empty()
+            && self.is_outline_empty()
+            && !self.timeline_resolution_changed
     }
 
     /// クリップ関連の変更が空かどうかを返します。
@@ -124,6 +130,11 @@ impl ChangeSet {
         self.outline_children_changed.insert(parent);
     }
 
+    /// タイムラインの解像度変更を記録します。
+    pub(crate) fn mark_timeline_resolution_changed(&mut self) {
+        self.timeline_resolution_changed = true;
+    }
+
     /// フォルダーを削除としてマークします。
     ///
     /// 削除されたフォルダーは upsert 集合からも除外されます（消えるものを
@@ -149,5 +160,6 @@ impl ChangeSet {
             self.mark_layer_removed(id);
         }
         self.root_layers_changed |= other.root_layers_changed;
+        self.timeline_resolution_changed |= other.timeline_resolution_changed;
     }
 }

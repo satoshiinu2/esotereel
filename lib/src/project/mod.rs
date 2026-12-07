@@ -17,6 +17,7 @@
 //! - `layer_outline` - レイヤーフォルダーとアウトラインノード。
 //! - `project` - プロジェクト（`Project`）。
 //! - `save` - プロジェクトの保存・読み込み。
+//! - `size` - 幅・高さの整数ピクセル寸法（`Size`）。
 //! - `timeline` - タイムライン（`Timeline`, `TimelineMeta`）。
 //! - `util` - プロジェクト固有のユーティリティ。
 //! - `value` - プロジェクト固有の値型。
@@ -35,12 +36,14 @@ pub mod layer;
 pub mod layer_outline;
 pub mod project;
 pub mod save;
+pub mod size;
 pub mod timeline;
 pub mod util;
 pub mod value;
 
 pub use {
-    clip::Clip, layer::Layer, layer_outline::LayerFolder, project::Project, timeline::Timeline,
+    clip::Clip, layer::Layer, layer_outline::LayerFolder, project::Project, size::Resolution,
+    timeline::Timeline,
 };
 
 /// タイムライン上の時刻を表すティック単位の ID（`i64`）です。

@@ -267,6 +267,7 @@ impl Plugin {
 
         let mut engine = script::new_script_engine();
         script::api::register_render_api(&mut engine, &manifest.permissions);
+        script::file_drop::register_file_drop_api(&mut engine);
 
         Ok(Self {
             manifest,

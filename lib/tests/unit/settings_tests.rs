@@ -27,6 +27,9 @@ fn defaults_match_documented_values() {
     assert_eq!(settings.autosave_interval_secs, 300);
     assert_eq!(settings.autosave_generations, 5);
     assert_eq!(settings.autosave_max_total_bytes, 1024 * 1024 * 1024);
+    assert!(!settings.clip_drop_fit_to_screen);
+    assert_eq!(settings.clip_canvas_width, 1920);
+    assert_eq!(settings.clip_canvas_height, 1080);
 }
 
 /// 階層解決: 既定値＜ユーザー＜プロジェクト＜サーバーで後の層が勝つこと。

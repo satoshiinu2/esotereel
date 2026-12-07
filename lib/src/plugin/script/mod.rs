@@ -9,6 +9,7 @@ use crate::{plugin::registry::PluginDefinitionRegistry, util::result::EsotereelE
 
 pub mod api;
 pub mod bridge;
+pub mod file_drop;
 pub mod props;
 
 /// 上限付きのスクリプトエンジンを作る。
