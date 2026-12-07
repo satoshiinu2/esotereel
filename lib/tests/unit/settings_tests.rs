@@ -119,3 +119,37 @@ fn missing_files_are_skipped_and_broken_toml_fails() {
 
     fs::remove_dir_all(&dir).unwrap();
 }
+
+/// プレビュー画質: 既定は 100%、ユーザー層だけが設定でき、
+/// 宣言キー・実効値にも載ること。
+#[test]
+fn preview_quality_percent_default_is_100_and_user_only() {
+    assert_eq!(AppSettings::default().preview_quality_percent, 100);
+
+    let dir = test_dir("preview-quality");
+    let user = dir.join("user.toml");
+    let project_dir = dir.join("project");
+    write(&user, "[preview]\nquality_percent = 50\n");
+    write(
+        &project_dir.join("settings.toml"),
+        "[preview]\nquality_percent = 25\n",
+    );
+
+    let settings = AppSettings::load(Some(&user), Some(&project_dir), None).unwrap();
+    assert_eq!(
+        settings.preview_quality_percent, 50,
+        "UserOnly なのでプロジェクト層の値は無視されるべき"
+    );
+    assert_eq!(
+        settings.value_of("preview.quality_percent"),
+        Some(SettingValue::UInt(50))
+    );
+    let info = declared_keys()
+        .into_iter()
+        .find(|info| info.key == "preview.quality_percent")
+        .expect("preview.quality_percent must be declared");
+    assert_eq!(info.scope, SettingScope::UserOnly);
+    assert_eq!(info.default_value, Some(SettingValue::UInt(100)));
+
+    fs::remove_dir_all(&dir).unwrap();
+}

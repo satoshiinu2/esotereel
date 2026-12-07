@@ -53,6 +53,11 @@ pub struct AppSettings {
     pub autosave_generations: u32,
     /// オートセーブ全体の容量上限（バイト）。超えたら古い世代から削除します。
     pub autosave_max_total_bytes: u64,
+    /// プレビュー描画の解像度倍率（%）。100 が等倍、50 が半分、25 が 4 分の 1。
+    /// プレビュー表示専用で、エクスポートや最終出力には効きません。
+    /// 基準サイズはプレビューウィジェットの表示サイズ（× DPR）で、
+    /// プロジェクト解像度が入れば基準サイズはそちらに差し替えます。
+    pub preview_quality_percent: u64,
 }
 
 impl Default for AppSettings {
@@ -65,6 +70,7 @@ impl Default for AppSettings {
             autosave_interval_secs: 300,
             autosave_generations: 5,
             autosave_max_total_bytes: 1024 * 1024 * 1024,
+            preview_quality_percent: 100,
         }
     }
 }
@@ -97,6 +103,7 @@ impl SettingScope {
 struct PartialAppSettings {
     chunk: Option<PartialChunkSettings>,
     autosave: Option<PartialAutosaveSettings>,
+    preview: Option<PartialPreviewSettings>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -114,6 +121,12 @@ struct PartialAutosaveSettings {
     interval_secs: Option<u64>,
     generations: Option<u32>,
     max_total_bytes: Option<u64>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct PartialPreviewSettings {
+    quality_percent: Option<u64>,
 }
 
 impl AppSettings {
@@ -208,6 +221,16 @@ impl AppSettings {
                 path,
                 autosave.max_total_bytes,
                 |settings, value| settings.autosave_max_total_bytes = value,
+            );
+        }
+        if let Some(preview) = partial.preview {
+            self.apply_if_allowed(
+                SettingScope::UserOnly,
+                layer,
+                "preview.quality_percent",
+                path,
+                preview.quality_percent,
+                |settings, value| settings.preview_quality_percent = value,
             );
         }
     }
@@ -325,6 +348,12 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             kind: SettingValueKind::UInt,
             default_value: Some(SettingValue::UInt(defaults.autosave_max_total_bytes)),
         },
+        SettingKeyInfo {
+            key: "preview.quality_percent",
+            scope: SettingScope::UserOnly,
+            kind: SettingValueKind::UInt,
+            default_value: Some(SettingValue::UInt(defaults.preview_quality_percent)),
+        },
     ]
 }
 
@@ -341,6 +370,7 @@ impl AppSettings {
             "autosave.interval_secs" => Some(SettingValue::UInt(self.autosave_interval_secs)),
             "autosave.generations" => Some(SettingValue::UInt(u64::from(self.autosave_generations))),
             "autosave.max_total_bytes" => Some(SettingValue::UInt(self.autosave_max_total_bytes)),
+            "preview.quality_percent" => Some(SettingValue::UInt(self.preview_quality_percent)),
             _ => None,
         }
     }
@@ -446,7 +476,7 @@ fn load_partial(path: &Path) -> anyhow::Result<PartialAppSettings> {
     let value: toml::Value = toml::from_str(&text)?;
     if let Some(table) = value.as_table() {
         for key in table.keys() {
-            if key != "chunk" && key != "autosave" {
+            if key != "chunk" && key != "autosave" && key != "preview" {
                 log::warn!("ignoring unknown settings section `{key}` in {}", path.display());
             }
         }
@@ -472,6 +502,16 @@ fn load_partial(path: &Path) -> anyhow::Result<PartialAppSettings> {
                 {
                     log::warn!(
                         "ignoring unknown setting `autosave.{key}` in {}",
+                        path.display()
+                    );
+                }
+            }
+        }
+        if let Some(preview) = table.get("preview").and_then(|v| v.as_table()) {
+            for key in preview.keys() {
+                if key.as_str() != "quality_percent" {
+                    log::warn!(
+                        "ignoring unknown setting `preview.{key}` in {}",
                         path.display()
                     );
                 }
