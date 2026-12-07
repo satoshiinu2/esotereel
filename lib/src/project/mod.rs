@@ -42,11 +42,7 @@ pub mod util;
 pub mod value;
 
 pub use {
-    clip::Clip,
-    layer::Layer,
-    layer_outline::LayerFolder,
-    project::Project,
-    size::Size,
+    clip::Clip, layer::Layer, layer_outline::LayerFolder, project::Project, size::Resolution,
     timeline::Timeline,
 };
 

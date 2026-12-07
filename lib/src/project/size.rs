@@ -5,28 +5,31 @@
 //! （`CoreParamValue::Vec2F32`）とは別物で、そちらと混同しないよう
 //! `Vec2` とは名付けていません。
 
-use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize, bytecheck,
-    CheckBytes};
+use rkyv::{
+    Archive, CheckBytes, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize, bytecheck,
+};
 use serde::{Deserialize, Serialize};
 
 /// 幅・高さ（ピクセル）。0 は無効な寸法として扱います。
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Archive, RkyvSerialize,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    Archive,
+    RkyvSerialize,
     RkyvDeserialize,
 )]
 #[archive_attr(derive(CheckBytes))]
-pub struct Size {
+pub struct Resolution {
     pub width: u32,
     pub height: u32,
 }
 
-impl Size {
-    /// 新規タイムラインの既定解像度（フル HD）です。
-    pub const DEFAULT_RESOLUTION: Size = Size {
-        width: 1920,
-        height: 1080,
-    };
-
+impl Resolution {
     pub fn new(width: u32, height: u32) -> Self {
         Self { width, height }
     }
@@ -36,18 +39,7 @@ impl Size {
         self.width != 0 && self.height != 0
     }
 
-    /// 無効な寸法なら既定解像度に置き換えたものを返します。
-    pub fn or_default(self) -> Self {
-        if self.is_valid() {
-            self
-        } else {
-            Self::DEFAULT_RESOLUTION
-        }
-    }
-}
-
-impl Default for Size {
-    fn default() -> Self {
-        Self::DEFAULT_RESOLUTION
+    pub fn valid_or(&self, def: Resolution) -> Resolution {
+        if self.is_valid() { self } else { def }
     }
 }

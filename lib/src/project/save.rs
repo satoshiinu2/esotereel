@@ -20,25 +20,23 @@
 //! - `IdGenerator` は保存せず、ロード時にリセットして読み込んだ全 ID を
 //!   `observe_*` で引き上げます。
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use {BTreeMap, HashMap};
 
-use rkyv::{
-    Archive, CheckBytes, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize, bytecheck,
-};
-use serde::{Deserialize, Serialize};
+use rkyv::{Archive, CheckBytes, bytecheck};
 use thiserror::Error;
 use uuid::Uuid;
 
 use crate::project::asset::AssetRegistry;
-use crate::project::chunk::{chunk_of, ChunkId, CHUNK_TICKS};
+use crate::project::chunk::{CHUNK_TICKS, ChunkId, chunk_of};
 use crate::project::clip::Clip;
 use crate::project::ids::{ClipId, LayerId, TimelineId};
 use crate::project::layer::LayerMeta;
 use crate::project::layer_outline::LayerOutline;
 use crate::project::project::Project;
-use crate::project::size::Size;
+use crate::project::size::Resolution;
 use crate::project::timeline::Timeline;
 
 /// プロジェクトファイル形式の現行バージョンです。
@@ -55,6 +53,16 @@ pub const CURRENT_PROJECT_VERSION: ProjectVersion = ProjectVersion {
     revision: 1,
 };
 
+const PROJECT_FILE: &str = "project.json";
+const TIMELINE_FILE: &str = "timeline.json";
+const TIMELINES_DIR: &str = "timelines";
+const TIMELINE_CHUNKS_DIR: &str = "chunks";
+const TIMELINE_OVERVIEW_FILE: &str = "overview.json";
+
+fn format_chunk_save_file(index: i64) -> String {
+    format!("{}.json", index)
+}
+
 /// プロジェクトファイル形式のバージョン（major.minor.revision の3要素）。
 #[derive(
     Debug,
@@ -64,11 +72,11 @@ pub const CURRENT_PROJECT_VERSION: ProjectVersion = ProjectVersion {
     Eq,
     PartialOrd,
     Ord,
-    Serialize,
-    Deserialize,
+    serde::Serialize,
+    serde::Deserialize,
     Archive,
-    RkyvDeserialize,
-    RkyvSerialize,
+    rkyv::Deserialize,
+    rkyv::Serialize,
 )]
 #[archive_attr(derive(CheckBytes))]
 pub struct ProjectVersion {
@@ -87,8 +95,8 @@ impl std::fmt::Display for ProjectVersion {
 ///
 /// 判定だけを lib で行い、ダイアログの表示は呼び出し側（GUI）の責務です。
 /// 永続化はされないため serde の derive は付けず、プロトコル転送用に
-/// rkyv の derive だけを付けます。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Archive, RkyvDeserialize, RkyvSerialize)]
+/// rkyv:: の derive だけを付けます。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Archive, rkyv::Deserialize, rkyv::Serialize)]
 #[archive_attr(derive(CheckBytes))]
 pub enum VersionStatus {
     /// ファイルが読み取り側と同じか古い。通常通り開けます。
@@ -153,7 +161,7 @@ pub struct LoadedProject {
 ///
 /// `assets` は `AssetRegistry` の JSON 値そのものです。`Project` は
 /// レジストリを借用でしか渡せないため、値として保持します。
-#[derive(Serialize, Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 struct ProjectFile {
     version: ProjectVersion,
     id: Uuid,
@@ -162,14 +170,14 @@ struct ProjectFile {
 }
 
 /// `timelines/<id>/timeline.json` の内容です。
-#[derive(Serialize, Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 struct TimelineFile {
     id: TimelineId,
     tps: f64,
     /// タイムラインの解像度。1.1.1 で追加。旧ファイルには無いため
     /// 既定解像度で補完します。
     #[serde(default)]
-    resolution: Size,
+    resolution: Resolution,
     layers: Vec<LayerMeta>,
     outline: LayerOutline,
     chunk_ticks: i64,
@@ -178,7 +186,7 @@ struct TimelineFile {
 
 /// チャンクマニフェストの1件です。`max_end` はそのチャンク内のクリップの
 /// 終了 tick の最大値で、範囲読み込みがどこまで遡るかの判定に使います。
-#[derive(Serialize, Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 struct ChunkManifestEntry {
     index: i64,
     start: i64,
@@ -186,14 +194,14 @@ struct ChunkManifestEntry {
 }
 
 /// `timelines/<id>/overview.json` の内容です。
-#[derive(Serialize, Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 struct OverviewFile {
     placements: Vec<Placement>,
 }
 
 /// クリップ1件分の配置です。実体はチャンク側が正で、こちらは配置の
 /// キャッシュ（所属レイヤー・position・duration・kind 参照）です。
-#[derive(Serialize, Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Placement {
     clip: ClipId,
     layer: LayerId,
@@ -203,7 +211,7 @@ struct Placement {
 }
 
 /// `timelines/<id>/chunks/<n>.json` の内容です。
-#[derive(Serialize, Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct ChunkFile {
     pub index: i64,
     pub start: i64,
@@ -213,7 +221,7 @@ pub(crate) struct ChunkFile {
 /// チャンクファイル内のクリップ1件です。所属レイヤーは overview にも
 /// 持ちますが、overview が再生成可能なキャッシュであるためには正である
 /// チャンク側にも必要です（overview 欠落時に配置を再生成するため）。
-#[derive(Serialize, Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct ChunkClip {
     pub layer: LayerId,
     pub clip: Clip,
@@ -240,32 +248,34 @@ pub fn save_project(project: &Project, dir: &Path) -> Result<(), SaveError> {
 
     fs::create_dir_all(dir)?;
     for (timeline_file, overview, chunks) in &timeline_files {
-        let timeline_dir = dir.join("timelines").join(timeline_file.id.to_string());
-        let chunks_dir = timeline_dir.join("chunks");
+        let timeline_dir = dir.join(TIMELINES_DIR).join(timeline_file.id.to_string());
+        let chunks_dir = timeline_dir.join(TIMELINE_CHUNKS_DIR);
         fs::create_dir_all(&chunks_dir)?;
 
         for chunk in chunks {
-            let path = chunks_dir.join(format!("{}.json", chunk.index));
+            let path = chunks_dir.join(format_chunk_save_file(chunk.index));
             write_atomic(&path, &serde_json::to_string_pretty(chunk)?)?;
         }
         remove_stale_chunks(&chunks_dir, chunks.iter().map(|c| c.index).collect());
         write_atomic(
-            &timeline_dir.join("overview.json"),
+            &timeline_dir.join(TIMELINE_OVERVIEW_FILE),
             &serde_json::to_string_pretty(overview)?,
         )?;
         write_atomic(
-            &timeline_dir.join("timeline.json"),
+            &timeline_dir.join(TIMELINE_FILE),
             &serde_json::to_string_pretty(timeline_file)?,
         )?;
     }
 
     // コミットポイント: ここまで成功してから project.json を差し替える。
     write_atomic(
-        &dir.join("project.json"),
+        &dir.join(PROJECT_FILE),
         &serde_json::to_string_pretty(&project_file)?,
     )?;
     Ok(())
 }
+
+// TODO: refactor: should be separated for each role
 
 /// 1タイムライン分の保存ファイル内容を組み立てます。
 fn build_timeline_files(
@@ -274,12 +284,15 @@ fn build_timeline_files(
 ) -> Result<(TimelineFile, OverviewFile, Vec<ChunkFile>), SaveError> {
     let mut placements: Vec<Placement> = Vec::new();
     let mut chunks: BTreeMap<ChunkId, Vec<ChunkClip>> = BTreeMap::new();
+
     for (clip_id, placement) in timeline.iter_placements() {
         // 削除済みレイヤーに残った配置は、従来（レイヤー駆動の走査）と同じく
         // 保存対象から外れる。
         if timeline.get_layer(placement.layer_id).is_none() {
             continue;
         }
+        // what tf is this
+        // all chunks are almost never loaded at once so project wont be saved
         let Some(clip) = timeline.get_clip(clip_id) else {
             // 配置はあるが実体が引けない = アンロード中。実体が正の保存形式では
             // 書けないため、見える失敗にする。
@@ -363,9 +376,11 @@ fn build_timeline_files(
 /// 保存されないためリセットし、読み込んだ全 ID を `observe_*` で
 /// 引き上げます（`Project::from_loaded` を参照）。
 pub fn load_project(dir: &Path) -> Result<LoadedProject, SaveError> {
-    let text = fs::read_to_string(dir.join("project.json"))?;
+    let text = fs::read_to_string(dir.join(PROJECT_FILE))?;
     let file: ProjectFile = serde_json::from_str(&text)?;
-    if file.version.major == 0 {
+
+    // TODO: make this bypassable
+    if file.version.major != CURRENT_PROJECT_VERSION.major {
         return Err(SaveError::UnsupportedVersion {
             found: file.version,
             supported: CURRENT_PROJECT_VERSION,
@@ -374,8 +389,9 @@ pub fn load_project(dir: &Path) -> Result<LoadedProject, SaveError> {
     let status = file.version.status_against(CURRENT_PROJECT_VERSION);
     let assets: AssetRegistry = serde_json::from_value(file.assets)?;
 
-    let mut seen_timelines = std::collections::HashSet::new();
+    let mut seen_timelines = HashSet::new();
     let mut timelines = BTreeMap::new();
+
     for timeline_id in &file.timelines {
         if !seen_timelines.insert(*timeline_id) {
             return Err(SaveError::Invalid(format!(
@@ -395,10 +411,11 @@ pub fn load_project(dir: &Path) -> Result<LoadedProject, SaveError> {
 
 /// 1タイムライン分のファイルを読み込み、`Timeline` を組み立てます。
 fn load_timeline(dir: &Path, timeline_id: TimelineId) -> Result<Timeline, SaveError> {
-    let timeline_dir = dir.join("timelines").join(timeline_id.to_string());
+    let timeline_dir = dir.join(TIMELINES_DIR).join(timeline_id.to_string());
     let read = |name: &str| -> Result<String, SaveError> {
         Ok(fs::read_to_string(timeline_dir.join(name))?)
     };
+
     let timeline_file: TimelineFile = serde_json::from_str(&read("timeline.json")?)?;
     if timeline_file.id != timeline_id {
         return Err(SaveError::Invalid(format!(
@@ -406,11 +423,13 @@ fn load_timeline(dir: &Path, timeline_id: TimelineId) -> Result<Timeline, SaveEr
             timeline_file.id
         )));
     }
+
     let mut bodies: HashMap<ClipId, (LayerId, Clip)> = HashMap::new();
     for entry in &timeline_file.chunks {
         let chunk_path = timeline_dir
-            .join("chunks")
-            .join(format!("{}.json", entry.index));
+            .join(TIMELINE_CHUNKS_DIR)
+            .join(format_chunk_save_file(entry.index));
+
         let chunk: ChunkFile = serde_json::from_str(&fs::read_to_string(&chunk_path)?)?;
         if chunk.index != entry.index || chunk.start != entry.start {
             return Err(SaveError::Invalid(format!(
@@ -420,12 +439,14 @@ fn load_timeline(dir: &Path, timeline_id: TimelineId) -> Result<Timeline, SaveEr
                 entry.start
             )));
         }
+
         if chunk.start != entry.index * timeline_file.chunk_ticks {
             return Err(SaveError::Invalid(format!(
                 "chunk {} start {} does not match chunk_ticks {}",
                 entry.index, chunk.start, timeline_file.chunk_ticks
             )));
         }
+
         for chunk_clip in chunk.clips {
             let clip = chunk_clip.clip;
             if clip.position < chunk.start
@@ -446,9 +467,12 @@ fn load_timeline(dir: &Path, timeline_id: TimelineId) -> Result<Timeline, SaveEr
     }
 
     let mut timeline = Timeline::new_empty(timeline_id, timeline_file.tps);
-    timeline.resolution = timeline_file.resolution.or_default();
+    timeline.resolution = timeline_file
+        .resolution
+        .valid_or(Timeline::DEFAULT_RESOLUTION);
     timeline.outline = timeline_file.outline;
-    let mut seen_layers = std::collections::HashSet::new();
+
+    let mut seen_layers = HashSet::new();
     for layer_meta in &timeline_file.layers {
         if !seen_layers.insert(layer_meta.id) {
             return Err(SaveError::Invalid(format!(
@@ -505,7 +529,7 @@ fn resolve_placements(
     bodies: &HashMap<ClipId, (LayerId, Clip)>,
     timeline: &Timeline,
 ) -> Vec<Placement> {
-    let overview_path = timeline_dir.join("overview.json");
+    let overview_path = timeline_dir.join(TIMELINE_OVERVIEW_FILE);
     let overview = fs::read_to_string(&overview_path)
         .map_err(SaveError::from)
         .and_then(|text| serde_json::from_str::<OverviewFile>(&text).map_err(SaveError::from));
@@ -537,11 +561,10 @@ fn overview_matches(
     if overview.placements.len() != bodies.len() {
         return false;
     }
-    let mut seen = std::collections::HashSet::new();
-    let mut occupied = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
+    let mut occupied = HashSet::new();
     for placement in &overview.placements {
-        if !seen.insert(placement.clip) || !occupied.insert((placement.layer, placement.position))
-        {
+        if !seen.insert(placement.clip) || !occupied.insert((placement.layer, placement.position)) {
             return false;
         }
         let Some((layer, clip)) = bodies.get(&placement.clip) else {
@@ -640,7 +663,7 @@ pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<(), SaveError> {
 /// 保存後に残った古いチャンクはロードでは読まれませんが、フォルダ内に
 /// 溜まり続けるため掃除します。削除に失敗しても保存自体は成功しているので、
 /// 警告ログに留めます。
-fn remove_stale_chunks(chunks_dir: &Path, live: std::collections::HashSet<i64>) {
+fn remove_stale_chunks(chunks_dir: &Path, live: HashSet<i64>) {
     let Ok(entries) = fs::read_dir(chunks_dir) else {
         return;
     };

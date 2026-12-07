@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use rhai::Dynamic;
 
-use crate::{decode::probe::MediaInfo, project::Size, util::result::MutexExt};
+use crate::{decode::probe::MediaInfo, project::Resolution, util::result::MutexExt};
 
 /// `handle_file_drop(ctx)` の引数です。
 ///
@@ -28,12 +28,12 @@ pub struct FileDropContext {
     path: String,
     media: Option<MediaInfo>,
     fit_to_screen: bool,
-    canvas: Size,
+    canvas: Resolution,
     clip_duration_seconds: Arc<Mutex<Option<f64>>>,
 }
 
 impl FileDropContext {
-    pub fn new(path: String, media: Option<MediaInfo>, fit_to_screen: bool, canvas: Size) -> Self {
+    pub fn new(path: String, media: Option<MediaInfo>, fit_to_screen: bool, canvas: Resolution) -> Self {
         Self {
             path,
             media,
@@ -79,9 +79,9 @@ fn optional_float(value: Option<f64>) -> Dynamic {
 /// `width` / `height` は整数ピクセルで、名前付きでアクセスします
 /// （`size[0]` のようなインデックスアクセスは使いません）。
 fn register_size_type(engine: &mut rhai::Engine) {
-    engine.register_type_with_name::<Size>("Size");
-    engine.register_get("width", |size: &mut Size| size.width as i64);
-    engine.register_get("height", |size: &mut Size| size.height as i64);
+    engine.register_type_with_name::<Resolution>("Size");
+    engine.register_get("width", |size: &mut Resolution| size.width as i64);
+    engine.register_get("height", |size: &mut Resolution| size.height as i64);
 }
 
 /// ファイルドロップ用 API をエンジンへ登録する。
@@ -94,16 +94,23 @@ pub(crate) fn register_file_drop_api(engine: &mut rhai::Engine) {
     engine.register_type_with_name::<FileDropContext>("FileDropContext");
     engine.register_get("path", |ctx: &mut FileDropContext| ctx.path.clone());
     engine.register_get("dropped", |ctx: &mut FileDropContext| {
-        match (ctx.media.and_then(|media| media.width), ctx.media.and_then(|media| media.height)) {
-            (Some(width), Some(height)) => Dynamic::from(Size::new(width, height)),
+        match (
+            ctx.media.and_then(|media| media.width),
+            ctx.media.and_then(|media| media.height),
+        ) {
+            (Some(width), Some(height)) => Dynamic::from(Resolution::new(width, height)),
             _ => Dynamic::UNIT,
         }
     });
-    engine.register_get("canvas", |ctx: &mut FileDropContext| Dynamic::from(ctx.canvas));
+    engine.register_get("canvas", |ctx: &mut FileDropContext| {
+        Dynamic::from(ctx.canvas)
+    });
     engine.register_get("duration", |ctx: &mut FileDropContext| {
         optional_float(ctx.media.and_then(|media| media.duration_seconds))
     });
-    engine.register_get("fit_to_screen", |ctx: &mut FileDropContext| ctx.fit_to_screen);
+    engine.register_get("fit_to_screen", |ctx: &mut FileDropContext| {
+        ctx.fit_to_screen
+    });
     engine.register_get("clip_duration", |ctx: &mut FileDropContext| {
         optional_float(ctx.clip_duration_seconds())
     });

@@ -4,17 +4,17 @@ use anyhow::{Context, bail};
 use rhai::Dynamic;
 use serde::{Deserialize, Serialize};
 
+use crate::decode::probe::probe_media;
+use crate::plugin::property::path::PropertyPath;
 pub use crate::plugin::property::{
     CapabilityCall, ComponentCapability, PropertyKey, PropertySchema, parse::PropertySchemaRaw,
     value::FieldValue,
 };
-use crate::decode::probe::probe_media;
-use crate::plugin::property::path::PropertyPath;
 use crate::plugin::script::api::PluginRenderContext;
 use crate::plugin::script::file_drop::FileDropContext;
 use crate::plugin::script::props::ComponentProps;
 use crate::plugin::{NamespacedID, PluginLoader, PluginPermission};
-use crate::project::Size;
+use crate::project::Resolution;
 use crate::project::clip::ClipBindingValue;
 
 /// コンポーネントが実行する処理のタイミング（フック）。
@@ -99,6 +99,9 @@ impl ComponentDefinition {
 #[derive(Debug, Clone)]
 pub struct RuntimeDefinition {
     pub kind_id: NamespacedID,
+
+    // TODO: ComponentCapability2ComponentDefinition HashMap
+    // fuck linear search in hot path
     pub components: Vec<ComponentDefinition>,
 }
 
@@ -280,8 +283,7 @@ impl ComponentRegistry {
         };
         for component in &definition.components {
             for require in &component.requires {
-                if require.required
-                    && definition.resolve_requirement(component, require).is_none()
+                if require.required && definition.resolve_requirement(component, require).is_none()
                 {
                     bail!(
                         "component `{}` requires component `{}` as `{}` but no component of kind `{}` provides it",
@@ -352,9 +354,8 @@ impl ComponentDefinitionRaw {
         for raw in &self.properties {
             properties.push(PropertySchema::parse_for_component(raw.clone(), &id)?);
         }
-        PropertySchema::validate_properties(&properties).with_context(|| {
-            format!("invalid properties in component `{}`", id.full())
-        })?;
+        PropertySchema::validate_properties(&properties)
+            .with_context(|| format!("invalid properties in component `{}`", id.full()))?;
         let mut requires = Vec::new();
         let mut require_names = HashSet::new();
         for raw in &self.requires {
@@ -362,7 +363,11 @@ impl ComponentDefinitionRaw {
             // ID、他プラグインなら名前空間付き ID）。props での参照名はその
             // ローカル ID になる。
             let component = resolve_namespaced(&raw.name, plugin_id).with_context(|| {
-                format!("invalid require component `{}` in `{}`", raw.name, id.full())
+                format!(
+                    "invalid require component `{}` in `{}`",
+                    raw.name,
+                    id.full()
+                )
             })?;
             let name = component.local_id().to_string();
             crate::plugin::property::validate_local_name(&name).with_context(|| {
@@ -427,7 +432,7 @@ pub fn parse_component_definitions(
 }
 
 /// FileDropHandler の実行結果です。
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct FileDropOutcome {
     /// 初期プロパティ（既定値にハンドラの戻り値をマージ済み）。
     pub properties: HashMap<PropertyKey, ClipBindingValue>,
@@ -477,9 +482,7 @@ impl Scheduler {
         // 失敗はログに残したうえで最初のエラーを返す（呼び出し側の警告は維持する）。
         let mut first_error: Option<anyhow::Error> = None;
         for component in &definition.components {
-            if let Err(error) =
-                self.run_component(loader, properties, definition, component, ctx)
-            {
+            if let Err(error) = self.run_component(loader, properties, definition, component, ctx) {
                 log::error!(
                     "component `{}` failed, continuing with the rest: {error:#}",
                     component.id
@@ -510,7 +513,7 @@ impl Scheduler {
         kind_id: &NamespacedID,
         source_path: &str,
         fit_to_screen: bool,
-        canvas: Size,
+        canvas: Resolution,
     ) -> anyhow::Result<FileDropOutcome> {
         let definition = loader.resolve_component_definition(kind_id)?;
         let handlers: Vec<_> = definition
@@ -626,9 +629,7 @@ impl Scheduler {
         };
         let engine = loader
             .plugin_engine(component.id.plugin_id())
-            .ok_or_else(|| {
-                anyhow::anyhow!("plugin `{}` not found", component.id.plugin_id())
-            })?;
+            .ok_or_else(|| anyhow::anyhow!("plugin `{}` not found", component.id.plugin_id()))?;
 
         // props はサンドボックス化する: 自プロパティと [[requires]] 宣言分の
         // 依存だけが解決できる（例: video の描画スクリプトは requires 経由で

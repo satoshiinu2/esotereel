@@ -34,6 +34,7 @@ pub(crate) struct MediaPropertyPaths {
 
 impl MediaPropertyPaths {
     pub fn resolve(definition: &RuntimeDefinition) -> Self {
+        // what fuck is this code does
         Self {
             source: definition.member_path(
                 &ComponentCapability::FrameProvider,
@@ -226,9 +227,7 @@ fn legacy_source_string_to_asset_ref(
     }
     if let Ok(id) = source.parse::<AssetRef>() {
         if assets.get(id).is_none() {
-            log::warn!(
-                "media source `{source}` is not registered in the project asset registry"
-            );
+            log::warn!("media source `{source}` is not registered in the project asset registry");
         }
         return Some(FieldValue::AssetRef(id));
     }
@@ -265,9 +264,7 @@ pub(crate) fn resolve_source_to_asset_ref(
     match set_property_path_in_map(properties, source_path, value) {
         Ok(()) => true,
         Err(error) => {
-            log::warn!(
-                "failed to store asset reference for media source `{source}`: {error:#}"
-            );
+            log::warn!("failed to store asset reference for media source `{source}`: {error:#}");
             false
         }
     }
@@ -314,4 +311,29 @@ pub(crate) fn clip_add_core(
     )?;
 
     Ok(clip_id)
+}
+
+pub(crate) fn on_clip_droped(project: &mut Project, timeline_id: TimelineId) {
+    // ドロップ先タイムラインの解像度をキャンバスとして渡す。
+    let canvas = project
+        .timeline_ref(timeline_id)
+        .map(|timeline| timeline.resolution())
+        .unwrap_or_default();
+    let outcome = match Scheduler::new().file_drop_properties(
+        &loader,
+        &kind_id,
+        &source_path,
+        settings.clip_drop_fit_to_screen,
+        canvas,
+    ) {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            log::error!("File drop handler failed: {error:#}");
+            pending_file_drop_failures.push(Response::Failed {
+                error: EsotereelError::FileDropFailed(format!(
+                    "file drop `{source_path}`: {error:#}"
+                )),
+            });
+        }
+    };
 }

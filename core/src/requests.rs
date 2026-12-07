@@ -12,7 +12,7 @@ use esotereel_lib::{
         script::api::PluginActionContext,
     },
     project::{
-        Project, Size, TimelineTick,
+        Project, Resolution, TimelineTick,
         command::{CommandHistory, CommandRequest},
         ids::TimelineId,
     },
@@ -53,7 +53,7 @@ pub fn on_request_receive(
             // （`clip.canvas_width` / `clip.canvas_height`）から取ります。
             // 無効な値なら既定解像度になります。
             let settings = save::load_app_settings(state);
-            let initial_resolution = Size::new(
+            let initial_resolution = Resolution::new(
                 u32::try_from(settings.clip_canvas_width).unwrap_or(0),
                 u32::try_from(settings.clip_canvas_height).unwrap_or(0),
             )
@@ -323,56 +323,6 @@ pub fn on_request_receive(
 
             for (timeline_id, command) in commands.iter() {
                 let command: CommandRequest = deserialize_validated(command);
-                let command = match command {
-                    CommandRequest::AddClipFromFile {
-                        layer_id,
-                        position,
-                        duration,
-                        kind_id,
-                        source_path,
-                    } => {
-                        // ドロップ先タイムラインの解像度をキャンバスとして渡す。
-                        let canvas = project
-                            .timeline_ref(*timeline_id)
-                            .map(|timeline| timeline.resolution())
-                            .unwrap_or_default();
-                        let outcome = match Scheduler::new().file_drop_properties(
-                            &loader,
-                            &kind_id,
-                            &source_path,
-                            settings.clip_drop_fit_to_screen,
-                            canvas,
-                        ) {
-                            Ok(outcome) => outcome,
-                            Err(error) => {
-                                log::error!("File drop handler failed: {error:#}");
-                                pending_file_drop_failures.push(Response::Failed {
-                                    error: EsotereelError::FileDropFailed(format!(
-                                        "file drop `{source_path}`: {error:#}"
-                                    )),
-                                });
-                                continue;
-                            }
-                        };
-                        // ハンドラがクリップ長を指定したら、素材の長さに
-                        // 合わせて tick へ変換する。未指定ならクライアントの
-                        // 指定した長さのまま。
-                        let duration = clip_duration_ticks(
-                            project,
-                            *timeline_id,
-                            outcome.clip_duration_seconds,
-                            duration,
-                        );
-                        CommandRequest::AddClip {
-                            layer_id,
-                            position,
-                            duration,
-                            kind_id,
-                            properties: outcome.properties,
-                        }
-                    }
-                    command => command,
-                };
 
                 log::debug!(target:"core_packet_request","request: {:?}", command);
 
@@ -883,28 +833,6 @@ fn deserialize_add_clip(
     }
 }
 
-/// ハンドラが指定したクリップ長（秒）を tick へ変換します。
-/// 未指定、またはタイムラインが引けない場合は `fallback` を返します。
-fn clip_duration_ticks(
-    project: &Project,
-    timeline_id: TimelineId,
-    clip_duration_seconds: Option<f64>,
-    fallback: TimelineTick,
-) -> TimelineTick {
-    let Some(seconds) = clip_duration_seconds else {
-        return fallback;
-    };
-    let Some(timeline) = project.timeline_ref(timeline_id) else {
-        return fallback;
-    };
-    let ticks = (seconds * timeline.tps).round();
-    if ticks.is_finite() && ticks >= 1.0 {
-        ticks as TimelineTick
-    } else {
-        fallback
-    }
-}
-
 /// FileDropHandler で初期プロパティを生成し、アセットを指すクリップを追加する。
 fn add_clip_from_asset(
     project: &mut Project,
@@ -913,6 +841,8 @@ fn add_clip_from_asset(
     source_path: &str,
     settings: &AppSettings,
 ) -> anyhow::Result<()> {
+    const FALLBACK_CLIP_DURA_SEC: f64 = 10.0;
+
     let loader_guard = loader_arc.read_or_err()?;
     // ドロップ先タイムラインの解像度をキャンバスとして渡す。
     let canvas = project
@@ -930,12 +860,18 @@ fn add_clip_from_asset(
         .resolve_component_definition(&add_clip.kind_id)
         .map(|def| MediaPropertyPaths::resolve(&def))
         .ok();
-    let duration = clip_duration_ticks(
-        project,
-        add_clip.timeline_id,
-        outcome.clip_duration_seconds,
-        add_clip.duration,
-    );
+
+    let duration = {
+        let timeline = project
+            .timeline_ref(add_clip.timeline_id)
+            .ok_or(EsotereelError::TimelineNotFound(add_clip.timeline_id))?;
+        timeline.sec_to_tick_round(
+            outcome
+                .clip_duration_seconds
+                .unwrap_or(FALLBACK_CLIP_DURA_SEC),
+        )
+    };
+
     clip_add_core(
         project,
         add_clip.timeline_id,

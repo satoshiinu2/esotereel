@@ -285,7 +285,7 @@ fn file_drop_handler_returns_property_map() {
             duration_seconds: Some(2.5),
         }),
         false,
-        crate::project::Size::default(),
+        crate::project::Resolution::default(),
     );
     let result = script
         .call::<Dynamic>(&engine, "handle_file_drop", (context.clone(),))
@@ -619,8 +619,7 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
         let FieldValue::Map(properties) = properties else {
             panic!("handler should return a property map");
         };
-        let FieldValue::Map(transform) = properties.get("std:transform#transform").unwrap()
-        else {
+        let FieldValue::Map(transform) = properties.get("std:transform#transform").unwrap() else {
             panic!("transform property should be a map");
         };
         let FieldValue::Array(scale) = transform.get("scale").unwrap() else {
@@ -634,7 +633,7 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
         "/media/clip.mp4".to_string(),
         media,
         false,
-        crate::project::Size::default(),
+        crate::project::Resolution::default(),
     );
     let result = script
         .call::<Dynamic>(&engine, "handle_file_drop", (context.clone(),))
@@ -658,7 +657,7 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
         "/media/clip.mp4".to_string(),
         media,
         settings.clip_drop_fit_to_screen,
-        crate::project::Size::new(
+        crate::project::Resolution::new(
             settings.clip_canvas_width as u32,
             settings.clip_canvas_height as u32,
         ),
@@ -680,7 +679,7 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
         "/media/unknown.bin".to_string(),
         None,
         false,
-        crate::project::Size::default(),
+        crate::project::Resolution::default(),
     );
     let result = script
         .call::<Dynamic>(&engine, "handle_file_drop", (context.clone(),))

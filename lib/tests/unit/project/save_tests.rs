@@ -9,8 +9,7 @@ use crate::project::clip::{ClipBindingValue, ShaderStackEntry};
 
 /// テスト用の一時ディレクトリを作成し、そのパスを返します。
 fn test_dir() -> PathBuf {
-    let dir = std::env::temp_dir()
-        .join(format!("esotereel-save-test-{}", uuid::Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("esotereel-save-test-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -28,12 +27,7 @@ fn sample_project() -> (Project, crate::project::ids::TimelineId) {
         .insert_folder_in_timeline(timeline_id, None, None, "Folder".to_string())
         .unwrap();
     let nested_layer_id = project
-        .insert_layer_in_timeline(
-            timeline_id,
-            Some(folder_id),
-            None,
-            "Nested".to_string(),
-        )
+        .insert_layer_in_timeline(timeline_id, Some(folder_id), None, "Nested".to_string())
         .unwrap();
     let first_layer_id = *project
         .timeline_ref(timeline_id)
@@ -173,9 +167,8 @@ fn read_tree(dir: &Path) -> BTreeMap<PathBuf, serde_json::Value> {
                 let text = fs::read_to_string(&path).unwrap();
                 out.insert(
                     relative,
-                    serde_json::from_str(&text).unwrap_or_else(|_| {
-                        panic!("{} is not valid JSON", path.display())
-                    }),
+                    serde_json::from_str(&text)
+                        .unwrap_or_else(|_| panic!("{} is not valid JSON", path.display())),
                 );
             }
         }
@@ -228,9 +221,12 @@ fn save_load_round_trip_preserves_project() {
 
     // チャンクマニフェスト: 開始位置で 0 / 1 に分かれ、max_end は
     // チャンク 0 内の長いクリップの終了位置（29_000 + 5_000）になる。
-    let timeline_text =
-        fs::read_to_string(dir.join("timelines").join(timeline_id.to_string()).join("timeline.json"))
-            .unwrap();
+    let timeline_text = fs::read_to_string(
+        dir.join("timelines")
+            .join(timeline_id.to_string())
+            .join("timeline.json"),
+    )
+    .unwrap();
     let timeline_json: serde_json::Value = serde_json::from_str(&timeline_text).unwrap();
     let chunks = timeline_json["chunks"].as_array().unwrap();
     assert_eq!(chunks.len(), 2);
@@ -268,7 +264,7 @@ fn save_load_round_trip_preserves_timeline_resolution() {
     project
         .timeline_mut(timeline_id)
         .unwrap()
-        .set_resolution(crate::project::Size::new(1280, 720));
+        .set_resolution(crate::project::Resolution::new(1280, 720));
     save_project(&project, &dir).unwrap();
 
     let loaded = load_project(&dir).unwrap();
@@ -278,7 +274,7 @@ fn save_load_round_trip_preserves_timeline_resolution() {
             .timeline_ref(timeline_id)
             .unwrap()
             .resolution(),
-        crate::project::Size::new(1280, 720)
+        crate::project::Resolution::new(1280, 720)
     );
 
     // timeline.json から resolution を消した旧形式も既定解像度で読める。
@@ -288,10 +284,7 @@ fn save_load_round_trip_preserves_timeline_resolution() {
         .join("timeline.json");
     let mut timeline_json: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&timeline_path).unwrap()).unwrap();
-    timeline_json
-        .as_object_mut()
-        .unwrap()
-        .remove("resolution");
+    timeline_json.as_object_mut().unwrap().remove("resolution");
     fs::write(
         &timeline_path,
         serde_json::to_string_pretty(&timeline_json).unwrap(),
@@ -304,7 +297,7 @@ fn save_load_round_trip_preserves_timeline_resolution() {
             .timeline_ref(timeline_id)
             .unwrap()
             .resolution(),
-        crate::project::Size::default()
+        crate::project::Resolution::default()
     );
 
     fs::remove_dir_all(&dir).unwrap();
@@ -387,17 +380,16 @@ fn save_load_round_trip_preserves_asset_ref_values() {
         .next()
         .unwrap()
         .0;
-    let asset_id = project.register_asset(Path::new("/media/clip1.mp4")).unwrap();
+    let asset_id = project
+        .register_asset(Path::new("/media/clip1.mp4"))
+        .unwrap();
 
     let mut properties = HashMap::new();
     properties.insert(
         PropertyKey::parse("std:media#media").unwrap(),
         ClipBindingValue::Static(FieldValue::Map(
             [
-                (
-                    "source".to_string(),
-                    FieldValue::AssetRef(asset_id),
-                ),
+                ("source".to_string(), FieldValue::AssetRef(asset_id)),
                 (
                     "source_offset".to_string(),
                     FieldValue::String("0".to_string()),

@@ -1,7 +1,10 @@
 use esotereel_lib::{
-    plugin::property::{PropertyPath, value::FieldValue},
+    plugin::{
+        clip::component::{FileDropOutcome, Scheduler},
+        property::{PropertyPath, value::FieldValue},
+    },
     project::{
-        Project, Size,
+        Project, Resolution, TimelineTick,
         clip::ClipBindingValue,
         command::{ClipMoveHistoryCtx, ClipResizeHistoryCtx, CommandHistory, CommandRequest},
         ids::TimelineId,
@@ -91,10 +94,37 @@ pub fn command_to_history(
         CommandRequest::AddClip {
             layer_id,
             position,
-            duration,
             kind_id,
             properties,
+            drop_source_path,
         } => {
+            // droppable キャパビリティの関数実行
+            // ドロップ先タイムラインの解像度をキャンバスとして渡す。
+            let canvas = project
+                .timeline_ref(timeline_id)
+                .map(|timeline| timeline.resolution())
+                .unwrap_or_default();
+            let outcome = match Scheduler::new().file_drop_properties(
+                &loader,
+                &kind_id,
+                &source_path,
+                settings.clip_drop_fit_to_screen,
+                canvas,
+            ) {
+                Ok(outcome) => outcome,
+                Err(error) => {
+                    log::error!("File drop handler failed: {error:#}");
+                    pending_file_drop_failures.push(Response::Failed {
+                        error: EsotereelError::FileDropFailed(format!(
+                            "file drop `{source_path}`: {error:#}"
+                        )),
+                    });
+                    FileDropOutcome::default()
+                }
+            };
+
+            properties.extend(outcome.properties);
+
             // AddClipではIDが確定していないので、履歴にはIDを含めない
             // 実際のIDは実行時に確定する
             CommandHistory::AddClip {
@@ -104,6 +134,7 @@ pub fn command_to_history(
                 duration,
                 kind_id,
                 properties,
+                drop_source_path,
             }
         }
         CommandRequest::AddClipFromFile { .. } => {
@@ -144,7 +175,7 @@ pub fn command_to_history(
 
             CommandHistory::SetTimelineResolution {
                 old_resolution: timeline.resolution(),
-                new_resolution: Size::new(width, height),
+                new_resolution: Resolution::new(width, height),
             }
         }
         CommandRequest::SetClipShaderStack { clip_id, stack } => {
@@ -206,14 +237,9 @@ pub fn command_to_history(
                 .get_clip(clip_id)
                 .ok_or(EsotereelError::ClipNotFound(clip_id))?;
 
-            let entry = clip
-                .shader_stack
-                .get(stack_index as usize)
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "shader stack index {stack_index} out of range for clip {clip_id}"
-                    )
-                })?;
+            let entry = clip.shader_stack.get(stack_index as usize).ok_or_else(|| {
+                anyhow::anyhow!("shader stack index {stack_index} out of range for clip {clip_id}")
+            })?;
 
             CommandHistory::SetShaderStackPropertyValue {
                 clip_id,
@@ -232,14 +258,13 @@ pub fn execute_command(
     project: &mut Project,
     timeline_id: TimelineId,
     command: &mut CommandHistory,
-    media_paths: Option<&MediaPropertyPaths>,
 ) -> anyhow::Result<()> {
     match command {
         CommandHistory::ClipsMove { clips } => {
             clip_move_mul_core(project, timeline_id, clips.as_slice())?
         }
         CommandHistory::ClipsResize { clips } => {
-            clip_resize_core(project, timeline_id, clips.as_slice(), media_paths)?
+            clip_resize_core(project, timeline_id, clips.as_slice())?
         }
         CommandHistory::AddClip {
             clip_id,
@@ -248,6 +273,7 @@ pub fn execute_command(
             duration,
             kind_id,
             properties,
+            drop_source_path,
         } => {
             let actual_clip_id = clip_add_core(
                 project,
@@ -257,7 +283,6 @@ pub fn execute_command(
                 *duration,
                 kind_id.clone(),
                 properties.clone(),
-                media_paths,
                 *clip_id,
             )?;
             // 履歴のIDを実際のIDで更新
@@ -383,7 +408,6 @@ pub fn execute_command_undo(
     project: &mut Project,
     timeline_id: TimelineId,
     command: CommandHistory,
-    media_paths: Option<&MediaPropertyPaths>,
 ) -> anyhow::Result<()> {
     match command {
         CommandHistory::ClipsMove { clips } => {
@@ -425,14 +449,7 @@ pub fn execute_command_undo(
             };
             execute_command(project, timeline_id, &mut undo_command, media_paths)?;
         }
-        CommandHistory::AddClip {
-            clip_id,
-            layer_id: _,
-            position: _,
-            duration: _,
-            kind_id: _,
-            properties: _,
-        } => {
+        CommandHistory::AddClip { clip_id, .. } => {
             // クリップ追加のundoは、クリップを削除する
             let timeline = project
                 .timeline_mut(timeline_id)

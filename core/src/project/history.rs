@@ -94,10 +94,9 @@ pub fn execute_command_with_history(
     timeline_id: TimelineId,
     mut command: CommandHistory,
     history: &mut HistoryStack,
-    media_paths: Option<&MediaPropertyPaths>,
 ) -> anyhow::Result<()> {
     // コマンドを実行
-    crate::project::commands::execute_command(project, timeline_id, &mut command, media_paths)?;
+    execute_command(project, timeline_id, &mut command)?;
 
     // 履歴に追加
     history.push(command);
@@ -109,11 +108,10 @@ pub fn undo_command(
     project: &mut Project,
     timeline_id: TimelineId,
     history: &mut HistoryStack,
-    media_paths: Option<&MediaPropertyPaths>,
 ) -> anyhow::Result<()> {
     if let Some(command) = history.undo_stack.pop() {
         // undo用の逆コマンドを実行（失敗時はスタックを元に戻す）
-        if let Err(e) = execute_command_undo(project, timeline_id, command.clone(), media_paths) {
+        if let Err(e) = execute_command_undo(project, timeline_id, command.clone()) {
             history.undo_stack.push(command);
             return Err(e);
         }
@@ -126,11 +124,10 @@ pub fn redo_command(
     project: &mut Project,
     timeline_id: TimelineId,
     history: &mut HistoryStack,
-    media_paths: Option<&MediaPropertyPaths>,
 ) -> anyhow::Result<()> {
     if let Some(mut command) = history.redo_stack.pop() {
         // redo用のコマンドを実行（失敗時はスタックを元に戻す）
-        if let Err(e) = execute_command(project, timeline_id, &mut command, media_paths) {
+        if let Err(e) = execute_command(project, timeline_id, &mut command) {
             history.redo_stack.push(command);
             return Err(e);
         }

@@ -9,7 +9,7 @@ use crate::project::change::ChangeSet;
 use crate::project::clip::ClipBindingValue;
 use crate::project::ids::{AssetRef, ClipId, IdGenerator, LayerFolderId, LayerId, TimelineId};
 use crate::project::kind_table::{KindTable, SharedKindTable, new_shared_kind_table};
-use crate::project::size::Size;
+use crate::project::size::Resolution;
 use crate::project::timeline::{Timeline, TimelineMeta};
 use crate::util::result::EsotereelError;
 
@@ -127,14 +127,8 @@ impl Project {
         project
     }
 
-    /// 指定 FPS で新しいタイムラインを追加し、その `TimelineId` を返します。
-    /// 解像度は既定（1920x1080）です。
-    pub fn insert_timeline(&mut self, fps: f64) -> TimelineId {
-        self.insert_timeline_with_resolution(fps, Size::DEFAULT_RESOLUTION)
-    }
-
     /// 指定 FPS と解像度で新しいタイムラインを追加し、その `TimelineId` を返します。
-    pub fn insert_timeline_with_resolution(&mut self, fps: f64, resolution: Size) -> TimelineId {
+    pub fn insert_timeline(&mut self, fps: f64, resolution: Resolution) -> TimelineId {
         let id = self.ids.next_timeline_id();
         let mut timeline = Timeline::new_with_resolution(id, fps, resolution, &mut self.ids);
         timeline.set_shared_kind_table(self.kind_table.clone());
