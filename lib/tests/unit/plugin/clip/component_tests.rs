@@ -284,7 +284,8 @@ fn file_drop_handler_returns_property_map() {
             height: Some(360),
             duration_seconds: Some(2.5),
         }),
-        &crate::settings::AppSettings::default(),
+        false,
+        crate::project::Size::default(),
     );
     let result = script
         .call::<Dynamic>(&engine, "handle_file_drop", (context.clone(),))
@@ -632,7 +633,8 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
     let context = crate::plugin::script::file_drop::FileDropContext::new(
         "/media/clip.mp4".to_string(),
         media,
-        &crate::settings::AppSettings::default(),
+        false,
+        crate::project::Size::default(),
     );
     let result = script
         .call::<Dynamic>(&engine, "handle_file_drop", (context.clone(),))
@@ -655,7 +657,11 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
     let context = crate::plugin::script::file_drop::FileDropContext::new(
         "/media/clip.mp4".to_string(),
         media,
-        &settings,
+        settings.clip_drop_fit_to_screen,
+        crate::project::Size::new(
+            settings.clip_canvas_width as u32,
+            settings.clip_canvas_height as u32,
+        ),
     );
     let result = script
         .call::<Dynamic>(&engine, "handle_file_drop", (context.clone(),))
@@ -673,7 +679,8 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
     let context = crate::plugin::script::file_drop::FileDropContext::new(
         "/media/unknown.bin".to_string(),
         None,
-        &crate::settings::AppSettings::default(),
+        false,
+        crate::project::Size::default(),
     );
     let result = script
         .call::<Dynamic>(&engine, "handle_file_drop", (context.clone(),))

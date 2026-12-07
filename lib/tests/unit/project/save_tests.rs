@@ -258,6 +258,58 @@ fn save_load_round_trip_preserves_project() {
     fs::remove_dir_all(&dir2).unwrap();
 }
 
+/// save → load でタイムラインの解像度が保たれ、解像度を持たない
+/// 旧ファイルは既定解像度で読めること。
+#[test]
+fn save_load_round_trip_preserves_timeline_resolution() {
+    let dir = test_dir();
+    let mut project = Project::new();
+    let timeline_id = project.insert_timeline(30.0);
+    project
+        .timeline_mut(timeline_id)
+        .unwrap()
+        .set_resolution(crate::project::Size::new(1280, 720));
+    save_project(&project, &dir).unwrap();
+
+    let loaded = load_project(&dir).unwrap();
+    assert_eq!(
+        loaded
+            .project
+            .timeline_ref(timeline_id)
+            .unwrap()
+            .resolution(),
+        crate::project::Size::new(1280, 720)
+    );
+
+    // timeline.json から resolution を消した旧形式も既定解像度で読める。
+    let timeline_path = dir
+        .join("timelines")
+        .join(timeline_id.to_string())
+        .join("timeline.json");
+    let mut timeline_json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&timeline_path).unwrap()).unwrap();
+    timeline_json
+        .as_object_mut()
+        .unwrap()
+        .remove("resolution");
+    fs::write(
+        &timeline_path,
+        serde_json::to_string_pretty(&timeline_json).unwrap(),
+    )
+    .unwrap();
+    let loaded = load_project(&dir).unwrap();
+    assert_eq!(
+        loaded
+            .project
+            .timeline_ref(timeline_id)
+            .unwrap()
+            .resolution(),
+        crate::project::Size::default()
+    );
+
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 /// ファイルのバージョンに対する判定が、段階（revision / minor / major）に
 /// 応じた `VersionStatus` を返すこと。対応外の major 0 は見える失敗になる。
 #[test]
