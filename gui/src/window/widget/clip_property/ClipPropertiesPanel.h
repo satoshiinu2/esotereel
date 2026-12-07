@@ -49,6 +49,10 @@ class ClipPropertiesPanel : public QWidget {
     std::map<QString, QWidget*> fieldControls; // key -> control widget
     std::set<QString> pendingUpdates; // 更新待ちのフィールドキー
     std::map<QString, ShaderStackField> shaderFields; // schema key -> シェーダスタック項目
+    // スナップショットで取得した現在値（表示用キャッシュ）。setValue と
+    // refreshChangedFields で更新し、コントロールの getValue はここから返す。
+    // Project の read ガードをパネル側で保持しないための置き場。
+    std::map<QString, FieldValue> fieldValues;
 };
 
 } // namespace esotereel::window
