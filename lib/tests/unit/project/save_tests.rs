@@ -1,4 +1,5 @@
 use super::*;
+use crate::project::Resolution;
 use std::collections::HashMap;
 
 use crate::plugin::NamespacedID;
@@ -21,7 +22,7 @@ fn test_dir() -> PathBuf {
 /// 所有規則（チャンク 0: 0〜29_999、チャンク 1: 30_000〜）も検証できるようにします。
 fn sample_project() -> (Project, crate::project::ids::TimelineId) {
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(30.0);
+    let timeline_id = project.insert_timeline(30.0, Resolution::new(1920, 1080));
 
     let folder_id = project
         .insert_folder_in_timeline(timeline_id, None, None, "Folder".to_string())
@@ -48,7 +49,7 @@ fn sample_project() -> (Project, crate::project::ids::TimelineId) {
                 ),
                 (
                     "source_offset".to_string(),
-                    FieldValue::String("0".to_string()),
+                    FieldValue::Int(0),
                 ),
             ]
             .into_iter()
@@ -246,7 +247,7 @@ fn save_load_round_trip_preserves_project() {
 
     // IdGenerator が復元され、新規 ID が既存と衝突しない。
     let mut reloaded = loaded.project;
-    let new_id = reloaded.insert_timeline(24.0);
+    let new_id = reloaded.insert_timeline(24.0, Resolution::new(1920, 1080));
     assert_ne!(new_id, timeline_id);
     assert_eq!(reloaded.timeline_count(), 2);
 
@@ -260,7 +261,7 @@ fn save_load_round_trip_preserves_project() {
 fn save_load_round_trip_preserves_timeline_resolution() {
     let dir = test_dir();
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(30.0);
+    let timeline_id = project.insert_timeline(30.0, Resolution::new(1920, 1080));
     project
         .timeline_mut(timeline_id)
         .unwrap()
@@ -297,7 +298,7 @@ fn save_load_round_trip_preserves_timeline_resolution() {
             .timeline_ref(timeline_id)
             .unwrap()
             .resolution(),
-        crate::project::Resolution::default()
+        Resolution::new(1920, 1080)
     );
 
     fs::remove_dir_all(&dir).unwrap();
@@ -372,7 +373,7 @@ fn load_reports_version_status_for_newer_files() {
 fn save_load_round_trip_preserves_asset_ref_values() {
     let dir = test_dir();
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(30.0);
+    let timeline_id = project.insert_timeline(30.0, Resolution::new(1920, 1080));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -392,7 +393,7 @@ fn save_load_round_trip_preserves_asset_ref_values() {
                 ("source".to_string(), FieldValue::AssetRef(asset_id)),
                 (
                     "source_offset".to_string(),
-                    FieldValue::String("0".to_string()),
+                    FieldValue::Int(0),
                 ),
             ]
             .into_iter()

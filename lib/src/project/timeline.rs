@@ -147,7 +147,7 @@ impl Timeline {
         let mut tl = Self {
             id,
             tps: fps,
-            resolution: resolution.or_default(),
+            resolution: resolution.valid_or(Resolution::default()),
             layers: HashMap::new(),
             chunks: BTreeMap::new(),
             locator: HashMap::new(),
@@ -170,7 +170,7 @@ impl Timeline {
         Self {
             id,
             tps,
-            resolution: Resolution::DEFAULT_RESOLUTION,
+            resolution: Self::DEFAULT_RESOLUTION,
             layers: HashMap::new(),
             outline: LayerOutline::default(),
             chunks: BTreeMap::new(),
@@ -190,7 +190,7 @@ impl Timeline {
     /// 解像度を変更します。無効な寸法（幅・高さのどちらかが 0）は
     /// 既定解像度に置き換えます。変更は同期用の差分に記録します。
     pub fn set_resolution(&mut self, resolution: Resolution) {
-        let resolution = resolution.or_default();
+        let resolution = resolution.valid_or(Resolution::default());
         if self.resolution != resolution {
             self.resolution = resolution;
             self.changes.mark_timeline_resolution_changed();

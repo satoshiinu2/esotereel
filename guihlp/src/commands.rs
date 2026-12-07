@@ -160,6 +160,7 @@ impl CommandQueue {
             duration: 50,
             kind_id,
             properties,
+            drop_source_path: None,
         };
 
         self.enqueue(timeline_id, command);

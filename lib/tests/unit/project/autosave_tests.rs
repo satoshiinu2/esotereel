@@ -1,4 +1,5 @@
 use super::*;
+use crate::project::Resolution;
 use std::collections::HashMap;
 
 use crate::plugin::NamespacedID;
@@ -14,7 +15,7 @@ fn test_dir(tag: &str) -> PathBuf {
 
 fn sample_project() -> Project {
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(30.0);
+    let timeline_id = project.insert_timeline(30.0, Resolution::new(1920, 1080));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()

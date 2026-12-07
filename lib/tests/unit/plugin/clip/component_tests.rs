@@ -218,7 +218,7 @@ fn file_drop_values_merge_into_defaults_and_reject_unknown_fields() {
         ("source".to_string(), FieldValue::String(String::new())),
         (
             "source_offset".to_string(),
-            FieldValue::String("0".to_string()),
+            FieldValue::Int(0),
         ),
     ]));
     let returned = FieldValue::Map(std::collections::BTreeMap::from([(
@@ -237,7 +237,7 @@ fn file_drop_values_merge_into_defaults_and_reject_unknown_fields() {
             ),
             (
                 "source_offset".to_string(),
-                FieldValue::String("0".to_string())
+                FieldValue::Int(0)
             ),
         ]))
     );

@@ -88,6 +88,7 @@ pub enum CommandRequest {
     AddClip {
         layer_id: LayerId,
         position: TimelineTick,
+        duration: TimelineTick,
 
         kind_id: NamespacedID,
         properties: HashMap<PropertyKey, ClipBindingValue>,

@@ -40,6 +40,15 @@ impl Resolution {
     }
 
     pub fn valid_or(&self, def: Resolution) -> Resolution {
-        if self.is_valid() { self } else { def }
+        if self.is_valid() { *self } else { def }
+    }
+}
+
+impl Default for Resolution {
+    fn default() -> Self {
+        Self {
+            width: 0,
+            height: 0,
+        }
     }
 }

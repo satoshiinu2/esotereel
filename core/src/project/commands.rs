@@ -1,19 +1,20 @@
 use esotereel_lib::{
     plugin::{
-        clip::component::{FileDropOutcome, Scheduler},
-        property::{PropertyPath, value::FieldValue},
+        clip::component::{ComponentCapability, Scheduler},
+        property::PropertyKey,
+        PluginLoader,
     },
     project::{
         Project, Resolution, TimelineTick,
         clip::ClipBindingValue,
         command::{ClipMoveHistoryCtx, ClipResizeHistoryCtx, CommandHistory, CommandRequest},
-        ids::TimelineId,
+        ids::{ClipId, TimelineId},
         layer::LayerRemoveStrategy,
     },
     util::result::EsotereelError,
 };
 
-use crate::project::{MediaPropertyPaths, clip_add_core, clip_move_mul_core, clip_resize_core};
+use crate::project::{clip_add_core, clip_move_mul_core, clip_resize_core};
 
 pub fn command_to_history(
     project: &mut Project,
@@ -94,39 +95,11 @@ pub fn command_to_history(
         CommandRequest::AddClip {
             layer_id,
             position,
+            duration,
             kind_id,
             properties,
             drop_source_path,
         } => {
-            // droppable キャパビリティの関数実行
-            // ドロップ先タイムラインの解像度をキャンバスとして渡す。
-            let canvas = project
-                .timeline_ref(timeline_id)
-                .map(|timeline| timeline.resolution())
-                .unwrap_or_default();
-            let outcome = match Scheduler::new().file_drop_properties(
-                &loader,
-                &kind_id,
-                &source_path,
-                settings.clip_drop_fit_to_screen,
-                canvas,
-            ) {
-                Ok(outcome) => outcome,
-                Err(error) => {
-                    log::error!("File drop handler failed: {error:#}");
-                    pending_file_drop_failures.push(Response::Failed {
-                        error: EsotereelError::FileDropFailed(format!(
-                            "file drop `{source_path}`: {error:#}"
-                        )),
-                    });
-                    FileDropOutcome::default()
-                }
-            };
-
-            properties.extend(outcome.properties);
-
-            // AddClipではIDが確定していないので、履歴にはIDを含めない
-            // 実際のIDは実行時に確定する
             CommandHistory::AddClip {
                 clip_id: None,
                 layer_id,
@@ -136,9 +109,6 @@ pub fn command_to_history(
                 properties,
                 drop_source_path,
             }
-        }
-        CommandRequest::AddClipFromFile { .. } => {
-            anyhow::bail!("file-drop commands must be resolved by the server before execution")
         }
         CommandRequest::AddLayer {
             parent_folder_id: parent_layer_id,
@@ -258,13 +228,34 @@ pub fn execute_command(
     project: &mut Project,
     timeline_id: TimelineId,
     command: &mut CommandHistory,
+    loader: &PluginLoader,
 ) -> anyhow::Result<()> {
     match command {
         CommandHistory::ClipsMove { clips } => {
-            clip_move_mul_core(project, timeline_id, clips.as_slice())?
+            let applied: std::collections::HashMap<ClipId, TimelineTick> =
+                clip_move_mul_core(project, timeline_id, clips.as_slice())?
+                    .into_iter()
+                    .collect();
+            for ctx in clips.iter() {
+                if let Some(delta) = applied.get(&ctx.clip_id) {
+                    if *delta != 0 {
+                        apply_clip_move_notification(project, timeline_id, loader, ctx.clip_id, *delta)?;
+                    }
+                }
+            }
         }
         CommandHistory::ClipsResize { clips } => {
-            clip_resize_core(project, timeline_id, clips.as_slice())?
+            let applied: std::collections::HashMap<ClipId, TimelineTick> =
+                clip_resize_core(project, timeline_id, clips.as_slice())?
+                    .into_iter()
+                    .collect();
+            for ctx in clips.iter() {
+                if let Some(delta) = applied.get(&ctx.clip_id) {
+                    if *delta != 0 {
+                        apply_clip_move_notification(project, timeline_id, loader, ctx.clip_id, *delta)?;
+                    }
+                }
+            }
         }
         CommandHistory::AddClip {
             clip_id,
@@ -275,6 +266,18 @@ pub fn execute_command(
             properties,
             drop_source_path,
         } => {
+            // メディアソースのプロパティパスを、クリップ種別が宣言する能力
+            // （frame-provider / media-source）から逆引きする。ID をハードコードしない
+            // （AGENTS.md 第9条）。解決に失敗してもクリップ追加自体は進める。
+            let source_path = loader
+                .resolve_component_definition(kind_id)
+                .ok()
+                .and_then(|definition| {
+                    definition.member_path(
+                        &ComponentCapability::FrameProvider,
+                        &ComponentCapability::MediaSource,
+                    )
+                });
             let actual_clip_id = clip_add_core(
                 project,
                 timeline_id,
@@ -283,6 +286,7 @@ pub fn execute_command(
                 *duration,
                 kind_id.clone(),
                 properties.clone(),
+                source_path.as_ref(),
                 *clip_id,
             )?;
             // 履歴のIDを実際のIDで更新
@@ -408,10 +412,12 @@ pub fn execute_command_undo(
     project: &mut Project,
     timeline_id: TimelineId,
     command: CommandHistory,
+    loader: &PluginLoader,
 ) -> anyhow::Result<()> {
     match command {
         CommandHistory::ClipsMove { clips } => {
-            // クリップ移動のundoは、古い位置に戻す
+            // クリップ移動のundoは、古い位置に戻す（履歴の逆転によりデルタも反転し、
+            // プラグインへの移動通知も逆方向に行われる）。
             let undo_moves: Vec<_> = clips
                 .iter()
                 .map(|ctx| ClipMoveHistoryCtx {
@@ -426,10 +432,10 @@ pub fn execute_command_undo(
                 .collect();
 
             let mut undo_command = CommandHistory::ClipsMove { clips: undo_moves };
-            execute_command(project, timeline_id, &mut undo_command, media_paths)?;
+            execute_command(project, timeline_id, &mut undo_command, loader)?;
         }
         CommandHistory::ClipsResize { clips } => {
-            // クリップリサイズのundoは、古い値に戻す
+            // クリップリサイズのundoは、古い値に戻す（デルタも反転する）。
             let undo_resizes: Vec<_> = clips
                 .iter()
                 .map(|ctx| ClipResizeHistoryCtx {
@@ -447,7 +453,7 @@ pub fn execute_command_undo(
             let mut undo_command = CommandHistory::ClipsResize {
                 clips: undo_resizes,
             };
-            execute_command(project, timeline_id, &mut undo_command, media_paths)?;
+            execute_command(project, timeline_id, &mut undo_command, loader)?;
         }
         CommandHistory::AddClip { clip_id, .. } => {
             // クリップ追加のundoは、クリップを削除する
@@ -572,6 +578,65 @@ pub fn execute_command_undo(
             }
             timeline.touch_clip_upserted(clip_id);
         }
+    }
+    Ok(())
+}
+
+/// クリップ移動（または左エッジ変更）をプラグインに通知し、返されたプロパティ
+/// パッチをクリップに適用する。
+///
+/// `delta_ticks` は配置位置の変更量（ティック）。プラグインの
+/// `clip-move-observable` 関数が返すパッチ（`source_offset` 等）をクリップ
+/// プロパティにマージし、ルートプロパティごとに `touch_property_changed`
+/// を発行して配信する。
+///
+/// コア側はプロパティ ID をハードコードせず、プラグインが宣言する能力と
+/// 返されるパスに従う（AGENTS.md 第9条）。種別定義が解決できない場合は
+/// 警告を残してスキップし、移動自体を失敗させない。
+fn apply_clip_move_notification(
+    project: &mut Project,
+    timeline_id: TimelineId,
+    loader: &PluginLoader,
+    clip_id: ClipId,
+    delta_ticks: TimelineTick,
+) -> anyhow::Result<()> {
+    let (kind_id, properties) = {
+        let timeline = project
+            .timeline_ref(timeline_id)
+            .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+        let clip = timeline
+            .get_clip(clip_id)
+            .ok_or(EsotereelError::ClipNotFound(clip_id))?;
+        (clip.kind_id.clone(), clip.properties.clone())
+    };
+
+    let definition = match loader.resolve_component_definition(&kind_id) {
+        Ok(def) => def,
+        Err(error) => {
+            log::warn!("clip-move-observable: clip kind `{kind_id}` not found: {error:#}");
+            return Ok(());
+        }
+    };
+    let patches = Scheduler::new()
+        .notify_clip_move_observable(loader, &definition, &properties, delta_ticks)?;
+
+    let timeline = project
+        .timeline_mut(timeline_id)
+        .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+    let mut roots: Vec<(PropertyKey, ClipBindingValue)> = Vec::new();
+    {
+        let clip = timeline
+            .get_clip_mut(clip_id)
+            .ok_or(EsotereelError::ClipNotFound(clip_id))?;
+        for (path, value) in patches {
+            clip.set_property_path(&path, value.clone())?;
+            if let Some(root_value) = clip.get_property_value(path.root()) {
+                roots.push((path.root().clone(), root_value.clone()));
+            }
+        }
+    }
+    for (root, value) in roots {
+        timeline.touch_property_changed(clip_id, root, value);
     }
     Ok(())
 }

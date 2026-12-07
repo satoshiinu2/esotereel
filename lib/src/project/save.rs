@@ -20,10 +20,10 @@
 //! - `IdGenerator` は保存せず、ロード時にリセットして読み込んだ全 ID を
 //!   `observe_*` で引き上げます。
 
+use std::collections::{BTreeMap, HashMap};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use {BTreeMap, HashMap};
 
 use rkyv::{Archive, CheckBytes, bytecheck};
 use thiserror::Error;

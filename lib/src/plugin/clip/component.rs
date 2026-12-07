@@ -14,7 +14,7 @@ use crate::plugin::script::api::PluginRenderContext;
 use crate::plugin::script::file_drop::FileDropContext;
 use crate::plugin::script::props::ComponentProps;
 use crate::plugin::{NamespacedID, PluginLoader, PluginPermission};
-use crate::project::Resolution;
+use crate::project::{Resolution, TimelineTick};
 use crate::project::clip::ClipBindingValue;
 
 /// コンポーネントが実行する処理のタイミング（フック）。
@@ -496,6 +496,93 @@ impl Scheduler {
             Some(error) => Err(error),
             None => Ok(()),
         }
+    }
+
+    /// クリップがタイムライン上で移動・左エッジ変更されたことを、対応能力を
+    /// 持つコンポーネントに通知する。
+    ///
+    /// 各コンポーネントの関数は `(props, delta_ticks)` を受け取り、プロパティ
+    /// パッチ（プロパティパス → 値）を返す。返されたパッチは呼び出し側が
+    /// クリップにマージする。コア側はプロパティ ID をハードコードせず、
+    /// プラグインが宣言する能力と返されるパスに従う（AGENTS.md 第9条）。
+    pub fn notify_clip_move_observable(
+        &self,
+        loader: &PluginLoader,
+        definition: &RuntimeDefinition,
+        properties: &HashMap<PropertyKey, ClipBindingValue>,
+        delta_ticks: TimelineTick,
+    ) -> anyhow::Result<Vec<(PropertyPath, ClipBindingValue)>> {
+        let mut patches: Vec<(PropertyPath, ClipBindingValue)> = Vec::new();
+
+        for component in &definition.components {
+            if !component
+                .capabilities
+                .contains(&ComponentCapability::ClipMoveObservable)
+            {
+                continue;
+            }
+            let CapabilityCall::ClipMoveObservable { fn_name } =
+                ComponentCapability::ClipMoveObservable.call()
+            else {
+                continue;
+            };
+            let Some(script) = loader.get_component_script(&component.id) else {
+                continue;
+            };
+            let Some(engine) = loader.plugin_engine(component.id.plugin_id()) else {
+                log::warn!(
+                    "plugin `{}` not found for clip-move-observable",
+                    component.id.full()
+                );
+                continue;
+            };
+
+            let Ok(props) =
+                ComponentProps::build_from_properties(definition, properties, component)
+            else {
+                log::warn!(
+                    "failed to build props for component `{}`",
+                    component.id.full()
+                );
+                continue;
+            };
+
+            let Ok(result) =
+                script.call::<Dynamic>(engine, fn_name, (props.clone(), delta_ticks))
+            else {
+                log::warn!("clip-move-observable `{}` failed", component.id.full());
+                continue;
+            };
+
+            let Some(returned) = result.try_cast::<rhai::Map>() else {
+                log::warn!(
+                    "clip-move-observable `{}` did not return a property map",
+                    component.id.full()
+                );
+                continue;
+            };
+
+            for (address, value) in returned {
+                let Ok(path) = PropertyPath::parse_in_context(&address.to_string(), &component.id)
+                else {
+                    log::warn!(
+                        "invalid property address `{address}` returned by `{}`",
+                        component.id.full()
+                    );
+                    continue;
+                };
+                let Ok(field_value) = dynamic_to_field_value(value) else {
+                    log::warn!(
+                        "invalid property value for `{address}` returned by `{}`",
+                        component.id.full()
+                    );
+                    continue;
+                };
+                patches.push((path, ClipBindingValue::Static(field_value)));
+            }
+        }
+
+        Ok(patches)
     }
 
     /// FileDropHandler を実行し、戻り値を初期プロパティとして適用します。
