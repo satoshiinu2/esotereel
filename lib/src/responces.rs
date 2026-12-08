@@ -61,6 +61,12 @@ pub enum Response {
         timeline_id: TimelineId,
         layers: Vec<LayerMeta>,
     },
+    /// タイムラインの解像度の更新。
+    UpdateTimelineResolution {
+        timeline_id: TimelineId,
+        width: u32,
+        height: u32,
+    },
     /// レイヤーの削除。
     RemoveLayer {
         timeline_id: TimelineId,

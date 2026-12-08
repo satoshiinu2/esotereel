@@ -4,7 +4,7 @@ use crate::{
     StreamState,
     decode::streamplayer::StreamPlayer,
     plugin::PluginLoader,
-    project::{Project, Timeline, TimelineTick, camera::CameraInfo, ids::ResourceId},
+    project::{TimelineTick, camera::CameraInfo, ids::ResourceId},
     render::{
         video::{MediaFetchCache, update_timline_clips_texture},
         wgpuutil::OffscreenTarget,
@@ -13,10 +13,13 @@ use crate::{
 use dashmap::DashMap;
 use glam::Mat4;
 
-use crate::render::{vertex::Vertex, video::builder::build_vertices, wgpuutil::WGpuUtil};
+use crate::render::{
+    snapshot::RenderSnapshot, vertex::Vertex, video::builder::build_vertices, wgpuutil::WGpuUtil,
+};
 
 pub mod deform;
 pub mod pipeline;
+pub mod snapshot;
 pub mod uniform;
 pub mod vertex;
 pub mod video;
@@ -38,11 +41,10 @@ pub struct RenderContext<'a> {
     /// プラグインローダー。`Arc<RwLock<>>` で共有される。
     pub plugin_loader: &'a Arc<RwLock<PluginLoader>>,
 
-    /// プロジェクト。アセットレジストリ（`Project.assets`）へのアクセスに使用し、
-    /// 動画ソースがアセットID（UUID）形式の場合に実パスを解決する。
-    pub project: &'a Arc<RwLock<Option<Project>>>,
-    /// 現在レンダー対象のタイムライン。
-    pub timeline: &'a Timeline,
+    /// 現在フレームの描画対象データのスナップショット。
+    /// Project のロック保持中に抽出済みで、レンダリング中は
+    /// Project 本体へアクセスしない。
+    pub snapshot: &'a RenderSnapshot,
     /// カメラ情報（ビュープロジェクション行列の計算に使用）。
     pub camera_info: &'a CameraInfo,
     /// 現在のフレーム（タイムラインティック）。
@@ -74,8 +76,8 @@ pub struct RenderBatch {
 /// シェーダスタックを持つクリップの頂点は、描画前に compute シェーダで
 /// 変形されます（`deform` モジュール参照）。
 ///
-/// GPU 読み戻しの前には `ClientState` ロックを解放することで GUI フリーズを防ぎます
-///（コミット `67b6d06` 参照）。
+/// Project のロックは呼び出し側がスナップショット抽出までに解放し、
+/// この関数はロックを保持しません。GPU 読み戻しも呼び出し側で分離されます。
 pub fn render_frame_offscreen(
     util: &mut WGpuUtil,
     offscreen: &OffscreenTarget,

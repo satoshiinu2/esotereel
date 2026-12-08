@@ -55,9 +55,18 @@ pub struct AppSettings {
     pub autosave_max_total_bytes: u64,
     /// プレビュー描画の解像度倍率（%）。100 が等倍、50 が半分、25 が 4 分の 1。
     /// プレビュー表示専用で、エクスポートや最終出力には効きません。
-    /// 基準サイズはプレビューウィジェットの表示サイズ（× DPR）で、
-    /// プロジェクト解像度が入れば基準サイズはそちらに差し替えます。
+    /// 基準サイズはフォーカス中のタイムラインの解像度（無ければ
+    /// プレビューウィジェットの表示サイズ × DPR）です。
     pub preview_quality_percent: u64,
+    /// ファイルドロップ時にクリップを画面（キャンバス）いっぱいに
+    /// 配置するかどうか。`false` なら素材のピクセル数の大きさで配置します。
+    pub clip_drop_fit_to_screen: bool,
+    /// 新規タイムラインの既定解像度の幅（ピクセル）。
+    /// ドロップ時の `ctx.canvas` は各タイムラインが持つ解像度で、
+    /// ここは新規作成時の初期値としてだけ使います。
+    pub clip_canvas_width: u64,
+    /// 新規タイムラインの既定解像度の高さ（ピクセル）。
+    pub clip_canvas_height: u64,
 }
 
 impl Default for AppSettings {
@@ -71,6 +80,9 @@ impl Default for AppSettings {
             autosave_generations: 5,
             autosave_max_total_bytes: 1024 * 1024 * 1024,
             preview_quality_percent: 100,
+            clip_drop_fit_to_screen: false,
+            clip_canvas_width: 1920,
+            clip_canvas_height: 1080,
         }
     }
 }
@@ -104,6 +116,7 @@ struct PartialAppSettings {
     chunk: Option<PartialChunkSettings>,
     autosave: Option<PartialAutosaveSettings>,
     preview: Option<PartialPreviewSettings>,
+    clip: Option<PartialClipSettings>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -127,6 +140,14 @@ struct PartialAutosaveSettings {
 #[serde(default)]
 struct PartialPreviewSettings {
     quality_percent: Option<u64>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct PartialClipSettings {
+    drop_fit_to_screen: Option<bool>,
+    canvas_width: Option<u64>,
+    canvas_height: Option<u64>,
 }
 
 impl AppSettings {
@@ -231,6 +252,32 @@ impl AppSettings {
                 path,
                 preview.quality_percent,
                 |settings, value| settings.preview_quality_percent = value,
+            );
+        }
+        if let Some(clip) = partial.clip {
+            self.apply_if_allowed(
+                SettingScope::Overridable,
+                layer,
+                "clip.drop_fit_to_screen",
+                path,
+                clip.drop_fit_to_screen,
+                |settings, value| settings.clip_drop_fit_to_screen = value,
+            );
+            self.apply_if_allowed(
+                SettingScope::Overridable,
+                layer,
+                "clip.canvas_width",
+                path,
+                clip.canvas_width,
+                |settings, value| settings.clip_canvas_width = value,
+            );
+            self.apply_if_allowed(
+                SettingScope::Overridable,
+                layer,
+                "clip.canvas_height",
+                path,
+                clip.canvas_height,
+                |settings, value| settings.clip_canvas_height = value,
             );
         }
     }
@@ -354,6 +401,24 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             kind: SettingValueKind::UInt,
             default_value: Some(SettingValue::UInt(defaults.preview_quality_percent)),
         },
+        SettingKeyInfo {
+            key: "clip.drop_fit_to_screen",
+            scope: SettingScope::Overridable,
+            kind: SettingValueKind::Bool,
+            default_value: Some(SettingValue::Bool(defaults.clip_drop_fit_to_screen)),
+        },
+        SettingKeyInfo {
+            key: "clip.canvas_width",
+            scope: SettingScope::Overridable,
+            kind: SettingValueKind::UInt,
+            default_value: Some(SettingValue::UInt(defaults.clip_canvas_width)),
+        },
+        SettingKeyInfo {
+            key: "clip.canvas_height",
+            scope: SettingScope::Overridable,
+            kind: SettingValueKind::UInt,
+            default_value: Some(SettingValue::UInt(defaults.clip_canvas_height)),
+        },
     ]
 }
 
@@ -371,6 +436,9 @@ impl AppSettings {
             "autosave.generations" => Some(SettingValue::UInt(u64::from(self.autosave_generations))),
             "autosave.max_total_bytes" => Some(SettingValue::UInt(self.autosave_max_total_bytes)),
             "preview.quality_percent" => Some(SettingValue::UInt(self.preview_quality_percent)),
+            "clip.drop_fit_to_screen" => Some(SettingValue::Bool(self.clip_drop_fit_to_screen)),
+            "clip.canvas_width" => Some(SettingValue::UInt(self.clip_canvas_width)),
+            "clip.canvas_height" => Some(SettingValue::UInt(self.clip_canvas_height)),
             _ => None,
         }
     }
@@ -476,7 +544,7 @@ fn load_partial(path: &Path) -> anyhow::Result<PartialAppSettings> {
     let value: toml::Value = toml::from_str(&text)?;
     if let Some(table) = value.as_table() {
         for key in table.keys() {
-            if key != "chunk" && key != "autosave" && key != "preview" {
+            if key != "chunk" && key != "autosave" && key != "preview" && key != "clip" {
                 log::warn!("ignoring unknown settings section `{key}` in {}", path.display());
             }
         }
@@ -512,6 +580,19 @@ fn load_partial(path: &Path) -> anyhow::Result<PartialAppSettings> {
                 if key.as_str() != "quality_percent" {
                     log::warn!(
                         "ignoring unknown setting `preview.{key}` in {}",
+                        path.display()
+                    );
+                }
+            }
+        }
+        if let Some(clip) = table.get("clip").and_then(|v| v.as_table()) {
+            for key in clip.keys() {
+                if !matches!(
+                    key.as_str(),
+                    "drop_fit_to_screen" | "canvas_width" | "canvas_height"
+                ) {
+                    log::warn!(
+                        "ignoring unknown setting `clip.{key}` in {}",
                         path.display()
                     );
                 }

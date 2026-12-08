@@ -43,10 +43,13 @@ class GpuPreviewWidget : public QWidget {
     void triggerRenderFrame();
     // App Settings から preview.quality_percent の実効値を読み直す。
     void reloadPreviewQuality();
-    // プレビュー描画サイズ: 基準サイズ（ウィジェット表示サイズ × DPR）に
-    // プレビュー倍率を掛けたもの。基準サイズの取得口はここに集約し、
-    // プロジェクト解像度が入れば基準サイズだけ差し替えられるようにする。
-    QSize previewTargetSize() const;
+    /// 描画ターゲットのサイズを返します。フォーカス中のタイムラインの
+    /// 解像度が基準で、プロジェクトが無ければウィジェットサイズに
+    /// フォールバックします。基準サイズに preview.quality_percent の
+    /// 倍率を掛けたものがターゲットです。表示側の拡縮は paintEvent が
+    /// 行うため、ウィジェットの大きさ自体はターゲットサイズに
+    /// 影響しません（フォールバック時を除く）。
+    QSize desiredRenderSize();
 
     WindowGState *windowState;
     QThread *m_thread;
@@ -56,8 +59,8 @@ class GpuPreviewWidget : public QWidget {
     bool m_initialized = false;
     bool m_renderInFlight = false;  // GUIスレッドでのみ読み書きする
     QElapsedTimer m_initFailTimer;  // 初期化失敗後のリトライ間隔制御
-    // 現在のオフスクリーンターゲットのサイズ（不要な作り直しを避ける）。
-    QSize m_targetSize;
+    int m_renderWidth = 0;          // ワーカーへ最後に要求したターゲット幅
+    int m_renderHeight = 0;         // ワーカーへ最後に要求したターゲット高さ
     // preview.quality_percent のキャッシュ（既定 100）。設定変更は
     // refreshPreviewQuality() で読み直す（毎フレームの読み込みはしない）。
     int m_previewQualityPercent = 100;

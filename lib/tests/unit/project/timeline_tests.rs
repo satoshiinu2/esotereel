@@ -1,4 +1,5 @@
 use super::*;
+use crate::project::Resolution;
 
 use std::collections::HashMap;
 
@@ -361,8 +362,8 @@ fn project_shares_kind_numbering_across_timelines() {
     use std::collections::HashMap;
 
     let mut project = Project::new();
-    let t1 = project.insert_timeline(30.0);
-    let t2 = project.insert_timeline(30.0);
+    let t1 = project.insert_timeline(30.0, Resolution::new(1920, 1080));
+    let t2 = project.insert_timeline(30.0, Resolution::new(1920, 1080));
     let layer_of = |project: &Project, timeline_id| {
         *project
             .timeline_ref(timeline_id)

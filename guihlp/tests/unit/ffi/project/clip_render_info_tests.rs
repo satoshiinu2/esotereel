@@ -1,10 +1,10 @@
 use super::*;
-use esotereel_lib::project::Project;
+use esotereel_lib::project::{Project, Resolution};
 
 #[test]
 fn build_layer_rows_preserves_insertion_order() {
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(60.0);
+    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
 
     let five = project
         .insert_layer_in_timeline(timeline_id, None, None, "five".into())

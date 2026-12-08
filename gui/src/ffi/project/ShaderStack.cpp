@@ -8,17 +8,32 @@ namespace esotereel::window {
 using CShaderStackEntry = esotereel_gui_helper::CShaderStackEntry;
 using CComputeShaderInfo = esotereel_gui_helper::CComputeShaderInfo;
 
+ShaderStackEntryData convertShaderStackEntry(const CShaderStackEntry &entry) {
+    ShaderStackEntryData data;
+    data.pluginId = OwnedString::intoQString(entry.shader_id.plugin_id);
+    data.localId = OwnedString::intoQString(entry.shader_id.local_id);
+    if (auto map = FieldValue::fromC(entry.properties).asMap()) {
+        data.properties = *map;
+    }
+    return data;
+}
+
+ComputeShaderInfoData convertComputeShaderInfo(const CComputeShaderInfo &info) {
+    ComputeShaderInfoData data;
+    data.pluginId = OwnedString::intoQString(info.shader_id.plugin_id);
+    data.localId = OwnedString::intoQString(info.shader_id.local_id);
+    data.name = OwnedString::intoQString(info.name);
+    const auto &array = info.properties;
+    for (size_t i = 0; i < array.len; ++i) {
+        data.properties.append(ClipPropertySchema(array.ptr[i]));
+    }
+    return data;
+}
+
 Result<QVector<ShaderStackEntryData>> getShaderStack(const Clip &clip) {
     auto raw = esotereel_gui_helper::clip_get_shader_stack(clip);
-    return Result<QVector<ShaderStackEntryData>>(raw, [](const CShaderStackEntry &entry) {
-        ShaderStackEntryData data;
-        data.pluginId = OwnedString::intoQString(entry.shader_id.plugin_id);
-        data.localId = OwnedString::intoQString(entry.shader_id.local_id);
-        if (auto map = FieldValue::fromC(entry.properties).asMap()) {
-            data.properties = *map;
-        }
-        return data;
-    });
+    return Result<QVector<ShaderStackEntryData>>(
+        raw, [](const CShaderStackEntry &entry) { return convertShaderStackEntry(entry); });
 }
 
 Result<QVector<ComputeShaderInfoData>> getAvailableComputeShaders(ClientState *state) {
@@ -26,17 +41,8 @@ Result<QVector<ComputeShaderInfoData>> getAvailableComputeShaders(ClientState *s
         return Result<QVector<ComputeShaderInfoData>>::err("Network handler is null");
     }
     auto raw = esotereel_gui_helper::clip_get_available_compute_shaders(*state);
-    return Result<QVector<ComputeShaderInfoData>>(raw, [](const CComputeShaderInfo &info) {
-        ComputeShaderInfoData data;
-        data.pluginId = OwnedString::intoQString(info.shader_id.plugin_id);
-        data.localId = OwnedString::intoQString(info.shader_id.local_id);
-        data.name = OwnedString::intoQString(info.name);
-        const auto &array = info.properties;
-        for (size_t i = 0; i < array.len; ++i) {
-            data.properties.append(ClipPropertySchema(array.ptr[i]));
-        }
-        return data;
-    });
+    return Result<QVector<ComputeShaderInfoData>>(
+        raw, [](const CComputeShaderInfo &info) { return convertComputeShaderInfo(info); });
 }
 
 Result<void> setShaderStack(CommandQueue &queue, const TimelineId &timelineId, const ClipId &clipId,
