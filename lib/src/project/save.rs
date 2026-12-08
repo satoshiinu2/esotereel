@@ -379,8 +379,10 @@ pub fn load_project(dir: &Path) -> Result<LoadedProject, SaveError> {
     let text = fs::read_to_string(dir.join(PROJECT_FILE))?;
     let file: ProjectFile = serde_json::from_str(&text)?;
 
-    // TODO: make this bypassable
-    if file.version.major != CURRENT_PROJECT_VERSION.major {
+    // major が古いファイルだけ拒否する。major が新しいファイルは
+    // 拒否せず `NewerMajor` として読み込み、強い警告は呼び出し側
+    // （開く前の確認・バックアップ）に任せる。
+    if file.version.major < CURRENT_PROJECT_VERSION.major {
         return Err(SaveError::UnsupportedVersion {
             found: file.version,
             supported: CURRENT_PROJECT_VERSION,
