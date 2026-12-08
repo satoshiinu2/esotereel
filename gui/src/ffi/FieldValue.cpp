@@ -41,11 +41,13 @@ FieldValue::Variant convertFieldValue(const CFieldValue &value) {
     case CFieldValueTag::Color: {
         const auto &color = value.data.color_value;
 
+        // C側の RgbaColor は Rust 側の定義どおり各チャネル 0.0..=1.0 の f32。
+        // 変換せずそのまま保持する (toC / Rust 側 wrap_ffi・unwrap_ffi と対称)。
         return RgbaColor{
-            static_cast<float>(color.r) / 255.0f,
-            static_cast<float>(color.g) / 255.0f,
-            static_cast<float>(color.b) / 255.0f,
-            static_cast<float>(color.a) / 255.0f,
+            color.r,
+            color.g,
+            color.b,
+            color.a,
         };
     }
 
