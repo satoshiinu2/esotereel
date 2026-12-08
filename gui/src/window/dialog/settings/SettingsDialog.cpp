@@ -1,5 +1,5 @@
 #include "SettingsDialog.h"
-#include "ffi/AppSettingsFiles.h"
+#include "ffi/SettingsFiles.h"
 #include "window/MainWindow.h"
 #include "window/dialog/property/FieldControlFactory.h"
 
@@ -105,7 +105,7 @@ void SettingsDialog::loadLayer(int layer) {
     entries.clear();
     resetButtons.clear();
 
-    auto result = AppSettingsFiles::list(windowState.state, static_cast<uint8_t>(layer));
+    auto result = SettingsFiles::list(windowState.state, static_cast<uint8_t>(layer));
     if (result.isError()) {
         table->setRowCount(1);
         auto *item = new QTableWidgetItem(
@@ -143,7 +143,7 @@ void SettingsDialog::loadLayer(int layer) {
         }
         widget::FieldBinding binding;
         binding.getValue = [this, row]() {
-            const AppSettingEntry &current = entries[row];
+            const SettingEntry &current = entries[row];
             if (current.layerValue.has_value()) {
                 return *current.layerValue;
             }
@@ -194,7 +194,7 @@ void SettingsDialog::applySearchFilter() {
 
 void SettingsDialog::commitFieldValue(int layer, const QString &key, const FieldValue &value) {
     auto result =
-        AppSettingsFiles::setValue(windowState.state, static_cast<uint8_t>(layer), key, value);
+        SettingsFiles::setValue(windowState.state, static_cast<uint8_t>(layer), key, value);
     if (result.isError()) {
         QMessageBox::warning(this, tr("Settings"),
                              QString::fromStdString(*result.getError()));
@@ -205,7 +205,7 @@ void SettingsDialog::commitFieldValue(int layer, const QString &key, const Field
 }
 
 void SettingsDialog::refreshRowTexts(int layer) {
-    auto result = AppSettingsFiles::list(windowState.state, static_cast<uint8_t>(layer));
+    auto result = SettingsFiles::list(windowState.state, static_cast<uint8_t>(layer));
     if (result.isError()) {
         return;
     }
@@ -231,7 +231,7 @@ void SettingsDialog::refreshRowTexts(int layer) {
 }
 
 void SettingsDialog::resetKey(int layer, const QString &key) {
-    auto result = AppSettingsFiles::reset(windowState.state, static_cast<uint8_t>(layer), key);
+    auto result = SettingsFiles::reset(windowState.state, static_cast<uint8_t>(layer), key);
     if (result.isError()) {
         QMessageBox::warning(this, tr("Settings"),
                              QString::fromStdString(*result.getError()));

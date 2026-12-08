@@ -1,6 +1,6 @@
 #pragma once
 
-#include "ffi/AppSettingsFiles.h"
+#include "ffi/SettingsFiles.h"
 #include <QDialog>
 #include <QLineEdit>
 #include <QTabWidget>
@@ -40,7 +40,7 @@ class SettingsDialog : public QDialog {
     QTabWidget *tabs;
     QTableWidget *userTable;
     QTableWidget *projectTable;
-    QVector<AppSettingEntry> entries;
+    QVector<SettingEntry> entries;
     QVector<QPushButton *> resetButtons;
 };
 

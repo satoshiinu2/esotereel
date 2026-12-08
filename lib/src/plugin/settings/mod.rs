@@ -365,7 +365,7 @@ impl Default for SettingsStore {
     }
 }
 
-/// ある層から見た設定エントリ1件です。FFI の `CAppSetting` に対応します。
+/// ある層から見た設定エントリ1件です。FFI の `CSetting` に対応します。
 #[derive(Debug, Clone)]
 pub struct ListedSetting {
     pub key: String,

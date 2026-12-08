@@ -8,7 +8,7 @@
 #include <functional>
 #include <optional>
 
-#include "ffi/AppSettingsFiles.h"
+#include "ffi/SettingsFiles.h"
 #include "ffi/Assets.h"
 #include "ffi/project/ClipProperty.h"
 
@@ -17,7 +17,7 @@ class QLabel;
 namespace esotereel::window::widget {
 
 // 値の読み書きを抽象化するバインディング。
-// Settingsは AppSettingsFiles::getValue/setValue に、Clipプロパティは
+// Settingsは SettingsFiles::getValue/setValue に、Clipプロパティは
 // ClipProperty::getValue/setValue (+ ClipPropertyValue <-> FieldValue の変換) に
 // それぞれ束縛して同じFactoryへ渡す。Factory自体はどこに値が保存されているか知らない。
 struct FieldBinding {

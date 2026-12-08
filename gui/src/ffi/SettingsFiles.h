@@ -26,7 +26,7 @@ struct SettingsField {
 
 // 統一された設定の宣言済みキー1件分、ある層から見た状態。
 // 値はクリッププロパティと同じ FieldValue で保持します（未設定は nullopt）。
-struct AppSettingEntry {
+struct SettingEntry {
     QString key;
     QString category;
     QString label;
@@ -38,14 +38,14 @@ struct AppSettingEntry {
     std::optional<FieldValue> defaultValue;
     SettingsFieldType kindType = SettingsFieldType::Int;
 
-    AppSettingEntry() = default;
-    explicit AppSettingEntry(esotereel_gui_helper::CAppSetting ffi);
+    SettingEntry() = default;
+    explicit SettingEntry(esotereel_gui_helper::CSetting ffi);
 };
 
-class AppSettingsFiles {
+class SettingsFiles {
   public:
     // layer: 0=ユーザー設定、1=プロジェクト設定。
-    static Result<QVector<AppSettingEntry>> list(ClientState *state, uint8_t layer);
+    static Result<QVector<SettingEntry>> list(ClientState *state, uint8_t layer);
     static Result<void> setValue(ClientState *state, uint8_t layer, const QString &key,
                                  const FieldValue &value);
     static Result<void> reset(ClientState *state, uint8_t layer, const QString &key);

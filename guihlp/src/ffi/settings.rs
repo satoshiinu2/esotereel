@@ -72,7 +72,7 @@ fn settings_field_type(kind: &FieldTypeKind) -> SettingsFieldType {
 /// 宣言済みキー1件の、ある層から見た状態です。
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct CAppSetting {
+pub struct CSetting {
     pub key: FfiOwnedString,
     pub category: FfiOwnedString,
     pub label: FfiOwnedString,
@@ -146,17 +146,17 @@ fn c_field_value_of(value: Option<FieldValue>) -> FfiOption<CFieldValue> {
     }
 }
 
-pub type CAppSettingArrayResult = FfiResult<FfiArray<CAppSetting>>;
+pub type CSettingArrayResult = FfiResult<FfiArray<CSetting>>;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn settings_list(
     ptr_state: *const ClientStateHandle,
     layer: u8,
-) -> CAppSettingArrayResult {
+) -> CSettingArrayResult {
     fn inner(
         ptr_state: *const ClientStateHandle,
         layer: u8,
-    ) -> anyhow::Result<FfiArray<CAppSetting>> {
+    ) -> anyhow::Result<FfiArray<CSetting>> {
         check_ptr(ptr_state)?;
         let state = state_of(ptr_state);
         let layer = layer_of(layer)?;
@@ -164,10 +164,10 @@ pub extern "C" fn settings_list(
         let settings = state.settings_arc();
         let settings = settings.read_or_err()?;
 
-        let entries: Vec<CAppSetting> = settings
+        let entries: Vec<CSetting> = settings
             .list_for_layer(layer)
             .into_iter()
-            .map(|entry| CAppSetting {
+            .map(|entry| CSetting {
                 key: FfiOwnedString::from_string(entry.key),
                 category: FfiOwnedString::from_string(entry.category.join(" > ")),
                 label: FfiOwnedString::from_string(entry.label),
