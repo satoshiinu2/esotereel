@@ -879,6 +879,14 @@ impl Timeline {
         self.chunks.get(&chunk_id).map(|chunk| chunk.state())
     }
 
+    /// 保存用に、チャンクの（読み込み状態、読み込み以降の変更有無、
+    /// クリップ終了位置の最大値）を返します。チャンクが無ければ `None`。
+    pub fn chunk_save_info(&self, chunk_id: ChunkId) -> Option<(ChunkState, bool, i64)> {
+        self.chunks
+            .get(&chunk_id)
+            .map(|chunk| (chunk.state(), chunk.is_dirty(), chunk.max_end()))
+    }
+
     /// クリップ実体が読み込まれているかどうかを返します。
     pub fn is_clip_loaded(&self, clip_id: ClipId) -> bool {
         self.locator

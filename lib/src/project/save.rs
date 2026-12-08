@@ -30,7 +30,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::project::asset::AssetRegistry;
-use crate::project::chunk::{CHUNK_TICKS, ChunkId, chunk_of};
+use crate::project::chunk::{CHUNK_TICKS, ChunkId, ChunkState, chunk_of};
 use crate::project::clip::Clip;
 use crate::project::ids::{ClipId, LayerId, TimelineId};
 use crate::project::layer::LayerMeta;
@@ -237,8 +237,18 @@ pub fn save_project(project: &Project, dir: &Path) -> Result<(), SaveError> {
     // ディスクには何も書かれていない状態を保つ。
     let timeline_files = project
         .iter_timelines()
-        .map(|(&id, timeline)| build_timeline_files(id, timeline))
-        .collect::<Result<Vec<(TimelineFile, OverviewFile, Vec<ChunkFile>)>, SaveError>>()?;
+        .map(|(&id, timeline)| {
+            let chunks_dir = dir
+                .join(TIMELINES_DIR)
+                .join(id.to_string())
+                .join(TIMELINE_CHUNKS_DIR);
+            let existing = existing_chunk_indices(&chunks_dir);
+            build_timeline_files(id, timeline, &existing)
+        })
+        .collect::<Result<
+            Vec<(TimelineFile, OverviewFile, Vec<ChunkFile>, Vec<ChunkId>)>,
+            SaveError,
+        >>()?;
     let project_file = ProjectFile {
         version: CURRENT_PROJECT_VERSION,
         id: project.id(),
@@ -247,7 +257,7 @@ pub fn save_project(project: &Project, dir: &Path) -> Result<(), SaveError> {
     };
 
     fs::create_dir_all(dir)?;
-    for (timeline_file, overview, chunks) in &timeline_files {
+    for (timeline_file, overview, chunks, preserved) in &timeline_files {
         let timeline_dir = dir.join(TIMELINES_DIR).join(timeline_file.id.to_string());
         let chunks_dir = timeline_dir.join(TIMELINE_CHUNKS_DIR);
         fs::create_dir_all(&chunks_dir)?;
@@ -256,7 +266,10 @@ pub fn save_project(project: &Project, dir: &Path) -> Result<(), SaveError> {
             let path = chunks_dir.join(format_chunk_save_file(chunk.index));
             write_atomic(&path, &serde_json::to_string_pretty(chunk)?)?;
         }
-        remove_stale_chunks(&chunks_dir, chunks.iter().map(|c| c.index).collect());
+        // 書き換えたチャンクと、ファイルを引き継ぐチャンクは残す。
+        let mut live: HashSet<ChunkId> = chunks.iter().map(|c| c.index).collect();
+        live.extend(preserved.iter().copied());
+        remove_stale_chunks(&chunks_dir, live);
         write_atomic(
             &timeline_dir.join(TIMELINE_OVERVIEW_FILE),
             &serde_json::to_string_pretty(overview)?,
@@ -278,12 +291,26 @@ pub fn save_project(project: &Project, dir: &Path) -> Result<(), SaveError> {
 // TODO: refactor: should be separated for each role
 
 /// 1タイムライン分の保存ファイル内容を組み立てます。
+///
+/// 戻り値の4要素目は、保存先に既にあるファイルを引き継ぐチャンクの
+/// 一覧です。チャンクファイルを書き直すのは、読み込み済みで変更が
+/// あるチャンクと、保存先にファイルがまだ無いチャンクだけです。
+/// アンロード中のチャンクは実体が保存先のファイルにしかないため、
+/// ファイルが無い保存先へは書けず、見える失敗にします。配置は
+/// アンロード中でも常駐するため、引き継ぐチャンクのクリップも
+/// overview とマニフェストには残ります。
 fn build_timeline_files(
     id: TimelineId,
     timeline: &Timeline,
-) -> Result<(TimelineFile, OverviewFile, Vec<ChunkFile>), SaveError> {
+    existing_chunks: &HashSet<ChunkId>,
+) -> Result<(TimelineFile, OverviewFile, Vec<ChunkFile>, Vec<ChunkId>), SaveError> {
     let mut placements: Vec<Placement> = Vec::new();
     let mut chunks: BTreeMap<ChunkId, Vec<ChunkClip>> = BTreeMap::new();
+    // ファイルを引き継ぐチャンクと、そのマニフェスト用の max_end。
+    let mut preserved: BTreeMap<ChunkId, i64> = BTreeMap::new();
+    // チャンクごとに書き直すかどうかの判定キャッシュ。
+    let mut rewrite: BTreeMap<ChunkId, bool> = BTreeMap::new();
+    let kind_table = timeline.kind_table();
 
     for (clip_id, placement) in timeline.iter_placements() {
         // 削除済みレイヤーに残った配置は、従来（レイヤー駆動の走査）と同じく
@@ -291,49 +318,82 @@ fn build_timeline_files(
         if timeline.get_layer(placement.layer_id).is_none() {
             continue;
         }
-        // what tf is this
-        // all chunks are almost never loaded at once so project wont be saved
-        let Some(clip) = timeline.get_clip(clip_id) else {
-            // 配置はあるが実体が引けない = アンロード中。実体が正の保存形式では
-            // 書けないため、見える失敗にする。
-            return Err(SaveError::Invalid(format!(
-                "clip {clip_id} is in an unloaded chunk; load it before saving"
-            )));
-        };
-        if clip.position != placement.position || clip.duration != placement.duration {
-            return Err(SaveError::Invalid(format!(
-                "clip {clip_id} placement mismatch: placement says ({}, {}), clip says ({}, {})",
-                placement.position, placement.duration, clip.position, clip.duration
-            )));
-        }
-        match timeline.kind_table().resolve(placement.kind) {
-            Some(kind) if kind.full() == clip.kind_id.full() => {}
-            _ => {
-                return Err(SaveError::Invalid(format!(
-                    "clip {clip_id} kind mismatch between placement and body"
-                )));
+        let owner = chunk_of(placement.position);
+        let rewrite_chunk = match rewrite.get(&owner) {
+            Some(&flag) => flag,
+            None => {
+                let Some((state, dirty, max_end)) = timeline.chunk_save_info(owner) else {
+                    return Err(SaveError::Invalid(format!(
+                        "clip {clip_id} placement references missing chunk {owner}"
+                    )));
+                };
+                let exists = existing_chunks.contains(&owner);
+                if state != ChunkState::Loaded && !exists {
+                    // 実体は保存先のファイルにしかなく、そのファイルも無い。
+                    return Err(SaveError::Invalid(format!(
+                        "clip {clip_id} is in an unloaded chunk and the destination has no file for chunk {owner}; load it before saving"
+                    )));
+                }
+                // 読み込み済みで変更があるか、保存先にファイルが無ければ
+                // 実体から書き直す。それ以外は保存先のファイルを引き継ぐ。
+                let flag = state == ChunkState::Loaded && (dirty || !exists);
+                if !flag {
+                    preserved.insert(owner, max_end);
+                }
+                rewrite.insert(owner, flag);
+                flag
             }
-        }
-        placements.push(Placement {
-            clip: clip_id,
-            layer: placement.layer_id,
-            position: placement.position,
-            duration: placement.duration,
-            kind_id: clip.kind_id.full().to_string(),
-        });
-        chunks
-            .entry(chunk_of(clip.position))
-            .or_default()
-            .push(ChunkClip {
+        };
+        if rewrite_chunk {
+            let Some(clip) = timeline.get_clip(clip_id) else {
+                return Err(SaveError::Invalid(format!(
+                    "clip {clip_id} body is missing in a loaded chunk"
+                )));
+            };
+            match kind_table.resolve(placement.kind) {
+                Some(kind) if kind.full() == clip.kind_id.full() => {}
+                _ => {
+                    return Err(SaveError::Invalid(format!(
+                        "clip {clip_id} kind mismatch between placement and body"
+                    )));
+                }
+            }
+            // 配置と実体の位置が食い違う場合は、実体を優先する。
+            placements.push(Placement {
+                clip: clip_id,
                 layer: placement.layer_id,
-                clip: clip.clone(),
+                position: clip.position,
+                duration: clip.duration,
+                kind_id: clip.kind_id.full().to_string(),
             });
+            chunks
+                .entry(chunk_of(clip.position))
+                .or_default()
+                .push(ChunkClip {
+                    layer: placement.layer_id,
+                    clip: clip.clone(),
+                });
+        } else {
+            // 引き継ぐチャンクのクリップは、常駐する配置から overview へ残す。
+            let Some(kind) = kind_table.resolve(placement.kind) else {
+                return Err(SaveError::Invalid(format!(
+                    "clip {clip_id} kind not found in the kind table"
+                )));
+            };
+            placements.push(Placement {
+                clip: clip_id,
+                layer: placement.layer_id,
+                position: placement.position,
+                duration: placement.duration,
+                kind_id: kind.full().to_string(),
+            });
+        }
     }
     // 決定性を保つため、配置はレイヤー・位置順、チャンク内は位置・ID 順に並べる。
     placements.sort_by_key(|p| (p.layer, p.position, p.clip));
 
     let mut chunk_files = Vec::new();
-    let mut manifest = Vec::new();
+    let mut manifest: BTreeMap<ChunkId, ChunkManifestEntry> = BTreeMap::new();
     for (index, mut clips) in chunks {
         clips.sort_by_key(|c| (c.clip.position, c.clip.id));
         let max_end = clips
@@ -341,15 +401,28 @@ fn build_timeline_files(
             .map(|c| c.clip.position + c.clip.duration)
             .max()
             .unwrap_or(index * CHUNK_TICKS);
-        manifest.push(ChunkManifestEntry {
+        manifest.insert(
             index,
-            start: index * CHUNK_TICKS,
-            max_end,
-        });
+            ChunkManifestEntry {
+                index,
+                start: index * CHUNK_TICKS,
+                max_end,
+            },
+        );
         chunk_files.push(ChunkFile {
             index,
             start: index * CHUNK_TICKS,
             clips,
+        });
+    }
+    // 引き継ぐチャンクは、常駐情報から導いた max_end でマニフェストへ残す。
+    // 実体が書き込まれたチャンク（配置と実体のチャンクが食い違う場合）が
+    // あれば、そちらのエントリが優先される。
+    for (index, max_end) in &preserved {
+        manifest.entry(*index).or_insert(ChunkManifestEntry {
+            index: *index,
+            start: index * CHUNK_TICKS,
+            max_end: *max_end,
         });
     }
 
@@ -364,10 +437,11 @@ fn build_timeline_files(
         layers,
         outline: timeline.outline.clone(),
         chunk_ticks: CHUNK_TICKS,
-        chunks: manifest,
+        chunks: manifest.into_values().collect(),
     };
     let overview = OverviewFile { placements };
-    Ok((timeline_file, overview, chunk_files))
+    let preserved_ids: Vec<ChunkId> = preserved.keys().copied().collect();
+    Ok((timeline_file, overview, chunk_files, preserved_ids))
 }
 
 /// `dir` からプロジェクトを読み込みます。
@@ -658,6 +732,26 @@ pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<(), SaveError> {
     fs::write(&tmp_path, text)?;
     fs::rename(&tmp_path, path)?;
     Ok(())
+}
+
+/// 保存先のチャンクフォルダに既にあるチャンクファイルの連番を集めます。
+/// フォルダが無い場合は空です。
+fn existing_chunk_indices(chunks_dir: &Path) -> HashSet<ChunkId> {
+    let mut out = HashSet::new();
+    let Ok(entries) = fs::read_dir(chunks_dir) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if let Some(index) = name
+            .to_str()
+            .and_then(|n| n.strip_suffix(".json"))
+            .and_then(|stem| stem.parse::<ChunkId>().ok())
+        {
+            out.insert(index);
+        }
+    }
+    out
 }
 
 /// マニフェストに無い古いチャンクファイルを消します。
