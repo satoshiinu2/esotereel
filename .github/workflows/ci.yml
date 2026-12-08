@@ -431,3 +431,65 @@ jobs:
           name: esotereel-${{ matrix.os }}-dist
           path: dist/*
           if-no-files-found: ${{ matrix.dist }}
+
+  # .flatpak packaging, built with flatpak-builder against the KDE runtime
+  # (Qt comes from the runtime, not the host). The bundle is produced by
+  # installer/linux/build_flatpak.sh, which refreshes the manifest's git
+  # source commit to the current checkout before building.
+  linux-flatpak:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install flatpak and flatpak-builder
+        run: |
+          sudo apt-get update && sudo apt-get install -y \
+            flatpak flatpak-builder \
+            appstream desktop-file-utils dbus-x11 xvfb
+
+      - name: Cache flatpak-builder state
+        uses: actions/cache@v4
+        with:
+          path: .flatpak-builder
+          key: ${{ runner.os }}-flatpak-builder-${{ hashFiles('installer/linux/net.mreina-tits-leaks.Esotereel.json', 'installer/linux/cargo-sources.json', 'installer/linux/cbindgen-sources.json') }}
+
+      - name: Build .flatpak bundle
+        run: bash installer/linux/build_flatpak.sh
+
+      # The metainfo and desktop files are validated from the built app
+      # tree (before bundling), so a bad file fails the job here.
+      - name: Validate app metadata
+        run: |
+          set -u
+          METAINFO="build/flatpak-builder/files/share/metainfo/net.mreina-tits-leaks.Esotereel.metainfo.xml"
+          DESKTOP="build/flatpak-builder/files/share/applications/esotereel.desktop"
+          appstreamcli validate --no-net "$METAINFO"
+          desktop-file-validate "$DESKTOP"
+
+      - name: Install bundle and smoke test launch
+        run: |
+          set -u
+          LOG="$RUNNER_TEMP/esotereel-flatpak-smoke.log"
+          flatpak install --user -y ./dist/esotereel.flatpak
+          dbus-run-session -- xvfb-run -a flatpak run net.mreina-tits-leaks.Esotereel >"$LOG" 2>&1 &
+          PID=$!
+          sleep 15
+          if ! kill -0 "$PID" 2>/dev/null; then
+            CODE=0
+            wait "$PID" || CODE=$?
+            echo "::error::esotereel exited within 15s (code $CODE)"
+            cat "$LOG"
+            exit 1
+          fi
+          kill "$PID" 2>/dev/null || true
+          pkill -f esotereel 2>/dev/null || true
+          echo "smoke OK: alive after 15s"
+
+      - name: Upload .flatpak artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: esotereel-flatpak
+          path: dist/*.flatpak
+          if-no-files-found: error

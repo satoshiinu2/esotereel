@@ -1,0 +1,78 @@
+{
+    "app-id": "net.mreina-tits-leaks.Esotereel",
+    "cleanup": [
+        "/bin/cbindgen"
+    ],
+    "command": "esotereel",
+    "finish-args": [
+        "--share=ipc",
+        "--socket=fallback-x11",
+        "--socket=wayland",
+        "--device=dri",
+        "--share=network",
+        "--socket=pulseaudio",
+        "--filesystem=home"
+    ],
+    "modules": [
+        {
+            "build-commands": [
+                "cargo --offline build --release --manifest-path cbindgen-0.29.4/Cargo.toml",
+                "install -Dm0755 cbindgen-0.29.4/target/release/cbindgen /app/bin/cbindgen"
+            ],
+            "build-options": {
+                "append-path": "/usr/lib/sdk/rust-stable/bin",
+                "env": {
+                    "CARGO_HOME": "/run/build/cbindgen/cargo",
+                    "CARGO_NET_OFFLINE": "true"
+                }
+            },
+            "buildsystem": "simple",
+            "name": "cbindgen",
+            "sources": [
+                {
+                    "dest": "cbindgen-0.29.4",
+                    "sha256": "2ecb53484c9c167ba674026b656d8a27d7657a58e6066aa902bfb1a4aa00ae20",
+                    "type": "archive",
+                    "url": "https://static.crates.io/crates/cbindgen/cbindgen-0.29.4.crate"
+                },
+                "cbindgen-sources.json"
+            ]
+        },
+        {
+            "build-commands": [
+                "cmake -S . -B build/flatpak -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/app -DESOTEREEL_FLATPAK=ON -DFETCHCONTENT_SOURCE_DIR_ADS=/run/build/esotereel/ads",
+                "cmake --build build/flatpak --config Release --parallel",
+                "cmake --install build/flatpak --config Release"
+            ],
+            "build-options": {
+                "append-path": "/usr/lib/sdk/rust-stable/bin:/app/bin",
+                "env": {
+                    "CARGO_HOME": "/run/build/esotereel/cargo",
+                    "CARGO_NET_OFFLINE": "true"
+                }
+            },
+            "buildsystem": "simple",
+            "name": "esotereel",
+            "sources": [
+                {
+                    "commit": "e545ad253c292f3ad985a381033417eaf43a505e",
+                    "type": "git",
+                    "url": "https://github.com/satoshiinu2/esotereel.git"
+                },
+                {
+                    "dest": "ads",
+                    "sha256": "12afa0f1eb32fb123568dc2435e8c12d0e87a49934d8ba4ef746f9de2bfc799c",
+                    "type": "archive",
+                    "url": "https://github.com/githubuser0xFFFF/Qt-Advanced-Docking-System/archive/refs/tags/5.0.0.tar.gz"
+                },
+                "cargo-sources.json"
+            ]
+        }
+    ],
+    "runtime": "org.kde.Platform",
+    "runtime-version": "6.10",
+    "sdk": "org.kde.Sdk",
+    "sdk-extensions": [
+        "org.freedesktop.Sdk.Extension.rust-stable"
+    ]
+}
