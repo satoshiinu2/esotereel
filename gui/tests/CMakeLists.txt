@@ -33,8 +33,19 @@ function(esotereel_add_gui_test name)
         VERBATIM
     )
     add_test(NAME ${name} COMMAND ${name})
-    set_tests_properties(${name} PROPERTIES ENVIRONMENT
-        "QT_QPA_PLATFORM=offscreen;LD_LIBRARY_PATH=${RUST_TARGET_DIR};DYLD_LIBRARY_PATH=${RUST_TARGET_DIR}")
+    # Windows ランナーにはデスクトップセッションがあるため、ネイティブの
+    # windows プラットフォームで実行する。offscreen を強制すると
+    # QApplication の生成前後で全3テストがハングし、ctest が 1500 秒で
+    # タイムアウトする (Windows 2ジョブで確認)。Linux/macOS は引き続き
+    # offscreen。TIMEOUT はハング時の切り上げ (1500 秒既定では1回の実行が
+    # 75 分になるため)。
+    if(WIN32)
+        set_tests_properties(${name} PROPERTIES TIMEOUT 180
+            ENVIRONMENT "LD_LIBRARY_PATH=${RUST_TARGET_DIR};DYLD_LIBRARY_PATH=${RUST_TARGET_DIR}")
+    else()
+        set_tests_properties(${name} PROPERTIES TIMEOUT 180
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LD_LIBRARY_PATH=${RUST_TARGET_DIR};DYLD_LIBRARY_PATH=${RUST_TARGET_DIR}")
+    endif()
 endfunction()
 
 esotereel_add_gui_test(TestFieldValue)

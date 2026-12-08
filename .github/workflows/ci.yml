@@ -271,7 +271,10 @@ jobs:
         run: cargo test --workspace --release
 
       - name: Run C++ tests
-        run: ctest --test-dir build/cmake --output-on-failure
+        # --verbose: テストの出力を実行中に流す。ハング時にどのテストで
+        # 止まったかがログに残る (既定の --output-on-failure だけでは
+        # タイムアウト時に出力が残らない)。
+        run: ctest --test-dir build/cmake --output-on-failure --verbose
 
       # ========== パッケージ化ステップ ==========
       # The installer scripts locate objdump.exe via PATH, but the
