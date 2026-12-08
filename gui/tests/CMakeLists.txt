@@ -38,13 +38,15 @@ function(esotereel_add_gui_test name)
     # QApplication の生成前後で全3テストがハングし、ctest が 1500 秒で
     # タイムアウトする (Windows 2ジョブで確認)。Linux/macOS は引き続き
     # offscreen。TIMEOUT はハング時の切り上げ (1500 秒既定では1回の実行が
-    # 75 分になるため)。
+    # 75 分になるため)。LD_LIBRARY_PATH は継承値を残して
+    # RUST_TARGET_DIR を先頭に追加する (置き換えると非システム場所の
+    # ffmpeg 等が見つからず起動時に失敗するため)。
     if(WIN32)
         set_tests_properties(${name} PROPERTIES TIMEOUT 180
-            ENVIRONMENT "LD_LIBRARY_PATH=${RUST_TARGET_DIR};DYLD_LIBRARY_PATH=${RUST_TARGET_DIR}")
+            ENVIRONMENT "LD_LIBRARY_PATH=${RUST_TARGET_DIR}:$ENV{LD_LIBRARY_PATH};DYLD_LIBRARY_PATH=${RUST_TARGET_DIR}:$ENV{DYLD_LIBRARY_PATH}")
     else()
         set_tests_properties(${name} PROPERTIES TIMEOUT 180
-            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LD_LIBRARY_PATH=${RUST_TARGET_DIR};DYLD_LIBRARY_PATH=${RUST_TARGET_DIR}")
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LD_LIBRARY_PATH=${RUST_TARGET_DIR}:$ENV{LD_LIBRARY_PATH};DYLD_LIBRARY_PATH=${RUST_TARGET_DIR}:$ENV{DYLD_LIBRARY_PATH}")
     endif()
 endfunction()
 
