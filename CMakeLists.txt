@@ -241,6 +241,12 @@ Index:
 
 file(WRITE "${CMAKE_CURRENT_SOURCE_DIR}/.clangd" "${CLANGD_CONTENT}")
 
+# C++ / Qt 側のテスト (Qt Test)。-DBUILD_TESTING=OFF で無効化できる。
+include(CTest)
+if(BUILD_TESTING)
+    add_subdirectory(gui/tests)
+endif()
+
 # windows向けの依存関係の解決
 if(WIN32)
     find_program(ESOTEREEL_POWERSHELL

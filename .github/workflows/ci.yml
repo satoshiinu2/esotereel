@@ -270,6 +270,9 @@ jobs:
       - name: Run Rust tests
         run: cargo test --workspace --release
 
+      - name: Run C++ tests
+        run: ctest --test-dir build/cmake --output-on-failure
+
       # ========== パッケージ化ステップ ==========
       # The installer scripts locate objdump.exe via PATH, but the
       # MinGW objdump available on the ARM64 runner cannot read ARM64
