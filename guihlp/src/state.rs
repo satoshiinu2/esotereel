@@ -310,9 +310,12 @@ impl HostState for ClientState {
             )
         };
 
-        {
+        // 先に層ファイルを読み込む。merge が失敗しても読み込みは
+        // 継続し、ツールバーの構築も行う。merge の失敗は、設定の
+        // 読み込みとツールバーの構築が済んでから呼び出し側へ返す
+        // （bootstrap がログに残す）。
+        let merge_result = {
             let mut settings = self.settings.write_or_err()?;
-            settings.merge_fields(schemas)?;
             if let Ok(path) = self.dir.client_settings_path() {
                 if let Err(error) = settings.load_user_layer(&path) {
                     log::warn!("Failed to load normal settings: {error}");
@@ -327,7 +330,8 @@ impl HostState for ClientState {
             if let Err(error) = settings.sync_project_layer(project_dir.as_deref()) {
                 log::warn!("Failed to load project settings: {error}");
             }
-        } // settings の write ガードはここで解放（apply_logging_settings が read を取るため）
+            settings.merge_fields(schemas)
+        }; // settings の write ガードはここで解放（apply_logging_settings が read を取るため）
         self.apply_logging_settings();
 
         {
@@ -336,7 +340,7 @@ impl HostState for ClientState {
             toolbar.fill_missing_from_registry();
         }
 
-        Ok(())
+        merge_result
     }
 }
 

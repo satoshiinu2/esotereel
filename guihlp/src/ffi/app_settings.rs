@@ -13,8 +13,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use esotereel_lib::{
-    plugin::property::value::{FieldTypeKind, FieldValue},
-    settings::{Layer, SettingScope},
+    plugin::{
+        property::value::{FieldTypeKind, FieldValue},
+        settings::{Layer, SettingScope},
+    },
     util::result::{EsotereelError, LockExt},
 };
 
@@ -248,12 +250,31 @@ pub unsafe extern "C" fn app_settings_set(
                 anyhow::bail!("setting `{key}` cannot be set in this layer (scope)");
             }
             // core:log.* は prebootstrap ファイルへ。メモリ上の値は先に更新する。
+            // 保存に失敗したらメモリ上の値を戻し、ファイルと乖離させない。
+            let previous = {
+                let settings = state.settings_arc();
+                let settings = settings.read_or_err()?;
+                settings.layer_value(Layer::User, &key)
+            };
             {
                 let settings = state.settings_arc();
                 let mut settings = settings.write_or_err()?;
                 settings.set_memory_value(&key, value)?;
             }
-            state.save_prebootstrap_settings()?;
+            if let Err(error) = state.save_prebootstrap_settings() {
+                let settings = state.settings_arc();
+                if let Ok(mut settings) = settings.write_or_err() {
+                    match previous {
+                        Some(value) => {
+                            let _ = settings.set_memory_value(&key, value);
+                        }
+                        None => {
+                            let _ = settings.reset_memory_value(&key);
+                        }
+                    }
+                }
+                return Err(error);
+            }
         } else {
             let file = layer_file(&state, layer)?;
             let settings = state.settings_arc();
@@ -297,12 +318,26 @@ pub unsafe extern "C" fn app_settings_reset(
             if layer != Layer::User {
                 anyhow::bail!("setting `{key}` cannot be set in this layer (scope)");
             }
+            // 保存に失敗したらメモリ上の値を戻し、ファイルと乖離させない。
+            let previous = {
+                let settings = state.settings_arc();
+                let settings = settings.read_or_err()?;
+                settings.layer_value(Layer::User, &key)
+            };
             {
                 let settings = state.settings_arc();
                 let mut settings = settings.write_or_err()?;
                 settings.reset_memory_value(&key)?;
             }
-            state.save_prebootstrap_settings()?;
+            if let Err(error) = state.save_prebootstrap_settings() {
+                if let Some(value) = previous {
+                    let settings = state.settings_arc();
+                    if let Ok(mut settings) = settings.write_or_err() {
+                        let _ = settings.set_memory_value(&key, value);
+                    }
+                }
+                return Err(error);
+            }
         } else {
             let file = layer_file(&state, layer)?;
             let settings = state.settings_arc();

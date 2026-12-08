@@ -653,18 +653,11 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
     assert_eq!(context.clip_duration_seconds(), Some(2.5));
 
     // 画面いっぱい: 縦横比を保ってキャンバス（既定 1920x1080）に収める。
-    let settings = crate::settings::AppSettings {
-        clip_drop_fit_to_screen: true,
-        ..crate::settings::AppSettings::default()
-    };
     let context = crate::plugin::script::file_drop::FileDropContext::new(
         "/media/clip.mp4".to_string(),
         media,
-        settings.clip_drop_fit_to_screen,
-        crate::project::Resolution::new(
-            settings.clip_canvas_width as u32,
-            settings.clip_canvas_height as u32,
-        ),
+        true,
+        crate::project::Resolution::new(1920, 1080),
     );
     let result = script
         .call::<Dynamic>(&engine, "handle_file_drop", (context.clone(),))

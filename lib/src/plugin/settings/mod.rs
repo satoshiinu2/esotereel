@@ -5,24 +5,27 @@
 //! 値の型は `FieldValue` で、層ファイルは `settings.toml` です。
 //! ドットキー（`chunk.unload_after_secs`）は `[section]`＋`leaf`、
 //! 名前空間付きキー（`core:clip.canvas_width`）は引用符付きフラットキー
-//! として読み書きします（`lib::settings` 参照）。
+//! として読み書きします。
 //!
 //! `core:log.level`／`core:log.filters` は起動前に要るため、層ファイル
 //! ではなく PreBootstrapSettings で永続化します（`core_backed`）。
 //! このストアはメモリ上の値を保持し、FFI 側が prebootstrap ファイルへの
 //! 保存を行います。
 
+mod layer_file;
+mod registry;
+
+pub use layer_file::{
+    LayerValues, check_value_against_kind, field_value_to_toml, read_layer_file,
+    resolve_effective, write_layer_value,
+};
+pub use registry::{Layer, SettingKeyInfo, SettingScope, declared_keys};
+
 use std::{collections::HashMap, path::Path};
 
 use anyhow::Context;
 
-use crate::{
-    plugin::property::{PropertySchema, value::FieldValue},
-    settings::{
-        Layer, LayerValues, SettingKeyInfo, SettingScope, check_value_against_kind, declared_keys,
-        read_layer_file, resolve_effective, write_layer_value,
-    },
-};
+use crate::plugin::property::{PropertySchema, value::FieldValue};
 
 /// 設定ストアです。
 ///
@@ -58,7 +61,11 @@ impl SettingsStore {
     ///
     /// スキーマはスコープを明示的に宣言しなければならず、未宣言はエラーです。
     /// 重複するキーがある場合もエラーを返します。
+    ///
+    /// 検証と登録を分け、途中で失敗してもレジストリが半分だけ変わった
+    /// 状態にならないようにします。
     pub fn merge_fields(&mut self, fields: Vec<PropertySchema>) -> anyhow::Result<()> {
+        let mut infos = Vec::with_capacity(fields.len());
         for field in fields {
             let scope = field.settings_scope.ok_or_else(|| {
                 anyhow::anyhow!(
@@ -67,10 +74,12 @@ impl SettingsStore {
                 )
             })?;
             let key = field.key.address();
-            if self.registry.iter().any(|info| info.key == key) {
+            if self.registry.iter().any(|info| info.key == key)
+                || infos.iter().any(|info: &SettingKeyInfo| info.key == key)
+            {
                 anyhow::bail!("duplicate settings key: {}", key);
             }
-            self.registry.push(SettingKeyInfo {
+            infos.push(SettingKeyInfo {
                 key: key.clone(),
                 scope,
                 kind: field.kind.clone(),
@@ -79,6 +88,10 @@ impl SettingsStore {
                 label: field.label.clone(),
                 core_backed: false,
             });
+        }
+        for info in infos {
+            let key = info.key.clone();
+            self.registry.push(info);
             // ファイルに先に書かれていた保留中の値を適用します。
             self.apply_pending_for_key(&key);
         }
@@ -166,6 +179,25 @@ impl SettingsStore {
         self.effective_values().get(key).cloned()
     }
 
+    /// 指定キーの実効値を `i64` として返します。未宣言・未設定・型違いの
+    /// キーはフォールバックを返します。サーバー側など、解決済みの
+    /// 組み込みキーを読む場合に使います。
+    pub fn effective_int(&self, key: &str, fallback: i64) -> i64 {
+        match self.effective_value(key) {
+            Some(FieldValue::Int(value)) => value,
+            _ => fallback,
+        }
+    }
+
+    /// 指定キーの実効値を `bool` として返します。未宣言・未設定・型違いの
+    /// キーはフォールバックを返します。
+    pub fn effective_bool(&self, key: &str, fallback: bool) -> bool {
+        match self.effective_value(key) {
+            Some(FieldValue::Bool(value)) => value,
+            _ => fallback,
+        }
+    }
+
     /// 指定した層の生値を返します。未設定・未宣言のキーは `None` です。
     pub fn layer_value(&self, layer: Layer, key: &str) -> Option<FieldValue> {
         match layer {
@@ -177,22 +209,36 @@ impl SettingsStore {
     /// ある層から見た全エントリを返します（FFI の一覧表示用）。
     pub fn list_for_layer(&self, layer: Layer) -> Vec<ListedSetting> {
         let effective = self.effective_values();
+        // プロジェクトを開いていないとき、プロジェクト層は編集できない。
+        let project_open = self.loaded_project_folder.is_some();
         self.registry
             .iter()
-            .map(|info| ListedSetting {
-                key: info.key.clone(),
-                scope: info.scope,
-                editable_here: info.scope.allows(layer),
-                is_set: match layer {
-                    Layer::User => self.user.values.contains_key(&info.key),
-                    Layer::Project => self.project.values.contains_key(&info.key),
-                },
-                layer_value: self.layer_value(layer, &info.key),
-                effective_value: effective.get(&info.key).cloned(),
-                default_value: info.default_value.clone(),
-                category: info.category.clone(),
-                label: info.label.clone(),
-                kind: info.kind.clone(),
+            .map(|info| {
+                let editable_here =
+                    info.scope.allows(layer) && (layer == Layer::User || project_open);
+                // スコープ外の層に書かれた値は実効値解決で無視されるため、
+                // 「設定済み」としても表示しない。
+                let is_set = info.scope.allows(layer)
+                    && match layer {
+                        Layer::User => self.user.values.contains_key(&info.key),
+                        Layer::Project => self.project.values.contains_key(&info.key),
+                    };
+                ListedSetting {
+                    key: info.key.clone(),
+                    scope: info.scope,
+                    editable_here,
+                    is_set,
+                    layer_value: if is_set {
+                        self.layer_value(layer, &info.key)
+                    } else {
+                        None
+                    },
+                    effective_value: effective.get(&info.key).cloned(),
+                    default_value: info.default_value.clone(),
+                    category: info.category.clone(),
+                    label: info.label.clone(),
+                    kind: info.kind.clone(),
+                }
             })
             .collect()
     }
@@ -308,6 +354,10 @@ impl SettingsStore {
         cats
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/settings_tests.rs"]
+mod tests;
 
 impl Default for SettingsStore {
     fn default() -> Self {

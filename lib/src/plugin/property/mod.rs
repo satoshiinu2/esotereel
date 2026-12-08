@@ -14,8 +14,8 @@ use crate::plugin::{
         parse::PropertySchemaRaw,
         value::{FieldTypeKind, FieldValue},
     },
+    settings::SettingScope,
 };
-use crate::settings::SettingScope;
 
 /// コンポーネント能力の呼び出しの性質。
 ///
