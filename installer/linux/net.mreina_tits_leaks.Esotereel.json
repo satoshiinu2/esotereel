@@ -24,7 +24,10 @@
                 "env": {
                     "CARGO_HOME": "/run/build/cbindgen/cargo",
                     "CARGO_NET_OFFLINE": "true"
-                }
+                },
+                "build-args": [
+                    "--share=network"
+                ]
             },
             "buildsystem": "simple",
             "name": "cbindgen",
@@ -52,7 +55,10 @@
                     "CARGO_NET_OFFLINE": "true",
                     "LIBCLANG_PATH": "/usr/lib/sdk/llvm21/lib",
                     "PKG_CONFIG_PATH": "/app/lib/x86_64-linux-gnu/pkgconfig:/app/lib/pkgconfig:/lib/x86_64-linux-gnu/pkgconfig"
-                }
+                },
+                "build-args": [
+                    "--share=network"
+                ]
             },
             "buildsystem": "simple",
             "name": "esotereel",
