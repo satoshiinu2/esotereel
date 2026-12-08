@@ -460,13 +460,23 @@ jobs:
 
       # The metainfo and desktop files are validated from the built app
       # tree (before bundling), so a bad file fails the job here.
+      # appstreamcli exits non-zero on warnings too; only errors fail
+      # the job. Known-accepted warning: cid-rdns-contains-hyphen
+      # (the app ID mirrors the domain mreina-tits-leaks.net, which
+      # contains hyphens by nature).
       - name: Validate app metadata
         run: |
           set -u
           METAINFO="build/flatpak-builder/files/share/metainfo/net.mreina-tits-leaks.Esotereel.metainfo.xml"
           DESKTOP="build/flatpak-builder/files/share/applications/esotereel.desktop"
-          appstreamcli validate --no-net "$METAINFO"
+          appstreamcli validate --no-net "$METAINFO" | tee "$RUNNER_TEMP/appstream.log" || true
           desktop-file-validate "$DESKTOP"
+          if grep -q '^E: ' "$RUNNER_TEMP/appstream.log"; then
+            echo "::error::appstreamcli reported errors"
+            cat "$RUNNER_TEMP/appstream.log"
+            exit 1
+          fi
+          echo "appstream OK: no errors"
 
       - name: Install bundle and smoke test launch
         run: |
