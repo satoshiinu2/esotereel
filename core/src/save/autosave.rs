@@ -15,6 +15,7 @@ use std::{
 };
 
 use esotereel_lib::{
+    plugin::settings::SettingsStore,
     project::{autosave::write_autosave_generation, chunk::ChunkResidencyConfig},
     util::result::LockExt,
 };
@@ -24,9 +25,9 @@ use crate::{save, state::ServerState};
 /// オートセーブの定期ループです。サーバー起動時に spawn します。
 pub async fn autosave_loop(state: Arc<ServerState>) {
     loop {
-        let interval = save::load_app_settings(&state)
-            .autosave_interval_secs
-            .max(5);
+        let interval = save::load_settings_store(&state)
+            .effective_int("autosave.interval_secs", 300)
+            .max(5) as u64;
         tokio::time::sleep(Duration::from_secs(interval)).await;
         let tick_state = Arc::clone(&state);
         let _ = tokio::task::spawn_blocking(move || run_autosave_tick(&tick_state)).await;
@@ -34,18 +35,22 @@ pub async fn autosave_loop(state: Arc<ServerState>) {
 }
 
 fn run_autosave_tick(state: &ServerState) {
-    let settings = save::load_app_settings(state);
-    unload_idle_chunks(state, &settings);
-    write_generation_if_dirty(state, &settings);
+    let store = save::load_settings_store(state);
+    unload_idle_chunks(state, &store);
+    write_generation_if_dirty(state, &store);
 }
 
 /// 設定から供給した方針で、滞留チャンクをアンロードします。
 /// 書き出しは各タイムラインのチャンクストア（プロジェクトフォルダ）
 /// へ行われます。
-fn unload_idle_chunks(state: &ServerState, settings: &esotereel_lib::settings::AppSettings) {
+fn unload_idle_chunks(state: &ServerState, store: &SettingsStore) {
     let config = ChunkResidencyConfig {
-        idle_timeout: Duration::from_secs(settings.chunk_unload_after_secs),
-        frequent_access_threshold: if settings.chunk_keep_frequently_used {
+        idle_timeout: Duration::from_secs(
+            store
+                .effective_int("chunk.unload_after_secs", 600)
+                .max(0) as u64,
+        ),
+        frequent_access_threshold: if store.effective_bool("chunk.keep_frequently_used", true) {
             ChunkResidencyConfig::default().frequent_access_threshold
         } else {
             0
@@ -79,7 +84,7 @@ fn unload_idle_chunks(state: &ServerState, settings: &esotereel_lib::settings::A
 }
 
 /// 変更が溜まっていればオートセーブ世代を1つ書きます。
-fn write_generation_if_dirty(state: &ServerState, settings: &esotereel_lib::settings::AppSettings) {
+fn write_generation_if_dirty(state: &ServerState, store: &SettingsStore) {
     // 先にフラグを下ろし、書き込み中に来た変更は次の周期で拾います。
     // 失敗したらフラグを戻して再試行させます。
     if !state.project_dirty.swap(false, Ordering::SeqCst) {
@@ -93,7 +98,14 @@ fn write_generation_if_dirty(state: &ServerState, settings: &esotereel_lib::sett
             .as_mut()
             .ok_or(esotereel_lib::util::result::EsotereelError::ProjectNotFound)?;
         project.ensure_all_chunks_loaded()?;
-        let generation = write_autosave_generation(&data_dir, project, settings)?;
+        let generation = write_autosave_generation(
+            &data_dir,
+            project,
+            store.effective_int("autosave.generations", 5).max(0) as u32,
+            store
+                .effective_int("autosave.max_total_bytes", 1024 * 1024 * 1024)
+                .max(0) as u64,
+        )?;
         log::info!(
             "autosave: generation {} written for project {} ({} bytes)",
             generation.id,

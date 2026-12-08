@@ -1,20 +1,13 @@
 #pragma once
 
+#include "ffi/SettingsFiles.h"
 #include <QDialog>
-#include <QHBoxLayout>
-#include <QLabel>
 #include <QLineEdit>
-#include <QListWidget>
-#include <QPushButton>
-#include <QSplitter>
-#include <QTreeWidget>
-#include <QVBoxLayout>
+#include <QTabWidget>
+#include <QTableWidget>
+#include <QVector>
 
-#include "ffi/Settings.h"
-
-namespace esotereel {
-class ClientState;
-}
+class QPushButton;
 
 namespace esotereel::window {
 struct WindowGState;
@@ -22,6 +15,10 @@ struct WindowGState;
 
 namespace esotereel::window::dialog {
 
+// 統一された設定ダイアログです。組み込みキーとプラグインの設定キーを
+// 1つの一覧で表示し、User / Project の2タブで層ごとに編集します。
+// 値の編集コントロールは FieldControlFactory が生成し、スコープ外の
+// キーはそのタブで無効表示になり、既定値へのリセットもできます。
 class SettingsDialog : public QDialog {
     Q_OBJECT
 
@@ -29,32 +26,22 @@ class SettingsDialog : public QDialog {
     explicit SettingsDialog(WindowGState &windowState, QWidget *parent = nullptr);
     ~SettingsDialog() override = default;
 
-  private slots:
-    void onCategorySelected(QTreeWidgetItem *item, int column);
-    void onSearchTextChanged(const QString &text);
-    void onApplyButtonClicked();
-    void onOkButtonClicked();
-    void onResetButtonClicked();
-
   private:
-    void setupUI();
-    void loadSettings();
-    void populateCategories();
-    void populateSettings(const QString &category = QString());
-    QWidget *createControlForField(const esotereel::SettingsField &field);
+    void loadLayer(int layer);
+    void commitFieldValue(int layer, const QString &key, const FieldValue &value);
+    // コントロールを作り直さずに、実効値の表示とリセット可否だけを
+    // 最新の状態へ合わせます（編集の最中に呼ばれても安全な範囲）。
+    void refreshRowTexts(int layer);
+    void resetKey(int layer, const QString &key);
+    void applySearchFilter();
 
     WindowGState &windowState;
-    QSplitter *splitter;
-    QTreeWidget *categoryTree;
-    QListWidget *settingsList;
     QLineEdit *searchEdit;
-    QPushButton *applyButton;
-    QPushButton *resetButton;
-    QPushButton *okButton;
-    QPushButton *cancelButton;
-
-    QVector<esotereel::SettingsField> allFields;
-    QMap<QString, QVector<esotereel::SettingsField>> fieldsByCategory;
+    QTabWidget *tabs;
+    QTableWidget *userTable;
+    QTableWidget *projectTable;
+    QVector<SettingEntry> entries;
+    QVector<QPushButton *> resetButtons;
 };
 
 } // namespace esotereel::window::dialog

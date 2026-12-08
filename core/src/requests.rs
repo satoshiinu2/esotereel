@@ -19,7 +19,6 @@ use esotereel_lib::{
     },
     requests::{AddClipFromAsset, ArchivedAddClipFromAsset, ArchivedRequest, Request},
     responces::Response,
-    settings::AppSettings,
     util::result::{EsotereelError, EsotereelResult, LockExt, MutexExt},
 };
 use uuid::Uuid;
@@ -51,12 +50,12 @@ pub fn on_request_receive(
             let mut new_project = Project::new();
             let placeholder_fps = 60.0;
             // 新規タイムラインの初期解像度は設定のキャンバス寸法
-            // （`clip.canvas_width` / `clip.canvas_height`）から取ります。
+            // （`core:clip.canvas_width` / `core:clip.canvas_height`）から取ります。
             // 無効な値なら既定解像度になります。
-            let settings = save::load_app_settings(state);
+            let store = save::load_settings_store(state);
             let initial_resolution = Resolution::new(
-                u32::try_from(settings.clip_canvas_width).unwrap_or(0),
-                u32::try_from(settings.clip_canvas_height).unwrap_or(0),
+                u32::try_from(store.effective_int("core:clip.canvas_width", 1920)).unwrap_or(0),
+                u32::try_from(store.effective_int("core:clip.canvas_height", 1080)).unwrap_or(0),
             )
             .valid_or(Resolution::default());
             let timeline_key =
@@ -72,10 +71,17 @@ pub fn on_request_receive(
             // 設定のチャンク幅が実行時幅と違う場合は、黙って無視せず
             // 警告を残す（実行時幅は CHUNK_TICKS 固定で、設定キーは
             // 新規プロジェクトの既定値として宣言されている）。
-            if settings.chunk_default_width_ticks != esotereel_lib::project::chunk::CHUNK_TICKS {
+            if store.effective_int(
+                "chunk.default_width_ticks",
+                esotereel_lib::project::chunk::CHUNK_TICKS,
+            ) != esotereel_lib::project::chunk::CHUNK_TICKS
+            {
                 log::warn!(
                     "settings chunk.default_width_ticks={} differs from the runtime chunk width {}; dynamic chunk width is not supported yet",
-                    settings.chunk_default_width_ticks,
+                    store.effective_int(
+                        "chunk.default_width_ticks",
+                        esotereel_lib::project::chunk::CHUNK_TICKS
+                    ),
                     esotereel_lib::project::chunk::CHUNK_TICKS
                 );
             }
@@ -173,7 +179,7 @@ pub fn on_request_receive(
             let asset_id_raw: &str = asset_id;
             let path_str: &str = path;
             // ファイルドロップ時の配置設定。プロジェクトのロックを取る前に読む。
-            let settings = save::load_app_settings(state);
+            let store = save::load_settings_store(state);
             let result = (|| -> anyhow::Result<bool> {
                 let asset_uuid = parse_asset_ref(asset_id_raw)?;
                 let source_path = std::path::Path::new(path_str);
@@ -188,7 +194,7 @@ pub fn on_request_receive(
                 project.register_external_asset(asset_uuid, source_path)?;
                 let mut clip_added = false;
                 if let Some(add_clip) = add_clip {
-                    add_clip_from_asset(project, &loader_arc, &add_clip, path_str, &settings)?;
+                    add_clip_from_asset(project, &loader_arc, &add_clip, path_str, store.effective_bool("clip.drop_fit_to_screen", false))?;
                     clip_added = true;
                 }
                 Ok(clip_added)
@@ -256,7 +262,7 @@ pub fn on_request_receive(
             );
             let asset_id_raw: &str = asset_id;
             // ファイルドロップ時の配置設定。プロジェクトのロックを取る前に読む。
-            let settings = save::load_app_settings(state);
+            let store = save::load_settings_store(state);
             let result = (|| -> anyhow::Result<bool> {
                 let asset_uuid = parse_asset_ref(asset_id_raw)?;
                 let add_clip = deserialize_add_clip(add_clip)?;
@@ -279,7 +285,7 @@ pub fn on_request_receive(
                     let source = path
                         .to_str()
                         .ok_or_else(|| anyhow::anyhow!("asset path is not valid UTF-8"))?;
-                    add_clip_from_asset(project, &loader_arc, &add_clip, source, &settings)?;
+                    add_clip_from_asset(project, &loader_arc, &add_clip, source, store.effective_bool("clip.drop_fit_to_screen", false))?;
                     clip_added = true;
                 }
                 Ok(clip_added)
@@ -309,8 +315,6 @@ pub fn on_request_receive(
                 Arc::clone(&state.histories),
                 Arc::clone(&state.common.plugin_loader),
             );
-            // ファイルドロップ時の配置設定。プロジェクトのロックを取る前に読む。
-            let settings = save::load_app_settings(state);
             let mut project_guard = project_arc.write_or_err()?;
             let project = project_guard
                 .as_mut()
@@ -766,7 +770,7 @@ fn add_clip_from_asset(
     loader_arc: &Arc<RwLock<PluginLoader>>,
     add_clip: &AddClipFromAsset,
     source_path: &str,
-    settings: &AppSettings,
+    fit_to_screen: bool,
 ) -> anyhow::Result<()> {
     const FALLBACK_CLIP_DURA_SEC: f64 = 10.0;
 
@@ -780,7 +784,7 @@ fn add_clip_from_asset(
         &loader_guard,
         &add_clip.kind_id,
         source_path,
-        settings.clip_drop_fit_to_screen,
+        fit_to_screen,
         canvas,
     )?;
     // メディアソースのプロパティパスを、クリップ種別が宣言する能力

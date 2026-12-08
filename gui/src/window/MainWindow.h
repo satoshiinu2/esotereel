@@ -61,7 +61,6 @@ class MainWindow : public QMainWindow {
 
   private slots:
     void openSettingsDialog();
-    void openAppSettingsDialog();
     void openProject();
     void saveProject();
     void saveProjectAs();

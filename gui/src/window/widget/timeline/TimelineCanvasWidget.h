@@ -159,7 +159,7 @@ class TimelineCanvasWidget : public QWidget {
     mutable bool rowsDirty = true;
     mutable bool fetchPending = false;
     // スナップ閾値(px)のキャッシュ。Project の read ガードを保持した状態で
-    // Settings::getValue（State ロックを取る FFI）を呼ぶと、ネットワーク
+    // SettingsFiles::getValue（State ロックを取る FFI）を呼ぶと、ネットワーク
     // スレッドの State -> Project と逆順になりデッドロックするため、
     // ガード取得前に refreshSnapThreshold() で読み直してここに保持する。
     int snapThresholdPx = 12;

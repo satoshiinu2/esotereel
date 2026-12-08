@@ -1,6 +1,6 @@
 #include "TimelineCanvasWidget.h"
 #include "Utils.h"
-#include "ffi/Settings.h"
+#include "ffi/SettingsFiles.h"
 #include "ffi/project/Clip.h"
 #include "ffi/project/CommandQueue.h"
 #include "ffi/project/Timeline.h"
@@ -205,7 +205,7 @@ void TimelineCanvasWidget::drawDragGhost(const Project &project, QPainter &p, co
 /// 先頭）でだけ呼ぶこと。ガード保持中に呼ぶと State ロックとの逆順取得に
 /// なりデッドロックする。
 void TimelineCanvasWidget::refreshSnapThreshold() {
-    this->snapThresholdPx = Settings::getValue(windowState.state, "std::snap_threshold_px")
+    this->snapThresholdPx = SettingsFiles::getValue(windowState.state, "std:snap_threshold_px")
                                 .map([](auto v) { return v.asInt(); })
                                 .flatten()
                                 .value_or(12);
@@ -219,7 +219,7 @@ TimelineTick TimelineCanvasWidget::snapFrameMoved(const Timeline &timeline, Time
     }
     const auto &rows = *this->cachedRows;
     // ここは呼び出し元が Project の read ガードを保持しているため、
-    // Settings::getValue（State ロック取得）を直接呼んではいけない。
+    // SettingsFiles::getValue（State ロック取得）を直接呼んではいけない。
     // refreshSnapThreshold() で事前にキャッシュした値を使う。
     const TimelineTick threshold = XToFrame(this->snapThresholdPx);
 

@@ -10,7 +10,8 @@
 //! - 世代とプロジェクトの紐付けはパスではなく project.json の
 //!   プロジェクト ID で行います。
 //! - 保持はプロジェクトごとに最新 N 世代まで＋全体の容量上限を超えたら
-//!   古い順に削除します。N と上限は `AppSettings` から取ります。
+//!   古い順に削除します。N と上限は呼び出し側が設定ストアから取って
+//!   渡します。
 //!
 //! トリガー（変更後デバウンス・定期実行）は core 側の責務で、ここでは
 //! 世代の書き込み・一覧・復旧・ローテーションのデータ API だけを提供します。
@@ -28,7 +29,6 @@ use uuid::Uuid;
 
 use crate::project::Project;
 use crate::project::save::{LoadedProject, SaveError, load_project, save_project};
-use crate::settings::AppSettings;
 
 /// オートセーブの1世代分の情報です。復旧一覧に表示する内容です。
 #[derive(
@@ -78,7 +78,8 @@ fn sidecar_path(data_dir: &Path, generation: &AutosaveGeneration) -> PathBuf {
 pub fn write_autosave_generation(
     data_dir: &Path,
     project: &Project,
-    settings: &AppSettings,
+    generations: u32,
+    max_total_bytes: u64,
 ) -> Result<AutosaveGeneration, SaveError> {
     let project_id = project.id();
     let dir = project_dir(data_dir, project_id);
@@ -167,7 +168,7 @@ pub fn write_autosave_generation(
     fs::write(&sidecar_tmp, sidecar)?;
     fs::rename(&sidecar_tmp, sidecar_path(data_dir, &generation))?;
 
-    prune_autosave_generations(data_dir, settings)?;
+    prune_autosave_generations(data_dir, generations, max_total_bytes)?;
     Ok(generation)
 }
 
@@ -251,17 +252,18 @@ pub fn restore_autosave_generation(
 /// 古い順に削除します。
 pub fn prune_autosave_generations(
     data_dir: &Path,
-    settings: &AppSettings,
+    generations: u32,
+    max_total_bytes: u64,
 ) -> Result<(), SaveError> {
-    let generations = list_autosave_generations(data_dir, None)?;
-    // 新しい順に並んでいるので、プロジェクトごとに N 件目以降を削除対象にする。
+    let listed = list_autosave_generations(data_dir, None)?;
+    // 新しい順に並んでいるので、プロジェクトごとに N 件目以降を削除対象にする.
     let mut kept_per_project: std::collections::HashMap<Uuid, usize> =
         std::collections::HashMap::new();
     let mut doomed: Vec<AutosaveGeneration> = Vec::new();
     let mut kept: Vec<AutosaveGeneration> = Vec::new();
-    for generation in generations {
+    for generation in listed {
         let count = kept_per_project.entry(generation.project_id).or_insert(0);
-        if *count < settings.autosave_generations as usize {
+        if *count < generations as usize {
             *count += 1;
             kept.push(generation);
         } else {
@@ -270,10 +272,10 @@ pub fn prune_autosave_generations(
     }
     // 容量上限: 残す世代の合計が上限を超えたら古い順に削る。
     let mut total: u64 = kept.iter().map(|g| g.size_bytes).sum();
-    if total > settings.autosave_max_total_bytes {
+    if total > max_total_bytes {
         // kept は新しい順なので、後ろ（古い方）から削っていく。
         let mut index = kept.len();
-        while total > settings.autosave_max_total_bytes && index > 0 {
+        while total > max_total_bytes && index > 0 {
             index -= 1;
             total -= kept[index].size_bytes;
             doomed.push(kept.remove(index));

@@ -32,7 +32,7 @@ use crate::{
                 parse_component_definitions,
             },
         },
-        property::{PropertyKey, PropertySchema},
+        property::PropertySchema,
         script::CompiledScript,
         shader::{
             ShaderDefinition, ShaderKind, ShaderRegistry, compile_and_validate, module_path_for,

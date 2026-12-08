@@ -14,6 +14,7 @@ use crate::plugin::{
         parse::PropertySchemaRaw,
         value::{FieldTypeKind, FieldValue},
     },
+    settings::SettingScope,
 };
 
 /// コンポーネント能力の呼び出しの性質。
@@ -136,6 +137,12 @@ pub struct PropertySchema {
     /// 設定スキーマなど能力に関係ないプロパティは None。
     #[serde(default)]
     pub capability: Option<ComponentCapability>,
+    /// 設定スキーマとして使う場合のスコープ（どの層で設定できるか）。
+    /// 設定として登録するには明示的な宣言が必須で、未宣言は
+    /// `SettingsStore::merge_fields` でエラーになります。
+    /// クリッププロパティなど設定以外では None。
+    #[serde(default)]
+    pub settings_scope: Option<SettingScope>,
 }
 
 /// プロパティキーの名前空間スコープ。パース時にキーの所有者を決めます。
@@ -183,6 +190,7 @@ impl PropertySchema {
             kind: FieldTypeKind::Group { fields },
             default,
             capability: None,
+            settings_scope: None,
         }
     }
 
@@ -333,6 +341,16 @@ impl PropertySchema {
             None => None,
         };
 
+        let settings_scope = match &raw.scope {
+            Some(scope_str) => Some(SettingScope::from_str(scope_str).with_context(|| {
+                format!(
+                    "invalid `scope` `{scope_str}` for key `{}` in `{plugin_id}`",
+                    raw.key
+                )
+            })?),
+            None => None,
+        };
+
         // default定義されていなかったらフォールバック
         let default = match raw.default {
             Some(v) => kind.parse_toml_to(&v).with_context(|| {
@@ -356,6 +374,7 @@ impl PropertySchema {
             kind,
             default,
             capability,
+            settings_scope,
         })
     }
 
