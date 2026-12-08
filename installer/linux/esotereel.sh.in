@@ -3,4 +3,4 @@
 # The filesystem root acts as the AppDir here, so install_dir() resolves
 # to /usr/share/esotereel (see lib/src/dirs.rs).
 export APPDIR=/
-exec "@CMAKE_INSTALL_FULL_LIBDIR@/esotereel/esotereel" "$@"
+exec "@CMAKE_INSTALL_FULL_LIBDIR@/esotereel/esotereel_gui" "$@"
