@@ -1,0 +1,6 @@
+#!/bin/sh
+# Flatpak launcher for Esotereel.
+# install_dir() resolves to /app/share/esotereel via FLATPAK_ID
+# (see lib/src/dirs.rs), so no APPDIR is set here, unlike the deb/rpm
+# launcher which sets APPDIR=/ for the /usr prefix.
+exec "@CMAKE_INSTALL_FULL_LIBDIR@/esotereel/esotereel_gui" "$@"

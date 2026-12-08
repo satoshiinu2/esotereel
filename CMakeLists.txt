@@ -271,8 +271,11 @@ if(WIN32)
     add_dependencies(setup_windows_dev esotereel_gui)
 endif()
 
-# ========== Linux パッケージング (deb / rpm) ==========
+# ========== Linux パッケージング (deb / rpm / flatpak) ==========
 # システム Qt に依存するパッケージ。AppImage と違い Qt はバンドルしない。
+# Flatpak は KDE ランタイムの Qt を使う。ESOTEREEL_FLATPAK=ON で
+# Flatpak 用のランチャー (APPDIR を設定しないもの) を入れる。
+option(ESOTEREEL_FLATPAK "Install the Flatpak launcher instead of the system launcher" OFF)
 if(LINUX)
     include(GNUInstallDirs)
 
@@ -321,10 +324,19 @@ if(LINUX)
     # trigger や shlibs を求められるため (lintian: lacks-ldconfig-trigger、
     # no-shlibs、sharedobject-in-library-directory-missing-soname)。
     set_target_properties(esotereel_gui PROPERTIES INSTALL_RPATH "$ORIGIN")
-    configure_file(
-        "${CMAKE_SOURCE_DIR}/installer/linux/esotereel.sh.in"
-        "${CMAKE_BINARY_DIR}/esotereel-launcher"
-        @ONLY)
+    # deb/rpm は APPDIR=/ を設定するランチャー、Flatpak は APPDIR を設定しない
+    # ランチャー (install_dir() は Flatpak では FLATPAK_ID で解決する)。
+    if(ESOTEREEL_FLATPAK)
+        configure_file(
+            "${CMAKE_SOURCE_DIR}/installer/linux/esotereel-flatpak.sh.in"
+            "${CMAKE_BINARY_DIR}/esotereel-launcher"
+            @ONLY)
+    else()
+        configure_file(
+            "${CMAKE_SOURCE_DIR}/installer/linux/esotereel.sh.in"
+            "${CMAKE_BINARY_DIR}/esotereel-launcher"
+            @ONLY)
+    endif()
     install(PROGRAMS "${CMAKE_BINARY_DIR}/esotereel-launcher"
         DESTINATION "${CMAKE_INSTALL_BINDIR}" RENAME esotereel COMPONENT esotereel)
     install(TARGETS esotereel_gui
@@ -345,9 +357,21 @@ if(LINUX)
         DESTINATION "${CMAKE_INSTALL_DATADIR}/esotereel/std_plugins" COMPONENT esotereel)
     install(FILES "${CMAKE_SOURCE_DIR}/installer/linux/esotereel.desktop"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/applications" COMPONENT esotereel)
-    install(FILES "${CMAKE_SOURCE_DIR}/installer/icon.png"
-        DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps"
-        RENAME esotereel.png COMPONENT esotereel)
+    # アイコンは各サイズを hicolor に入れる。単一の 1254px を 256x256 に
+    # 置くと lintian が寸法違いを指摘するため、実寸のものを入れる。
+    foreach(_esotereel_icon_size 16 22 24 32 48 64 128 256 512)
+        install(FILES "${CMAKE_SOURCE_DIR}/installer/linux/icons/hicolor/${_esotereel_icon_size}x${_esotereel_icon_size}/apps/esotereel.png"
+            DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/${_esotereel_icon_size}x${_esotereel_icon_size}/apps"
+            COMPONENT esotereel)
+    endforeach()
+    # AppStream metainfo (Flatpak で必須、deb/rpm でもあると良い)。
+    string(TIMESTAMP ESOTEREEL_DATE "%Y-%m-%d")
+    configure_file(
+        "${CMAKE_SOURCE_DIR}/installer/linux/net.mreina-tits-leaks.Esotereel.metainfo.xml.in"
+        "${CMAKE_BINARY_DIR}/net.mreina-tits-leaks.Esotereel.metainfo.xml"
+        @ONLY)
+    install(FILES "${CMAKE_BINARY_DIR}/net.mreina-tits-leaks.Esotereel.metainfo.xml"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/metainfo" COMPONENT esotereel)
     install(FILES "${CMAKE_SOURCE_DIR}/installer/linux/copyright"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/doc/esotereel" COMPONENT esotereel)
 

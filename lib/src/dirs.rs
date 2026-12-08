@@ -141,6 +141,11 @@ impl Directories {
 
         #[cfg(target_os = "linux")]
         {
+            // Flatpak サンドボックス内ではインストール先が /app 配下で固定される。
+            // APPDIR は /usr 前提の結合 (usr/share/...) のため、Flatpak では使えない。
+            if std::env::var_os("FLATPAK_ID").is_some() {
+                return Ok(PathBuf::from("/app/share/esotereel"));
+            }
             Ok(
                 std::env::var("APPDIR")
                     .map(PathBuf::from)

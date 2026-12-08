@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AppStream metainfo for Esotereel (Flatpak).
+     @ESOTEREEL_VERSION@ / @ESOTEREEL_DATE@ are substituted at configure time (see CMakeLists.txt). -->
+<component type="desktop-application">
+  <id>net.mreina-tits-leaks.Esotereel</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <name>Esotereel</name>
+  <summary>Video editing application with a client-server architecture</summary>
+  <description>
+    <p>
+      Esotereel is a video editing application with a client-server architecture.
+      It supports multiple simultaneous clients and an open plugin system.
+    </p>
+    <p>
+      Clips and effects can be extended through plugins, and rendering uses
+      GPU shaders. Projects are stored in a folder format with autosave.
+    </p>
+  </description>
+  <launchable type="desktop-id">esotereel.desktop</launchable>
+  <url type="homepage">https://github.com/satoshiinu2/esotereel</url>
+  <url type="bugtracker">https://github.com/satoshiinu2/esotereel/issues</url>
+  <developer>
+    <name>satoshiinu2</name>
+  </developer>
+  <releases>
+    <release version="@ESOTEREEL_VERSION@" date="@ESOTEREEL_DATE@"/>
+  </releases>
+</component>
