@@ -35,6 +35,10 @@ PYEOF
 flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
 mkdir -p "$DIST_DIR"
-flatpak-builder --install-deps-from=flathub --repo="$BUILD_DIR/repo" --force-clean "$BUILD_DIR" "$MANIFEST"
+# --disable-rofiles-fuse: flatpak-builder 1.4 mounts the build tree read-only
+# via fuse by default; environments without /dev/fuse (e.g. some VMs
+# and containers) fail with "Build directory ... not initialized".
+# Disabling it only costs some build-tree copying.
+flatpak-builder --disable-rofiles-fuse --install-deps-from=flathub --repo="$BUILD_DIR/repo" --force-clean "$BUILD_DIR" "$MANIFEST"
 flatpak build-bundle "$BUILD_DIR/repo" "$DIST_DIR/esotereel.flatpak" "$APP_ID"
 ls -la "$DIST_DIR/esotereel.flatpak"
