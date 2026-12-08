@@ -9,15 +9,13 @@
       "dependsOrder": "sequence",
       "windows": {
         "options": {
-          "command": "cmake -G \"MinGW Makefiles\" -S \"${workspaceFolder}\" -B build/cmake -DCMAKE_BUILD_TYPE=Debug && cmake --build build/cmake",
+          "command": "cmake -G \"Ninja\" -S \"${workspaceFolder}\" -B build/cmake -DCMAKE_BUILD_TYPE=Debug && cmake --build build/cmake",
           "shell": {
             "executable": "cmd",
-            "args": [
-              "/c"
-            ]
-          }
-        }
-      }
+            "args": ["/c"],
+          },
+        },
+      },
     },
     {
       "label": "build gui release",
@@ -27,15 +25,13 @@
       "dependsOrder": "sequence",
       "windows": {
         "options": {
-          "command": "cmake -G \"MinGW Makefiles\" -S \"${workspaceFolder}\" -B build/cmake -DCMAKE_BUILD_TYPE=Release && cmake --build build/cmake",
+          "command": "cmake -G \"Ninja\" -S \"${workspaceFolder}\" -B build/cmake -DCMAKE_BUILD_TYPE=Release && cmake --build build/cmake",
           "shell": {
             "executable": "cmd",
-            "args": [
-              "/c"
-            ]
-          }
-        }
-      }
+            "args": ["/c"],
+          },
+        },
+      },
     },
     {
       "label": "build core debug",
@@ -45,15 +41,13 @@
       "dependsOrder": "sequence",
       "windows": {
         "options": {
-          "command": "cmake -G \"MinGW Makefiles\" -S \"${workspaceFolder}\" -B build/cmake -DCMAKE_BUILD_TYPE=Debug && cmake --build build/cmake --target rust_core",
+          "command": "cmake -G \"Ninja\" -S \"${workspaceFolder}\" -B build/cmake -DCMAKE_BUILD_TYPE=Debug && cmake --build build/cmake --target rust_core",
           "shell": {
             "executable": "cmd",
-            "args": [
-              "/c"
-            ]
-          }
-        }
-      }
+            "args": ["/c"],
+          },
+        },
+      },
     },
     {
       "label": "build core release",
@@ -63,15 +57,13 @@
       "dependsOrder": "sequence",
       "windows": {
         "options": {
-          "command": "cmake -G \"MinGW Makefiles\" -S \"${workspaceFolder}\" -B build/cmake -DCMAKE_BUILD_TYPE=Release && cmake --build build/cmake --target rust_core",
+          "command": "cmake -G \"Ninja\" -S \"${workspaceFolder}\" -B build/cmake -DCMAKE_BUILD_TYPE=Release && cmake --build build/cmake --target rust_core",
           "shell": {
             "executable": "cmd",
-            "args": [
-              "/c"
-            ]
-          }
-        }
-      }
-    }
-  ]
+            "args": ["/c"],
+          },
+        },
+      },
+    },
+  ],
 }

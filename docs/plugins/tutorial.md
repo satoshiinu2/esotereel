@@ -66,7 +66,7 @@ video クリップは、次のファイルの組み合わせでできていま�
 
 4. コンポーネントを定義する（`components/photo.toml`）
    - メディア担当（`photo`）と変換担当（`photo-transform`）の 2 つのコンポーネントに分けます。手順 3 の `components` でこの 2 つを宣言しています（std の video では、メディア担当 `media` と変換担当 `transform` に合成役の `video` を加えた 3 部品にしています）
-   - メディア担当は `frame-provider` と `prefetchable` を宣言しメディアプロパティを持ち、変換担当は `transformable` を宣言し変換プロパティを持ちます
+   - メディア担当は `frame-provider` と `prefetchable` を宣言しメディアプロパティを持ち、変換担当は変換プロパティを持ちます
 
    ```toml
    [[components]]
@@ -87,14 +87,12 @@ video クリップは、次のファイルの組み合わせでできていま�
    ]
 
    [[components.requires]]
-   name = "transform"
-   capability = "transformable"
+   name = "photo-transform"
    required = true
 
    [[components]]
    id = "photo-transform"
    name = "Photo Transform"
-   capabilities = ["transformable"]
    editor = "transform"
    properties = [
      { key = "transform", label = "Transform",
@@ -104,12 +102,11 @@ video クリップは、次のファイルの組み合わせでできていま�
          { key = "rotation", label = "Rotation", kind = { type = "array", item_kind = { type = "float", step = 0.1 } }, default = [0.0, 0.0, 0.0] },
          { key = "scale", label = "Scale", kind = { type = "array", item_kind = { type = "float", step = 0.1 } }, default = [1.0, 1.0, 1.0] },
        ],
-       capability = "transformable",
        default = { position = [0.0, 0.0, 0.0], rotation = [0.0, 0.0, 0.0], scale = [1.0, 1.0, 1.0] } },
    ]
    ```
 
-   プロパティのキーはコンポーネント内のローカル名です。プロパティは所有コンポーネントの ID と組で識別され、この例のアドレスは `mypack:photo#media`、`mypack:photo-transform#transform` になります。メディア担当が変換担当のプロパティを使うため、`[[components.requires]]` で `transformable` への依存も宣言しています。
+   プロパティのキーはコンポーネント内のローカル名です。プロパティは所有コンポーネントの ID と組で識別され、この例のアドレスは `mypack:photo#media`、`mypack:photo-transform#transform` になります。メディア担当が変換担当のプロパティを使うため、`[[components.requires]]` で変換担当コンポーネントへの依存も宣言しています。
 
 5. 描画スクリプトを書く（`components/photo.rhai`）
    - 宣言した capability に対応する標準関数を実装します
@@ -117,7 +114,7 @@ video クリップは、次のファイルの組み合わせでできていま�
    ```rhai
    fn render_frame(ctx, props) {
        let tex = ctx.get_video_texture();
-       let transform = props["transform"];
+       let transform = props["photo-transform"];
        ctx.render_video(tex, transform.as_mat4());
    }
 
@@ -125,7 +122,7 @@ video クリップは、次のファイルの組み合わせでできていま�
    }
    ```
 
-   `props` のキーは、依存については**宣言名**（裸の名前）、自コンポーネントのプロパティについては **`:#` を付けたローカル名**です。スクリプトから参照できるのは自コンポーネントのプロパティだけですが、`[[requires]]` で宣言した依存先については、その capability に紐づく値が宣言名で参照できます。この例では `photo-transform` の `transform` プロパティが、依存宣言の名前 `transform` で参照できます。
+   `props` のキーは、依存については**依存先コンポーネントのローカル ID**（裸の名前）、自コンポーネントのプロパティについては **`:#` を付けたローカル名**です。スクリプトから参照できるのは自コンポーネントのプロパティだけですが、`[[requires]]` で宣言した依存先については、そのプロパティが依存先のローカル ID で参照できます。この例では `photo-transform` がプロパティを1つ（`transform`）だけ持つため、その値が `photo-transform` で参照できます。
 
 6. アプリを起動し、プラグインが読み込まれることを確認する
    - 起動ログに `Loaded X/Y plugins successfully` と `Plugin indices rebuilt` が出力されます
@@ -138,7 +135,7 @@ video クリップは、次のファイルの組み合わせでできていま�
 - **スクリプトの関数が見つからないとエラーになる**: capability に対応する標準関数はすべて実装が必要です。使わない場合も `prefetch` のように空の関数を置いてください
 - **読み込み時に重複エラーになる**: ID は全プラグインを通じて一意です。クリップ種別・コンポーネント・プロパティキー・ツールバーボタンの重複を確認してください
 - **関数の重複エラーになる**: 同じ基準ディレクトリ（`components/` やプラグインルート）配下の `.rhai` ファイルはすべてマージされます。同名・同引数の関数の重複を避けてください
-- **`props` で宣言していない名前だとエラーになる**: `props` で参照できるのは、自コンポーネントのプロパティ（`:#` 形式）と `[[requires]]` で宣言した依存（宣言名）だけです。自プロパティを裸の名前で引いた場合もエラーになります（`:#` 形式へ誘導されます）。他コンポーネントの値を使う場合は依存を宣言しているか、その依存先がクリップ種別の構成に含まれているかを確認してください。任意依存の有無は `props.has()` で確認できます
+- **`props` で宣言していない名前だとエラーになる**: `props` で参照できるのは、自コンポーネントのプロパティ（`:#` 形式）と `[[requires]]` で宣言した依存（依存先のローカル ID）だけです。自プロパティを裸の名前で引いた場合もエラーになります（`:#` 形式へ誘導されます）。他コンポーネントの値を使う場合は依存を宣言しているか、その依存先がクリップ種別の構成に含まれているかを確認してください。任意依存の有無は `props.has()` で確認できます
 
 ## 4. 次のステップ
 

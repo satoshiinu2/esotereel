@@ -4,6 +4,7 @@
 #include "window/MainWindow.h"
 
 #include <QDebug>
+#include <QIcon>
 #include <QToolButton>
 
 namespace esotereel::window {
@@ -60,7 +61,13 @@ void TimelineToolbarWidget::loadButtons(WindowGState &windowState, const QString
         auto *btn = new QToolButton(this);
         btn->setText(button.label);
         btn->setToolTip(button.tooltip.isEmpty() ? button.label : button.tooltip);
-        // TODO: button.icon (パス文字列) からQIconを読み込んで setIcon する
+        if (!button.icon.isEmpty()) {
+            QIcon icon(button.icon);
+            if (!icon.isNull()) {
+                btn->setIcon(icon);
+                btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+            }
+        }
 
         QObject::connect(btn, &QToolButton::clicked, this, [this, &windowState, &canvasTarget, button]() {
             this->dispatch(windowState, canvasTarget, button);

@@ -4,6 +4,8 @@
 #include "ffi/Result.h"
 #include "ffi/StringView.h"
 #include "ffi/project/RenderRows.h"
+#include <algorithm>
+#include <array>
 #include <cstdint>
 
 namespace esotereel {
@@ -40,6 +42,14 @@ Result<void> CommandQueue::addVideoClipAt(TimelineId timelineId, TimelineTick po
         StringView::fromStdString(sourcePath)));
 }
 
+Result<void> CommandQueue::addClipFromAssetAt(TimelineId timelineId, TimelineTick position, LayerId layerId,
+                                              const std::array<uint8_t, 16> &assetId) noexcept {
+    esotereel_gui_helper::CAssetRef ref{};
+    std::copy(assetId.begin(), assetId.end(), std::begin(ref.bytes));
+    return Result<void>(esotereel_gui_helper::req_cmd_add_clip_from_asset(ptr_queue, ptr_state, timelineId,
+                                                                          position, layerId, ref));
+}
+
 void CommandQueue::addLayer(TimelineId timelineId, std::optional<uint64_t> parentLayerId,
                             std::optional<uint32_t> insertIndex, const std::string &name) noexcept {
     esotereel_gui_helper::req_cmd_add_layer(ptr_queue, timelineId, parentLayerId.has_value(), parentLayerId.value_or(0),
@@ -51,5 +61,11 @@ void CommandQueue::addFolder(TimelineId timelineId, std::optional<uint64_t> pare
     esotereel_gui_helper::req_cmd_add_folder(ptr_queue, timelineId, parentLayerId.has_value(),
                                              parentLayerId.value_or(0), insertIndex.has_value(),
                                              insertIndex.value_or(0), StringView::fromStdString(name));
+}
+
+Result<void> CommandQueue::setTimelineResolution(TimelineId timelineId, uint32_t width,
+                                                 uint32_t height) noexcept {
+    return Result<void>(
+        esotereel_gui_helper::req_cmd_set_timeline_resolution(ptr_queue, timelineId, width, height));
 }
 } // namespace esotereel

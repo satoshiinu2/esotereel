@@ -1,51 +1,51 @@
-use super::*;
+use std::collections::BTreeMap;
+use std::path::Path;
 
-#[test]
-fn resolve_video_source_resolves_asset_id_through_registry() {
-    let project = Arc::new(RwLock::new(Some(Project::new())));
-    let id = project
-        .write()
-        .unwrap()
-        .as_mut()
-        .unwrap()
-        .register_asset(Path::new("/tmp/video.mp4"))
+use uuid::Uuid;
+
+use super::*;
+use crate::{
+    plugin::NamespacedID,
+    project::{Project, Timeline, ids::IdGenerator},
+};
+
+fn snapshot_with_asset_ref(project: &Project, asset_ref: AssetRef) -> RenderSnapshot {
+    let kind = NamespacedID::new("std", "video").unwrap();
+    let media_key = PropertyKey::new(NamespacedID::new("std", "media").unwrap(), "media").unwrap();
+    let mut media = BTreeMap::new();
+    media.insert("source".to_string(), FieldValue::AssetRef(asset_ref));
+    let properties = HashMap::from([(media_key, ClipBindingValue::Static(FieldValue::Map(media)))]);
+
+    let mut ids = IdGenerator::default();
+    let mut timeline = Timeline::new_empty(1, 60.0);
+    let layer = timeline
+        .insert_layer(&mut ids, "Video".into(), None, None)
+        .unwrap();
+    timeline
+        .new_clip_in(layer, &mut ids, 0, 60, kind, properties)
         .unwrap();
 
-    // UUID（アセットID）形式 → アセットレジストリ経由で実パスに解決
+    RenderSnapshot::capture(project, &timeline, 0)
+}
+
+#[test]
+fn resolve_video_source_resolves_asset_ref_through_registry() {
+    let mut project = Project::new();
+    let id = project.register_asset(Path::new("/tmp/video.mp4")).unwrap();
+    let snapshot = snapshot_with_asset_ref(&project, id);
+
+    // アセット参照 → スナップショット抽出時にレジストリ経由で実パスに解決
     assert_eq!(
-        resolve_video_source(&id.to_string(), &project),
+        resolve_video_source(id, &snapshot),
         Some("/tmp/video.mp4".to_string())
     );
 }
 
 #[test]
-fn resolve_video_source_passes_through_raw_path() {
-    let project = Arc::new(RwLock::new(Some(Project::new())));
-    // 生パス形式 → そのまま返す（従来と同等の動作）
-    assert_eq!(
-        resolve_video_source("/tmp/video.mp4", &project),
-        Some("/tmp/video.mp4".to_string())
-    );
-}
-
-#[test]
-fn resolve_video_source_skips_unregistered_asset_id() {
-    let project = Arc::new(RwLock::new(Some(Project::new())));
+fn resolve_video_source_skips_unregistered_asset_ref() {
+    let project = Project::new();
     let unknown = Uuid::new_v4();
-    // 未登録のアセットIDは None を返し、存在しないパスを初期化しない
-    assert_eq!(resolve_video_source(&unknown.to_string(), &project), None);
-}
-
-#[test]
-fn resolve_video_source_works_without_project() {
-    let project = Arc::new(RwLock::new(None));
-    // プロジェクトが None でも生パスはそのまま返す
-    assert_eq!(
-        resolve_video_source("/tmp/video.mp4", &project),
-        Some("/tmp/video.mp4".to_string())
-    );
-    assert_eq!(
-        resolve_video_source(&Uuid::new_v4().to_string(), &project),
-        None
-    );
+    let snapshot = snapshot_with_asset_ref(&project, unknown);
+    // 未登録のアセット参照は None を返し、存在しないパスを初期化しない
+    assert_eq!(resolve_video_source(unknown, &snapshot), None);
 }

@@ -1,6 +1,7 @@
 use esotereel_lib::{
     project::camera::CameraInfo,
     project::ids::TimelineId,
+    render::snapshot::RenderSnapshot,
     render::video::request::request_stream_packets_for_time,
     render::wgpuutil::{OffscreenTarget, WGpuUtil},
     render::{RenderContext, render_frame_offscreen},
@@ -18,7 +19,9 @@ pub struct FrameRenderResult {
 }
 
 /// GPUレンダリング（コマンド記録+submit+ネットワーク送信）を実行。
-/// readbackは呼び出し側でClientStateロック解放後に実行する。
+/// Project の read ロックはスナップショット抽出の間だけ保持し、
+/// 頂点構築・スクリプト実行・GPU コマンド記録はロック外で行う。
+/// readbackは呼び出し側で実行する。
 pub fn render_frame_offscreen_ffi(
     wgpuutil: &mut WGpuUtil,
     offscreen: &OffscreenTarget,
@@ -27,25 +30,28 @@ pub fn render_frame_offscreen_ffi(
     timeline_id: TimelineId,
     current_frame: i64,
 ) -> anyhow::Result<()> {
-    let project_guard = state.project.read_or_err()?;
+    let snapshot = {
+        let project_guard = state.project.read_or_err()?;
 
-    let project = match project_guard.as_ref() {
-        Some(arc) => Ok(arc),
-        None => Err(EsotereelError::ProjectNotFound),
-    }?;
+        let project = match project_guard.as_ref() {
+            Some(project) => Ok(project),
+            None => Err(EsotereelError::ProjectNotFound),
+        }?;
 
-    let timeline = match project.timeline_ref(timeline_id) {
-        Some(tl) => Ok(tl),
-        None => Err(EsotereelError::TimelineNotFound(timeline_id)),
-    }?;
+        let timeline = match project.timeline_ref(timeline_id) {
+            Some(tl) => Ok(tl),
+            None => Err(EsotereelError::TimelineNotFound(timeline_id)),
+        }?;
+
+        RenderSnapshot::capture(project, timeline, current_frame)
+    };
 
     let ctx = RenderContext {
         path_to_stream: &state.stream_state_map,
         streams: &state.stream_players,
         media_fetch_cache: &state.media_fetch_cache,
         plugin_loader: &state.plugin_loader,
-        project: &state.project,
-        timeline: &timeline,
+        snapshot: &snapshot,
         camera_info,
         current_frame,
     };

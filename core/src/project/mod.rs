@@ -4,54 +4,30 @@ use std::path::Path;
 use esotereel_lib::{
     plugin::{
         NamespacedID,
-        clip::component::{ComponentCapability, RuntimeDefinition},
         property::{PropertyKey, PropertyPath, value::FieldValue},
     },
     project::{
         Clip, Project, TimelineTick,
+        asset::AssetRegistry,
         clip::{ClipBindingValue, get_property_path_from_map, set_property_path_in_map},
         command::{ClipMoveHistoryCtx, ClipResizeHistoryCtx},
-        ids::{ClipId, LayerId, TimelineId},
+        ids::{AssetRef, ClipId, LayerId, TimelineId},
     },
     util::result::EsotereelError,
 };
-use uuid::Uuid;
 
 pub(crate) mod commands;
 pub(crate) mod history;
 
-/// コマンド実行用に、能力ベースで解決したメディアプロパティのパス一式。
+/// クリップを一括移動し、実際に適用された `(clip_id, 移動デルタティック)` の一覧を返す。
 ///
-/// プロパティ ID をハードコードせず、クリップ種別の `RuntimeDefinition` が
-/// 宣言する能力（`FrameProvider` とそのメンバー能力）から解決して実行時に
-/// 渡す（AGENTS.md 第9条）。
-pub(crate) struct MediaPropertyPaths {
-    /// `media-source` メンバーへのパス。クリップ追加時のアセット登録に使う。
-    pub source: Option<PropertyPath>,
-    /// `media-offset-provider` メンバーへのパス。左エッジリサイズ時のオフセット追随に使う。
-    pub offset: Option<PropertyPath>,
-}
-
-impl MediaPropertyPaths {
-    pub fn resolve(definition: &RuntimeDefinition) -> Self {
-        Self {
-            source: definition.member_path(
-                &ComponentCapability::FrameProvider,
-                &ComponentCapability::MediaSource,
-            ),
-            offset: definition.member_path(
-                &ComponentCapability::FrameProvider,
-                &ComponentCapability::MediaOffsetProvider,
-            ),
-        }
-    }
-}
-
+/// 重なりにより元に戻されたクリップは一覧に含まれないため、呼び出し側は
+/// 一覧に基づいてだけプラグインへの移動通知を行えばよい。
 pub(crate) fn clip_move_mul_core(
     project: &mut Project,
     timeline_id: TimelineId,
     moved_clips: &[ClipMoveHistoryCtx],
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Vec<(ClipId, TimelineTick)>> {
     // 移動先レイヤーの存在を、クリップを取り出す前に確認する。
     // 取り出し後に配置が失敗すると、クリップが行き場を失って消えてしまう。
     {
@@ -123,28 +99,40 @@ pub(crate) fn clip_move_mul_core(
             clip.duration = orig_dur;
             timeline.place_clip(src_layer_id, clip)?;
         }
-        return Ok(());
+        return Ok(Vec::new());
     }
 
     // 2. 移動先に配置
-    for (src_layer_id, dest_layer_id, _orig_pos, _orig_dur, new_pos, new_dur, mut clip) in extracted
+    let mut applied: Vec<(ClipId, TimelineTick)> = Vec::new();
+    for (
+        _src_layer_id,
+        dest_layer_id,
+        orig_pos,
+        _orig_dur,
+        new_pos,
+        new_dur,
+        mut clip,
+    ) in extracted
     {
         clip.set_position(new_pos);
         clip.duration = new_dur;
+        let clip_id = clip.id;
         timeline.place_clip(dest_layer_id, clip)?;
+        applied.push((clip_id, new_pos - orig_pos));
     }
 
-    Ok(())
+    Ok(applied)
 }
 
+/// クリップを一括リサイズし、実際に適用された `(clip_id, 位置デルタティック)` の
+/// 一覧を返す。位置デルタは左エッジ変更時のみ含まれ、呼び出し側が
+/// プラグインへの移動通知に使う。重なりにより適用されなかったクリップは
+/// 含まれない。
 pub(crate) fn clip_resize_core(
     project: &mut Project,
     timeline_id: TimelineId,
     resized_clips: &[ClipResizeHistoryCtx],
-    // コンポーネント定義から能力ベースで解決したメディアプロパティのパス。
-    // `None` の場合はオフセット調整をスキップする。
-    media_paths: Option<&MediaPropertyPaths>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Vec<(ClipId, TimelineTick)>> {
     // 重なり判定
     {
         let timeline = project
@@ -161,7 +149,7 @@ pub(crate) fn clip_resize_core(
                 ctx.new_duration,
                 &exclude_ids,
             ) {
-                return Ok(());
+                return Ok(Vec::new());
             }
         }
     }
@@ -179,67 +167,81 @@ pub(crate) fn clip_resize_core(
         extracted.push((layer_id, ctx, clip));
     }
 
-    // 新しい位置・長さで同じレイヤーに置き直す
+    // 新しい位置・長さで同じレイヤーに置き直す。
+    // オフセット（source_offset 等）の追随はコアでは行わず、
+    // クリップ移動通知（clip-move-observable）を通じてプラグイン側で行う。
+    let mut applied: Vec<(ClipId, TimelineTick)> = Vec::new();
     for (layer_id, ctx, mut clip) in extracted {
         clip.set_position(ctx.new_position);
         clip.duration = ctx.new_duration;
-
-        // 左エッジ変更時は source_offset を位置変化分だけシフトする。
-        // 左端を右に動かすと source 側からのオフセットも同じだけ進む。
-        // プロパティパスはハードコードせず、呼び出し側で能力ベースに解決した
-        // ものを受け取って使用する（AGENTS.md 第9条）。
-        if ctx.left_edge && ctx.position_delta != 0 {
-            if let Some(path) = media_paths.and_then(|paths| paths.offset.as_ref()) {
-                if let Some(FieldValue::String(current_offset)) = clip.get_property_path(path) {
-                    if let Ok(current) = current_offset.parse::<i64>() {
-                        let new_offset = current + ctx.position_delta;
-                        let _ = clip.set_property_path(
-                            path,
-                            ClipBindingValue::Static(FieldValue::String(new_offset.to_string())),
-                        );
-                    }
-                }
-            }
-        }
-
+        let clip_id = clip.id;
         timeline.place_clip(layer_id, clip)?;
+
+        if ctx.left_edge && ctx.position_delta != 0 {
+            applied.push((clip_id, ctx.position_delta));
+        }
     }
 
-    Ok(())
+    Ok(applied)
 }
 
-/// メディアソースの文字列をアセット参照へ書き換える。
+/// 文字列で書かれたメディアソースを、レジストリを参照して `AssetRef` 値へ
+/// 変換します。
 ///
-/// 既に UUID 形式なら、レジストリ登録済みの場合のみ正しい参照とみなして何もしない。
-/// 未登録の UUID は存在しないパスとして登録し直したりせず、警告を出してそのままに
-/// する（描画側でも未登録として警告・スキップされる）。
-/// パスなら `Project.assets` へ登録し、返ってきた参照でプロパティを書き換える。
-/// 登録に失敗してもクリップ追加自体は続行するが、無言にはしない。
-fn rewrite_source_to_asset_ref(
-    project: &mut Project,
-    properties: &mut HashMap<PropertyKey, ClipBindingValue>,
-    source_path: &PropertyPath,
+/// - 空文字列は未設定（nil UUID）になります。
+/// - UUID 形式ならその参照になります。未登録の UUID は存在しないパスとして
+///   登録し直したりせず、警告を出して参照のままにします（描画側でも未登録
+///   として警告・スキップされます）。
+/// - 生パスならレジストリへ登録し、返ってきた参照になります。登録に失敗した
+///   場合は警告を出して `None` を返します（呼び出し側は文字列を残します）。
+fn legacy_source_string_to_asset_ref(
+    assets: &mut AssetRegistry,
     source: &str,
-) {
-    if let Ok(id) = Uuid::parse_str(source) {
-        if project.assets().get(id).is_none() {
-            log::warn!(
-                "video source `{source}` is not registered in the project asset registry"
-            );
-        }
-        return;
+) -> Option<FieldValue> {
+    if source.is_empty() {
+        return Some(FieldValue::AssetRef(AssetRef::nil()));
     }
-    match project.register_asset(Path::new(source)) {
-        Ok(id) => {
-            let value = ClipBindingValue::Static(FieldValue::String(id.to_string()));
-            if let Err(error) = set_property_path_in_map(properties, source_path, value) {
-                log::warn!(
-                    "failed to rewrite video source `{source}` to an asset reference: {error:#}"
-                );
-            }
+    if let Ok(id) = source.parse::<AssetRef>() {
+        if assets.get(id).is_none() {
+            log::warn!("media source `{source}` is not registered in the project asset registry");
         }
+        return Some(FieldValue::AssetRef(id));
+    }
+    match assets.get_or_add_external(Path::new(source)) {
+        Ok(id) => Some(FieldValue::AssetRef(id)),
         Err(error) => {
             log::warn!("failed to register asset `{source}`: {error:#}");
+            None
+        }
+    }
+}
+
+/// プロパティマップ内のメディアソースを `AssetRef` 値へ確定させます。
+///
+/// 既に `AssetRef` 値なら何もしません。文字列なら変換を試み、変換できたら
+/// 書き換えて `true` を返します。登録に失敗した場合は文字列のままにして
+/// `false` を返します（次にプロジェクトを開いたときの変換で再試行されます）。
+/// クリップ作成経路（`clip_add_core`）と、旧形式プロジェクトを開くときの
+/// 変換（`crate::save::convert_legacy_media_sources`）の共通処理です。
+pub(crate) fn resolve_source_to_asset_ref(
+    assets: &mut AssetRegistry,
+    properties: &mut HashMap<PropertyKey, ClipBindingValue>,
+    source_path: &PropertyPath,
+) -> bool {
+    let Some(FieldValue::String(source)) =
+        get_property_path_from_map(properties, source_path).cloned()
+    else {
+        return false;
+    };
+    let Some(value) = legacy_source_string_to_asset_ref(assets, &source) else {
+        return false;
+    };
+    let value = ClipBindingValue::Static(value);
+    match set_property_path_in_map(properties, source_path, value) {
+        Ok(()) => true,
+        Err(error) => {
+            log::warn!("failed to store asset reference for media source `{source}`: {error:#}");
+            false
         }
     }
 }
@@ -252,23 +254,17 @@ pub(crate) fn clip_add_core(
     duration: TimelineTick,
     kind_id: NamespacedID,
     mut properties: HashMap<PropertyKey, ClipBindingValue>,
-    // 能力ベースで解決したメディアプロパティのパス。
+    // クリップ種別の定義から能力ベースで解決したメディアソースへのパス。
     // `None` の場合はアセット登録をスキップする。
-    media_paths: Option<&MediaPropertyPaths>,
+    source_path: Option<&PropertyPath>,
     preferred_clip_id: Option<ClipId>,
 ) -> anyhow::Result<ClipId> {
     // クリップのメディアソースをアセットレジストリへ登録し、`source` プロパティを
-    // 生パスからアセット参照（`AssetRef` の文字列表現）へ書き換える。以後の解決は
+    // 生パスや UUID 文字列から `AssetRef` 型の値へ確定させる。以後の解決は
     // 描画側がレジストリ経由で行う。ソースへのパスは呼び出し側が能力ベースで
     // 解決したものを使う（AGENTS.md 第9条）。
-    if let Some(source_path) = media_paths.and_then(|paths| paths.source.as_ref()) {
-        if let Some(FieldValue::String(source)) =
-            get_property_path_from_map(&properties, source_path).cloned()
-        {
-            if !source.is_empty() {
-                rewrite_source_to_asset_ref(project, &mut properties, source_path, &source);
-            }
-        }
+    if let Some(source_path) = source_path {
+        resolve_source_to_asset_ref(project.assets_mut(), &mut properties, source_path);
     }
 
     if let Some(existing) = preferred_clip_id {

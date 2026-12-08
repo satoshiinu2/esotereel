@@ -5,5 +5,6 @@
 /// `growing` を含みます。
 
 pub mod growing;
+pub mod probe;
 pub mod streamplayer;
 pub mod videostreamer;

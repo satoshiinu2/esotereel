@@ -1,4 +1,4 @@
-use crate::plugin::property::{PropertyKey, PropertyPath};
+use crate::plugin::property::{PropertyKey, PropertyPath, value::FieldValue};
 use std::collections::HashMap;
 
 use rkyv::{Archive, CheckBytes, Deserialize, Serialize, bytecheck};
@@ -6,8 +6,8 @@ use rkyv::{Archive, CheckBytes, Deserialize, Serialize, bytecheck};
 use crate::{
     plugin::NamespacedID,
     project::{
-        TimelineTick,
-        clip::ClipBindingValue,
+        Resolution, TimelineTick,
+        clip::{ClipBindingValue, ShaderStackEntry},
         ids::{ClipId, LayerFolderId, LayerId},
     },
 };
@@ -92,15 +92,7 @@ pub enum CommandRequest {
 
         kind_id: NamespacedID,
         properties: HashMap<PropertyKey, ClipBindingValue>,
-    },
-    /// ファイルドロップからクリップを追加します。サーバーがプラグインの
-    /// FileDropHandler を実行してから通常の AddClip に変換します。
-    AddClipFromFile {
-        layer_id: LayerId,
-        position: TimelineTick,
-        duration: TimelineTick,
-        kind_id: NamespacedID,
-        source_path: String,
+        drop_source_path: Option<String>,
     },
     /// 新しいレイヤーを追加します。
     AddLayer {
@@ -120,6 +112,21 @@ pub enum CommandRequest {
         key: PropertyPath,
         value: ClipBindingValue,
     },
+    /// シェーダスタックエントリの固有プロパティの値を設定します。
+    /// `key` はシェーダ定義側で宣言されたローカルキーです。
+    SetShaderStackPropertyValue {
+        clip_id: ClipId,
+        stack_index: u32,
+        key: String,
+        value: FieldValue,
+    },
+    /// クリップのシェーダスタックを丸ごと差し替えます。
+    SetClipShaderStack {
+        clip_id: ClipId,
+        stack: Vec<ShaderStackEntry>,
+    },
+    /// タイムラインの解像度を設定します。
+    SetTimelineResolution { width: u32, height: u32 },
 }
 
 /// コマンドの履歴エントリです。Undo/Redo で使用します。
@@ -139,6 +146,7 @@ pub enum CommandHistory {
 
         kind_id: NamespacedID,
         properties: HashMap<PropertyKey, ClipBindingValue>,
+        drop_source_path: Option<String>,
     },
     /// レイヤー追加の履歴。
     AddLayer {
@@ -160,5 +168,25 @@ pub enum CommandHistory {
         key: PropertyPath,
         old_value: ClipBindingValue,
         new_value: ClipBindingValue,
+    },
+    /// シェーダスタックプロパティ値変更の履歴。
+    /// `old_value` が `None` の場合は未設定（= シェーダ定義のデフォルト）でした。
+    SetShaderStackPropertyValue {
+        clip_id: ClipId,
+        stack_index: u32,
+        key: String,
+        old_value: Option<FieldValue>,
+        new_value: FieldValue,
+    },
+    /// シェーダスタック差し替えの履歴。
+    SetClipShaderStack {
+        clip_id: ClipId,
+        old_stack: Vec<ShaderStackEntry>,
+        new_stack: Vec<ShaderStackEntry>,
+    },
+    /// タイムライン解像度変更の履歴。
+    SetTimelineResolution {
+        old_resolution: Resolution,
+        new_resolution: Resolution,
     },
 }

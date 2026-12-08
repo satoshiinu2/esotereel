@@ -1,19 +1,22 @@
+use std::collections::HashMap;
 use std::ops::Range;
-use std::path::Path;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 use crate::{
     plugin::{
-        clip::component::Scheduler,
-        property::{ComponentCapability, value::FieldValue},
+        clip::component::{RuntimeDefinition, Scheduler},
+        property::{ComponentCapability, PropertyKey, value::FieldValue},
         script::api::PluginRenderContext,
     },
-    project::{Clip, Project, clip::ShaderStackEntry},
-    render::{RenderContext, vertex::Vertex},
+    project::{
+        Clip,
+        clip::{ClipBindingValue, ShaderStackEntry},
+        ids::AssetRef,
+    },
+    render::{RenderContext, snapshot::RenderSnapshot, vertex::Vertex},
     util::result::LockExt,
 };
 use glam::Mat4;
-use uuid::Uuid;
 
 /// 1 つのテクスチャと変換行列をまとめた頂点バッチです。
 ///
@@ -46,11 +49,16 @@ pub struct ClipDeformation<'a> {
     /// クリップのシェーダスタック（適用順）。クリップ本体からの借用で、
     /// フレーム構築中だけ使われる。
     pub shader_stack: &'a [ShaderStackEntry],
+    /// クリップのプロパティ（借用）。シェーダの `[[requires]]` 先コンポーネントの
+    /// プロパティ Map の構築に使います。
+    pub properties: &'a HashMap<PropertyKey, ClipBindingValue>,
+    /// クリップ種別のコンポーネント構成。`[[requires]]` 先の解決に使います。
+    pub runtime_def: Arc<RuntimeDefinition>,
 }
 
 /// レンダリングコンテキストから頂点バッチを構築します。
 ///
-/// 各レイヤーの実行順序を走査し、有効なレイヤーに配置されたクリップについて
+/// スナップショット内の描画対象クリップ（実行順）について
 /// コンポーネントスケジューラを実行し、プラグインから頂点バッチを取得します。
 /// シェーダスタックを持つクリップについては、そのバッチ範囲とメディア時刻を
 /// `VertexBuildOutput::deformations` に記録し、描画側で compute 変形を適用します。
@@ -65,25 +73,14 @@ pub struct ClipDeformation<'a> {
 /// # スケジューラ
 ///
 /// 従来の `script.rhai` + `kind.render_script` 経由ではなく、コンポーネントが
-/// 宣言する能力（`frame-provider`, `prefetchable`, `transformable` 等）に基づき、
-/// 各標準関数（`render_frame`, `prefetch`, `get_transform` …）をフックタイミング順に
+/// 宣言する能力（`frame-provider`, `prefetchable` 等）に基づき、
+/// 各標準関数（`render_frame`, `prefetch` …）をフックタイミング順に
 /// 呼び出します。
 pub fn build_vertices<'a>(ctx: &RenderContext<'a>) -> VertexBuildOutput<'a> {
     let mut batches = vec![];
     let mut deformations = vec![];
 
-    for layer in ctx.timeline.iter_execution_order() {
-        if !layer.enabled {
-            continue;
-        }
-
-        let Some(clip_id) = layer.get_clip_id_at(ctx.current_frame) else {
-            continue;
-        };
-        let Some(clip) = ctx.timeline.get_clip(clip_id) else {
-            continue;
-        };
-
+    for clip in &ctx.snapshot.clips {
         let Ok(loader) = ctx.plugin_loader.read_or_err() else {
             log::warn!("plugin_loader lock poisoned, skipping clip");
             continue;
@@ -122,8 +119,8 @@ pub fn build_vertices<'a>(ctx: &RenderContext<'a>) -> VertexBuildOutput<'a> {
             continue;
         }
 
-        let mut media_time = compute_media_seconds(clip, ctx.timeline.tps, ctx.current_frame);
-        let mut video_source: Option<String> = None;
+        let mut media_time = compute_media_seconds(clip, ctx.snapshot.tps, ctx.current_frame);
+        let mut video_source: Option<AssetRef> = None;
 
         if let (Some(media_key), Some(source_member_key), Some(offset_member_key)) =
             (media_property_key, source_member_key, offset_member_key)
@@ -142,14 +139,14 @@ pub fn build_vertices<'a>(ctx: &RenderContext<'a>) -> VertexBuildOutput<'a> {
                     })
                     .unwrap_or(0.0);
                 let relative_frame = ctx.current_frame.saturating_sub(clip.position);
-                let seconds = (relative_frame as f64 + source_offset) / ctx.timeline.tps;
+                let seconds = (relative_frame as f64 + source_offset) / ctx.snapshot.tps;
                 if seconds.is_finite() {
                     media_time = seconds;
                 }
 
-                if let Some(FieldValue::String(source)) = media_map.get(source_member_key) {
-                    if !source.is_empty() {
-                        video_source = Some(source.clone());
+                if let Some(FieldValue::AssetRef(asset_ref)) = media_map.get(source_member_key) {
+                    if !asset_ref.is_nil() {
+                        video_source = Some(*asset_ref);
                     }
                 }
             }
@@ -164,14 +161,14 @@ pub fn build_vertices<'a>(ctx: &RenderContext<'a>) -> VertexBuildOutput<'a> {
             Arc::clone(ctx.media_fetch_cache),
         );
 
-        if let Some(source) = video_source {
-            match resolve_video_source(&source, ctx.project) {
+        if let Some(asset_ref) = video_source {
+            match resolve_video_source(asset_ref, ctx.snapshot) {
                 Some(resolved) => render_ctx.set_video_source(resolved),
                 None => {
-                    // source が UUID（アセットID）形式だがレジストリに未登録。
+                    // 参照先がレジストリで解決できない（未登録または Missing）。
                     // 存在しないパスをストリーム初期化に回さないよう、映像を供給しない。
                     log::warn!(
-                        "video source `{source}` is not registered in the project asset registry, skipping"
+                        "video source asset `{asset_ref}` could not be resolved in the project asset registry, skipping"
                     );
                 }
             }
@@ -194,12 +191,16 @@ pub fn build_vertices<'a>(ctx: &RenderContext<'a>) -> VertexBuildOutput<'a> {
             ctx.media_fetch_cache.record_init_request(path);
         }
 
-        // シェーダスタックを持つクリップは、生成したバッチ範囲を変形対象として記録する。
+        // シェーダスタックを持つクリップは、生成したバッチ範囲を
+        // 変形対象として記録する。`[[requires]]` 解決のため、プロパティと
+        // コンポーネント構成も一緒に渡す。
         if !clip.shader_stack.is_empty() && batches.len() > batch_start {
             deformations.push(ClipDeformation {
                 batch_range: batch_start..batches.len(),
                 media_time,
                 shader_stack: &clip.shader_stack,
+                properties: &clip.properties,
+                runtime_def: Arc::clone(&runtime_def),
             });
         }
     }
@@ -217,20 +218,13 @@ fn compute_media_seconds(clip: &Clip, global_tps: f64, current_frame: i64) -> f6
     relative_frame as f64 / global_tps
 }
 
-/// 動画ソース文字列をレンダリング用のファイルパスに解決する。
+/// アセット参照をレンダリング用のファイルパスに解決する。
 ///
-/// 文字列が UUID（アセット参照）の形式であれば `Project.assets`（アセットレジストリ）
-/// 経由で実パスを解決する。それ以外は従来通り生パスをそのまま返す。
-/// UUID 形式だがレジストリに未登録の場合は `None` を返し、存在しないパスを
+/// スナップショット抽出時に解決済みの実パスを引きます。
+/// 未登録・Missing の場合は `None` を返し、存在しないパスを
 /// ストリーム初期化に回さない。
-fn resolve_video_source(source: &str, project: &Arc<RwLock<Option<Project>>>) -> Option<String> {
-    if let Ok(id) = Uuid::parse_str(source) {
-        let guard = project.read_or_err().ok()?;
-        let project = guard.as_ref()?;
-        let path = project.assets().resolve(id).ok()?;
-        return Some(path.to_string_lossy().to_string());
-    }
-    Some(source.to_string())
+fn resolve_video_source(asset_ref: AssetRef, snapshot: &RenderSnapshot) -> Option<String> {
+    snapshot.resolve_asset(asset_ref).map(str::to_owned)
 }
 
 #[cfg(test)]

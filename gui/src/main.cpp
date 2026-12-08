@@ -2,6 +2,7 @@
 #include "esotereel_gui_helper.h"
 #include "ffi/ClientState.h"
 #include "ffi/InternalServer.h"
+#include "ffi/ProjectFiles.h"
 #include "ffi/Requests.h"
 #include "ffi/Settings.h"
 #include "ffi/StringView.h"
@@ -11,6 +12,7 @@
 #include <QDebug>
 #include <QLoggingCategory>
 #include <QMessageBox>
+#include <QMetaObject>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QTimer>
@@ -48,6 +50,7 @@ int main(int argc, char **argv) {
     callbacks.on_test = +[]() {};
     callbacks.mark_dirty_timeline = +[](TimelineId id) { mainWindow->markDirtyTimeline(id); };
     callbacks.on_connected = +[]() { onConnectedCallBack(); };
+    callbacks.on_assets_changed = +[]() { mainWindow->refreshAssets(); };
 
     // 初期化（ClientState 構築・bootstrap・MainWindow 構築）も含めて例外を拾う。
     // ここで投げられると terminate して理由が残らないため、exec だけを囲わない。
@@ -63,6 +66,13 @@ int main(int argc, char **argv) {
         mainWindow = &w;
         w.show();
 
+        // 正常終了時にセッションマーカーを消す（異常終了検知用）。
+        QObject::connect(&app, &QApplication::aboutToQuit, []() {
+            if (state) {
+                ProjectFiles::markCleanExit(state);
+            }
+        });
+
         startInternalServer();
 
         return app.exec();
@@ -74,7 +84,14 @@ int main(int argc, char **argv) {
 }
 
 void startInternalServer() {
-    addr = "127.0.0.1:12345";
+    // The internal server listens on ESOTEREEL_SERVER_ADDR when set.
+    // Otherwise it binds an ephemeral port (127.0.0.1:0) so the port is
+    // rotated on every launch instead of being fixed; the server reports
+    // the port the OS actually assigned, and that address is passed back
+    // to the client on startup. When setting ESOTEREEL_SERVER_ADDR, use a
+    // connectable address (for example 127.0.0.1:23456).
+    const QString envAddr = qEnvironmentVariable("ESOTEREEL_SERVER_ADDR").trimmed();
+    addr = envAddr.isEmpty() ? QStringLiteral("127.0.0.1:0") : envAddr;
     QString stdPluginDir = qEnvironmentVariable("ESOTEREEL_PLUGIN_DIR");
     QString workingDir = qEnvironmentVariable("ESOTEREEL_WORKING_DIR");
 
@@ -86,12 +103,27 @@ void onServerStart(bool ok, esotereel_gui_helper::FfiStringView addr_ffi) {
         state->run(StringView::toQString(addr_ffi));
     } else {
         qCWarning(logRust) << "Internal server failed to start";
-        QMessageBox::critical(nullptr, "Server error",
-                              "Failed to start the internal server.");
+        // このコールバックはサーバースレッドから呼ばれるため、ダイアログの
+        // 表示はメインスレッドへキューする。
+        QMetaObject::invokeMethod(
+            qApp,
+            []() {
+                QMessageBox::critical(nullptr, "Server error",
+                                      "Failed to start the internal server.");
+            },
+            Qt::QueuedConnection);
     }
 }
 
 void onConnectedCallBack() {
-    // placeholder
+    // 前回セッションが異常終了していたら、復旧一覧を先に出す。
+    // このコールバックはネットワークスレッドから呼ばれるため、ダイアログの
+    // 表示はメインスレッドへキューする（GUI の生成はメインスレッドのみ）。
+    auto abnormal = ProjectFiles::previousSessionAbnormal(state);
+    if (abnormal.isOk() && abnormal.unwrap()) {
+        QMetaObject::invokeMethod(mainWindow, &window::MainWindow::showRecoveryDialog,
+                                  Qt::QueuedConnection);
+        return;
+    }
     state->requests().newProject();
 }

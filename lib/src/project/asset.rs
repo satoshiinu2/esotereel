@@ -3,28 +3,93 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{project::ids::AssetRef, util::result::EsotereelError};
+use rkyv::{
+    Archive, CheckBytes, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize, bytecheck,
+    with::Map,
+};
+
+use crate::{
+    project::ids::AssetRef,
+    util::{
+        result::EsotereelError,
+        rkyv_with::{HashAsBytes, PathAsString},
+    },
+};
 use uuid::Uuid;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    Archive,
+    RkyvDeserialize,
+    RkyvSerialize,
+)]
+#[archive_attr(derive(CheckBytes))]
 pub struct AssetFingerprint {
     pub size: u64,
-    pub hash: Option<[u8; 32]>,
+    #[with(Map<HashAsBytes>)]
+    pub hash: Option<blake3::Hash>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    Archive,
+    RkyvDeserialize,
+    RkyvSerialize,
+)]
+#[archive_attr(derive(CheckBytes))]
 pub enum AssetLocation {
-    External { path: PathBuf },
-    Managed { path: PathBuf },
+    External {
+        #[with(PathAsString)]
+        path: PathBuf,
+    },
+    Managed {
+        #[with(PathAsString)]
+        path: PathBuf,
+    },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    Archive,
+    RkyvDeserialize,
+    RkyvSerialize,
+)]
+#[archive_attr(derive(CheckBytes))]
 pub enum AssetAvailability {
     Available(AssetLocation),
-    Missing { previous_path: PathBuf },
+    Missing {
+        #[with(PathAsString)]
+        previous_path: PathBuf,
+    },
 }
 
-#[derive(Debug, Clone)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    Archive,
+    RkyvDeserialize,
+    RkyvSerialize,
+)]
+#[archive_attr(derive(CheckBytes))]
 pub struct AssetEntry {
     pub id: AssetRef,
     pub name: String,
@@ -32,14 +97,11 @@ pub struct AssetEntry {
     /// 実ファイルの現在の参照先
     pub source: AssetAvailability,
 
-    /// プロジェクト内での論理パス
-    pub project_path: Option<PathBuf>,
-
     /// ファイルの同一性確認用
     pub fingerprint: Option<AssetFingerprint>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct AssetRegistry {
     entries: HashMap<AssetRef, AssetEntry>,
 
@@ -52,7 +114,11 @@ impl AssetRegistry {
         self.entries.get(&id)
     }
 
-    fn add(&mut self, entry: AssetEntry) -> anyhow::Result<AssetRef> {
+    /// 構築済みのエントリをそのまま登録します。
+    ///
+    /// 公開の登録経路（`add_external` / `add_managed`）では作れない
+    /// エントリ（例: `Missing`）の復元・取り込み用です。
+    pub(crate) fn add(&mut self, entry: AssetEntry) -> anyhow::Result<AssetRef> {
         let id = entry.id;
 
         match self.entries.entry(id) {
@@ -77,8 +143,7 @@ impl AssetRegistry {
             source: AssetAvailability::Available(AssetLocation::External {
                 path: path.to_path_buf(),
             }),
-            project_path: None,
-            fingerprint: None,
+            fingerprint: fingerprint_for(path),
         })
     }
 
@@ -89,12 +154,12 @@ impl AssetRegistry {
         name: String,
         path: PathBuf,
     ) -> anyhow::Result<AssetRef> {
+        let fingerprint = fingerprint_for(&path);
         self.add(AssetEntry {
             id,
             name,
             source: AssetAvailability::Available(AssetLocation::Managed { path }),
-            project_path: None,
-            fingerprint: None,
+            fingerprint,
         })
     }
 
@@ -115,6 +180,129 @@ impl AssetRegistry {
             .get_mut(&id)
             .ok_or_else(|| EsotereelError::AssetNotFound(id))?;
         entry.source = AssetAvailability::Available(new_location);
+        Ok(())
+    }
+
+    /// 表示名を変更します。
+    ///
+    /// 空の名前と空白のみの名前はエラーとして拒否します。
+    pub fn rename(&mut self, id: AssetRef, name: String) -> anyhow::Result<()> {
+        if name.trim().is_empty() {
+            return Err(EsotereelError::InvalidString(
+                "asset name must not be empty".to_string(),
+            )
+            .into());
+        }
+        let entry = self
+            .entries
+            .get_mut(&id)
+            .ok_or_else(|| EsotereelError::AssetNotFound(id))?;
+        entry.name = name;
+        Ok(())
+    }
+
+    /// 参照先を外部ファイルへ付け替えます。
+    ///
+    /// 付け替え先は別のファイルかもしれないため、fingerprint は
+    /// サイズを取り直して hash は未計算に戻します（hash は登録時と
+    /// 同じ後埋め経路で再計算されます）。
+    pub fn relink_external(&mut self, id: AssetRef, path: &Path) -> anyhow::Result<()> {
+        let entry = self
+            .entries
+            .get_mut(&id)
+            .ok_or_else(|| EsotereelError::AssetNotFound(id))?;
+        entry.source = AssetAvailability::Available(AssetLocation::External {
+            path: path.to_path_buf(),
+        });
+        entry.fingerprint = fingerprint_for(path);
+        Ok(())
+    }
+
+    /// エントリを登録または置き換えます（クライアント側ミラーが
+    /// 権威側からの増分配信を適用するためのものです）。
+    ///
+    /// 既存の ID なら表示順はそのままに中身だけ差し替え、新規の ID
+    /// なら末尾へ追加します。
+    pub fn upsert_entry(&mut self, entry: AssetEntry) {
+        let id = entry.id;
+        match self.entries.entry(id) {
+            hash_map::Entry::Occupied(mut occupied) => {
+                *occupied.get_mut() = entry;
+            }
+            hash_map::Entry::Vacant(vacant) => {
+                vacant.insert(entry);
+                self.order.push(id);
+            }
+        }
+    }
+
+    /// 全エントリを、渡された一覧の内容と順序で置き換えます
+    /// （クライアント側ミラーが権威側からの全量配信へ収束するための
+    /// ものです）。
+    pub fn replace_all(&mut self, entries: Vec<AssetEntry>) {
+        self.entries.clear();
+        self.order.clear();
+        for entry in entries {
+            let id = entry.id;
+            if self.entries.insert(id, entry).is_none() {
+                self.order.push(id);
+            }
+        }
+    }
+
+    /// fingerprint の hash がまだ無いエントリについて、ファイルを
+    /// 読んで BLAKE3 ハッシュを計算し、埋めます。
+    ///
+    /// External アセットのバックグラウンドでの後埋め用です。呼び出し側
+    /// が同時実行数・優先度・再生中の後回しを制御します（この関数は
+    /// 同期的に1ファイル分だけ計算します）。
+    /// hash が既に入っている場合は何もせず `false` を返します。
+    /// Missing のエントリはファイルが無いためエラーになります。
+    pub fn fill_fingerprint_hash(&mut self, id: AssetRef) -> anyhow::Result<bool> {
+        let entry = self
+            .entries
+            .get(&id)
+            .ok_or_else(|| EsotereelError::AssetNotFound(id))?;
+        if entry.fingerprint.as_ref().and_then(|f| f.hash).is_some() {
+            return Ok(false);
+        }
+        let path = match &entry.source {
+            AssetAvailability::Available(AssetLocation::External { path })
+            | AssetAvailability::Available(AssetLocation::Managed { path }) => path.clone(),
+            AssetAvailability::Missing { previous_path } => {
+                anyhow::bail!("asset `{id}` is missing (previous path: {previous_path:?})")
+            }
+        };
+        let hash = hash_file_blake3(&path)?;
+        self.set_fingerprint_hash(id, hash)?;
+        Ok(true)
+    }
+
+    /// fingerprint の hash を埋めます（アップロード完了時の BLAKE3 等）。
+    ///
+    /// size は登録時に記録済みの値を残します。fingerprint 自体が無い
+    /// 場合は、エントリのパスを stat して size を補います。
+    pub fn set_fingerprint_hash(&mut self, id: AssetRef, hash: blake3::Hash) -> anyhow::Result<()> {
+        let entry = self
+            .entries
+            .get_mut(&id)
+            .ok_or_else(|| EsotereelError::AssetNotFound(id))?;
+        match &mut entry.fingerprint {
+            Some(fingerprint) => fingerprint.hash = Some(hash),
+            None => {
+                let size = match &entry.source {
+                    AssetAvailability::Available(AssetLocation::External { path })
+                    | AssetAvailability::Available(AssetLocation::Managed { path }) => {
+                        std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
+                    }
+                    AssetAvailability::Missing { .. } => 0,
+                };
+                entry.fingerprint = Some(AssetFingerprint {
+                    size,
+                    hash: Some(hash),
+                });
+            }
+        }
         Ok(())
     }
 
@@ -164,8 +352,7 @@ impl AssetRegistry {
             source: AssetAvailability::Available(AssetLocation::External {
                 path: path.to_path_buf(),
             }),
-            project_path: None,
-            fingerprint: None,
+            fingerprint: fingerprint_for(path),
         };
         self.add(entry)
     }
@@ -187,6 +374,37 @@ impl AssetRegistry {
     pub fn iter(&self) -> impl Iterator<Item = &AssetEntry> {
         self.order.iter().filter_map(move |id| self.entries.get(id))
     }
+}
+
+/// ファイル全体の BLAKE3 ハッシュを計算します。
+///
+/// External アセットのバックグラウンドでの後埋めや、アップロード完了時の
+/// フォールバック（順不同の受信で受信時の incremental 計算が使えなかった
+/// 場合）で使います。
+pub fn hash_file_blake3(path: &Path) -> std::io::Result<blake3::Hash> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = blake3::Hasher::new();
+    let mut buf = [0u8; 65536];
+    loop {
+        let read = file.read(&mut buf)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buf[..read]);
+    }
+    Ok(hasher.finalize())
+}
+
+/// 登録時にファイルのサイズを記録します。
+///
+/// stat に失敗した場合は `None` を返し、登録自体は成功させます
+/// （ファイルがまだ無い・移動済みの場合、fingerprint は後から埋める）。
+/// hash はここでは計算せず、アップロード経路の incremental 計算や
+/// バックグラウンドでの後埋めに任せます。
+fn fingerprint_for(path: &Path) -> Option<AssetFingerprint> {
+    let size = std::fs::metadata(path).ok()?.len();
+    Some(AssetFingerprint { size, hash: None })
 }
 
 #[cfg(test)]

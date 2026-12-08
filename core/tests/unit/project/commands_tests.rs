@@ -1,16 +1,18 @@
 use std::collections::HashMap;
 
 use super::*;
+use esotereel_lib::project::Resolution;
 use crate::project::history::{HistoryStack, redo_command, undo_command};
 use esotereel_lib::plugin::{
-    NamespacedID,
-    property::{PropertyKey, PropertyPath},
+    NamespacedID, PluginLoader,
+    property::{PropertyKey, PropertyPath, value::FieldValue},
 };
 
 #[test]
 fn move_history_keeps_duration_on_undo_redo() {
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(60.0);
+    let loader = PluginLoader::new();
+    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -44,7 +46,7 @@ fn move_history_keeps_duration_on_undo_redo() {
     };
 
     let mut applied = command.clone();
-    execute_command(&mut project, timeline_id, &mut applied, None).unwrap();
+    execute_command(&mut project, timeline_id, &mut applied, &loader).unwrap();
     history.push(command.clone());
 
     let clip = project
@@ -55,7 +57,7 @@ fn move_history_keeps_duration_on_undo_redo() {
     assert_eq!(clip.position, 200);
     assert_eq!(clip.duration, 80);
 
-    undo_command(&mut project, timeline_id, &mut history, None).unwrap();
+    undo_command(&mut project, timeline_id, &mut history, &loader).unwrap();
     let clip = project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -64,7 +66,7 @@ fn move_history_keeps_duration_on_undo_redo() {
     assert_eq!(clip.position, 10);
     assert_eq!(clip.duration, 30);
 
-    redo_command(&mut project, timeline_id, &mut history, None).unwrap();
+    redo_command(&mut project, timeline_id, &mut history, &loader).unwrap();
     let clip = project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -77,7 +79,8 @@ fn move_history_keeps_duration_on_undo_redo() {
 #[test]
 fn nested_folder_move_history_survives_undo_redo() {
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(60.0);
+    let loader = PluginLoader::new();
+    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
 
     let root_folder = project
         .insert_folder_in_timeline(timeline_id, None, None, "root".to_string())
@@ -120,7 +123,7 @@ fn nested_folder_move_history_survives_undo_redo() {
 
     history.push(command.clone());
     let mut applied = command.clone();
-    execute_command(&mut project, timeline_id, &mut applied, None).unwrap();
+    execute_command(&mut project, timeline_id, &mut applied, &loader).unwrap();
 
     let clip = project
         .timeline_ref(timeline_id)
@@ -140,7 +143,7 @@ fn nested_folder_move_history_survives_undo_redo() {
             .any(|&id| id == clip_id)
     );
 
-    undo_command(&mut project, timeline_id, &mut history, None).unwrap();
+    undo_command(&mut project, timeline_id, &mut history, &loader).unwrap();
     let clip = project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -159,7 +162,7 @@ fn nested_folder_move_history_survives_undo_redo() {
             .any(|&id| id == clip_id)
     );
 
-    redo_command(&mut project, timeline_id, &mut history, None).unwrap();
+    redo_command(&mut project, timeline_id, &mut history, &loader).unwrap();
     let clip = project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -182,7 +185,8 @@ fn nested_folder_move_history_survives_undo_redo() {
 #[test]
 fn add_then_move_undo_redo_maintains_move_target() {
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(60.0);
+    let loader = PluginLoader::new();
+    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -199,10 +203,11 @@ fn add_then_move_undo_redo_maintains_move_target() {
         duration: 30,
         kind_id: kind_id.clone(),
         properties: HashMap::new(),
+        drop_source_path: None,
     };
 
     let mut add_history = add_command.clone();
-    execute_command(&mut project, timeline_id, &mut add_history, None).unwrap();
+    execute_command(&mut project, timeline_id, &mut add_history, &loader).unwrap();
     let clip_id = match &add_history {
         CommandHistory::AddClip { clip_id, .. } => clip_id.expect("clip id must exist"),
         _ => panic!("unexpected command"),
@@ -221,17 +226,17 @@ fn add_then_move_undo_redo_maintains_move_target() {
     };
 
     let mut move_history = move_command.clone();
-    execute_command(&mut project, timeline_id, &mut move_history, None).unwrap();
+    execute_command(&mut project, timeline_id, &mut move_history, &loader).unwrap();
 
     let mut history = HistoryStack::default();
     history.push(add_history);
     history.push(move_command.clone());
 
-    undo_command(&mut project, timeline_id, &mut history, None).unwrap();
-    undo_command(&mut project, timeline_id, &mut history, None).unwrap();
+    undo_command(&mut project, timeline_id, &mut history, &loader).unwrap();
+    undo_command(&mut project, timeline_id, &mut history, &loader).unwrap();
 
-    redo_command(&mut project, timeline_id, &mut history, None).unwrap();
-    redo_command(&mut project, timeline_id, &mut history, None).unwrap();
+    redo_command(&mut project, timeline_id, &mut history, &loader).unwrap();
+    redo_command(&mut project, timeline_id, &mut history, &loader).unwrap();
 
     let clip = project
         .timeline_ref(timeline_id)
@@ -244,7 +249,8 @@ fn add_then_move_undo_redo_maintains_move_target() {
 #[test]
 fn nested_property_edits_preserve_siblings_and_undo_redo() {
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(60.0);
+    let loader = PluginLoader::new();
+    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -286,7 +292,7 @@ fn nested_property_edits_preserve_siblings_and_undo_redo() {
     };
     let (_, request) = commands.pop_front().unwrap();
     let mut history = command_to_history(&mut project, timeline_id, request).unwrap();
-    execute_command(&mut project, timeline_id, &mut history, None).unwrap();
+    execute_command(&mut project, timeline_id, &mut history, &loader).unwrap();
     // A second editor changes a sibling after the first history entry was captured.
     project
         .timeline_mut(timeline_id)
@@ -298,7 +304,7 @@ fn nested_property_edits_preserve_siblings_and_undo_redo() {
             ClipBindingValue::Static(FieldValue::Float(36.0)),
         )
         .unwrap();
-    execute_command_undo(&mut project, timeline_id, history.clone(), None).unwrap();
+    execute_command_undo(&mut project, timeline_id, history.clone(), &loader).unwrap();
     let clip = project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -312,7 +318,7 @@ fn nested_property_edits_preserve_siblings_and_undo_redo() {
         clip.get_property_path(&PropertyPath::parse("test:text/font_size").unwrap()),
         Some(&FieldValue::Float(36.0))
     );
-    execute_command(&mut project, timeline_id, &mut history, None).unwrap();
+    execute_command(&mut project, timeline_id, &mut history, &loader).unwrap();
     let clip = project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -336,7 +342,8 @@ fn clip_add_rewrites_media_source_to_asset_ref() {
     use esotereel_lib::plugin::property::value::FieldValue;
 
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(60.0);
+    let loader = PluginLoader::new();
+    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -355,11 +362,6 @@ fn clip_add_rewrites_media_source_to_asset_ref() {
         source_path.root().clone(),
         ClipBindingValue::Static(FieldValue::Map(media_map)),
     )]);
-    let media_paths = MediaPropertyPaths {
-        source: Some(source_path.clone()),
-        offset: None,
-    };
-
     let clip_id = clip_add_core(
         &mut project,
         timeline_id,
@@ -368,7 +370,7 @@ fn clip_add_rewrites_media_source_to_asset_ref() {
         50,
         kind_id,
         properties,
-        Some(&media_paths),
+        Some(&source_path),
         None,
     )
     .unwrap();
@@ -378,13 +380,273 @@ fn clip_add_rewrites_media_source_to_asset_ref() {
         .unwrap()
         .get_clip(clip_id)
         .unwrap();
-    let FieldValue::String(source) = clip.get_property_path(&source_path).unwrap() else {
-        panic!("media source must remain a string");
+    let FieldValue::AssetRef(asset_ref) = clip.get_property_path(&source_path).unwrap() else {
+        panic!("media source must be an asset reference value");
     };
     // 生パスではなく、レジストリで実パスへ解決できる参照になっていること。
-    let asset_ref = uuid::Uuid::parse_str(source).expect("source must be an asset reference");
     assert_eq!(
-        project.assets().resolve(asset_ref).unwrap(),
+        project.assets().resolve(*asset_ref).unwrap(),
         std::path::Path::new("/tmp/movie.mp4")
+    );
+}
+
+#[test]
+fn shader_stack_property_edit_roundtrips_and_undo_restores_unset() {
+    use esotereel_lib::project::clip::ShaderStackEntry;
+
+    let mut project = Project::new();
+    let loader = PluginLoader::new();
+    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let layer_id = *project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .iter_layers()
+        .next()
+        .unwrap()
+        .0;
+    let clip_id = project
+        .new_clip_in_timeline(
+            timeline_id,
+            layer_id,
+            0,
+            60,
+            NamespacedID::new("test", "clip").unwrap(),
+            HashMap::new(),
+        )
+        .unwrap();
+    project
+        .timeline_mut(timeline_id)
+        .unwrap()
+        .get_clip_mut(clip_id)
+        .unwrap()
+        .set_shader_stack(vec![ShaderStackEntry {
+            shader_id: NamespacedID::new("std", "wave_compute").unwrap(),
+            properties: HashMap::new(),
+        }]);
+
+    let request = CommandRequest::SetShaderStackPropertyValue {
+        clip_id,
+        stack_index: 0,
+        key: "amplitude".to_string(),
+        value: FieldValue::Float(25.0),
+    };
+    // 新しいコマンドバリアントがワイヤ形式を往復できること。
+    let wire = esotereel_lib::requests::Request::Command {
+        commands: std::collections::VecDeque::from([(timeline_id, request)]),
+    };
+    let bytes = rkyv::to_bytes::<_, 1024>(&wire).unwrap();
+    let decoded = rkyv::from_bytes::<esotereel_lib::requests::Request>(&bytes).unwrap();
+    let esotereel_lib::requests::Request::Command { mut commands } = decoded else {
+        panic!("command")
+    };
+    let (_, request) = commands.pop_front().unwrap();
+
+    let mut history = command_to_history(&mut project, timeline_id, request).unwrap();
+    execute_command(&mut project, timeline_id, &mut history, &loader).unwrap();
+    let clip = project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .get_clip(clip_id)
+        .unwrap();
+    assert_eq!(
+        clip.shader_stack()[0].properties.get("amplitude"),
+        Some(&FieldValue::Float(25.0))
+    );
+
+    // 未設定だったキーへの編集の undo は、値を消してデフォルトへ戻す。
+    execute_command_undo(&mut project, timeline_id, history.clone(), &loader).unwrap();
+    let clip = project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .get_clip(clip_id)
+        .unwrap();
+    assert!(!clip.shader_stack()[0].properties.contains_key("amplitude"));
+
+    execute_command(&mut project, timeline_id, &mut history, &loader).unwrap();
+    let clip = project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .get_clip(clip_id)
+        .unwrap();
+    assert_eq!(
+        clip.shader_stack()[0].properties.get("amplitude"),
+        Some(&FieldValue::Float(25.0))
+    );
+
+    // core: パラメータは lib が供給するため編集対象にできない。
+    let core_request = CommandRequest::SetShaderStackPropertyValue {
+        clip_id,
+        stack_index: 0,
+        key: "core:time".to_string(),
+        value: FieldValue::Float(1.0),
+    };
+    assert!(command_to_history(&mut project, timeline_id, core_request).is_err());
+}
+
+#[test]
+fn shader_stack_replace_survives_wire_and_undo_redo() {
+    use esotereel_lib::plugin::property::value::FieldValue;
+    use esotereel_lib::project::clip::ShaderStackEntry;
+    use std::collections::HashMap as StdHashMap;
+
+    let mut project = Project::new();
+    let loader = PluginLoader::new();
+    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let layer_id = *project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .iter_layers()
+        .next()
+        .unwrap()
+        .0;
+    let clip_id = project
+        .new_clip_in_timeline(
+            timeline_id,
+            layer_id,
+            0,
+            60,
+            NamespacedID::new("test", "clip").unwrap(),
+            HashMap::new(),
+        )
+        .unwrap();
+
+    let entry = |local: &str, amplitude: f64| ShaderStackEntry {
+        shader_id: NamespacedID::new("test", local).unwrap(),
+        properties: StdHashMap::from([("amplitude".to_string(), FieldValue::Float(amplitude))]),
+    };
+    let new_stack = vec![entry("wave", 1.5), entry("blur", 2.5)];
+
+    let request = CommandRequest::SetClipShaderStack {
+        clip_id,
+        stack: new_stack.clone(),
+    };
+    let wire = esotereel_lib::requests::Request::Command {
+        commands: std::collections::VecDeque::from([(timeline_id, request)]),
+    };
+    let bytes = rkyv::to_bytes::<_, 1024>(&wire).unwrap();
+    let decoded = rkyv::from_bytes::<esotereel_lib::requests::Request>(&bytes).unwrap();
+    let esotereel_lib::requests::Request::Command { mut commands } = decoded else {
+        panic!("command")
+    };
+    let (_, request) = commands.pop_front().unwrap();
+
+    let mut history = command_to_history(&mut project, timeline_id, request).unwrap();
+    execute_command(&mut project, timeline_id, &mut history, &loader).unwrap();
+    let clip = project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .get_clip(clip_id)
+        .unwrap();
+    assert_eq!(clip.shader_stack(), new_stack.as_slice());
+
+    execute_command_undo(&mut project, timeline_id, history.clone(), &loader).unwrap();
+    let clip = project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .get_clip(clip_id)
+        .unwrap();
+    assert!(clip.shader_stack().is_empty());
+
+    execute_command(&mut project, timeline_id, &mut history, &loader).unwrap();
+    let clip = project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .get_clip(clip_id)
+        .unwrap();
+    assert_eq!(clip.shader_stack(), new_stack.as_slice());
+}
+
+#[test]
+fn legacy_source_strings_convert_to_asset_ref_values() {
+    use std::collections::BTreeMap;
+
+    use esotereel_lib::plugin::property::value::FieldValue;
+
+    // 旧形式（文字列）のメディア source を開くときの変換契約を、
+    // 1クリップ分の変換処理（resolve_source_to_asset_ref）で検証する。
+    let mut project = Project::new();
+    let loader = PluginLoader::new();
+    let registered_id = uuid::Uuid::new_v4();
+    project
+        .register_external_asset(registered_id, std::path::Path::new("/tmp/registered.mp4"))
+        .unwrap();
+
+    let source_path = PropertyPath::parse("std:media#media/source").unwrap();
+    let properties_with = |source: FieldValue| {
+        HashMap::from([(
+            source_path.root().clone(),
+            ClipBindingValue::Static(FieldValue::Map(BTreeMap::from([(
+                "source".to_string(),
+                source,
+            )]))),
+        )])
+    };
+    let source_of = |properties: &HashMap<PropertyKey, ClipBindingValue>| {
+        let map = properties.get(source_path.root()).unwrap();
+        let ClipBindingValue::Static(FieldValue::Map(map)) = map else {
+            panic!("media property must be a map");
+        };
+        map.get("source").unwrap().clone()
+    };
+
+    // UUID 文字列（登録済み）→ その参照値になる。
+    let mut properties = properties_with(FieldValue::String(registered_id.to_string()));
+    assert!(crate::project::resolve_source_to_asset_ref(
+        project.assets_mut(),
+        &mut properties,
+        &source_path
+    ));
+    assert_eq!(
+        source_of(&properties),
+        FieldValue::AssetRef(registered_id)
+    );
+
+    // 生パス → 登録してから参照値になり、レジストリで実パスへ解決できる。
+    let mut properties = properties_with(FieldValue::String("/tmp/legacy.mp4".to_string()));
+    assert!(crate::project::resolve_source_to_asset_ref(
+        project.assets_mut(),
+        &mut properties,
+        &source_path
+    ));
+    let FieldValue::AssetRef(new_ref) = source_of(&properties) else {
+        panic!("raw path source must become an asset reference value");
+    };
+    assert_eq!(
+        project.assets().resolve(new_ref).unwrap(),
+        std::path::Path::new("/tmp/legacy.mp4")
+    );
+
+    // 空文字列 → 未設定（nil UUID）になる。
+    let mut properties = properties_with(FieldValue::String(String::new()));
+    assert!(crate::project::resolve_source_to_asset_ref(
+        project.assets_mut(),
+        &mut properties,
+        &source_path
+    ));
+    assert_eq!(
+        source_of(&properties),
+        FieldValue::AssetRef(uuid::Uuid::nil())
+    );
+
+    // UUID 文字列（未登録）→ 参照値になる（解決できない参照として残る）。
+    let unknown_id = uuid::Uuid::new_v4();
+    let mut properties = properties_with(FieldValue::String(unknown_id.to_string()));
+    assert!(crate::project::resolve_source_to_asset_ref(
+        project.assets_mut(),
+        &mut properties,
+        &source_path
+    ));
+    assert_eq!(source_of(&properties), FieldValue::AssetRef(unknown_id));
+
+    // 既に AssetRef 値なら触らない。
+    let mut properties = properties_with(FieldValue::AssetRef(registered_id));
+    assert!(!crate::project::resolve_source_to_asset_ref(
+        project.assets_mut(),
+        &mut properties,
+        &source_path
+    ));
+    assert_eq!(
+        source_of(&properties),
+        FieldValue::AssetRef(registered_id)
     );
 }

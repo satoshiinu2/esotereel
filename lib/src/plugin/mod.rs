@@ -35,7 +35,7 @@ use crate::{
         property::{PropertyKey, PropertySchema},
         script::CompiledScript,
         shader::{
-            ShaderDefinition, ShaderRegistry, compile_and_validate, module_path_for,
+            ShaderDefinition, ShaderKind, ShaderRegistry, compile_and_validate, module_path_for,
             parse_shader_definition,
         },
         toolbar::ToolbarButtonSpec,
@@ -168,6 +168,10 @@ pub enum PluginPermission {
     /// コンポーネントが所有するプロパティに限る。
     #[serde(rename = "property_write")]
     PropertyWrite,
+    /// 他プラグインのプロパティの読み取り（`get_property`）。
+    /// 自プラグインのプロパティの読み取りには不要。
+    #[serde(rename = "property_read")]
+    PropertyRead,
     /// 履歴操作（`undo` / `redo` パケットの発行）。
     #[serde(rename = "history")]
     History,
@@ -219,6 +223,7 @@ pub struct Plugin {
     pub component_definitions: HashMap<NamespacedID, ComponentDefinition>,
     pub component_scripts: HashMap<NamespacedID, CompiledScript>,
     pub shader_definitions: HashMap<NamespacedID, Arc<ShaderDefinition>>,
+    pub shader_scripts: HashMap<NamespacedID, CompiledScript>,
     pub toolbar_buttons: Vec<ToolbarButtonSpec>,
     pub toolbar_button_scripts: HashMap<NamespacedID, CompiledScript>,
     pub script: Option<CompiledScript>,
@@ -238,7 +243,12 @@ impl Plugin {
         let clip_kinds = Self::load_clip_kinds(&manifest, &dir.join("clips"))?;
         let (component_definitions, mut component_scripts) =
             Self::load_components(&manifest, &dir.join("components"))?;
-        let shader_definitions = Self::load_shaders(&manifest, &dir.join("shaders"))?;
+        let (shader_definitions, shader_scripts) = Self::load_shaders(
+            &manifest,
+            &dir.join("shaders"),
+            &component_definitions,
+            &component_scripts,
+        )?;
         let toolbar_buttons = Self::load_toolbar(&manifest, &dir.join("toolbars.toml"))?;
         let mut toolbar_button_scripts = HashMap::new();
         for button in &toolbar_buttons {
@@ -265,6 +275,7 @@ impl Plugin {
         if manifest.allows(PluginPermission::Wasm) {
             wasm::register_wasm_api(&mut engine, &manifest.id, dir);
         }
+        script::file_drop::register_file_drop_api(&mut engine);
 
         Ok(Self {
             manifest,
@@ -273,6 +284,7 @@ impl Plugin {
             component_definitions,
             component_scripts,
             shader_definitions,
+            shader_scripts,
             toolbar_buttons,
             toolbar_button_scripts,
             script,
@@ -483,12 +495,22 @@ impl Plugin {
     }
 
     /// shaders/ 配下の全TOMLからシェーダ定義を集め、WGSLをコンパイルする。
+    ///
+    /// 定義が `script` を宣言している場合は変換スクリプトもコンパイルして
+    /// 返します（コンポーネントのスクリプトと同じ方式）。`[[requires]]` を
+    /// 宣言している場合は依存先コンポーネントの検証とスクリプトの合流まで
+    /// 行い、検証に失敗したシェーダは登録しません。
     fn load_shaders(
         manifest: &PluginManifest,
         shaders_dir: &Path,
-    ) -> anyhow::Result<HashMap<NamespacedID, Arc<ShaderDefinition>>> {
+        component_definitions: &HashMap<NamespacedID, ComponentDefinition>,
+        component_scripts: &HashMap<NamespacedID, CompiledScript>,
+    ) -> anyhow::Result<(
+        HashMap<NamespacedID, Arc<ShaderDefinition>>,
+        HashMap<NamespacedID, CompiledScript>,
+    )> {
         if !shaders_dir.exists() {
-            return Ok(HashMap::new());
+            return Ok((HashMap::new(), HashMap::new()));
         }
 
         // import 解決用に、配下の全 WGSL を package:: モジュールとして登録する。
@@ -534,6 +556,7 @@ impl Plugin {
         toml_paths.sort();
 
         let mut all_shaders = HashMap::new();
+        let mut all_scripts = HashMap::new();
         for path in toml_paths {
             // 1ファイルの失敗でプラグイン全体を落とさない（load_clip_kinds と同じ方針）。
             let loaded = (|| -> anyhow::Result<ShaderDefinition> {
@@ -572,15 +595,118 @@ impl Plugin {
             };
 
             let id = def.id.clone();
-            if all_shaders.insert(id.clone(), Arc::new(def)).is_some() {
+            if all_shaders.contains_key(&id) {
                 log::error!(
                     "duplicate shader definition id `{id}` across files in `{}`; keeping the first",
                     manifest.id
                 );
+                continue;
+            }
+            // 変換スクリプトは shaders/ を解決ルートとしてコンパイルする
+            // （コンポーネントが components/ をルートにするのと同じ方式）。
+            let mut register = true;
+            if let Some(script_rel) = &def.script {
+                let script_path = shaders_dir.join(script_rel);
+                if script_path.exists() {
+                    match CompiledScript::compile(shaders_dir, &script_path) {
+                        Ok(compiled) => {
+                            // [[requires]] の依存先コンポーネントのスクリプトを合流させ、
+                            // 変換スクリプトから依存先の関数を呼べるようにする。
+                            // 依存の検証（同一プラグイン・実在・関数衝突）に失敗した
+                            // シェーダは登録しない（見える失敗）。
+                            match Self::merge_shader_dependencies(
+                                manifest,
+                                &def,
+                                compiled,
+                                component_definitions,
+                                component_scripts,
+                            ) {
+                                Ok(merged) => {
+                                    all_scripts.insert(id.clone(), merged);
+                                }
+                                Err(error) => {
+                                    log::error!(
+                                        "skipping shader `{}` in plugin `{}`: {error:#}",
+                                        id.full(),
+                                        manifest.id
+                                    );
+                                    register = false;
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            log::error!(
+                                "failed to compile shader script `{}` for plugin `{}`: {error:#}",
+                                script_path.display(),
+                                manifest.id
+                            );
+                        }
+                    }
+                } else {
+                    log::error!(
+                        "shader script `{}` declared by `{}` not found in `{}`",
+                        script_rel,
+                        id.full(),
+                        manifest.id
+                    );
+                }
+            } else if !def.requires.is_empty() {
+                // [[requires]] は変換スクリプトがあって初めて意味を持つ。
+                log::warn!(
+                    "shader `{}` declares [[requires]] but no conversion script; dependencies are ignored",
+                    id.full()
+                );
+            }
+            if register {
+                all_shaders.insert(id.clone(), Arc::new(def));
             }
         }
 
-        Ok(all_shaders)
+        Ok((all_shaders, all_scripts))
+    }
+
+    /// シェーダの `[[requires]]` を検証し、依存先コンポーネントのスクリプトを
+    /// 変換スクリプトへ合流させます。
+    ///
+    /// 依存先はシェーダと同じプラグインのコンポーネントに限ります。他プラグインの
+    /// コンポーネントへの依存や、存在しないコンポーネントへの依存はエラーに
+    /// します（AST 合流がプラグインのサンドボックスを壊さないための制限）。
+    /// スクリプトを持たないコンポーネントへの依存はプロパティ読みだけに
+    /// なるため、合流する対象はありません。
+    fn merge_shader_dependencies(
+        manifest: &PluginManifest,
+        def: &ShaderDefinition,
+        script: CompiledScript,
+        component_definitions: &HashMap<NamespacedID, ComponentDefinition>,
+        component_scripts: &HashMap<NamespacedID, CompiledScript>,
+    ) -> anyhow::Result<CompiledScript> {
+        let mut merged = script;
+        for req in &def.requires {
+            if req.component.plugin_id() != manifest.id {
+                anyhow::bail!(
+                    "shader `{}` requires component `{}` of another plugin; only same-plugin dependencies are supported",
+                    def.id.full(),
+                    req.component.full()
+                );
+            }
+            if !component_definitions.contains_key(&req.component) {
+                anyhow::bail!(
+                    "shader `{}` requires unknown component `{}`",
+                    def.id.full(),
+                    req.component.full()
+                );
+            }
+            if let Some(component_script) = component_scripts.get(&req.component) {
+                merged = merged.merged_with(component_script).with_context(|| {
+                    format!(
+                        "failed to merge script of component `{}` into shader `{}`",
+                        req.component.full(),
+                        def.id.full()
+                    )
+                })?;
+            }
+        }
+        Ok(merged)
     }
 }
 
@@ -619,6 +745,7 @@ pub struct PluginLoader {
     // インデックスで検索コストを最小化
     scripts_index: HashMap<String, CompiledScript>,
     component_scripts_index: HashMap<NamespacedID, CompiledScript>,
+    shader_scripts_index: HashMap<NamespacedID, CompiledScript>,
     toolbar_button_scripts_index: HashMap<NamespacedID, CompiledScript>,
     schemas_index: Vec<PropertySchema>,
     toolbars_index: Vec<(String, ToolbarButtonSpec)>,
@@ -635,6 +762,7 @@ impl PluginLoader {
             resolved_definitions: RwLock::new(HashMap::new()),
             scripts_index: HashMap::new(),
             component_scripts_index: HashMap::new(),
+            shader_scripts_index: HashMap::new(),
             toolbar_button_scripts_index: HashMap::new(),
             schemas_index: Vec::new(),
             toolbars_index: Vec::new(),
@@ -705,6 +833,12 @@ impl PluginLoader {
         log::info!("Starting plugin loading");
         let plugin_dirs = Self::discover_all_plugin_dirs(dirs_def)?;
         log::info!("Discovered {} plugin directories", plugin_dirs.len());
+        if plugin_dirs.is_empty() {
+            log::warn!(
+                "No plugin directories were discovered; no plugins will be loaded. \
+                 Check the plugin directory configuration (e.g. ESOTEREEL_PLUGIN_DIR)"
+            );
+        }
 
         let mut tasks = vec![];
         for dir in plugin_dirs {
@@ -838,6 +972,7 @@ impl PluginLoader {
 
         let mut scripts_index: HashMap<String, CompiledScript> = HashMap::new();
         let mut component_scripts_index: HashMap<NamespacedID, CompiledScript> = HashMap::new();
+        let mut shader_scripts_index: HashMap<NamespacedID, CompiledScript> = HashMap::new();
         let mut toolbar_button_scripts_index: HashMap<NamespacedID, CompiledScript> =
             HashMap::new();
         let mut schemas_index: Vec<PropertySchema> = Vec::new();
@@ -852,6 +987,12 @@ impl PluginLoader {
             for (id, script) in &plugin.component_scripts {
                 if !component_scripts_index.contains_key(id) {
                     component_scripts_index.insert(id.clone(), script.clone());
+                }
+            }
+            // シェーダごとの変換スクリプト（定義側の先勝ちに合わせる）
+            for (id, script) in &plugin.shader_scripts {
+                if !shader_scripts_index.contains_key(id) {
+                    shader_scripts_index.insert(id.clone(), script.clone());
                 }
             }
             // ツールバーボタンごとの個別スクリプト
@@ -878,6 +1019,7 @@ impl PluginLoader {
         self.shader_registry = shader_registry;
         self.scripts_index = scripts_index;
         self.component_scripts_index = component_scripts_index;
+        self.shader_scripts_index = shader_scripts_index;
         self.toolbar_button_scripts_index = toolbar_button_scripts_index;
         self.schemas_index = schemas_index;
         self.toolbars_index = toolbars_index;
@@ -893,6 +1035,12 @@ impl PluginLoader {
             self.toolbars_index.len(),
             self.shader_registry.len()
         );
+        if self.clip_kinds.registry.iter().count() == 0 {
+            log::warn!(
+                "No clip kinds are registered; plugins may not have loaded correctly. \
+                 Clips cannot be created until at least one plugin provides a clip kind"
+            );
+        }
 
         Ok(())
     }
@@ -983,13 +1131,23 @@ impl PluginLoader {
     ///
     /// プロパティはクリップ種別側ではなく、その種別を構成する各コンポーネントが
     /// 提供します。種別の宣言順にコンポーネントをたどり、スキーマを合成します。
-    /// 種別または構成コンポーネントが存在しない場合は `None` を返します。
+    /// 種別が存在しない場合は `None` を返します。構成コンポーネントが見つからない
+    /// 場合は、そのコンポーネントを警告ログに残してスキップし、解決できた分の
+    /// スキーマを返します。
     pub fn get_clip_properties(&self, id: &NamespacedID) -> Option<Vec<PropertySchema>> {
         let kind = self.clip_kinds.get(id)?;
         let mut schemas = Vec::new();
         for component_id in &kind.components {
-            let component = self.component_registry.get(component_id)?;
-            schemas.extend(component.properties.iter().cloned());
+            match self.component_registry.get(component_id) {
+                Some(component) => schemas.extend(component.properties.iter().cloned()),
+                None => {
+                    log::warn!(
+                        "clip kind `{}` references missing component `{}`; skipping its properties",
+                        id.full(),
+                        component_id.full()
+                    );
+                }
+            }
         }
         Some(schemas)
     }
@@ -1002,6 +1160,18 @@ impl PluginLoader {
     /// 指定 ID の `ShaderDefinition` を返します。
     pub fn get_shader(&self, id: &NamespacedID) -> Option<Arc<ShaderDefinition>> {
         self.shader_registry.get(id)
+    }
+
+    /// 登録済みの compute シェーダ定義を ID 順に返します。
+    pub fn get_compute_shaders(&self) -> Vec<Arc<ShaderDefinition>> {
+        let mut shaders: Vec<Arc<ShaderDefinition>> = self
+            .shader_registry
+            .iter()
+            .filter(|(_, definition)| matches!(definition.kind, ShaderKind::Compute { .. }))
+            .map(|(_, definition)| Arc::clone(definition))
+            .collect();
+        shaders.sort_by(|a, b| a.id.full().cmp(b.id.full()));
+        shaders
     }
 
     /// クリップ種別 ID から、その種別が宣言するコンポーネント列を解決し、
@@ -1085,6 +1255,11 @@ impl PluginLoader {
         self.component_scripts_index.get(id)
     }
 
+    /// シェーダごとの変換 Rhai スクリプトを返します。
+    pub fn get_shader_script(&self, id: &NamespacedID) -> Option<&CompiledScript> {
+        self.shader_scripts_index.get(id)
+    }
+
     /// ツールバーボタンごとの個別 Rhai スクリプトを返します。
     pub fn get_toolbar_button_script(&self, id: &NamespacedID) -> Option<&CompiledScript> {
         self.toolbar_button_scripts_index.get(id)
@@ -1155,3 +1330,7 @@ mod archive_tests;
 #[cfg(test)]
 #[path = "../../tests/unit/plugin/shader_loading_tests.rs"]
 mod shader_loading_tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/plugin/manifest_tests.rs"]
+mod manifest_tests;

@@ -1,0 +1,20 @@
+# 四隅オフセットによるクワッド変形（コーナーピン）の compute シェーダ定義。
+# テキストのようにメッシュ化が重いクリップ向け。
+#
+# 入力値は変換スクリプト（corner_deform.rhai）が組み立てる。スクリプトは
+# 下の [[requires]] で corner_deform コンポーネントに依存し、その関数
+# get_offsets を imports 経由で呼んで四隅オフセットを受け取る。
+# オフセットはクリップのローカル座標系（変換行列の適用前）での値。
+id = "corner_deform"
+name = "Corner Deform (Compute)"
+source = "corner_deform.wgsl"
+script = "corner_deform.rhai"
+
+kind = "compute"
+entry_compute = "deform_main"
+
+# name は依存先コンポーネントの ID。そのローカル ID（corner_deform）が
+# 変換スクリプトの props のキーにもなる。
+[[requires]]
+name = "corner_deform"
+required = true

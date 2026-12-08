@@ -44,6 +44,8 @@ class Timeline {
                         const std::set<ClipId> &exclude_set) const;
 
     double_t fps() const noexcept;
+    uint32_t resolutionWidth() const noexcept;
+    uint32_t resolutionHeight() const noexcept;
 };
 
 } // namespace esotereel

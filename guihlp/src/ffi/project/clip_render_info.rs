@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use esotereel_lib::project::{
     Project, Timeline,
@@ -6,7 +7,10 @@ use esotereel_lib::project::{
     layer_outline::OutlineNode,
 };
 
-use crate::{ffi::result::FfiResultVoid, slice_from_ptr_or_empty};
+use crate::{
+    ffi::{log_if_panicked, result::FfiResultVoid},
+    slice_from_ptr_or_empty,
+};
 
 #[repr(C)]
 pub struct ClipRenderInfo {
@@ -62,78 +66,102 @@ pub unsafe extern "C" fn render_rows_build(
     open_folder_ids_len: usize,
     out: *mut *mut RenderRowsResult,
 ) -> FfiResultVoid {
-    if project.is_null() || timeline.is_null() || out.is_null() {
-        return FfiResultVoid::err(anyhow::anyhow!(
-            "render_rows_build received a null required pointer"
-        ));
-    }
-    let project = unsafe { &*project };
-    let timeline = unsafe { &*timeline };
-    let open_ids: HashSet<u64> = unsafe {
-        slice_from_ptr_or_empty(open_ids_ptr, open_ids_len)
-            .iter()
-            .cloned()
-            .collect()
-    };
-    let open_folder_ids: HashSet<u64> = unsafe {
-        slice_from_ptr_or_empty(open_folder_ids_ptr, open_folder_ids_len)
-            .iter()
-            .cloned()
-            .collect()
-    };
-
-    let Some(project) = project else {
-        unsafe {
-            *out = Box::into_raw(Box::new(RenderRowsResult {
-                rows: Vec::new(),
-                clips: Vec::new(),
-            }))
+    fn inner(
+        project: *const Option<Project>,
+        timeline: *const Timeline,
+        open_ids_ptr: *const u64,
+        open_ids_len: usize,
+        open_folder_ids_ptr: *const u64,
+        open_folder_ids_len: usize,
+        out: *mut *mut RenderRowsResult,
+    ) -> anyhow::Result<()> {
+        if project.is_null() || timeline.is_null() || out.is_null() {
+            anyhow::bail!("render_rows_build received a null required pointer");
+        }
+        let project = unsafe { &*project };
+        let timeline = unsafe { &*timeline };
+        let open_ids: HashSet<u64> = unsafe {
+            slice_from_ptr_or_empty(open_ids_ptr, open_ids_len)
+                .iter()
+                .cloned()
+                .collect()
         };
-        return FfiResultVoid::ok();
-    };
-
-    let mut layer_rows = Vec::new();
-    build_layer_rows(
-        project,
-        timeline,
-        &timeline.outline.roots,
-        &open_ids,
-        &open_folder_ids,
-        0,
-        0,
-        &mut layer_rows,
-    );
-
-    // フラット化: rows + clips の2本の配列に変換
-    let mut rows = Vec::with_capacity(layer_rows.len());
-    let mut clips = Vec::new();
-    for row in layer_rows {
-        let clip_start = clips.len() as u32;
-        let clip_count = row.clips.len() as u32;
-        clips.extend(row.clips);
-        let (node_kind, node_id) = match row.kind {
-            LayerRowKind::Layer(id) => (FfiLayerRowKind::Layer, id),
-            LayerRowKind::Folder(id) => (FfiLayerRowKind::Folder, id),
+        let open_folder_ids: HashSet<u64> = unsafe {
+            slice_from_ptr_or_empty(open_folder_ids_ptr, open_folder_ids_len)
+                .iter()
+                .cloned()
+                .collect()
         };
-        rows.push(FfiLayerRow {
-            node_kind,
-            node_id,
-            timeline_id: row.timeline_id,
-            depth: row.depth,
-            is_folder_open: row.is_folder_open,
-            clip_start,
-            clip_count,
-        });
-    }
 
-    unsafe { *out = Box::into_raw(Box::new(RenderRowsResult { rows, clips })) };
-    FfiResultVoid::ok()
+        let Some(project) = project else {
+            unsafe {
+                *out = Box::into_raw(Box::new(RenderRowsResult {
+                    rows: Vec::new(),
+                    clips: Vec::new(),
+                }))
+            };
+            return Ok(());
+        };
+
+        let mut layer_rows = Vec::new();
+        build_layer_rows(
+            project,
+            timeline,
+            &timeline.outline.roots,
+            &open_ids,
+            &open_folder_ids,
+            0,
+            0,
+            &mut layer_rows,
+        );
+
+        // フラット化: rows + clips の2本の配列に変換
+        let mut rows = Vec::with_capacity(layer_rows.len());
+        let mut clips = Vec::new();
+        for row in layer_rows {
+            let clip_start = clips.len() as u32;
+            let clip_count = row.clips.len() as u32;
+            clips.extend(row.clips);
+            let (node_kind, node_id) = match row.kind {
+                LayerRowKind::Layer(id) => (FfiLayerRowKind::Layer, id),
+                LayerRowKind::Folder(id) => (FfiLayerRowKind::Folder, id),
+            };
+            rows.push(FfiLayerRow {
+                node_kind,
+                node_id,
+                timeline_id: row.timeline_id,
+                depth: row.depth,
+                is_folder_open: row.is_folder_open,
+                clip_start,
+                clip_count,
+            });
+        }
+
+        unsafe { *out = Box::into_raw(Box::new(RenderRowsResult { rows, clips })) };
+        Ok(())
+    }
+    FfiResultVoid::from_panic_result_result(catch_unwind(AssertUnwindSafe(|| {
+        inner(
+            project,
+            timeline,
+            open_ids_ptr,
+            open_ids_len,
+            open_folder_ids_ptr,
+            open_folder_ids_len,
+            out,
+        )
+    })))
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn render_rows_free(ptr: *mut RenderRowsResult) {
-    if !ptr.is_null() {
-        drop(unsafe { Box::from_raw(ptr) });
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        if !ptr.is_null() {
+            drop(unsafe { Box::from_raw(ptr) });
+        }
+    }));
+    if let Err(panic) = result {
+        log_if_panicked(Err::<(), _>(panic), "render_rows_free");
     }
 }
 
@@ -143,17 +171,24 @@ pub unsafe extern "C" fn render_rows_get_rows(
     out_ptr: *mut *const FfiLayerRow,
     out_len: *mut usize,
 ) -> FfiResultVoid {
-    if ptr.is_null() || out_ptr.is_null() || out_len.is_null() {
-        return FfiResultVoid::err(anyhow::anyhow!(
-            "render_rows_get_rows received a null required pointer"
-        ));
+    fn inner(
+        ptr: *const RenderRowsResult,
+        out_ptr: *mut *const FfiLayerRow,
+        out_len: *mut usize,
+    ) -> anyhow::Result<()> {
+        if ptr.is_null() || out_ptr.is_null() || out_len.is_null() {
+            anyhow::bail!("render_rows_get_rows received a null required pointer");
+        }
+        let result = unsafe { &*ptr };
+        unsafe {
+            *out_ptr = result.rows.as_ptr();
+            *out_len = result.rows.len();
+        }
+        Ok(())
     }
-    let result = unsafe { &*ptr };
-    unsafe {
-        *out_ptr = result.rows.as_ptr();
-        *out_len = result.rows.len();
-    }
-    FfiResultVoid::ok()
+    FfiResultVoid::from_panic_result_result(catch_unwind(AssertUnwindSafe(|| {
+        inner(ptr, out_ptr, out_len)
+    })))
 }
 
 #[unsafe(no_mangle)]
@@ -162,17 +197,24 @@ pub unsafe extern "C" fn render_rows_get_clips(
     out_ptr: *mut *const ClipRenderInfo,
     out_len: *mut usize,
 ) -> FfiResultVoid {
-    if ptr.is_null() || out_ptr.is_null() || out_len.is_null() {
-        return FfiResultVoid::err(anyhow::anyhow!(
-            "render_rows_get_clips received a null required pointer"
-        ));
+    fn inner(
+        ptr: *const RenderRowsResult,
+        out_ptr: *mut *const ClipRenderInfo,
+        out_len: *mut usize,
+    ) -> anyhow::Result<()> {
+        if ptr.is_null() || out_ptr.is_null() || out_len.is_null() {
+            anyhow::bail!("render_rows_get_clips received a null required pointer");
+        }
+        let result = unsafe { &*ptr };
+        unsafe {
+            *out_ptr = result.clips.as_ptr();
+            *out_len = result.clips.len();
+        }
+        Ok(())
     }
-    let result = unsafe { &*ptr };
-    unsafe {
-        *out_ptr = result.clips.as_ptr();
-        *out_len = result.clips.len();
-    }
-    FfiResultVoid::ok()
+    FfiResultVoid::from_panic_result_result(catch_unwind(AssertUnwindSafe(|| {
+        inner(ptr, out_ptr, out_len)
+    })))
 }
 
 fn build_layer_rows(

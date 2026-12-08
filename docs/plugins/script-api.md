@@ -41,19 +41,19 @@ fn render_frame(ctx, props) {
 }
 ```
 
-素材側の標準関数（`prefetch`、`handle_file_drop`）も、media コンポーネントの `components/media.rhai` に定義されています。
+素材側の標準関数（`prefetch`、`handle_file_drop`）も、media コンポーネントの `components/media.rhai` に定義されています。`handle_file_drop` だけは呼び出し規約が異なり、引数はファイルドロップ用コンテキスト（FileDropContext）1 つで、戻り値は初期プロパティのマップです。コンテキストからは `ctx.path`（パス）、`ctx.dropped`（素材の寸法・`Size`、取れなければ `()`）、`ctx.canvas`（ドロップ先タイムラインの解像度・`Size`）、`ctx.duration`（素材の長さ・秒、取れなければ `()`）、配置設定 `ctx.fit_to_screen` が参照でき、`ctx.set_clip_duration(seconds)` でクリップ長を指定できます。`Size` は `width` / `height`（整数ピクセル）を持つ構造体です。詳細は [プロパティのファイルドロップ設計](../architecture/property-drop-target.md) を参照してください。
 
 ### 2.1 引数
 
 - `ctx`: 描画コンテキスト（RenderContext、第 3 節）。描画はこのオブジェクトへのメソッド呼び出しで行います
 - `props`: そのコンポーネントから見えるプロパティへのアクセス口。マップではなく、キーアクセスのたびに値が解決されます。キーの形式は参照先で決まります（自プロパティは `:#` 形式、依存は宣言名）
 
-`props` で参照できるのは、自コンポーネントのプロパティと、`[[requires]]` で宣言した依存先の capability に紐づく値だけです。他コンポーネントの値が必要な場合は `[[requires]]` で依存を宣言してください（[コンポーネント定義リファレンス](components.md) 第 4.1 節）。上の例の `transform` は、video コンポーネントが `transformable` への依存を `name = "transform"` で宣言しているために見えています。
+`props` で参照できるのは、自コンポーネントのプロパティと、`[[requires]]` で宣言した依存先コンポーネントのプロパティだけです。他コンポーネントの値が必要な場合は `[[requires]]` で依存を宣言してください（[コンポーネント定義リファレンス](components.md) 第 4.1 節）。上の例の `transform` は、media コンポーネントが transform コンポーネントへの依存を `name = "transform"` で宣言しているために見えています。
 
 - 自コンポーネントのプロパティは、`props[":#media"]` のように `:#` を付けた形式でのみ参照できます。自プロパティを裸の名前で引くと、`:#` 形式へ誘導するエラーになります
 - 依存は、`props["transform"]` のように宣言名（裸の名前）で参照します
 - 宣言していない名前へアクセスすると、キー名を含むエラーになります
-- 任意依存が満たされていない場合、その名前へのアクセスは `()` を返します。`props.has("name")` で有無を確認できます（満たされていれば `true`、任意依存が満たされていなければ `false`。コンポーネント自体が capability を持つ依存は、参照できる値は無くても `true` です）。自プロパティの有無は `props.has(":#media")` のように `:#` 形式で確認します
+- 任意依存が満たされていない場合、その名前へのアクセスは `()` を返します。`props.has("name")` で有無を確認できます（満たされていれば `true`、任意依存が満たされていなければ `false`。プロパティを持たないコンポーネントへの依存は、参照できる値は無くても `true` です）。自プロパティの有無は `props.has(":#media")` のように `:#` 形式で確認します
 
 ### 2.2 props の値の型変換
 
@@ -66,6 +66,7 @@ fn render_frame(ctx, props) {
 | `float` | 小数（f64） |
 | `string` / `enum` | 文字列 |
 | `filepath` | 文字列の配列 |
+| `asset-ref` | 文字列（UUID。参照の解決はホスト側が行います） |
 | `color` | `r`, `g`, `b`, `a` をキーに持つマップ |
 | `array` | 配列 |
 | `map` / `group` | マップ（キーはメンバー名） |

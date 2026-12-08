@@ -1,11 +1,15 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+use uuid::Uuid;
+
 use crate::plugin::{NamespacedID, property::PropertyKey};
 use crate::project::asset::AssetRegistry;
 use crate::project::change::ChangeSet;
 use crate::project::clip::ClipBindingValue;
 use crate::project::ids::{AssetRef, ClipId, IdGenerator, LayerFolderId, LayerId, TimelineId};
+use crate::project::kind_table::{KindTable, SharedKindTable, new_shared_kind_table};
+use crate::project::size::Resolution;
 use crate::project::timeline::{Timeline, TimelineMeta};
 use crate::util::result::EsotereelError;
 
@@ -14,26 +18,121 @@ use crate::util::result::EsotereelError;
 /// 複数のタイムライン（`Timeline`）を `TimelineId` でキーに保持し、
 /// `IdGenerator` により各種 ID を一意に生成します。
 ///
+/// `id` はプロジェクトを識別する UUID で、作成時に新規採番されます。
+/// 保存ファイルの移動・リネームでも変わらず、オートセーブ世代との
+/// 紐付けにも使われます。`IdGenerator` とは異なり保存されます。
+///
 /// タイムライン・レイヤー・クリップの挿入・取得・削除、タイムラインの
 /// 独立化（ミラーからのコピー）、変更セットの抽出などを提供します。
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Project {
+    id: Uuid,
     timelines: BTreeMap<TimelineId, Timeline>,
     ids: IdGenerator,
     assets: AssetRegistry,
+    /// kind 連番の intern テーブル。全タイムラインで共有し、採番の
+    /// 権威はプロジェクト（サーバー側では core）です。保存はしません。
+    kind_table: SharedKindTable,
+}
+
+impl Default for Project {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Project {
-    /// 新しい空のプロジェクトを作成します。
+    /// 新しい空のプロジェクトを作成します。プロジェクト ID を新規採番します。
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            id: Uuid::new_v4(),
+            timelines: BTreeMap::new(),
+            ids: IdGenerator::default(),
+            assets: AssetRegistry::default(),
+            kind_table: new_shared_kind_table(),
+        }
     }
 
-    /// 指定 FPS で新しいタイムラインを追加し、その `TimelineId` を返します。
-    pub fn insert_timeline(&mut self, fps: f64) -> TimelineId {
+    /// kind intern テーブルのスナップショットを返します。
+    pub fn kind_table(&self) -> KindTable {
+        self.kind_table
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    /// プロジェクト共有の intern テーブルへのハンドルを返します。
+    pub fn shared_kind_table(&self) -> SharedKindTable {
+        self.kind_table.clone()
+    }
+
+    /// プロジェクト ID を返します。
+    pub fn id(&self) -> Uuid {
+        self.id
+    }
+
+    /// 保持するタイムラインを ID 順に反復します。
+    pub fn iter_timelines(&self) -> impl Iterator<Item = (&TimelineId, &Timeline)> {
+        self.timelines.iter()
+    }
+
+    /// 読み込んだ内容からプロジェクトを組み立てます。
+    ///
+    /// `IdGenerator` は保存されないためリセットし、読み込んだ全 ID を
+    /// `observe_*` で引き上げて新規発行との衝突を避けます。
+    pub(crate) fn from_loaded(
+        id: Uuid,
+        timelines: BTreeMap<TimelineId, Timeline>,
+        assets: AssetRegistry,
+    ) -> Self {
+        // 保存形式はタイムライン単位で kind を intern するため、ロード時は
+        // 各タイムラインの表をプロジェクト表へ統合し、配置の連番を
+        // 振り直してから全タイムラインで表を共有します。
+        let shared = new_shared_kind_table();
+        let mut timelines = timelines;
+        for timeline in timelines.values_mut() {
+            let local = timeline.kind_table();
+            let mut remap = HashMap::new();
+            {
+                let mut table = shared
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                for (old_id, kind) in local.entries().iter().enumerate() {
+                    let new_id = table.intern(kind);
+                    remap.insert(old_id as u32, new_id);
+                }
+            }
+            timeline.remap_kind_ids(&remap);
+            timeline.set_shared_kind_table(shared.clone());
+        }
+        let mut project = Self {
+            id,
+            timelines,
+            ids: IdGenerator::default(),
+            assets,
+            kind_table: shared,
+        };
+        for (&timeline_id, timeline) in &project.timelines {
+            project.ids.observe_timeline(timeline_id);
+            for (&layer_id, _) in timeline.iter_layers() {
+                project.ids.observe_layer(layer_id);
+            }
+            for folder_id in timeline.outline.folder_ids() {
+                project.ids.observe_folder(folder_id);
+            }
+            for (&clip_id, _) in timeline.iter_clips() {
+                project.ids.observe_clip(clip_id);
+            }
+        }
+        project
+    }
+
+    /// 指定 FPS と解像度で新しいタイムラインを追加し、その `TimelineId` を返します。
+    pub fn insert_timeline(&mut self, fps: f64, resolution: Resolution) -> TimelineId {
         let id = self.ids.next_timeline_id();
-        self.timelines
-            .insert(id, Timeline::new(id, fps, &mut self.ids));
+        let mut timeline = Timeline::new_with_resolution(id, fps, resolution, &mut self.ids);
+        timeline.set_shared_kind_table(self.kind_table.clone());
+        self.timelines.insert(id, timeline);
         id
     }
 
@@ -173,11 +272,35 @@ impl Project {
         let new_id = self.ids.next_timeline_id();
         let cloned = self
             .timelines
-            .get(&source)
+            .get_mut(&source)
             .ok_or(EsotereelError::TimelineNotFound(source))?
-            .deep_clone(&mut self.ids, new_id);
+            .deep_clone(&mut self.ids, new_id)?;
         self.timelines.insert(new_id, cloned);
         Ok(new_id)
+    }
+
+    /// 全タイムラインの全チャンクが読み込み済みであることを保証します。
+    ///
+    /// 保存など、実体が全部必要な処理の前に呼びます。
+    pub fn ensure_all_chunks_loaded(&mut self) -> crate::util::result::EsotereelResult<()> {
+        for timeline in self.timelines.values_mut() {
+            timeline.ensure_all_chunks_loaded()?;
+        }
+        Ok(())
+    }
+
+    /// プロジェクトフォルダのチャンクファイルを読み書きするストアを、
+    /// 全タイムラインへ付けます。
+    ///
+    /// プロジェクトフォルダを開いた・作ったタイミングで呼びます。
+    /// フォルダを移動したら、新しい場所で付け直す必要があります。
+    pub fn attach_folder_chunk_stores(&mut self, project_dir: &Path) {
+        for (timeline_id, timeline) in self.timelines.iter_mut() {
+            let timeline_dir = project_dir.join("timelines").join(timeline_id.to_string());
+            timeline.set_chunk_store(Some(Box::new(
+                crate::project::chunk_store::FolderChunkStore::new(timeline_dir),
+            )));
+        }
     }
 
     /// 対応する `Clip` が存在しなくなった Independent Timeline を掃除します。
@@ -210,14 +333,41 @@ impl Project {
         let mut project = Self::new();
         for meta in timelines {
             let timeline_id = meta.id;
-            project
-                .timelines
-                .insert(timeline_id, Timeline::from_meta(&meta));
+            let mut timeline = Timeline::from_meta(&meta);
+            timeline.set_shared_kind_table(project.kind_table.clone());
+            project.timelines.insert(timeline_id, timeline);
             project.ids.observe_timeline(timeline_id);
             for lm in &meta.layers {
                 project.ids.observe_layer(lm.id);
             }
         }
         project
+    }
+
+    /// 権威側（core）から配信された kind 表でミラーを置き換えます。
+    ///
+    /// プロジェクト開始時に全表を受け取るためのもので、既存の配置が
+    /// 持つ連番は配信側の採番と一致している前提です。
+    pub fn replace_kind_table(&self, entries: Vec<NamespacedID>) {
+        let table = KindTable::from_order(entries);
+        let mut guard = self
+            .kind_table
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = table;
+    }
+
+    /// 権威側から配信された続きの採番をミラーへ追加します。
+    /// 整合しない追記は取り込まず `false` を返します。
+    pub fn append_kind_entries(
+        &self,
+        start: crate::project::kind_table::KindId,
+        entries: &[NamespacedID],
+    ) -> bool {
+        let mut guard = self
+            .kind_table
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.append_entries(start, entries)
     }
 }

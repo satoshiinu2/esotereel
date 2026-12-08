@@ -1,21 +1,20 @@
 [[components]]
 id = "media"
 name = "Media"
-capabilities = ["prefetchable", "file-drop-handler", "frame-provider"]
+capabilities = ["prefetchable", "file-drop-handler", "frame-provider", "clip-move-observable"]
 editor = "video"
 script = "media.rhai"
 properties = [
   { key = "media", label = "Media",
     kind = { type = "group" },
     fields = [
-      { key = "source", label = "Source", kind = { type = "string" }, default = "", capability = "media-source" },
-      { key = "source_offset", label = "Source Offset", kind = { type = "string" }, default = "0", capability = "media-offset-provider" },
+      { key = "source", label = "Source", kind = { type = "asset-ref" }, default = "", capability = "media-source" },
+      { key = "source_offset", label = "Source Offset", kind = { type = "int" }, default = 0, capability = "media-offset-provider" },
     ],
     capability = "frame-provider",
-    default = { source = "", source_offset = "0" } },
+    default = { source = "", source_offset = 0 } },
 ]
 
 [[components.requires]]
 name = "transform"
-capability = "transformable"
 required = true

@@ -28,17 +28,15 @@ properties = [
 
 [[components.requires]]
 name = "transform"
-capability = "transformable"
 required = true
 
 # components/transform.toml
 [[components]]
 id = "transform"
 name = "Transform"
-capabilities = ["transformable"]
 editor = "transform"
 properties = [
-  { key = "transform", label = "Transform", kind = { type = "group" }, fields = [ { key = "position", label = "Position", kind = { type = "array", item_kind = { type = "float", step = 0.1 } }, default = [0.0, 0.0, 0.0] }, { key = "rotation", label = "Rotation", kind = { type = "array", item_kind = { type = "float", step = 0.1 } }, default = [0.0, 0.0, 0.0] }, { key = "scale", label = "Scale", kind = { type = "array", item_kind = { type = "float", step = 0.1 } }, default = [1.0, 1.0, 1.0] } ], capability = "transformable", default = { position = [0.0, 0.0, 0.0], rotation = [0.0, 0.0, 0.0], scale = [1.0, 1.0, 1.0] } },
+  { key = "transform", label = "Transform", kind = { type = "group" }, fields = [ { key = "position", label = "Position", kind = { type = "array", item_kind = { type = "float", step = 0.1 } }, default = [0.0, 0.0, 0.0] }, { key = "rotation", label = "Rotation", kind = { type = "array", item_kind = { type = "float", step = 0.1 } }, default = [0.0, 0.0, 0.0] }, { key = "scale", label = "Scale", kind = { type = "array", item_kind = { type = "float", step = 0.1 } }, default = [1.0, 1.0, 1.0] } ], default = { position = [0.0, 0.0, 0.0], rotation = [0.0, 0.0, 0.0], scale = [1.0, 1.0, 1.0] } },
 ]
 
 # components/video.toml
@@ -48,12 +46,10 @@ name = "Video"
 
 [[components.requires]]
 name = "media"
-capability = "frame-provider"
 required = true
 
 [[components.requires]]
 name = "transform"
-capability = "transformable"
 required = true
 
 # clips/video.toml
@@ -65,8 +61,9 @@ components = ["media", "transform", "video"]
 ```
 
 `capability` フィールドは、このプロパティがどのコンポーネント能力に紐付くかを示す。
-レンダラー等は `FrameProvider` 能力を持つプロパティからメディア情報を、
-`Transformable` 能力を持つプロパティから変換情報を逆引きする。
+レンダラー等は `FrameProvider` 能力を持つプロパティからメディア情報を逆引きする。
+変換情報は能力では逆引きせず、media コンポーネントのスクリプトが
+`[[components.requires]]` で宣言した transform コンポーネントへの依存経由で読む。
 
 グループ型プロパティのメンバー（`source`, `source_offset` 等）もまた、メンバー自身が
 `capability` を宣言して能力を紐付けられる。レンダラーはハードコードされたメンバキー
@@ -145,7 +142,7 @@ Rhai は `props["generator:telop"].caption.content` のようにアクセスす�
 C ABI の引数とスキーマ構造体は変更せず、GUI用にのみ末端項目へ展開する。
 GUI はルートグループのタブと再帰的な折りたたみセクションを表示する。
 複数クリップの共通項目は、グループ全体ではなく末端のパスと型で判定する。
-同じ `transformable` 能力を持つプロパティでも、`std:transform#transform/scale` と
+同じ役割のプロパティでも、`std:transform#transform/scale` と
 `text:transform#transform/scale` のようにパスが異なる項目は一括編集の対象にならない。
 
 旧プロパティ値の自動移行は未実装。以前の `std:video/media/source` や `std:video/transform/scale` は、
@@ -168,20 +165,19 @@ GUI はルートグループのタブと再帰的な折りたたみセクショ�
 ## 3. 動画サイズと変換
 
 表示サイズは `std:transform#transform/scale` にピクセル単位で指定する。
-`std:width` と `std:height` は使用しない。Transform プロパティは `std:transform` の
-`transform` に `capability = "transformable"` を付けて宣言する。
+`std:width` と `std:height` は使用しない。Transform プロパティは `std:transform`
+コンポーネントの `transform` プロパティとして宣言する。
 
 `scale` の X・Y は倍率ではなく描画幅・高さ（ピクセル単位）を表し、表示サイズはこの値だけで決まる。
 元動画の解像度は表示サイズに自動反映しないため、元動画と異なる縦横比も指定できる。
 例えば `[544.0, 408.0, 1.0]` は 544 × 408 ピクセル、`[272.0, 204.0, 1.0]` は
-272 × 204 ピクセルで描画する。新規クリップの暫定初期値は、動画の解像度によらず
-`[100.0, 100.0, 1.0]`。
+272 × 204 ピクセルで描画する。スキーマの既定値は `[1.0, 1.0, 1.0]` だが、ファイルドロップ時は標準の media ハンドラが素材の寸法から表示サイズをセットする（設定 `clip.drop_fit_to_screen` で画面いっぱい／素材のピクセル数を切り替え）。
 
 | フィールド | 内容 | 既定値 |
 | --- | --- | --- |
 | `std:transform#transform/position` | XYZ 位置 | `[0.0, 0.0, 0.0]` |
 | `std:transform#transform/rotation` | XYZ 回転、度単位 | `[0.0, 0.0, 0.0]` |
-| `std:transform#transform/scale` | 描画幅・高さ（ピクセル）と Z スケール | `[100.0, 100.0, 1.0]` |
+| `std:transform#transform/scale` | 描画幅・高さ（ピクセル）と Z スケール | `[1.0, 1.0, 1.0]`（ドロップ時は素材寸法から設定） |
 
 GUI は数値配列を各成分の数値欄として編集する。数値欄は暫定的に ±1,000,000,000 の範囲を持つ。
 スキーマの min/max/step を FFI 経由で編集UIに反映する処理は未実装である。
@@ -199,7 +195,7 @@ Rhai の `props["transform"].as_mat4()` は Transform 型の値から
 引数で矩形を指定する既存の `ctx.render_video(texture_id, x, y, width, height)` も維持する。
 最終変換は既存シェーダーで `P × V × M × vertex` として計算する。
 クリップ変換はプロパティとして管理し、標準動画プラグインは
-`transform` プロパティ（`capability = "transformable"`）の行列を `render_video` へ明示的に渡す。
+`transform` プロパティの行列を `render_video` へ明示的に渡す。
 他のプラグインも `set_transform` または `apply_transform` を利用できる。
 以前の `std:width` / `std:height` の値が
 既存クリップに残っていても描画には使わず、`std:transform#transform/scale` の寸法を基準にする。

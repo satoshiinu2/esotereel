@@ -4,12 +4,13 @@ use crate::{
     decode::streamplayer::StreamPlayer,
     plugin::{NamespacedID, PluginLoader, property::value::FieldValue},
     project::{
-        Timeline,
+        Project, Timeline,
         clip::{ClipBindingValue, ShaderStackEntry},
         ids::IdGenerator,
     },
     render::{
         RenderContext, render_frame_offscreen,
+        snapshot::RenderSnapshot,
         video::{MediaFetchCache, builder::build_vertices},
         wgpuutil::{OffscreenTarget, WGpuUtil},
     },
@@ -43,7 +44,10 @@ fn with_preview(test: impl FnOnce(&RenderContext)) {
     let ClipBindingValue::Static(FieldValue::Map(media)) = media_value else {
         panic!("media property must be a map")
     };
-    media.insert("source".into(), FieldValue::String("fixture.mp4".into()));
+    // source は AssetRef 型の値で持ち、描画側はプロジェクトのレジストリ経由で
+    // 実パス（ここではストリームキャッシュのキー "fixture.mp4"）へ解決する。
+    let fixture_ref = uuid::Uuid::from_u128(1);
+    media.insert("source".into(), FieldValue::AssetRef(fixture_ref));
     let transform_value = properties
         .get_mut(
             &crate::plugin::property::PropertyKey::new(
@@ -106,16 +110,19 @@ fn with_preview(test: impl FnOnce(&RenderContext)) {
         scale_factor: 1.0,
         fov: 60.0,
     };
-    let project = Arc::new(RwLock::new(None));
+    let mut project = Project::new();
+    project
+        .register_external_asset(fixture_ref, std::path::Path::new("fixture.mp4"))
+        .unwrap();
+    let snapshot = RenderSnapshot::capture(&project, &timeline, 0);
     test(&RenderContext {
         path_to_stream: &paths,
         streams: &streams,
         media_fetch_cache: &cache,
         plugin_loader: &loader,
-        timeline: &timeline,
+        snapshot: &snapshot,
         camera_info: &camera,
         current_frame: 0,
-        project: &project,
     });
 }
 
@@ -169,14 +176,13 @@ fn video_preview_with_shader_stack_deforms_pixels() {
         let baseline = target.readback(&gpu.device).unwrap();
 
         // 同じクリップに std:wave_compute のスタックを付けてもう一度描く。
-        let mut timeline = ctx.timeline.clone();
-        let clip = timeline.get_clip_mut(0).unwrap();
-        clip.set_shader_stack(vec![ShaderStackEntry {
+        let mut snapshot = ctx.snapshot.clone();
+        snapshot.clips[0].set_shader_stack(vec![ShaderStackEntry {
             shader_id: NamespacedID::new("std", "wave_compute").unwrap(),
             properties: HashMap::new(),
         }]);
         let context = RenderContext {
-            timeline: &timeline,
+            snapshot: &snapshot,
             ..*ctx
         };
         render_frame_offscreen(&mut gpu, &target, &context).unwrap();
@@ -234,8 +240,8 @@ fn video_file_preview_matches_decoded_frame() {
             .expect("a decoded frame near 5 seconds")
             .clone();
         ctx.streams.insert(1, player);
-        let mut timeline = ctx.timeline.clone();
-        let clip = timeline.get_clip_mut(0).unwrap();
+        let mut snapshot = ctx.snapshot.clone();
+        let clip = &mut snapshot.clips[0];
         clip.duration = 600;
         clip.set_property_path(
             &crate::plugin::property::PropertyPath::parse("std:transform#transform/scale").unwrap(),
@@ -252,7 +258,7 @@ fn video_file_preview_matches_decoded_frame() {
         )
         .unwrap();
         let context = RenderContext {
-            timeline: &timeline,
+            snapshot: &snapshot,
             current_frame: 300,
             ..*ctx
         };

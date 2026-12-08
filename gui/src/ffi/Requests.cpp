@@ -3,6 +3,7 @@
 #include "StringView.h"
 #include "esotereel_gui_helper.h"
 #include "ffi/project/RenderRows.h"
+#include <algorithm>
 
 namespace esotereel {
 
@@ -10,6 +11,76 @@ Requests::Requests(const ClientState *network) : ptr_network(*network) {}
 
 void Requests::newProject() {
     esotereel_gui_helper::req_new_project(ptr_network);
+}
+
+void Requests::inspectProject(const QString &path) {
+    QByteArray pathUtf8 = path.toUtf8();
+    esotereel_gui_helper::req_inspect_project(ptr_network, StringView::fromQUtf8String(pathUtf8));
+}
+
+void Requests::openProject(const QString &path, bool backup) {
+    QByteArray pathUtf8 = path.toUtf8();
+    esotereel_gui_helper::req_open_project(ptr_network, StringView::fromQUtf8String(pathUtf8), backup);
+}
+
+void Requests::saveProject(bool overwrite) {
+    esotereel_gui_helper::req_save_project(ptr_network, overwrite);
+}
+
+void Requests::saveProjectAs(const QString &path, bool overwrite) {
+    QByteArray pathUtf8 = path.toUtf8();
+    esotereel_gui_helper::req_save_project_as(ptr_network, StringView::fromQUtf8String(pathUtf8), overwrite);
+}
+
+void Requests::listAutosaveGenerations() {
+    esotereel_gui_helper::req_list_autosave_generations(ptr_network);
+}
+
+void Requests::restoreAutosaveGeneration(const QString &generationId) {
+    QByteArray idUtf8 = generationId.toUtf8();
+    esotereel_gui_helper::req_restore_autosave_generation(ptr_network, StringView::fromQUtf8String(idUtf8));
+}
+
+namespace {
+esotereel_gui_helper::CAssetRef toCAssetRef(const std::array<uint8_t, 16> &assetId) {
+    esotereel_gui_helper::CAssetRef ref{};
+    std::copy(assetId.begin(), assetId.end(), std::begin(ref.bytes));
+    return ref;
+}
+} // namespace
+
+std::optional<std::array<uint8_t, 16>> Requests::registerAssetReference(const QString &path) {
+    QByteArray pathUtf8 = path.toUtf8();
+    auto result = esotereel_gui_helper::req_register_asset_reference(ptr_network,
+                                                                     StringView::fromQUtf8String(pathUtf8));
+    if (!result.is_ok) {
+        // エラー文字列は Rust 側の所有なので、取り込んで解放する。
+        (void)OwnedString::intoStdString(result.value.err);
+        return std::nullopt;
+    }
+    std::array<uint8_t, 16> assetId{};
+    std::copy(std::begin(result.value.ok.bytes), std::end(result.value.ok.bytes), assetId.begin());
+    return assetId;
+}
+
+void Requests::renameAsset(const std::array<uint8_t, 16> &assetId, const QString &name) {
+    QByteArray nameUtf8 = name.toUtf8();
+    esotereel_gui_helper::req_rename_asset(ptr_network, toCAssetRef(assetId),
+                                           StringView::fromQUtf8String(nameUtf8));
+}
+
+void Requests::removeAsset(const std::array<uint8_t, 16> &assetId) {
+    esotereel_gui_helper::req_remove_asset(ptr_network, toCAssetRef(assetId));
+}
+
+void Requests::relinkAsset(const std::array<uint8_t, 16> &assetId, const QString &path) {
+    QByteArray pathUtf8 = path.toUtf8();
+    esotereel_gui_helper::req_relink_asset(ptr_network, toCAssetRef(assetId),
+                                           StringView::fromQUtf8String(pathUtf8));
+}
+
+void Requests::convertAssetToManaged(const std::array<uint8_t, 16> &assetId) {
+    esotereel_gui_helper::req_convert_asset_to_managed(ptr_network, toCAssetRef(assetId));
 }
 
 void Requests::loadStream(QString path) noexcept {

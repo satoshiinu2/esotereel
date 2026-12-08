@@ -1,7 +1,7 @@
 #include "ClipPropertiesPanel.h"
+#include "ffi/Assets.h"
+#include "ffi/Requests.h"
 #include "ffi/project/ClipProperty.h"
-#include "ffi/project/Project.h"
-#include "ffi/project/Timeline.h"
 #include "window/dialog/property/CollapsibleSection.h"
 #include "window/dialog/property/FieldControlFactory.h"
 
@@ -11,6 +11,8 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
+#include <QPushButton>
 #include <QMap>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -48,40 +50,55 @@ QWidget *ClipPropertiesPanel::buildRow(const ClipPropertySchema &field) {
     const QString key = field.key;
 
     widget::FieldBinding binding;
+    // 現在値はスナップショット由来の fieldValues から返す。Project の
+    // read ガードをここで取り直さない。
     binding.getValue = [this, key, defaultValue = field.defaultValue]() -> FieldValue {
-        if (clipIds.empty()) {
-            return defaultValue;
-        }
-        auto projectResult = state->getProject();
-        if (projectResult.isError()) {
-            auto err = projectResult.getError();
-            qWarning() << "ClipPropertiesPanel: getProject failed in getValue:" << QString::fromStdString(*err);
-            return defaultValue;
-        }
-        Project project = std::move(projectResult.unwrap());
-        Timeline timeline = project.timelineOf(timelineId);
-        auto [clip, layerId] = timeline.findClipById(clipIds[0]);
+        const auto it = fieldValues.find(key);
+        return it != fieldValues.end() ? it->second : defaultValue;
+    };
 
-        auto result = getValue(clip, key);
-        if (result.isError()) {
-            auto err = result.getError();
-            qWarning() << "ClipPropertiesPanel: getValue failed:" << QString::fromStdString(*err);
-            return defaultValue;
-        }
-        auto opt = result.unwrap();
-            if (opt.has_value() && opt->isStatic()) {
-                return opt->asStatic();
+    const auto shaderIt = shaderFields.find(key);
+    if (shaderIt != shaderFields.end()) {
+        const quint32 stackIndex = shaderIt->second.stackIndex;
+        const QString localKey = shaderIt->second.localKey;
+        binding.setValue = [this, key, stackIndex, localKey](const FieldValue &value) {
+            fieldValues[key] = value;
+            for (const auto &clipId : clipIds) {
+                auto result = setShaderStackValueById(state, commandQueue, timelineId, clipId, stackIndex,
+                                                      localKey, value);
+                if (result.isError()) {
+                    auto err = result.getError();
+                    qWarning() << "ClipPropertiesPanel: setShaderStackValueById failed:"
+                               << QString::fromStdString(*err);
+                }
             }
-            // TODO(Keyframes): opt->isKeyframes() の場合は現在のプレイヘッド位置の値を評価して返す
-        return defaultValue;
-    };
-    binding.setValue = [this, key](const FieldValue &value) {
-        for (const auto &clipId : clipIds) {
-            setValue(commandQueue, timelineId, clipId, key, ClipPropertyValue::fromStatic(value));
-        }
-        commandQueue.sendAll();
-        pendingUpdates.insert(key);
-    };
+            commandQueue.sendAll();
+            pendingUpdates.insert(key);
+        };
+    } else {
+        binding.setValue = [this, key](const FieldValue &value) {
+            fieldValues[key] = value;
+            for (const auto &clipId : clipIds) {
+                setValue(commandQueue, timelineId, clipId, key, ClipPropertyValue::fromStatic(value));
+            }
+            commandQueue.sendAll();
+            pendingUpdates.insert(key);
+        };
+        // AssetRef 型フィールドのピッカー用: 同期済みアセット一覧と、
+        // ファイルからの新規登録（登録経路はドロップと同じ RegisterAssetReference）。
+        binding.listAssets = [this]() -> QVector<esotereel::AssetEntry> {
+            auto result = esotereel::Assets::list(state);
+            if (result.isError()) {
+                auto err = result.getError();
+                qWarning() << "ClipPropertiesPanel: listAssets failed:" << QString::fromStdString(*err);
+                return {};
+            }
+            return result.unwrap();
+        };
+        binding.registerAssetFile = [this](const QString &path) -> std::optional<std::array<uint8_t, 16>> {
+            return esotereel::Requests(state).registerAssetReference(path);
+        };
+    }
 
     QWidget *control = widget::FieldControlFactory::createControl(field, binding);
     rowLayout->addWidget(control);
@@ -96,34 +113,46 @@ void ClipPropertiesPanel::rebuild() {
     topTabs->clear();
     fieldControls.clear();
     pendingUpdates.clear();
+    shaderFields.clear();
+    fieldValues.clear();
 
     if (clipIds.empty()) {
         return;
     }
 
-    auto projectResult = state->getProject();
-    if (projectResult.isError()) {
-        auto err = projectResult.getError();
-        qWarning() << "ClipPropertiesPanel: getProject failed in rebuild:" << QString::fromStdString(*err);
-        return;
-    }
-    Project project = std::move(projectResult.unwrap());
-    Timeline timeline = project.timelineOf(timelineId);
-
-    std::vector<Clip> clips;
-    for (const auto &clipId : clipIds) {
-        auto [clip, layerId] = timeline.findClipById(clipId);
-        clips.push_back(std::move(clip));
-    }
-
-    auto fieldsResult = getCommonFields(state, clips);
-    if (!fieldsResult.isOk()) {
-        auto err = fieldsResult.getError();
+    // 定義＋現在値は所有値スナップショットで一度に受け取る。Project の
+    // read ガードは Rust 側の関数内でのみ取るため、パネル構築中に
+    // ガードを保持したまま FFI を呼ぶロック連鎖は起きない。
+    auto snapshotResult = getPropertiesSnapshot(state, timelineId, clipIds);
+    if (!snapshotResult.isOk()) {
+        auto err = snapshotResult.getError();
         assert(err.has_value());
-        qWarning() << "Failed to get common clip fields:" << QString::fromStdString(*err);
+        qWarning() << "Failed to get clip properties snapshot:" << QString::fromStdString(*err);
         return;
     }
-    const QVector<ClipPropertySchema> fields = fieldsResult.unwrap();
+    ClipPropertiesSnapshot snapshot = snapshotResult.unwrap();
+
+    QVector<ClipPropertySchema> fields;
+    for (const auto &field : snapshot.fields) {
+        fields.append(field.schema);
+        if (field.value.has_value() && field.value->isStatic()) {
+            fieldValues[field.schema.key] = field.value->asStatic();
+        }
+        // TODO(Keyframes): isKeyframes() の場合は現在のプレイヘッド位置の値を評価して入れる
+    }
+
+    // シェーダスタックの固有プロパティも同じスキーマ経路へ合流させる
+    // （カテゴリ "Shader > <シェーダ名>" でタブ/セクション化される）。
+    for (const auto &shaderField : snapshot.shaderFields) {
+        shaderFields[shaderField.schema.key] = shaderField;
+        fields.append(shaderField.schema);
+        if (shaderField.value.has_value()) {
+            fieldValues[shaderField.schema.key] = shaderField.value.value();
+        }
+    }
+
+    shaderStack = snapshot.shaderStack;
+    computeShaders = snapshot.computeShaders;
 
     // Map型もFieldControlFactoryで簡易表示（読み取り専用）に対応済みのため、
     // フィルタリングせずすべてのフィールドを編集パネルに表示する。
@@ -171,6 +200,17 @@ void ClipPropertiesPanel::rebuild() {
                             }
                             memberField.defaultValue = memberValue;
 
+                            // 現在値は親 Map のスナップショット値からメンバー分を取り出す。
+                            const auto currentIt = fieldValues.find(field.key);
+                            if (currentIt != fieldValues.end()) {
+                                if (auto currentMap = currentIt->second.asMap()) {
+                                    const auto memberIt = currentMap->find(memberKey);
+                                    if (memberIt != currentMap->end()) {
+                                        fieldValues[memberField.key] = memberIt->second;
+                                    }
+                                }
+                            }
+
                             section->contentLayout()->addWidget(buildRow(memberField));
                         }
                     }
@@ -211,6 +251,7 @@ void ClipPropertiesPanel::rebuild() {
         layout->addStretch();
         topTabs->addTab(page, root);
     }
+    topTabs->addTab(buildShaderStackPage(), tr("Effects"));
 }
 
 void ClipPropertiesPanel::refreshChangedFields() {
@@ -218,29 +259,53 @@ void ClipPropertiesPanel::refreshChangedFields() {
         return;
     }
 
-    auto projectResult = state->getProject();
-    if (projectResult.isError()) {
-        auto err = projectResult.getError();
-        qWarning() << "ClipPropertiesPanel: getProject failed in refreshChangedFields:" << QString::fromStdString(*err);
+    // サーバー反映後の現在値をスナップショットで取り直す（ガードは Rust 側のみ）。
+    auto snapshotResult = getPropertiesSnapshot(state, timelineId, clipIds);
+    if (!snapshotResult.isOk()) {
+        auto err = snapshotResult.getError();
+        qWarning() << "ClipPropertiesPanel: getPropertiesSnapshot failed in refreshChangedFields:"
+                   << QString::fromStdString(err.value_or("unknown error"));
         return;
     }
-    Project project = std::move(projectResult.unwrap());
-    Timeline timeline = project.timelineOf(timelineId);
-    auto [clip, layerId] = timeline.findClipById(clipIds[0]);
+    ClipPropertiesSnapshot snapshot = snapshotResult.unwrap();
+
+    std::map<QString, FieldValue> latestValues;
+    for (const auto &field : snapshot.fields) {
+        if (field.value.has_value() && field.value->isStatic()) {
+            latestValues[field.schema.key] = field.value->asStatic();
+        }
+    }
+    for (const auto &shaderField : snapshot.shaderFields) {
+        if (shaderField.value.has_value()) {
+            latestValues[shaderField.schema.key] = shaderField.value.value();
+        }
+    }
 
     for (const QString &key : pendingUpdates) {
-        auto result = getValue(clip, key);
-        if (result.isError()) {
-            auto err = result.getError();
-            qWarning() << "ClipPropertiesPanel: getValue failed in refreshChangedFields:" << QString::fromStdString(*err);
+        std::optional<FieldValue> latest;
+        const auto directIt = latestValues.find(key);
+        if (directIt != latestValues.end()) {
+            latest = directIt->second;
+        } else {
+            // Map メンバー行のキー（親キー/メンバー名）は親 Map 値から取り出す。
+            const qsizetype separator = key.lastIndexOf('/');
+            if (separator > 0) {
+                const auto parentIt = latestValues.find(key.left(separator));
+                if (parentIt != latestValues.end()) {
+                    if (auto mapValue = parentIt->second.asMap()) {
+                        const auto memberIt = mapValue->find(key.mid(separator + 1).toStdString());
+                        if (memberIt != mapValue->end()) {
+                            latest = memberIt->second;
+                        }
+                    }
+                }
+            }
+        }
+        if (!latest.has_value()) {
             continue;
         }
-        auto opt = result.unwrap();
-        if (!opt.has_value() || !opt->isStatic()) {
-            continue;
-        }
-
-        FieldValue value = opt->asStatic();
+        FieldValue value = latest.value();
+        fieldValues[key] = value;
         auto it = fieldControls.find(key);
         if (it == fieldControls.end()) {
             continue;
@@ -275,6 +340,8 @@ void ClipPropertiesPanel::refreshChangedFields() {
             if (qstringValue.has_value()) {
                 lineEdit->setText(qstringValue.value());
             }
+        } else if (auto *assetEditor = qobject_cast<widget::AssetRefEditorWidget *>(control)) {
+            assetEditor->refreshFromBinding();
         } else if (const auto values = value.asArray()) {
             const auto components = control->findChildren<QDoubleSpinBox *>(QString(), Qt::FindDirectChildrenOnly);
             for (qsizetype index = 0; index < components.size() && index < static_cast<qsizetype>(values->size());
@@ -290,6 +357,184 @@ void ClipPropertiesPanel::refreshChangedFields() {
     }
 
     pendingUpdates.clear();
+}
+
+
+QWidget *ClipPropertiesPanel::buildShaderStackPage() {
+    auto *page = new QWidget();
+    auto *layout = new QVBoxLayout(page);
+
+    // shaderStack / computeShaders は rebuild() のスナップショットで取得済み。
+    stackList = new QListWidget();
+    layout->addWidget(stackList);
+
+    auto *addRow = new QHBoxLayout();
+    auto *shaderCombo = new QComboBox();
+    for (const auto &info : computeShaders) {
+        shaderCombo->addItem(info.name.isEmpty() ? info.shaderId() : info.name, info.shaderId());
+    }
+    addRow->addWidget(shaderCombo);
+    auto *addButton = new QPushButton(tr("Add"));
+    addButton->setEnabled(!computeShaders.isEmpty());
+    addRow->addWidget(addButton);
+    layout->addLayout(addRow);
+
+    auto *editRow = new QHBoxLayout();
+    auto *removeButton = new QPushButton(tr("Remove"));
+    auto *upButton = new QPushButton(tr("Up"));
+    auto *downButton = new QPushButton(tr("Down"));
+    editRow->addWidget(removeButton);
+    editRow->addWidget(upButton);
+    editRow->addWidget(downButton);
+    editRow->addStretch();
+    layout->addLayout(editRow);
+
+    entryProperties = new QWidget();
+    new QVBoxLayout(entryProperties);
+    layout->addWidget(entryProperties);
+    layout->addStretch();
+
+    connect(addButton, &QPushButton::clicked, this, [this, shaderCombo]() {
+        const int index = shaderCombo->currentIndex();
+        if (index < 0 || index >= computeShaders.size()) {
+            return;
+        }
+        const auto &info = computeShaders[index];
+        ShaderStackEntryData entry;
+        entry.pluginId = info.pluginId;
+        entry.localId = info.localId;
+        for (const auto &property : info.properties) {
+            entry.properties[property.key.toStdString()] = property.defaultValue;
+        }
+        shaderStack.append(entry);
+        submitShaderStack();
+        refreshStackList(shaderStack.size() - 1);
+    });
+    connect(removeButton, &QPushButton::clicked, this, [this]() {
+        const int row = stackList->currentRow();
+        if (row < 0 || row >= shaderStack.size()) {
+            return;
+        }
+        shaderStack.removeAt(row);
+        submitShaderStack();
+        refreshStackList(std::min(row, static_cast<int>(shaderStack.size()) - 1));
+    });
+    connect(upButton, &QPushButton::clicked, this, [this]() {
+        const int row = stackList->currentRow();
+        if (row <= 0 || row >= shaderStack.size()) {
+            return;
+        }
+        shaderStack.swapItemsAt(row, row - 1);
+        submitShaderStack();
+        refreshStackList(row - 1);
+    });
+    connect(downButton, &QPushButton::clicked, this, [this]() {
+        const int row = stackList->currentRow();
+        if (row < 0 || row + 1 >= shaderStack.size()) {
+            return;
+        }
+        shaderStack.swapItemsAt(row, row + 1);
+        submitShaderStack();
+        refreshStackList(row + 1);
+    });
+    connect(stackList, &QListWidget::currentRowChanged, this, [this](int) { rebuildEntryProperties(); });
+
+    refreshStackList(shaderStack.isEmpty() ? -1 : 0);
+    return page;
+}
+
+void ClipPropertiesPanel::refreshStackList(int selectIndex) {
+    if (!stackList) {
+        return;
+    }
+    const QSignalBlocker blocker(stackList);
+    stackList->clear();
+    for (const auto &entry : shaderStack) {
+        QString label = entry.shaderId();
+        for (const auto &info : computeShaders) {
+            if (info.pluginId == entry.pluginId && info.localId == entry.localId) {
+                label = info.name.isEmpty() ? label : info.name;
+                break;
+            }
+        }
+        stackList->addItem(label);
+    }
+    if (selectIndex >= 0 && selectIndex < stackList->count()) {
+        stackList->setCurrentRow(selectIndex);
+    }
+    rebuildEntryProperties();
+}
+
+void ClipPropertiesPanel::rebuildEntryProperties() {
+    if (!entryProperties) {
+        return;
+    }
+    auto *layout = qobject_cast<QVBoxLayout *>(entryProperties->layout());
+    if (!layout) {
+        return;
+    }
+    QLayoutItem *item;
+    while ((item = layout->takeAt(0)) != nullptr) {
+        if (item->widget()) {
+            item->widget()->deleteLater();
+        }
+        delete item;
+    }
+
+    const int row = stackList ? stackList->currentRow() : -1;
+    if (row < 0 || row >= shaderStack.size()) {
+        return;
+    }
+    const auto &entry = shaderStack[row];
+    const ComputeShaderInfoData *info = nullptr;
+    for (const auto &candidate : computeShaders) {
+        if (candidate.pluginId == entry.pluginId && candidate.localId == entry.localId) {
+            info = &candidate;
+            break;
+        }
+    }
+    if (!info) {
+        layout->addWidget(new QLabel(tr("Shader not loaded: %1").arg(entry.shaderId())));
+        return;
+    }
+    for (const auto &property : info->properties) {
+        auto *rowWidget = new QWidget();
+        auto *rowLayout = new QHBoxLayout(rowWidget);
+        rowLayout->setContentsMargins(0, 0, 0, 0);
+        rowLayout->addWidget(new QLabel(property.label));
+        rowLayout->addStretch();
+
+        const QString key = property.key;
+        widget::FieldBinding binding;
+        binding.getValue = [this, row, key, defaultValue = property.defaultValue]() -> FieldValue {
+            if (row < 0 || row >= shaderStack.size()) {
+                return defaultValue;
+            }
+            const auto it = shaderStack[row].properties.find(key.toStdString());
+            return it != shaderStack[row].properties.end() ? it->second : defaultValue;
+        };
+        binding.setValue = [this, row, key](const FieldValue &value) {
+            if (row < 0 || row >= shaderStack.size()) {
+                return;
+            }
+            shaderStack[row].properties[key.toStdString()] = value;
+            submitShaderStack();
+        };
+        rowLayout->addWidget(widget::FieldControlFactory::createControl(property, binding));
+        layout->addWidget(rowWidget);
+    }
+}
+
+void ClipPropertiesPanel::submitShaderStack() {
+    for (const auto &clipId : clipIds) {
+        auto result = setShaderStack(commandQueue, timelineId, clipId, shaderStack);
+        if (result.isError()) {
+            auto err = result.getError();
+            qWarning() << "ClipPropertiesPanel: setShaderStack failed:"
+                       << QString::fromStdString(err.value_or("unknown error"));
+        }
+    }
+    commandQueue.sendAll();
 }
 
 } // namespace esotereel::window

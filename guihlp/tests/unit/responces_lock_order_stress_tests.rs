@@ -28,14 +28,25 @@ extern "C" fn cb_mark_dirty(_id: TimelineId) {
     DIRTY_CALLS.fetch_add(1, Ordering::Relaxed);
 }
 extern "C" fn cb_on_connected() {}
+extern "C" fn cb_on_assets_changed() {}
 
 fn make_state() -> Arc<ClientState> {
     let callbacks = crate::GuiCallbacks {
         on_test: cb_on_test,
         mark_dirty_timeline: cb_mark_dirty,
         on_connected: cb_on_connected,
+        on_assets_changed: cb_on_assets_changed,
     };
-    Arc::new(ClientState::new(callbacks, Directories::new(None, None)))
+    // ClientState::new はセッションマーカーを data_dir へ書くため、実データ
+    // ディレクトリではなくプロセス専用の一時ワークディレクトリを使う。
+    let working_dir = std::env::temp_dir().join(format!(
+        "esotereel-guihlp-lock-order-test-{}",
+        std::process::id()
+    ));
+    Arc::new(ClientState::new(
+        callbacks,
+        Directories::new(None, Some(working_dir)),
+    ))
 }
 
 /// 本番のネットワーク受信と同じ経路（rkyv シリアライズ -> archived ->
@@ -52,7 +63,7 @@ fn handle_response(state: &Arc<ClientState>, resp: &Response) {
 
 fn seed_project(state: &Arc<ClientState>) -> (TimelineId, LayerId) {
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(60.0);
+    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
     let metas = project.timelines_meta();
     let layer_id = metas[0].layers[0].id;
     handle_response(state, &Response::ProjectMeta { timelines: metas });

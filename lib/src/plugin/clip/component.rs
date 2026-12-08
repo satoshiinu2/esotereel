@@ -4,14 +4,17 @@ use anyhow::{Context, bail};
 use rhai::Dynamic;
 use serde::{Deserialize, Serialize};
 
+use crate::decode::probe::probe_media;
+use crate::plugin::property::path::PropertyPath;
 pub use crate::plugin::property::{
     CapabilityCall, ComponentCapability, PropertyKey, PropertySchema, parse::PropertySchemaRaw,
     value::FieldValue,
 };
-use crate::plugin::property::path::PropertyPath;
 use crate::plugin::script::api::PluginRenderContext;
+use crate::plugin::script::file_drop::FileDropContext;
 use crate::plugin::script::props::ComponentProps;
-use crate::plugin::{NamespacedID, PluginLoader};
+use crate::plugin::{NamespacedID, PluginLoader, PluginPermission};
+use crate::project::{Resolution, TimelineTick};
 use crate::project::clip::ClipBindingValue;
 
 /// コンポーネントが実行する処理のタイミング（フック）。
@@ -49,26 +52,28 @@ pub struct ComponentDefinition {
     /// コンポーネントが自身のプロパティを宣言し、ClipInstance は各コンポーネントの
     /// プロパティを保持する。スケジューラがスクリプトへ渡す props は
     /// サンドボックス化されており、自コンポーネントのプロパティ（ローカル名）と、
-    /// `[[requires]]` で宣言した依存先の capability に紐づくプロパティだけが解決できる。
+    /// `[[requires]]` で宣言した依存先コンポーネントのプロパティだけが解決できる。
     #[serde(default)]
     pub properties: Vec<PropertySchema>,
     /// 他コンポーネントへの依存宣言（`[[requires]]`）。
-    /// スクリプトへ渡る props では、自プロパティに加えて、ここで宣言した依存先の
-    /// capability に紐づくプロパティだけが `name` で参照できる。
+    /// スクリプトへ渡る props では、自プロパティに加えて、ここで宣言した
+    /// 依存先コンポーネントのプロパティが `name` で参照できる。
     #[serde(default)]
     pub requires: Vec<ComponentRequire>,
 }
 
 /// コンポーネントが他のコンポーネントへ宣言する依存。
 ///
-/// 依存先はコンポーネント ID ではなく capability で解決する（AGENTS.md §9）。
+/// 依存先は capability ではなくコンポーネント ID で直接指定する。
 /// デフォルトは任意依存で、満たせない場合は props に現れない。
 /// `required = true` の依存が kind の構成で満たせなければ定義解決時にエラーになる。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ComponentRequire {
-    /// 依存先の値を props に混ぜるときのローカル名。
+    /// 依存先の値を props に混ぜるときのローカル名
+    /// （依存先コンポーネントのローカル ID）。
     pub name: String,
-    pub capability: ComponentCapability,
+    /// 依存先コンポーネントの名前空間付き ID。
+    pub component: NamespacedID,
     #[serde(default)]
     pub required: bool,
 }
@@ -94,6 +99,9 @@ impl ComponentDefinition {
 #[derive(Debug, Clone)]
 pub struct RuntimeDefinition {
     pub kind_id: NamespacedID,
+
+    // TODO: ComponentCapability2ComponentDefinition HashMap
+    // fuck linear search in hot path
     pub components: Vec<ComponentDefinition>,
 }
 
@@ -132,55 +140,38 @@ impl RuntimeDefinition {
         PropertyPath::from(property.key.clone()).child(member).ok()
     }
 
-    /// `[[requires]]` の依存先を capability で解決する単一の規則。
+    /// `[[requires]]` の依存先をコンポーネント ID で解決する単一の規則。
     ///
-    /// 構成コンポーネントを宣言順に（依存元自身を除いて）探し、最初に一致したものを
-    /// 返す。Scheduler の props 構築と、必須依存の検証（`resolve_definition`）は
-    /// この規則を共有する。満たせない場合は `None`。
+    /// 構成コンポーネントの中から、依存元自身を除いて、依存先 ID に一致する
+    /// コンポーネントを探す。Scheduler の props 構築と、必須依存の検証
+    /// （`resolve_definition`）はこの規則を共有する。満たせない場合は `None`。
     pub fn resolve_requirement<'a>(
         &'a self,
         owner: &ComponentDefinition,
         require: &ComponentRequire,
     ) -> Option<RequirementResolution<'a>> {
-        for component in &self.components {
-            if component.id == owner.id {
-                continue;
-            }
-            for schema in &component.properties {
-                if schema.capability.as_ref() == Some(&require.capability) {
-                    return Some(RequirementResolution::Property { component, schema });
-                }
-                if let Some(member) = schema.member_key_by_capability(&require.capability) {
-                    return Some(RequirementResolution::Member {
-                        component,
-                        schema,
-                        member,
-                    });
-                }
-            }
-            if component.capabilities.contains(&require.capability) {
-                return Some(RequirementResolution::DeclaredOnly { component });
-            }
-        }
-        None
+        let component = self
+            .components
+            .iter()
+            .find(|component| component.id != owner.id && component.id == require.component)?;
+        Some(match component.properties.as_slice() {
+            [] => RequirementResolution::DeclaredOnly { component },
+            [schema] => RequirementResolution::Property { component, schema },
+            _ => RequirementResolution::Properties { component },
+        })
     }
 }
 
-/// `[[requires]]` の解決結果。依存先コンポーネントと、capability に紐づく対象を示す。
+/// `[[requires]]` の解決結果。依存先コンポーネントと、渡す値を示す。
 pub enum RequirementResolution<'a> {
-    /// プロパティ自体が capability を宣言している。値全体が依存先として渡る。
+    /// 依存先がプロパティを1つだけ持つ。その値全体が依存先として渡る。
     Property {
         component: &'a ComponentDefinition,
         schema: &'a PropertySchema,
     },
-    /// グループプロパティのメンバーが capability を宣言している。
-    /// そのメンバーの値だけが依存先として渡る。
-    Member {
-        component: &'a ComponentDefinition,
-        schema: &'a PropertySchema,
-        member: &'a str,
-    },
-    /// コンポーネント自体が capability を持つ。渡す値はないが必須依存は満たす。
+    /// 依存先が複数のプロパティを持つ。プロパティキーを名前とする Map が渡る。
+    Properties { component: &'a ComponentDefinition },
+    /// 依存先がプロパティを持たない。渡す値はないが必須依存は満たす。
     DeclaredOnly { component: &'a ComponentDefinition },
 }
 
@@ -292,13 +283,12 @@ impl ComponentRegistry {
         };
         for component in &definition.components {
             for require in &component.requires {
-                if require.required
-                    && definition.resolve_requirement(component, require).is_none()
+                if require.required && definition.resolve_requirement(component, require).is_none()
                 {
                     bail!(
-                        "component `{}` requires capability `{:?}` as `{}` but no component of kind `{}` provides it",
+                        "component `{}` requires component `{}` as `{}` but no component of kind `{}` provides it",
                         component.id.full(),
-                        require.capability,
+                        require.component.full(),
                         require.name,
                         kind_id.full()
                     );
@@ -336,10 +326,12 @@ pub(crate) struct ComponentDefinitionRaw {
 }
 
 /// TOML の `[[requires]]` の中間表現。
+///
+/// `name` が依存先コンポーネントの ID そのもの（ローカル ID、または
+/// `plugin:local` 形式の名前空間付き ID）で、props での参照名にもなる。
 #[derive(Debug, Clone, serde::Deserialize)]
 pub(crate) struct ComponentRequireRaw {
     pub name: String,
-    pub capability: String,
     #[serde(default)]
     pub required: bool,
 }
@@ -362,32 +354,38 @@ impl ComponentDefinitionRaw {
         for raw in &self.properties {
             properties.push(PropertySchema::parse_for_component(raw.clone(), &id)?);
         }
+        PropertySchema::validate_properties(&properties)
+            .with_context(|| format!("invalid properties in component `{}`", id.full()))?;
         let mut requires = Vec::new();
         let mut require_names = HashSet::new();
         for raw in &self.requires {
-            crate::plugin::property::validate_local_name(&raw.name).with_context(|| {
-                format!("invalid require name `{}` in `{}`", raw.name, id.full())
-            })?;
-            if properties.iter().any(|p| p.key.name() == raw.name) {
-                bail!(
-                    "require name `{}` collides with a property of `{}`",
-                    raw.name,
-                    id.full()
-                );
-            }
-            if !require_names.insert(raw.name.clone()) {
-                bail!("duplicate require name `{}` in `{}`", raw.name, id.full());
-            }
-            let capability = raw.capability.parse().with_context(|| {
+            // `name` は依存先コンポーネントの ID（同一プラグイン内ならローカル
+            // ID、他プラグインなら名前空間付き ID）。props での参照名はその
+            // ローカル ID になる。
+            let component = resolve_namespaced(&raw.name, plugin_id).with_context(|| {
                 format!(
-                    "invalid require capability `{}` in `{}`",
-                    raw.capability,
+                    "invalid require component `{}` in `{}`",
+                    raw.name,
                     id.full()
                 )
             })?;
+            let name = component.local_id().to_string();
+            crate::plugin::property::validate_local_name(&name).with_context(|| {
+                format!("invalid require name `{}` in `{}`", raw.name, id.full())
+            })?;
+            if properties.iter().any(|p| p.key.name() == name) {
+                bail!(
+                    "require name `{}` collides with a property of `{}`",
+                    name,
+                    id.full()
+                );
+            }
+            if !require_names.insert(name.clone()) {
+                bail!("duplicate require name `{}` in `{}`", name, id.full());
+            }
             requires.push(ComponentRequire {
-                name: raw.name.clone(),
-                capability,
+                name,
+                component,
                 required: raw.required,
             });
         }
@@ -433,6 +431,16 @@ pub fn parse_component_definitions(
     Ok(map)
 }
 
+/// FileDropHandler の実行結果です。
+#[derive(Debug, Default)]
+pub struct FileDropOutcome {
+    /// 初期プロパティ（既定値にハンドラの戻り値をマージ済み）。
+    pub properties: HashMap<PropertyKey, ClipBindingValue>,
+    /// ハンドラが `ctx.set_clip_duration` で指定したクリップ長（秒）。
+    /// 未指定なら `None` で、呼び出し側が既定の長さを使います。
+    pub clip_duration_seconds: Option<f64>,
+}
+
 /// コンポーネントの能力を順に実行するスケジューラ。
 ///
 /// ComponentDefinition に登録された能力（frame-provider, prefetchable など）を、
@@ -474,9 +482,7 @@ impl Scheduler {
         // 失敗はログに残したうえで最初のエラーを返す（呼び出し側の警告は維持する）。
         let mut first_error: Option<anyhow::Error> = None;
         for component in &definition.components {
-            if let Err(error) =
-                self.run_component(loader, properties, definition, component, ctx)
-            {
+            if let Err(error) = self.run_component(loader, properties, definition, component, ctx) {
                 log::error!(
                     "component `{}` failed, continuing with the rest: {error:#}",
                     component.id
@@ -492,13 +498,110 @@ impl Scheduler {
         }
     }
 
-    /// FileDropHandler の戻り値を初期プロパティとして適用します。
+    /// クリップがタイムライン上で移動・左エッジ変更されたことを、対応能力を
+    /// 持つコンポーネントに通知する。
+    ///
+    /// 各コンポーネントの関数は `(props, delta_ticks)` を受け取り、プロパティ
+    /// パッチ（プロパティパス → 値）を返す。返されたパッチは呼び出し側が
+    /// クリップにマージする。コア側はプロパティ ID をハードコードせず、
+    /// プラグインが宣言する能力と返されるパスに従う（AGENTS.md 第9条）。
+    pub fn notify_clip_move_observable(
+        &self,
+        loader: &PluginLoader,
+        definition: &RuntimeDefinition,
+        properties: &HashMap<PropertyKey, ClipBindingValue>,
+        delta_ticks: TimelineTick,
+    ) -> anyhow::Result<Vec<(PropertyPath, ClipBindingValue)>> {
+        let mut patches: Vec<(PropertyPath, ClipBindingValue)> = Vec::new();
+
+        for component in &definition.components {
+            if !component
+                .capabilities
+                .contains(&ComponentCapability::ClipMoveObservable)
+            {
+                continue;
+            }
+            let CapabilityCall::ClipMoveObservable { fn_name } =
+                ComponentCapability::ClipMoveObservable.call()
+            else {
+                continue;
+            };
+            let Some(script) = loader.get_component_script(&component.id) else {
+                continue;
+            };
+            let Some(engine) = loader.plugin_engine(component.id.plugin_id()) else {
+                log::warn!(
+                    "plugin `{}` not found for clip-move-observable",
+                    component.id.full()
+                );
+                continue;
+            };
+
+            let Ok(props) =
+                ComponentProps::build_from_properties(definition, properties, component)
+            else {
+                log::warn!(
+                    "failed to build props for component `{}`",
+                    component.id.full()
+                );
+                continue;
+            };
+
+            let Ok(result) =
+                script.call::<Dynamic>(engine, fn_name, (props.clone(), delta_ticks))
+            else {
+                log::warn!("clip-move-observable `{}` failed", component.id.full());
+                continue;
+            };
+
+            let Some(returned) = result.try_cast::<rhai::Map>() else {
+                log::warn!(
+                    "clip-move-observable `{}` did not return a property map",
+                    component.id.full()
+                );
+                continue;
+            };
+
+            for (address, value) in returned {
+                let Ok(path) = PropertyPath::parse_in_context(&address.to_string(), &component.id)
+                else {
+                    log::warn!(
+                        "invalid property address `{address}` returned by `{}`",
+                        component.id.full()
+                    );
+                    continue;
+                };
+                let Ok(field_value) = dynamic_to_field_value(value) else {
+                    log::warn!(
+                        "invalid property value for `{address}` returned by `{}`",
+                        component.id.full()
+                    );
+                    continue;
+                };
+                patches.push((path, ClipBindingValue::Static(field_value)));
+            }
+        }
+
+        Ok(patches)
+    }
+
+    /// FileDropHandler を実行し、戻り値を初期プロパティとして適用します。
+    ///
+    /// ハンドラにはパスだけでなく素材の寸法・長さと配置設定を持つ
+    /// `FileDropContext` を渡します。メディア情報のプローブは `media`
+    /// 権限がある場合だけ行い、無い場合は寸法・長さが `()` になります。
+    /// `canvas` はドロップ先タイムラインの解像度です。クリップ長は
+    /// プロパティではないため、ハンドラが `ctx.set_clip_duration` で
+    /// 指定した秒数を結果に含めて返します（tick への変換はタイムラインの
+    /// tps を知る呼び出し側の責務です）。
     pub fn file_drop_properties(
         &self,
         loader: &PluginLoader,
         kind_id: &NamespacedID,
         source_path: &str,
-    ) -> anyhow::Result<HashMap<PropertyKey, ClipBindingValue>> {
+        fit_to_screen: bool,
+        canvas: Resolution,
+    ) -> anyhow::Result<FileDropOutcome> {
         let definition = loader.resolve_component_definition(kind_id)?;
         let handlers: Vec<_> = definition
             .components
@@ -529,8 +632,21 @@ impl Scheduler {
         let engine = loader
             .plugin_engine(handler.id.plugin_id())
             .ok_or_else(|| anyhow::anyhow!("plugin `{}` not found", handler.id.plugin_id()))?;
+        let media = if loader.plugin_allows(handler.id.plugin_id(), PluginPermission::Media) {
+            let media = probe_media(std::path::Path::new(source_path));
+            if media.is_none() {
+                log::warn!(
+                    "could not probe media info for dropped file `{source_path}`; \
+                     size and duration will be unavailable to the handler"
+                );
+            }
+            media
+        } else {
+            None
+        };
+        let context = FileDropContext::new(source_path.to_owned(), media, fit_to_screen, canvas);
         let result = script
-            .call::<Dynamic>(engine, fn_name, (source_path.to_owned(),))
+            .call::<Dynamic>(engine, fn_name, (context.clone(),))
             .with_context(|| format!("file-drop-handler `{}` failed", handler.id.full()))?;
         let FieldValue::Map(returned_properties) = dynamic_to_field_value(result)? else {
             anyhow::bail!(
@@ -580,7 +696,10 @@ impl Scheduler {
             merge_field_value(default_value, value, &schema.key.to_string())?;
         }
 
-        Ok(properties)
+        Ok(FileDropOutcome {
+            properties,
+            clip_duration_seconds: context.clip_duration_seconds(),
+        })
     }
 
     fn run_component(
@@ -597,9 +716,7 @@ impl Scheduler {
         };
         let engine = loader
             .plugin_engine(component.id.plugin_id())
-            .ok_or_else(|| {
-                anyhow::anyhow!("plugin `{}` not found", component.id.plugin_id())
-            })?;
+            .ok_or_else(|| anyhow::anyhow!("plugin `{}` not found", component.id.plugin_id()))?;
 
         // props はサンドボックス化する: 自プロパティと [[requires]] 宣言分の
         // 依存だけが解決できる（例: video の描画スクリプトは requires 経由で
@@ -663,6 +780,20 @@ fn merge_field_value_with_depth(
     if depth > MAX_VALUE_DEPTH {
         anyhow::bail!("handler returned a value nested too deeply at `{property_path}`");
     }
+    // FileDropHandler はアセット参照を文字列（パスまたは UUID）でしか
+    // 返せない。AssetRef スロットへの文字列は、UUID 形式なら参照として
+    // 取り込む。生パスは登録を伴うため、作成経路（core の clip_add_core）が
+    // 登録して AssetRef へ確定させる前提で、文字列のままスロットへ残す。
+    if matches!(default, FieldValue::AssetRef(_)) {
+        if let FieldValue::String(text) = &returned {
+            let parsed = text.parse::<crate::project::ids::AssetRef>().ok();
+            *default = match parsed {
+                Some(id) => FieldValue::AssetRef(id),
+                None => returned,
+            };
+            return Ok(());
+        }
+    }
     match (default, returned) {
         (FieldValue::Map(default_values), FieldValue::Map(returned_values)) => {
             for (key, returned_value) in returned_values {
@@ -707,6 +838,9 @@ fn merge_field_value_with_depth(
         (FieldValue::Path(default_value), FieldValue::Path(returned_value)) => {
             *default_value = returned_value;
         }
+        (FieldValue::AssetRef(default_value), FieldValue::AssetRef(returned_value)) => {
+            *default_value = returned_value;
+        }
         (FieldValue::Color(default_value), FieldValue::Color(returned_value)) => {
             *default_value = returned_value;
         }
@@ -730,6 +864,7 @@ fn field_value_kind(value: &FieldValue) -> &'static str {
         FieldValue::Color(_) => "color",
         FieldValue::Array(_) => "array",
         FieldValue::Map(_) => "map",
+        FieldValue::AssetRef(_) => "asset-ref",
     }
 }
 

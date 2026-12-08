@@ -27,14 +27,12 @@ properties = [
 
 [[components.requires]]
 name = "transform"
-capability = "transformable"
 required = true
 
 # components/transform.toml
 [[components]]
 id = "transform"
 name = "Transform"
-capabilities = ["transformable"]
 editor = "transform"
 properties = [
   { key = "transform", label = "Transform",
@@ -44,7 +42,6 @@ properties = [
       { key = "rotation", label = "Rotation", kind = { type = "array", item_kind = { type = "float", step = 0.1 } }, default = [0.0, 0.0, 0.0] },
       { key = "scale", label = "Scale", kind = { type = "array", item_kind = { type = "float", step = 0.1 } }, default = [1.0, 1.0, 1.0] },
     ],
-    capability = "transformable",
     default = { position = [0.0, 0.0, 0.0], rotation = [0.0, 0.0, 0.0], scale = [1.0, 1.0, 1.0] } },
 ]
 
@@ -55,12 +52,10 @@ name = "Video"
 
 [[components.requires]]
 name = "media"
-capability = "frame-provider"
 required = true
 
 [[components.requires]]
 name = "transform"
-capability = "transformable"
 required = true
 ```
 
@@ -86,7 +81,6 @@ capability は「コンポーネントが何を提供できるか」の宣言で
 |--------|------|----------|------------------|
 | `frame-provider` | 時刻に対応する映像フレームを供給する | `render_frame` | Evaluate |
 | `audio-provider` | 音声データを供給する | `render_audio` | Evaluate |
-| `transformable` | 位置・回転・拡大縮小を提供する | `get_transform` | Process |
 | `timeline-positionable` | タイムライン上での位置・長さ編集を提供する | `get_timeline_position` | Process |
 | `prefetchable` | データの先読みを提供する | `prefetch` | Prefetch |
 | `keyframeable` | キーフレーム編集を提供する | `get_keyframes` | Process |
@@ -106,12 +100,12 @@ capability は「コンポーネントが何を提供できるか」の宣言で
 Prepare → Prefetch → Evaluate → Process → Finalize
 ```
 
-現在の実装で標準関数が割り当てられているのは Prefetch（`prefetch`）、Evaluate（`render_frame`、`render_audio`）、Process（`get_transform`、`get_timeline_position`、`get_keyframes`）です。Prepare と Finalize に対応する capability は現時点では存在しません。
+現在の実装で標準関数が割り当てられているのは Prefetch（`prefetch`）、Evaluate（`render_frame`、`render_audio`）、Process（`get_timeline_position`、`get_keyframes`）です。Prepare と Finalize に対応する capability は現時点では存在しません。
 
 描画時の実行は `Scheduler`（`lib/src/plugin/clip/component.rs`）が行います。
 
 1. クリップ種別が宣言するコンポーネント列を、宣言順に実行対象コンポーネントの一覧とする（第 4 節）
-2. コンポーネントごとに、スクリプトへ渡す `props` を構築する。`props` はサンドボックス化されており、自コンポーネントのプロパティ（`:#` 形式で参照）と、`[[requires]]` で宣言した依存先の capability に紐づくプロパティ（宣言名で参照）だけが解決できます（第 4.1 節）。兄弟コンポーネントのプロパティは、依存を宣言しない限り参照できません
+2. コンポーネントごとに、スクリプトへ渡す `props` を構築する。`props` はサンドボックス化されており、自コンポーネントのプロパティ（`:#` 形式で参照）と、`[[requires]]` で宣言した依存先コンポーネントのプロパティ（依存先のローカル ID で参照）だけが解決できます（第 4.1 節）。兄弟コンポーネントのプロパティは、依存を宣言しない限り参照できません
 3. capability をフックタイミング順に並べ替え、対応する標準関数を順に呼び出す
 
 > **注意**: 現在の Scheduler は標準関数の戻り値を破棄します。描画結果は、後述する描画コンテキスト（`ctx`）へのメソッド呼び出しという副作用で返してください（[スクリプト API リファレンス](script-api.md)）。
@@ -123,26 +117,24 @@ Prepare → Prefetch → Evaluate → Process → Finalize
 - 同じコンポーネントが複数回書かれても、実行リストには 1 回だけ現れます（最初の出現位置が優先されます）
 - 存在しないコンポーネントを書いた場合、解決時にエラーになります
 
-`plugins/std` の例では、クリップ種別 `video` が `components = ["media", "transform", "video"]` を宣言します。`video` コンポーネントは自プロパティを持たず、描画スクリプトと `frame-provider` 能力を持ち、`[[requires]]` で media と transform に依存します。`transform` コンポーネント自体はスクリプトを持たず、`transformable` 能力と GUI エディタ（`transform`）の宣言、および変換プロパティを提供します。コンポーネントは特定のクリップ種別に属さない独立した部品なので、他のクリップ種別からも同じコンポーネントを構成に含めて再利用できます。
+`plugins/std` の例では、クリップ種別 `video` が `components = ["media", "transform", "video"]` を宣言します。`video` コンポーネントは自プロパティを持たず、描画スクリプトと `frame-provider` 能力を持ち、`[[requires]]` で media と transform に依存します。`transform` コンポーネント自体はスクリプトを持たず、GUI エディタ（`transform`）の宣言と変換プロパティを提供します。コンポーネントは特定のクリップ種別に属さない独立した部品なので、他のクリップ種別からも同じコンポーネントを構成に含めて再利用できます。
 
 ### 4.1 依存宣言（`[[requires]]`）
 
-コンポーネントのスクリプトが他コンポーネントのプロパティを必要とする場合、`[[requires]]` で依存を宣言します。依存先はコンポーネント ID ではなく capability で解決されます。
+コンポーネントのスクリプトが他コンポーネントのプロパティを必要とする場合、`[[requires]]` で依存を宣言します。依存先は capability ではなくコンポーネント ID で直接指定します。
 
 ```toml
 [[components.requires]]
 name = "transform"
-capability = "transformable"
 required = true
 ```
 
 | フィールド | 型 | 必須 | 説明 |
 |------------|------|------|------|
-| `name` | 文字列 | ○ | 依存先の値を `props` で参照するときのローカル名。自コンポーネントのプロパティ名と重なるとエラーになります。requires 同士の重複もエラーです |
-| `capability` | 文字列 | ○ | 依存する capability。構成コンポーネントの中から、この capability を宣言するプロパティ（またはメンバー、またはコンポーネント自体）が解決されます |
-| `required` | 真偽値 | ― | 既定は `false`（任意依存）。`true` の場合、kind の構成で依存が満たせなければ定義の解決時にエラーになります。任意依存が満たせない場合は、その名前へのアクセスが `()` を返します（`props.has()` で有無を確認できます） |
+| `name` | 文字列 | ○ | 依存先コンポーネントの ID。同一プラグイン内ならローカル ID、他プラグインなら `plugin:local` 形式の名前空間付き ID を書きます。依存先の値は `props` でこのローカル ID で参照します。自コンポーネントのプロパティ名と重なるとエラーになります。requires 同士の重複もエラーです |
+| `required` | 真偽値 | ― | 既定は `false`（任意依存）。`true` の場合、kind の構成に依存先が含まれなければ定義の解決時にエラーになります。任意依存が満たせない場合は、その名前へのアクセスが `()` を返します（`props.has()` で有無を確認できます） |
 
-`props` で参照できるのは、依存先の全プロパティではなく、宣言した capability に紐づく値だけです。プロパティが capability を宣言していればそのプロパティの値全体が、グループのメンバーが宣言していればそのメンバーの値だけが、`name` で参照できます。コンポーネント自体が capability を持つ場合は、参照できる値はありません（必須依存の充足だけが意味を持ちます）。
+`props` で参照できるのは依存先コンポーネントのプロパティです。依存先がプロパティを1つだけ持つ場合はその値全体が、複数持つ場合はプロパティ名をキーとする Map が、`name` で参照できます。依存先がプロパティを持たない場合は、参照できる値はありません（必須依存の充足だけが意味を持ちます）。
 
 ## 5. プロパティスキーマ
 
@@ -172,6 +164,7 @@ required = true
 | `string` | ― | 文字列 | |
 | `enum` | `options`（必須） | 選択肢のうち 1 つ（文字列） | `options` が空だとエラー |
 | `filepath` | `extensions`（任意） | 文字列、または文字列の配列 | ファイルパス。値はパスの集合として保持されます |
+| `asset-ref` | ― | UUID 文字列（空文字列は未設定） | アセットレジストリへの参照。値は文字列ではなく `AssetRef` 型として保持され、未設定は nil UUID で表されます |
 | `color` | ― | `"#RRGGBB"` または `"#RRGGBBAA"` 文字列 | |
 | `array` | `item_kind`（必須） | 要素の配列 | `item_kind` には任意の kind を再帰的に書けます |
 | `map` | `value_kind`（必須）, `known_keys`（任意） | キー → 値のテーブル | `known_keys` を指定すると、それ以外のキーは既定値の変換時に読み飛ばされます |
@@ -187,6 +180,7 @@ required = true
 | `int` / `float` | `0`（範囲に収まらない場合は最も近い境界値） |
 | `enum` | `options` の先頭 |
 | `string` / `filepath` | 空文字列 |
+| `asset-ref` | 未設定（nil UUID） |
 | `color` | `#FFFFFF` |
 | `array` | 空の配列 |
 | `map` | 空のテーブル |
@@ -200,9 +194,8 @@ required = true
 
 - media コンポーネントのプロパティ `media`（group）に `capability = "frame-provider"` を宣言し、このプロパティがメディア情報の提供者であることを示す
 - そのメンバーは各フィールド自身が `capability` を宣言する（`source` に `"media-source"`、`source_offset` に `"media-offset-provider"`）
-- transform コンポーネントのプロパティ `transform`（group。メンバーは `position` / `rotation` / `scale`）には `capability = "transformable"` を宣言する
 
-レンダラー側は、`frame-provider` 能力を持つプロパティからメディア情報を読みます。ソースパスのメンバーキーは `media-source` 能力を宣言するメンバーから、オフセットのメンバーキーは `media-offset-provider` から解決されます。どちらかが宣言されていない場合、そのクリップは描画されません（警告ログが出力されます）。
+レンダラー側は、`frame-provider` 能力を持つプロパティからメディア情報を読みます。ソース参照のメンバーキーは `media-source` 能力を宣言するメンバーから、オフセットのメンバーキーは `media-offset-provider` から解決されます。`media-source` のメンバーは `asset-ref` 型で宣言し、値はアセットレジストリ経由で実パスへ解決されます。どちらかが宣言されていない場合、そのクリップは描画されません（警告ログが出力されます）。
 
 #### プロパティアドレス
 

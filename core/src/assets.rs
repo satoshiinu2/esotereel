@@ -6,7 +6,11 @@ use std::{
     sync::Arc,
 };
 
-use esotereel_lib::{decode::growing::UploadProgress, dirs::Directories, project::ids::AssetRef};
+use esotereel_lib::{
+    decode::growing::UploadProgress,
+    dirs::Directories,
+    project::{asset::hash_file_blake3, ids::AssetRef},
+};
 
 /// 進行中のアップロード1件分の転送状態。
 struct UploadSession {
@@ -17,6 +21,12 @@ struct UploadSession {
     client_id: u32,
     /// 到着済み接頭辞と完了/中断を読み側と共有する進捗。
     progress: Arc<UploadProgress>,
+    /// 受信しながら回す BLAKE3 ハッシュ。先頭から連続して届いた
+    /// 接頭辞だけを対象にし、接頭辞が途切れた場合は `None` になり
+    /// 完了時にファイルを読み直して計算します。
+    hasher: Option<blake3::Hasher>,
+    /// ハッシュ済みの先頭からの連続バイト数。
+    hashed_len: u64,
 }
 
 impl Drop for UploadSession {
@@ -79,9 +89,38 @@ impl UploadManager {
                 total_size,
                 client_id,
                 progress: Arc::new(UploadProgress::new(total_size)),
+                hasher: Some(blake3::Hasher::new()),
+                hashed_len: 0,
             },
         );
         Ok(())
+    }
+
+    /// 外部ファイルを管理ストレージへコピーし、保存先パスを返します。
+    ///
+    /// 保存先はアップロードと同じ配置（アセット ID ごとのディレクトリ
+    /// 配下にファイル名のまま）です。同名ファイルが既にあれば、
+    /// アップロード開始時と同じく置き換えます。コピー元が保存先
+    /// そのものだった場合はコピーしません。
+    pub fn copy_to_managed_storage(
+        &self,
+        asset_id: AssetRef,
+        source: &Path,
+    ) -> anyhow::Result<PathBuf> {
+        let file_name = source
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| anyhow::anyhow!("asset source `{}` has no file name", source.display()))?;
+        let file_name = validate_file_name(file_name)?;
+        let dir = self.root_dir.join(asset_id.to_string());
+        fs::create_dir_all(&dir)?;
+        let path = dir.join(&file_name);
+        let already_in_place = path.exists()
+            && fs::canonicalize(&path).ok() == fs::canonicalize(source).ok();
+        if !already_in_place {
+            fs::copy(source, &path)?;
+        }
+        Ok(path)
     }
 
     /// 指定クライアントの未完了セッションをすべて破棄します。
@@ -144,14 +183,38 @@ impl UploadManager {
         }
         file.write_all(data)?;
         session.progress.record_range(offset, data.len() as u64);
+
+        // 受信しながら BLAKE3 を回す。対象は先頭から連続した接頭辞だけ。
+        // 順不同で後ろが先に届いた分はハッシュせず、完了時の読み直しに任せる。
+        // ハッシュ済み範囲への書き込み（再送で内容が変わりうる）は
+        // incremental な計算を無効化し、完了時の読み直しへ落とす。
+        let mut invalidate = false;
+        if let Some(hasher) = session.hasher.as_mut() {
+            if offset == session.hashed_len {
+                hasher.update(data);
+                session.hashed_len += data.len() as u64;
+            } else if offset < session.hashed_len {
+                invalidate = true;
+            }
+        }
+        if invalidate {
+            session.hasher = None;
+        }
         Ok(())
     }
 
-    /// アップロードの完了を検証し、登録用に（ファイル名, 保存先パス）を返す。
+    /// アップロードの完了を検証し、登録用に（ファイル名, 保存先パス, BLAKE3 ハッシュ）を返す。
+    ///
+    /// ハッシュは受信しながら計算したものを使い、順不同の受信で接頭辞が
+    /// 途切れた場合だけ完了時にファイルを読み直して計算します
+    /// （順序通りの受信では追加 I/O は発生しません）。
     ///
     /// 宣言された総サイズと受信量・実ファイルサイズが一致しない場合はエラーにし、
     /// セッションは残す（不足分のチャンクを送って再試行できる）。
-    pub fn complete(&mut self, asset_id: AssetRef) -> anyhow::Result<(String, PathBuf)> {
+    pub fn complete(
+        &mut self,
+        asset_id: AssetRef,
+    ) -> anyhow::Result<(String, PathBuf, blake3::Hash)> {
         let session = self
             .sessions
             .get(&asset_id)
@@ -179,11 +242,16 @@ impl UploadManager {
 
         session.progress.finish();
 
+        let hash = match &session.hasher {
+            Some(hasher) if session.hashed_len == session.total_size => hasher.finalize(),
+            _ => hash_file_blake3(&session.path)?,
+        };
+
         let session = self
             .sessions
             .remove(&asset_id)
             .ok_or_else(|| anyhow::anyhow!("asset `{asset_id}` has no active upload"))?;
-        Ok((session.file_name.clone(), session.path.clone()))
+        Ok((session.file_name.clone(), session.path.clone(), hash))
     }
 }
 
