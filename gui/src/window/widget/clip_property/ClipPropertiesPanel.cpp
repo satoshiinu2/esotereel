@@ -14,15 +14,38 @@
 #include <QListWidget>
 #include <QPushButton>
 #include <QMap>
+#include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QVBoxLayout>
 #include <functional>
 
 namespace esotereel::window {
+namespace {
+
+// タブページをスクロール可能にする。パネルを狭くしても行がはみ出して
+// 操作不能にならず、横スクロールで全コントロールに届く。
+QWidget *wrapInScrollArea(QWidget *page) {
+    auto *scrollArea = new QScrollArea();
+    scrollArea->setWidgetResizable(true);
+    scrollArea->setFrameShape(QFrame::NoFrame);
+    scrollArea->setWidget(page);
+    return scrollArea;
+}
+
+// 行ラベル。狭いときは折り返して、コントロール側の幅を確保する。
+QLabel *rowLabel(const QString &text) {
+    auto *label = new QLabel(text);
+    label->setWordWrap(true);
+    return label;
+}
+
+} // namespace
 
 ClipPropertiesPanel::ClipPropertiesPanel(ClientState *state, esotereel::CommandQueue &commandQueue, QWidget *parent)
     : QWidget(parent), state(state), commandQueue(commandQueue) {
+    // 狭くしてもラベル＋コントロールが成立する下限。これ以下には潰れない。
+    setMinimumWidth(220);
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
 
@@ -41,11 +64,20 @@ void ClipPropertiesPanel::setClips(const TimelineId timelineId, const std::vecto
 // 今はそれぞれ独立した行として並ぶ(ペアで1行にまとめるのは将来の改善点)。
 QWidget *ClipPropertiesPanel::buildRow(const ClipPropertySchema &field) {
     auto *row = new QWidget();
-    auto *rowLayout = new QHBoxLayout(row);
+    // 配列（vec3 等）は成分を1行に並べる幅が要るので、ラベルを上段に置いて
+    // コントロールを行の全幅に広げる。それ以外はラベル左＋コントロール右。
+    const bool fullWidth = field.kindType == esotereel_gui_helper::SettingsFieldType::Array;
+    QBoxLayout *rowLayout = fullWidth ? static_cast<QBoxLayout *>(new QVBoxLayout(row))
+                                      : static_cast<QBoxLayout *>(new QHBoxLayout(row));
     rowLayout->setContentsMargins(0, 0, 0, 0);
+    if (fullWidth) {
+        rowLayout->setSpacing(2);
+    }
 
-    rowLayout->addWidget(new QLabel(field.label));
-    rowLayout->addStretch();
+    rowLayout->addWidget(rowLabel(field.label));
+    if (!fullWidth) {
+        rowLayout->addStretch();
+    }
 
     const QString key = field.key;
 
@@ -247,11 +279,12 @@ void ClipPropertiesPanel::rebuild() {
         }
         auto *page = new QWidget();
         auto *layout = new QVBoxLayout(page);
+        layout->setContentsMargins(6, 6, 6, 6);
         appendFields(layout, children, 1);
         layout->addStretch();
-        topTabs->addTab(page, root);
+        topTabs->addTab(wrapInScrollArea(page), root);
     }
-    topTabs->addTab(buildShaderStackPage(), tr("Effects"));
+    topTabs->addTab(wrapInScrollArea(buildShaderStackPage()), tr("Effects"));
 }
 
 void ClipPropertiesPanel::refreshChangedFields() {
@@ -363,6 +396,7 @@ void ClipPropertiesPanel::refreshChangedFields() {
 QWidget *ClipPropertiesPanel::buildShaderStackPage() {
     auto *page = new QWidget();
     auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(6, 6, 6, 6);
 
     // shaderStack / computeShaders は rebuild() のスナップショットで取得済み。
     stackList = new QListWidget();
@@ -370,6 +404,9 @@ QWidget *ClipPropertiesPanel::buildShaderStackPage() {
 
     auto *addRow = new QHBoxLayout();
     auto *shaderCombo = new QComboBox();
+    // 狭いときはコンボ側が縮み、Add ボタンが押し出されないようにする。
+    shaderCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    shaderCombo->setMinimumContentsLength(6);
     for (const auto &info : computeShaders) {
         shaderCombo->addItem(info.name.isEmpty() ? info.shaderId() : info.name, info.shaderId());
     }
@@ -499,10 +536,18 @@ void ClipPropertiesPanel::rebuildEntryProperties() {
     }
     for (const auto &property : info->properties) {
         auto *rowWidget = new QWidget();
-        auto *rowLayout = new QHBoxLayout(rowWidget);
+        // buildRow と同じく、配列はラベル上段＋コントロール全幅。
+        const bool fullWidth = property.kindType == esotereel_gui_helper::SettingsFieldType::Array;
+        QBoxLayout *rowLayout = fullWidth ? static_cast<QBoxLayout *>(new QVBoxLayout(rowWidget))
+                                          : static_cast<QBoxLayout *>(new QHBoxLayout(rowWidget));
         rowLayout->setContentsMargins(0, 0, 0, 0);
-        rowLayout->addWidget(new QLabel(property.label));
-        rowLayout->addStretch();
+        if (fullWidth) {
+            rowLayout->setSpacing(2);
+        }
+        rowLayout->addWidget(rowLabel(property.label));
+        if (!fullWidth) {
+            rowLayout->addStretch();
+        }
 
         const QString key = property.key;
         widget::FieldBinding binding;
