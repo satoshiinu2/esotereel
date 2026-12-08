@@ -5,9 +5,11 @@ use std::{
 
 use colored::Colorize;
 use esotereel_lib::{
+    StreamState,
     decode::streamplayer::{FetchState, StreamPlayer},
-    plugin::{property::PropertyKey, NamespacedID},
+    plugin::{NamespacedID, property::PropertyKey},
     project::{
+        Project, Resolution,
         asset::AssetEntry,
         autosave::AutosaveGeneration,
         clip::{Clip, ClipBindingValue},
@@ -15,11 +17,9 @@ use esotereel_lib::{
         layer::LayerMeta,
         layer_outline::{Meta, OutlineNode},
         timeline::TimelineMeta,
-        Project,
     },
     responces::ArchivedResponse,
     util::result::{EsotereelError, EsotereelResult, LockExt},
-    StreamState,
 };
 use log::info;
 
@@ -80,6 +80,10 @@ pub(super) fn on_responce_recveve(
                     TimelineMeta {
                         id: archived.id,
                         fps: archived.fps,
+                        resolution: Resolution {
+                            width: archived.resolution.width,
+                            height: archived.resolution.height,
+                        },
                         layers: layer_metas,
                         outline,
                     }
@@ -115,9 +119,7 @@ pub(super) fn on_responce_recveve(
             // AssetRef 型の値で届くので、文字列の解釈も要らない。
             let deserialized: Vec<(LayerId, Clip)> = clips
                 .iter()
-                .map(|(layer_id, archived_clip)| {
-                    (*layer_id, deserialize_validated(archived_clip))
-                })
+                .map(|(layer_id, archived_clip)| (*layer_id, deserialize_validated(archived_clip)))
                 .collect();
 
             let mut project_guard = project_arc.write_or_err()?;
@@ -251,6 +253,30 @@ pub(super) fn on_responce_recveve(
             drop(project_guard);
             (fn_ptr)(*timeline_id);
         }
+        ArchivedResponse::UpdateTimelineResolution {
+            timeline_id,
+            width,
+            height,
+        } => {
+            let (project_arc, fn_ptr) = project_and_callback(state);
+            let mut project_guard = project_arc.write_or_err()?;
+            let project = project_guard
+                .as_mut()
+                .ok_or(EsotereelError::ProjectNotFound)?;
+
+            {
+                let timeline = project
+                    .timeline_mut(*timeline_id)
+                    .ok_or(EsotereelError::TimelineNotFound(*timeline_id))?;
+
+                // ミラー側の差分記録は使わない（クライアントは差分を送らない）が、
+                // 解像度の反映は set_resolution に一本化する。
+                timeline.set_resolution(Resolution::new(*width, *height));
+            }
+
+            drop(project_guard);
+            (fn_ptr)(*timeline_id);
+        }
         ArchivedResponse::RemoveLayer {
             timeline_id,
             layer_ids,
@@ -269,8 +295,8 @@ pub(super) fn on_responce_recveve(
                 for archived_id in layer_ids.iter() {
                     let id: LayerId = deserialize_validated(archived_id);
                     timeline.remove_layer_local(id); // サーバー側のremove_layerと違い、
-                                                     // parentのchildren書き換えは不要
-                                                     // (親も別途upsertで送られてくるので)
+                    // parentのchildren書き換えは不要
+                    // (親も別途upsertで送られてくるので)
                 }
             }
 
@@ -299,8 +325,7 @@ pub(super) fn on_responce_recveve(
                     timeline.apply_outline_folder_meta(*id, meta);
                 }
                 for (parent, kids) in children.iter() {
-                    let parent: Option<LayerFolderId> =
-                        deserialize_validated(parent);
+                    let parent: Option<LayerFolderId> = deserialize_validated(parent);
                     let kids: Vec<OutlineNode> = deserialize_validated(kids);
                     timeline.apply_outline_children(parent, kids);
                 }
@@ -401,8 +426,7 @@ pub(super) fn on_responce_recveve(
             fetched_ranges,
             generation: _,
         } => {
-            let fetched_ranges: Vec<Range<f64>> =
-                deserialize_validated(fetched_ranges);
+            let fetched_ranges: Vec<Range<f64>> = deserialize_validated(fetched_ranges);
 
             let stream_players = stream_players_of(state);
             if let Some(mut player) = stream_players.get_mut(resource_id) {

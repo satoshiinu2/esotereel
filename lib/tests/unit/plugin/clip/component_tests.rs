@@ -218,7 +218,7 @@ fn file_drop_values_merge_into_defaults_and_reject_unknown_fields() {
         ("source".to_string(), FieldValue::String(String::new())),
         (
             "source_offset".to_string(),
-            FieldValue::String("0".to_string()),
+            FieldValue::Int(0),
         ),
     ]));
     let returned = FieldValue::Map(std::collections::BTreeMap::from([(
@@ -237,7 +237,7 @@ fn file_drop_values_merge_into_defaults_and_reject_unknown_fields() {
             ),
             (
                 "source_offset".to_string(),
-                FieldValue::String("0".to_string())
+                FieldValue::Int(0)
             ),
         ]))
     );
@@ -256,14 +256,16 @@ fn file_drop_values_merge_into_defaults_and_reject_unknown_fields() {
 
 #[test]
 fn file_drop_handler_returns_property_map() {
-    let engine = rhai::Engine::new();
+    let mut engine = rhai::Engine::new();
+    crate::plugin::script::file_drop::register_file_drop_api(&mut engine);
     let ast = engine
         .compile(
             r#"
-                    fn handle_file_drop(source_path) {
+                    fn handle_file_drop(ctx) {
+                        ctx.set_clip_duration(2.5);
                         #{
                             "std:media#media": #{
-                                source: source_path,
+                                source: ctx.path,
                             },
                         }
                     }
@@ -275,13 +277,20 @@ fn file_drop_handler_returns_property_map() {
         available_functions: vec!["handle_file_drop".to_string()],
     };
 
+    let context = crate::plugin::script::file_drop::FileDropContext::new(
+        "/media/clip.mp4".to_string(),
+        Some(crate::decode::probe::MediaInfo {
+            width: Some(640),
+            height: Some(360),
+            duration_seconds: Some(2.5),
+        }),
+        false,
+        crate::project::Resolution::default(),
+    );
     let result = script
-        .call::<Dynamic>(
-            &engine,
-            "handle_file_drop",
-            ("/media/clip.mp4".to_string(),),
-        )
+        .call::<Dynamic>(&engine, "handle_file_drop", (context.clone(),))
         .unwrap();
+    assert_eq!(context.clip_duration_seconds(), Some(2.5));
     let FieldValue::Map(properties) = dynamic_to_field_value(result).unwrap() else {
         panic!("handler should return a property map");
     };
@@ -588,4 +597,100 @@ script = "video.rhai"
     );
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+/// std プラグインの media.rhai が、ドロップ時に素材サイズとクリップ長を
+/// セットすること（設定で画面いっぱいにも切り替わること）。
+#[test]
+fn std_media_file_drop_sets_size_and_clip_duration() {
+    let mut engine = rhai::Engine::new();
+    crate::plugin::script::file_drop::register_file_drop_api(&mut engine);
+    let ast = engine
+        .compile(include_str!(
+            "../../../../../plugins/std/components/media.rhai"
+        ))
+        .unwrap();
+    let script = crate::plugin::script::CompiledScript {
+        ast,
+        available_functions: vec!["handle_file_drop".to_string()],
+    };
+    let media = Some(crate::decode::probe::MediaInfo {
+        width: Some(640),
+        height: Some(360),
+        duration_seconds: Some(2.5),
+    });
+    let scale_of = |properties: &FieldValue| -> Vec<FieldValue> {
+        let FieldValue::Map(properties) = properties else {
+            panic!("handler should return a property map");
+        };
+        let FieldValue::Map(transform) = properties.get("std:transform#transform").unwrap() else {
+            panic!("transform property should be a map");
+        };
+        let FieldValue::Array(scale) = transform.get("scale").unwrap() else {
+            panic!("scale should be an array");
+        };
+        scale.clone()
+    };
+
+    // 既定（素材のピクセル数）: scale は素材寸法そのまま、長さは素材に合わせる。
+    let context = crate::plugin::script::file_drop::FileDropContext::new(
+        "/media/clip.mp4".to_string(),
+        media,
+        false,
+        crate::project::Resolution::default(),
+    );
+    let result = script
+        .call::<Dynamic>(&engine, "handle_file_drop", (context.clone(),))
+        .unwrap();
+    assert_eq!(
+        scale_of(&dynamic_to_field_value(result).unwrap()),
+        vec![
+            FieldValue::Float(640.0),
+            FieldValue::Float(360.0),
+            FieldValue::Float(1.0)
+        ]
+    );
+    assert_eq!(context.clip_duration_seconds(), Some(2.5));
+
+    // 画面いっぱい: 縦横比を保ってキャンバス（既定 1920x1080）に収める。
+    let settings = crate::settings::AppSettings {
+        clip_drop_fit_to_screen: true,
+        ..crate::settings::AppSettings::default()
+    };
+    let context = crate::plugin::script::file_drop::FileDropContext::new(
+        "/media/clip.mp4".to_string(),
+        media,
+        settings.clip_drop_fit_to_screen,
+        crate::project::Resolution::new(
+            settings.clip_canvas_width as u32,
+            settings.clip_canvas_height as u32,
+        ),
+    );
+    let result = script
+        .call::<Dynamic>(&engine, "handle_file_drop", (context.clone(),))
+        .unwrap();
+    assert_eq!(
+        scale_of(&dynamic_to_field_value(result).unwrap()),
+        vec![
+            FieldValue::Float(1920.0),
+            FieldValue::Float(1080.0),
+            FieldValue::Float(1.0)
+        ]
+    );
+
+    // メディア情報が取れない場合はサイズも長さも触らない。
+    let context = crate::plugin::script::file_drop::FileDropContext::new(
+        "/media/unknown.bin".to_string(),
+        None,
+        false,
+        crate::project::Resolution::default(),
+    );
+    let result = script
+        .call::<Dynamic>(&engine, "handle_file_drop", (context.clone(),))
+        .unwrap();
+    let FieldValue::Map(properties) = dynamic_to_field_value(result).unwrap() else {
+        panic!("handler should return a property map");
+    };
+    assert!(!properties.contains_key("std:transform#transform"));
+    assert_eq!(context.clip_duration_seconds(), None);
 }

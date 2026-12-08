@@ -85,6 +85,15 @@ pub struct AppSettings {
     pub autosave_generations: u32,
     /// オートセーブ全体の容量上限（バイト）。超えたら古い世代から削除します。
     pub autosave_max_total_bytes: u64,
+    /// ファイルドロップ時にクリップを画面（キャンバス）いっぱいに
+    /// 配置するかどうか。`false` なら素材のピクセル数の大きさで配置します。
+    pub clip_drop_fit_to_screen: bool,
+    /// 新規タイムラインの既定解像度の幅（ピクセル）。
+    /// ドロップ時の `ctx.canvas` は各タイムラインが持つ解像度で、
+    /// ここは新規作成時の初期値としてだけ使います。
+    pub clip_canvas_width: u64,
+    /// 新規タイムラインの既定解像度の高さ（ピクセル）。
+    pub clip_canvas_height: u64,
 }
 
 impl Default for AppSettings {
@@ -97,6 +106,9 @@ impl Default for AppSettings {
             autosave_interval_secs: 300,
             autosave_generations: 5,
             autosave_max_total_bytes: 1024 * 1024 * 1024,
+            clip_drop_fit_to_screen: false,
+            clip_canvas_width: 1920,
+            clip_canvas_height: 1080,
         }
     }
 }
@@ -293,6 +305,39 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             category: vec!["Core".to_string(), "Logging".to_string()],
             label: "Log ID Filters".to_string(),
             core_backed: true,
+        },
+        SettingKeyInfo {
+            key: "clip.drop_fit_to_screen".to_string(),
+            scope: SettingScope::Overridable,
+            kind: FieldTypeKind::Bool,
+            default_value: Some(FieldValue::Bool(false)),
+            category: vec!["Clip".to_string()],
+            label: "Fit dropped clips to screen".to_string(),
+            core_backed: false,
+        },
+        SettingKeyInfo {
+            key: "clip.canvas_width".to_string(),
+            scope: SettingScope::Overridable,
+            kind: FieldTypeKind::Int {
+                min: Some(1),
+                max: None,
+            },
+            default_value: Some(FieldValue::Int(1920)),
+            category: vec!["Clip".to_string()],
+            label: "Clip canvas width (pixels)".to_string(),
+            core_backed: false,
+        },
+        SettingKeyInfo {
+            key: "clip.canvas_height".to_string(),
+            scope: SettingScope::Overridable,
+            kind: FieldTypeKind::Int {
+                min: Some(1),
+                max: None,
+            },
+            default_value: Some(FieldValue::Int(1080)),
+            category: vec!["Clip".to_string()],
+            label: "Clip canvas height (pixels)".to_string(),
+            core_backed: false,
         },
     ]
 }
@@ -689,6 +734,14 @@ impl AppSettings {
                 defaults.autosave_max_total_bytes as i64,
             )
             .max(0) as u64,
+            clip_drop_fit_to_screen: match resolved.get("clip.drop_fit_to_screen") {
+                Some(FieldValue::Bool(v)) => *v,
+                _ => defaults.clip_drop_fit_to_screen,
+            },
+            clip_canvas_width: int("clip.canvas_width", defaults.clip_canvas_width as i64)
+                .max(0) as u64,
+            clip_canvas_height: int("clip.canvas_height", defaults.clip_canvas_height as i64)
+                .max(0) as u64,
         }
     }
 }

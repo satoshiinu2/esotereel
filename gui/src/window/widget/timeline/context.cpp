@@ -7,10 +7,14 @@
 using LayerId = esotereel_gui_helper::LayerId;
 
 #include <QContextMenuEvent>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QEvent>
+#include <QFormLayout>
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QMenu>
+#include <QSpinBox>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -87,6 +91,10 @@ void TimelineCanvasWidget::contextMenuEvent(QContextMenuEvent *e) {
             } else {
                 QAction *clipAddAction = menu.addAction("Add clip");
                 QObject::connect(clipAddAction, &QAction::triggered, this, [pos, this]() { this->addClipAt(pos); });
+
+                QAction *resolutionAction = menu.addAction("Timeline resolution...");
+                QObject::connect(resolutionAction, &QAction::triggered, this,
+                                 [this]() { this->setTimelineResolution(); });
 
                 QAction *clipTestAction = menu.addAction("request test");
                 QObject::connect(clipTestAction, &QAction::triggered, this, [this]() { this->debugProjectLog(); });
@@ -237,5 +245,51 @@ void TimelineCanvasWidget::addClipAt(const QPoint &local) {
 
 void TimelineCanvasWidget::debugProjectLog() {
     this->windowState.state->requests().debugProjectLog();
+}
+
+void TimelineCanvasWidget::setTimelineResolution() {
+    uint32_t currentWidth = 0;
+    uint32_t currentHeight = 0;
+
+    // 現在値をロック期間内に読む
+    {
+        auto projectResult = windowState.state->getProject();
+        if (projectResult.isError())
+            return;
+        auto project = std::move(projectResult.unwrap());
+        if (!project.isValid())
+            return;
+        auto timeline = project.timelineOf(this->timelineId);
+        currentWidth = timeline.resolutionWidth();
+        currentHeight = timeline.resolutionHeight();
+    } // <-- ロック解放
+
+    QDialog dialog(this);
+    dialog.setWindowTitle("Timeline resolution");
+    auto *layout = new QFormLayout(&dialog);
+    auto *widthBox = new QSpinBox(&dialog);
+    widthBox->setRange(1, 7680);
+    widthBox->setValue(static_cast<int>(currentWidth));
+    auto *heightBox = new QSpinBox(&dialog);
+    heightBox->setRange(1, 4320);
+    heightBox->setValue(static_cast<int>(currentHeight));
+    layout->addRow("Width", widthBox);
+    layout->addRow("Height", heightBox);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    // ロックを持たない状態でネットワークへリクエスト
+    auto result = commandQueue.setTimelineResolution(
+        this->timelineId, static_cast<uint32_t>(widthBox->value()),
+        static_cast<uint32_t>(heightBox->value()));
+    if (result.isError()) {
+        auto err = result.getError();
+        qWarning() << "TimelineCanvasWidget: setTimelineResolution failed:" << QString::fromStdString(*err);
+    }
 }
 } // namespace esotereel::window

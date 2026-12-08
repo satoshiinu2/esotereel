@@ -1,4 +1,5 @@
 use super::*;
+use crate::project::Resolution;
 use std::collections::HashMap;
 
 use crate::plugin::NamespacedID;
@@ -9,8 +10,7 @@ use crate::project::clip::{ClipBindingValue, ShaderStackEntry};
 
 /// テスト用の一時ディレクトリを作成し、そのパスを返します。
 fn test_dir() -> PathBuf {
-    let dir = std::env::temp_dir()
-        .join(format!("esotereel-save-test-{}", uuid::Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("esotereel-save-test-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&dir).unwrap();
     dir
 }
@@ -22,18 +22,13 @@ fn test_dir() -> PathBuf {
 /// 所有規則（チャンク 0: 0〜29_999、チャンク 1: 30_000〜）も検証できるようにします。
 fn sample_project() -> (Project, crate::project::ids::TimelineId) {
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(30.0);
+    let timeline_id = project.insert_timeline(30.0, Resolution::new(1920, 1080));
 
     let folder_id = project
         .insert_folder_in_timeline(timeline_id, None, None, "Folder".to_string())
         .unwrap();
     let nested_layer_id = project
-        .insert_layer_in_timeline(
-            timeline_id,
-            Some(folder_id),
-            None,
-            "Nested".to_string(),
-        )
+        .insert_layer_in_timeline(timeline_id, Some(folder_id), None, "Nested".to_string())
         .unwrap();
     let first_layer_id = *project
         .timeline_ref(timeline_id)
@@ -54,7 +49,7 @@ fn sample_project() -> (Project, crate::project::ids::TimelineId) {
                 ),
                 (
                     "source_offset".to_string(),
-                    FieldValue::String("0".to_string()),
+                    FieldValue::Int(0),
                 ),
             ]
             .into_iter()
@@ -173,9 +168,8 @@ fn read_tree(dir: &Path) -> BTreeMap<PathBuf, serde_json::Value> {
                 let text = fs::read_to_string(&path).unwrap();
                 out.insert(
                     relative,
-                    serde_json::from_str(&text).unwrap_or_else(|_| {
-                        panic!("{} is not valid JSON", path.display())
-                    }),
+                    serde_json::from_str(&text)
+                        .unwrap_or_else(|_| panic!("{} is not valid JSON", path.display())),
                 );
             }
         }
@@ -228,9 +222,12 @@ fn save_load_round_trip_preserves_project() {
 
     // チャンクマニフェスト: 開始位置で 0 / 1 に分かれ、max_end は
     // チャンク 0 内の長いクリップの終了位置（29_000 + 5_000）になる。
-    let timeline_text =
-        fs::read_to_string(dir.join("timelines").join(timeline_id.to_string()).join("timeline.json"))
-            .unwrap();
+    let timeline_text = fs::read_to_string(
+        dir.join("timelines")
+            .join(timeline_id.to_string())
+            .join("timeline.json"),
+    )
+    .unwrap();
     let timeline_json: serde_json::Value = serde_json::from_str(&timeline_text).unwrap();
     let chunks = timeline_json["chunks"].as_array().unwrap();
     assert_eq!(chunks.len(), 2);
@@ -250,12 +247,61 @@ fn save_load_round_trip_preserves_project() {
 
     // IdGenerator が復元され、新規 ID が既存と衝突しない。
     let mut reloaded = loaded.project;
-    let new_id = reloaded.insert_timeline(24.0);
+    let new_id = reloaded.insert_timeline(24.0, Resolution::new(1920, 1080));
     assert_ne!(new_id, timeline_id);
     assert_eq!(reloaded.timeline_count(), 2);
 
     fs::remove_dir_all(&dir).unwrap();
     fs::remove_dir_all(&dir2).unwrap();
+}
+
+/// save → load でタイムラインの解像度が保たれ、解像度を持たない
+/// 旧ファイルは既定解像度で読めること。
+#[test]
+fn save_load_round_trip_preserves_timeline_resolution() {
+    let dir = test_dir();
+    let mut project = Project::new();
+    let timeline_id = project.insert_timeline(30.0, Resolution::new(1920, 1080));
+    project
+        .timeline_mut(timeline_id)
+        .unwrap()
+        .set_resolution(crate::project::Resolution::new(1280, 720));
+    save_project(&project, &dir).unwrap();
+
+    let loaded = load_project(&dir).unwrap();
+    assert_eq!(
+        loaded
+            .project
+            .timeline_ref(timeline_id)
+            .unwrap()
+            .resolution(),
+        crate::project::Resolution::new(1280, 720)
+    );
+
+    // timeline.json から resolution を消した旧形式も既定解像度で読める。
+    let timeline_path = dir
+        .join("timelines")
+        .join(timeline_id.to_string())
+        .join("timeline.json");
+    let mut timeline_json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&timeline_path).unwrap()).unwrap();
+    timeline_json.as_object_mut().unwrap().remove("resolution");
+    fs::write(
+        &timeline_path,
+        serde_json::to_string_pretty(&timeline_json).unwrap(),
+    )
+    .unwrap();
+    let loaded = load_project(&dir).unwrap();
+    assert_eq!(
+        loaded
+            .project
+            .timeline_ref(timeline_id)
+            .unwrap()
+            .resolution(),
+        Resolution::new(1920, 1080)
+    );
+
+    fs::remove_dir_all(&dir).unwrap();
 }
 
 /// ファイルのバージョンに対する判定が、段階（revision / minor / major）に
@@ -327,7 +373,7 @@ fn load_reports_version_status_for_newer_files() {
 fn save_load_round_trip_preserves_asset_ref_values() {
     let dir = test_dir();
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(30.0);
+    let timeline_id = project.insert_timeline(30.0, Resolution::new(1920, 1080));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -335,20 +381,19 @@ fn save_load_round_trip_preserves_asset_ref_values() {
         .next()
         .unwrap()
         .0;
-    let asset_id = project.register_asset(Path::new("/media/clip1.mp4")).unwrap();
+    let asset_id = project
+        .register_asset(Path::new("/media/clip1.mp4"))
+        .unwrap();
 
     let mut properties = HashMap::new();
     properties.insert(
         PropertyKey::parse("std:media#media").unwrap(),
         ClipBindingValue::Static(FieldValue::Map(
             [
-                (
-                    "source".to_string(),
-                    FieldValue::AssetRef(asset_id),
-                ),
+                ("source".to_string(), FieldValue::AssetRef(asset_id)),
                 (
                     "source_offset".to_string(),
-                    FieldValue::String("0".to_string()),
+                    FieldValue::Int(0),
                 ),
             ]
             .into_iter()

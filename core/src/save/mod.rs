@@ -18,6 +18,7 @@ use std::{
 use esotereel_lib::{
     plugin::{
         NamespacedID, PluginLoader,
+        clip::component::ComponentCapability,
         property::{PropertyPath, value::FieldValue},
     },
     project::{
@@ -33,7 +34,6 @@ use esotereel_lib::{
     util::result::{EsotereelError, LockExt, MutexExt},
 };
 
-use crate::project::MediaPropertyPaths;
 use crate::state::ServerState;
 
 pub mod autosave;
@@ -172,7 +172,12 @@ pub fn used_asset_refs(project: &Project, loader: &PluginLoader) -> HashSet<Asse
                 loader
                     .resolve_component_definition(&clip.kind_id)
                     .ok()
-                    .and_then(|definition| MediaPropertyPaths::resolve(&definition).source)
+                    .and_then(|definition| {
+                        definition.member_path(
+                            &ComponentCapability::FrameProvider,
+                            &ComponentCapability::MediaSource,
+                        )
+                    })
             });
             let Some(source_path) = source_path else {
                 continue;
@@ -204,7 +209,12 @@ pub fn convert_legacy_media_sources(project: &mut Project, loader: &PluginLoader
                 loader
                     .resolve_component_definition(&clip.kind_id)
                     .ok()
-                    .and_then(|definition| MediaPropertyPaths::resolve(&definition).source)
+                    .and_then(|definition| {
+                        definition.member_path(
+                            &ComponentCapability::FrameProvider,
+                            &ComponentCapability::MediaSource,
+                        )
+                    })
             });
             let Some(source_path) = source_path else {
                 continue;

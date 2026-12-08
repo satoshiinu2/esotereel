@@ -62,4 +62,10 @@ void CommandQueue::addFolder(TimelineId timelineId, std::optional<uint64_t> pare
                                              parentLayerId.value_or(0), insertIndex.has_value(),
                                              insertIndex.value_or(0), StringView::fromStdString(name));
 }
+
+Result<void> CommandQueue::setTimelineResolution(TimelineId timelineId, uint32_t width,
+                                                 uint32_t height) noexcept {
+    return Result<void>(
+        esotereel_gui_helper::req_cmd_set_timeline_resolution(ptr_queue, timelineId, width, height));
+}
 } // namespace esotereel
