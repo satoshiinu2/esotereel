@@ -17,7 +17,7 @@
 #include <QSpinBox>
 
 #include "ffi/Assets.h"
-#include "ffi/Settings.h"
+#include "ffi/SettingsFiles.h"
 #include "window/dialog/property/FieldControlFactory.h"
 
 using namespace esotereel;
