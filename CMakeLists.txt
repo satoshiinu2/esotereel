@@ -270,3 +270,87 @@ if(WIN32)
 
     add_dependencies(setup_windows_dev esotereel_gui)
 endif()
+
+# ========== Linux パッケージング (deb / rpm) ==========
+# システム Qt に依存するパッケージ。AppImage と違い Qt はバンドルしない。
+if(LINUX)
+    include(GNUInstallDirs)
+
+    # バージョンは git タグから取る。タグが無い間は 0.0.0+git<短縮ハッシュ>。
+    find_package(Git QUIET)
+    set(ESOTEREEL_VERSION "0.0.0+nogit")
+    if(GIT_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
+        execute_process(
+            COMMAND ${GIT_EXECUTABLE} rev-parse --short HEAD
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+            OUTPUT_VARIABLE _esotereel_sha
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET)
+        execute_process(
+            COMMAND ${GIT_EXECUTABLE} describe --tags --match "v*" --abbrev=0
+            WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+            OUTPUT_VARIABLE _esotereel_tag
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET)
+        if(_esotereel_tag MATCHES "^v([0-9]+\\.[0-9]+\\.[0-9]+)$")
+            set(_esotereel_base "${CMAKE_MATCH_1}")
+            execute_process(
+                COMMAND ${GIT_EXECUTABLE} describe --tags --match "v*" --exact-match HEAD
+                WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+                OUTPUT_VARIABLE _esotereel_exact
+                OUTPUT_STRIP_TRAILING_WHITESPACE
+                ERROR_QUIET
+                RESULT_VARIABLE _esotereel_exact_result)
+            if(_esotereel_exact_result EQUAL 0)
+                set(ESOTEREEL_VERSION "${_esotereel_base}")
+            elseif(_esotereel_sha)
+                set(ESOTEREEL_VERSION "${_esotereel_base}+git${_esotereel_sha}")
+            endif()
+        elseif(_esotereel_sha)
+            set(ESOTEREEL_VERSION "0.0.0+git${_esotereel_sha}")
+        endif()
+    endif()
+    message(STATUS "Esotereel version: ${ESOTEREEL_VERSION}")
+
+    # 実行ファイルは lib 下のプライベート配置にし、/usr/bin には
+    # APPDIR を指すランチャーを置く (lib/src/dirs.rs の install_dir 参照)。
+    configure_file(
+        "${CMAKE_SOURCE_DIR}/installer/linux/esotereel.sh.in"
+        "${CMAKE_BINARY_DIR}/esotereel-launcher"
+        @ONLY)
+    install(PROGRAMS "${CMAKE_BINARY_DIR}/esotereel-launcher"
+        DESTINATION "${CMAKE_INSTALL_BINDIR}" RENAME esotereel)
+    install(PROGRAMS "$<TARGET_FILE:esotereel_gui>"
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/esotereel" RENAME esotereel)
+    install(PROGRAMS "${GUI_HLP_LIB}" DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+    install(DIRECTORY "${CMAKE_SOURCE_DIR}/plugins/"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/esotereel/std_plugins")
+    install(FILES "${CMAKE_SOURCE_DIR}/installer/linux/esotereel.desktop"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
+    install(FILES "${CMAKE_SOURCE_DIR}/installer/icon.png"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps"
+        RENAME esotereel.png)
+    install(FILES "${CMAKE_SOURCE_DIR}/LICENSE"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/doc/esotereel" RENAME copyright)
+
+    set(CPACK_PACKAGE_NAME "esotereel")
+    set(CPACK_PACKAGE_VENDOR "satoshiinu2")
+    set(CPACK_PACKAGE_CONTACT "satoshiinu2 <satoshiinu2@users.noreply.github.com>")
+    set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Video editing application with a client-server architecture")
+    set(CPACK_PACKAGE_DESCRIPTION "Esotereel is a video editing application with a client-server architecture.")
+    set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/satoshiinu2/esotereel")
+    set(CPACK_PACKAGE_VERSION "${ESOTEREEL_VERSION}")
+    set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_SOURCE_DIR}/LICENSE")
+
+    set(CPACK_DEBIAN_PACKAGE_SECTION "video")
+    set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
+    set(CPACK_DEBIAN_PACKAGE_HOMEPAGE "https://github.com/satoshiinu2/esotereel")
+    set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+
+    set(CPACK_RPM_PACKAGE_LICENSE "GPL-3.0-only")
+    set(CPACK_RPM_PACKAGE_GROUP "Applications/Multimedia")
+    set(CPACK_RPM_PACKAGE_URL "https://github.com/satoshiinu2/esotereel")
+    set(CPACK_RPM_PACKAGE_RELEASE "1%{?dist}")
+
+    include(CPack)
+endif()
