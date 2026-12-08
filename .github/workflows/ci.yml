@@ -467,7 +467,7 @@ jobs:
         run: |
           set -u
           METAINFO="build/flatpak-builder/files/share/metainfo/net.mreina_tits_leaks.Esotereel.metainfo.xml"
-          DESKTOP="build/flatpak-builder/files/share/applications/esotereel.desktop"
+          DESKTOP="build/flatpak-builder/files/share/applications/net.mreina_tits_leaks.Esotereel.desktop"
           appstreamcli validate --no-net "$METAINFO" | tee "$RUNNER_TEMP/appstream.log" || true
           desktop-file-validate "$DESKTOP"
           if grep -q '^E: ' "$RUNNER_TEMP/appstream.log"; then

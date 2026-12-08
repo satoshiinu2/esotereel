@@ -17,7 +17,7 @@
       GPU shaders. Projects are stored in a folder format with autosave.
     </p>
   </description>
-  <launchable type="desktop-id">esotereel.desktop</launchable>
+  <launchable type="desktop-id">@ESOTEREEL_DESKTOP_ID@.desktop</launchable>
   <url type="homepage">https://github.com/satoshiinu2/esotereel</url>
   <url type="bugtracker">https://github.com/satoshiinu2/esotereel/issues</url>
   <developer id="net.mreina_tits_leaks">

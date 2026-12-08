@@ -355,13 +355,27 @@ if(LINUX)
         COMPONENT esotereel NAMELINK_COMPONENT ads-dev)
     install(DIRECTORY "${CMAKE_SOURCE_DIR}/plugins/"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/esotereel/std_plugins" COMPONENT esotereel)
-    install(FILES "${CMAKE_SOURCE_DIR}/installer/linux/esotereel.desktop"
+    # デスクトップファイルとアイコンは flatpak ではアプリ ID 名でないと
+    # export されない (flatpak-builder が "non-allowed export filename"
+    # として弾く)。deb/rpm は従来通り esotereel 名。
+    if(ESOTEREEL_FLATPAK)
+        set(ESOTEREEL_DESKTOP_ID "net.mreina_tits_leaks.Esotereel")
+    else()
+        set(ESOTEREEL_DESKTOP_ID "esotereel")
+    endif()
+    set(ESOTEREEL_DESKTOP_ICON "${ESOTEREEL_DESKTOP_ID}")
+    configure_file(
+        "${CMAKE_SOURCE_DIR}/installer/linux/esotereel.desktop.in"
+        "${CMAKE_BINARY_DIR}/${ESOTEREEL_DESKTOP_ID}.desktop"
+        @ONLY)
+    install(FILES "${CMAKE_BINARY_DIR}/${ESOTEREEL_DESKTOP_ID}.desktop"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/applications" COMPONENT esotereel)
     # アイコンは各サイズを hicolor に入れる。単一の 1254px を 256x256 に
     # 置くと lintian が寸法違いを指摘するため、実寸のものを入れる。
     foreach(_esotereel_icon_size 16 22 24 32 48 64 128 256 512)
         install(FILES "${CMAKE_SOURCE_DIR}/installer/linux/icons/hicolor/${_esotereel_icon_size}x${_esotereel_icon_size}/apps/esotereel.png"
             DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/${_esotereel_icon_size}x${_esotereel_icon_size}/apps"
+            RENAME "${ESOTEREEL_DESKTOP_ID}.png"
             COMPONENT esotereel)
     endforeach()
     # AppStream metainfo (Flatpak で必須、deb/rpm でもあると良い)。
