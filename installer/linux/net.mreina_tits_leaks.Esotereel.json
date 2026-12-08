@@ -33,7 +33,8 @@
                     "dest": "cbindgen-0.29.4",
                     "sha256": "2ecb53484c9c167ba674026b656d8a27d7657a58e6066aa902bfb1a4aa00ae20",
                     "type": "archive",
-                    "url": "https://static.crates.io/crates/cbindgen/cbindgen-0.29.4.crate"
+                    "url": "https://static.crates.io/crates/cbindgen/cbindgen-0.29.4.crate",
+                    "archive-type": "tar-gzip"
                 },
                 "cbindgen-sources.json"
             ]
