@@ -43,7 +43,7 @@ pub unsafe extern "C" fn wgpuutil_render_frame_offscreen(
         let camera_info = unsafe { &*ptr_camera_info };
 
         // Phase 1: GPUレンダリングコマンドを記録（高速）。
-        // 内部で保持するのは Project の read ロックのみ。
+        // Project の read ロックはスナップショット抽出の間だけ保持される。
         render_frame_offscreen_ffi(
             wgpuutil,
             offscreen,

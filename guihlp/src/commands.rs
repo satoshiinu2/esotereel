@@ -160,6 +160,7 @@ impl CommandQueue {
             duration: 50,
             kind_id,
             properties,
+            drop_source_path: None,
         };
 
         self.enqueue(timeline_id, command);
@@ -248,6 +249,17 @@ impl CommandQueue {
         });
 
         Ok(())
+    }
+
+    pub fn req_cmd_set_timeline_resolution(
+        &mut self,
+        timeline_id: TimelineId,
+        width: u32,
+        height: u32,
+    ) {
+        let command = CommandRequest::SetTimelineResolution { width, height };
+
+        self.enqueue(timeline_id, command);
     }
 
     pub fn req_cmd_add_layer(

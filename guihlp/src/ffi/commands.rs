@@ -314,6 +314,33 @@ pub unsafe extern "C" fn req_cmd_add_clip_from_asset(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn req_cmd_set_timeline_resolution(
+    ptr_queue: *mut CommandQueue,
+    timeline_id: TimelineId,
+    width: u32,
+    height: u32,
+) -> FfiResultVoid {
+    fn inner(
+        ptr_queue: *mut CommandQueue,
+        timeline_id: TimelineId,
+        width: u32,
+        height: u32,
+    ) -> anyhow::Result<()> {
+        if ptr_queue.is_null() {
+            anyhow::bail!(EsotereelError::NullPointer("ptr_queue".to_string()));
+        }
+
+        let queue = unsafe { &mut *ptr_queue };
+        queue.req_cmd_set_timeline_resolution(timeline_id, width, height);
+        Ok(())
+    }
+
+    FfiResultVoid::from_panic_result_result(catch_unwind(AssertUnwindSafe(|| {
+        inner(ptr_queue, timeline_id, width, height)
+    })))
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn req_cmd_add_layer(
     ptr_queue: *mut CommandQueue,
     timeline_id: TimelineId,

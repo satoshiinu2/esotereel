@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::ops::Range;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 use crate::{
     plugin::{
@@ -9,11 +9,11 @@ use crate::{
         script::api::PluginRenderContext,
     },
     project::{
-        Clip, Project,
+        Clip,
         clip::{ClipBindingValue, ShaderStackEntry},
         ids::AssetRef,
     },
-    render::{RenderContext, vertex::Vertex},
+    render::{RenderContext, snapshot::RenderSnapshot, vertex::Vertex},
     util::result::LockExt,
 };
 use glam::Mat4;
@@ -58,7 +58,7 @@ pub struct ClipDeformation<'a> {
 
 /// レンダリングコンテキストから頂点バッチを構築します。
 ///
-/// 各レイヤーの実行順序を走査し、有効なレイヤーに配置されたクリップについて
+/// スナップショット内の描画対象クリップ（実行順）について
 /// コンポーネントスケジューラを実行し、プラグインから頂点バッチを取得します。
 /// シェーダスタックを持つクリップについては、そのバッチ範囲とメディア時刻を
 /// `VertexBuildOutput::deformations` に記録し、描画側で compute 変形を適用します。
@@ -80,18 +80,7 @@ pub fn build_vertices<'a>(ctx: &RenderContext<'a>) -> VertexBuildOutput<'a> {
     let mut batches = vec![];
     let mut deformations = vec![];
 
-    for layer in ctx.timeline.iter_execution_order() {
-        if !layer.enabled {
-            continue;
-        }
-
-        let Some(clip_id) = layer.get_clip_id_at(ctx.current_frame) else {
-            continue;
-        };
-        let Some(clip) = ctx.timeline.get_clip(clip_id) else {
-            continue;
-        };
-
+    for clip in &ctx.snapshot.clips {
         let Ok(loader) = ctx.plugin_loader.read_or_err() else {
             log::warn!("plugin_loader lock poisoned, skipping clip");
             continue;
@@ -130,7 +119,7 @@ pub fn build_vertices<'a>(ctx: &RenderContext<'a>) -> VertexBuildOutput<'a> {
             continue;
         }
 
-        let mut media_time = compute_media_seconds(clip, ctx.timeline.tps, ctx.current_frame);
+        let mut media_time = compute_media_seconds(clip, ctx.snapshot.tps, ctx.current_frame);
         let mut video_source: Option<AssetRef> = None;
 
         if let (Some(media_key), Some(source_member_key), Some(offset_member_key)) =
@@ -150,7 +139,7 @@ pub fn build_vertices<'a>(ctx: &RenderContext<'a>) -> VertexBuildOutput<'a> {
                     })
                     .unwrap_or(0.0);
                 let relative_frame = ctx.current_frame.saturating_sub(clip.position);
-                let seconds = (relative_frame as f64 + source_offset) / ctx.timeline.tps;
+                let seconds = (relative_frame as f64 + source_offset) / ctx.snapshot.tps;
                 if seconds.is_finite() {
                     media_time = seconds;
                 }
@@ -173,7 +162,7 @@ pub fn build_vertices<'a>(ctx: &RenderContext<'a>) -> VertexBuildOutput<'a> {
         );
 
         if let Some(asset_ref) = video_source {
-            match resolve_video_source(asset_ref, ctx.project) {
+            match resolve_video_source(asset_ref, ctx.snapshot) {
                 Some(resolved) => render_ctx.set_video_source(resolved),
                 None => {
                     // 参照先がレジストリで解決できない（未登録または Missing）。
@@ -231,17 +220,11 @@ fn compute_media_seconds(clip: &Clip, global_tps: f64, current_frame: i64) -> f6
 
 /// アセット参照をレンダリング用のファイルパスに解決する。
 ///
-/// `Project.assets`（アセットレジストリ）経由で実パスを解決する。
+/// スナップショット抽出時に解決済みの実パスを引きます。
 /// 未登録・Missing の場合は `None` を返し、存在しないパスを
 /// ストリーム初期化に回さない。
-fn resolve_video_source(
-    asset_ref: AssetRef,
-    project: &Arc<RwLock<Option<Project>>>,
-) -> Option<String> {
-    let guard = project.read_or_err().ok()?;
-    let project = guard.as_ref()?;
-    let path = project.assets().resolve(asset_ref).ok()?;
-    Some(path.to_string_lossy().to_string())
+fn resolve_video_source(asset_ref: AssetRef, snapshot: &RenderSnapshot) -> Option<String> {
+    snapshot.resolve_asset(asset_ref).map(str::to_owned)
 }
 
 #[cfg(test)]

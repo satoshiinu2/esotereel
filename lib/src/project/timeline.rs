@@ -1,13 +1,14 @@
-use rkyv::{bytecheck, CheckBytes};
+use rkyv::{CheckBytes, bytecheck};
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::sync::Mutex;
 use std::time::Instant;
 
-use crate::plugin::{property::PropertyKey, NamespacedID};
+use crate::plugin::{NamespacedID, property::PropertyKey};
+use crate::project::TimelineTick;
 use crate::project::change::{ChangeSet, RemovedClipInfo};
 use crate::project::chunk::{
-    chunk_of, Chunk, ChunkId, ChunkPlacement, ChunkResidencyConfig, ChunkState, ChunkStore,
+    Chunk, ChunkId, ChunkPlacement, ChunkResidencyConfig, ChunkState, ChunkStore, chunk_of,
 };
 use crate::project::clip::Clip;
 use crate::project::clip::ClipBindingValue;
@@ -15,7 +16,7 @@ use crate::project::ids::{ClipId, IdGenerator, LayerFolderId, LayerId};
 use crate::project::kind_table::{KindId, KindTable, SharedKindTable, new_shared_kind_table};
 use crate::project::layer::{Layer, LayerMeta, LayerRemoveStrategy};
 use crate::project::layer_outline::{LayerFolder, LayerOutline, Meta, OutlineNode};
-use crate::project::TimelineTick;
+use crate::project::size::Resolution;
 use crate::util::result::{EsotereelError, EsotereelResult, MutexExt};
 
 /// Composite / Script / Mirror の入れ子実行を無限ループさせないための上限。
@@ -59,6 +60,12 @@ pub struct ClipPlacement {
 pub struct Timeline {
     pub id: u64,
     pub tps: f64,
+    /// このタイムラインの解像度（幅・高さ、ピクセル）。
+    ///
+    /// fps（`tps`）と同じくタイムラインごとの所有物で、プレビュー・
+    /// 描画の基準サイズと、ファイルドロップ時の `ctx.canvas` になります。
+    /// 保存対象で、旧ファイル読み込み時は既定解像度で補完します。
+    pub resolution: Resolution,
     layers: HashMap<LayerId, Layer>,
 
     /// クリップ実体と配置の所有者。開始位置が属するチャンクに分かれます。
@@ -100,6 +107,7 @@ impl Clone for Timeline {
         Self {
             id: self.id,
             tps: self.tps,
+            resolution: self.resolution,
             layers: self.layers.clone(),
             outline: self.outline.clone(),
             chunks: self.chunks.clone(),
@@ -116,11 +124,30 @@ impl Clone for Timeline {
 }
 
 impl Timeline {
+    /// 新規タイムラインの既定解像度（フル HD）です。
+    pub const DEFAULT_RESOLUTION: Resolution = Resolution {
+        width: 1920,
+        height: 1080,
+    };
+
     /// 新しいタイムラインを作成し、デフォルトで 4 つのレイヤーを挿入します。
+    /// 解像度は既定（1920x1080）です。既定以外で作る場合は
+    /// `new_with_resolution` を使います。
     pub fn new(id: u64, fps: f64, ids: &mut IdGenerator) -> Self {
+        Self::new_with_resolution(id, fps, Self::DEFAULT_RESOLUTION, ids)
+    }
+
+    /// 解像度を指定して新しいタイムラインを作成します。
+    pub fn new_with_resolution(
+        id: u64,
+        fps: f64,
+        resolution: Resolution,
+        ids: &mut IdGenerator,
+    ) -> Self {
         let mut tl = Self {
             id,
             tps: fps,
+            resolution: resolution.valid_or(Resolution::default()),
             layers: HashMap::new(),
             chunks: BTreeMap::new(),
             locator: HashMap::new(),
@@ -143,6 +170,7 @@ impl Timeline {
         Self {
             id,
             tps,
+            resolution: Self::DEFAULT_RESOLUTION,
             layers: HashMap::new(),
             outline: LayerOutline::default(),
             chunks: BTreeMap::new(),
@@ -151,6 +179,21 @@ impl Timeline {
             chunk_store: None,
             chunk_activity: Mutex::new(HashMap::new()),
             changes: ChangeSet::default(),
+        }
+    }
+
+    /// このタイムラインの解像度を返します。
+    pub fn resolution(&self) -> Resolution {
+        self.resolution
+    }
+
+    /// 解像度を変更します。無効な寸法（幅・高さのどちらかが 0）は
+    /// 既定解像度に置き換えます。変更は同期用の差分に記録します。
+    pub fn set_resolution(&mut self, resolution: Resolution) {
+        let resolution = resolution.valid_or(Resolution::default());
+        if self.resolution != resolution {
+            self.resolution = resolution;
+            self.changes.mark_timeline_resolution_changed();
         }
     }
 
@@ -486,9 +529,7 @@ impl Timeline {
         // 実体を返す経路なので、アンロード中なら先に読み込む。
         if !self.is_clip_loaded(clip_id) {
             if let Err(e) = self.ensure_clip_loaded(clip_id) {
-                log::error!(
-                    "failed to load chunk for clip {clip_id} before removal: {e:#}"
-                );
+                log::error!("failed to load chunk for clip {clip_id} before removal: {e:#}");
                 return None;
             }
         }
@@ -652,12 +693,7 @@ impl Timeline {
     /// サーバーからの拒否通知など、ローカルの実体を正しい配置へ寄せるための
     /// 経路です。順序索引・配置・チャンク所有をまとめて更新します。
     /// 対象が無ければ `false` を返します。
-    pub fn set_clip_placement(
-        &mut self,
-        clip_id: ClipId,
-        position: i64,
-        duration: i64,
-    ) -> bool {
+    pub fn set_clip_placement(&mut self, clip_id: ClipId, position: i64, duration: i64) -> bool {
         let Some(current) = self.get_placement(clip_id) else {
             return false;
         };
@@ -1089,10 +1125,7 @@ impl Timeline {
     /// 判定は `ChunkResidencyConfig` に従います: 最終アクセスからの経過が
     /// `idle_timeout` を超え、かつ累積アクセス数が
     /// `frequent_access_threshold`（0 なら無効）未満のチャンクが対象です。
-    pub fn unload_idle_chunks(
-        &mut self,
-        config: &ChunkResidencyConfig,
-    ) -> EsotereelResult<usize> {
+    pub fn unload_idle_chunks(&mut self, config: &ChunkResidencyConfig) -> EsotereelResult<usize> {
         let now = Instant::now();
         let candidates: Vec<ChunkId> = {
             let Ok(mut activity) = self.chunk_activity.lock_or_err() else {
@@ -1213,6 +1246,7 @@ impl Timeline {
         Self {
             id: meta.id,
             tps: meta.fps,
+            resolution: meta.resolution,
             layers,
             outline: meta.outline.clone(),
             chunks: BTreeMap::new(),
@@ -1231,10 +1265,7 @@ impl Timeline {
             // 登録先チャンクがアンロード中なら先に読み込む。失敗したら
             // このエントリは取り込まず、ログに残す。
             if let Err(e) = self.ensure_chunk_ready_for_insert(chunk_of(clip.position)) {
-                log::error!(
-                    "failed to load chunk for fetched clip {}: {e:#}",
-                    clip.id
-                );
+                log::error!("failed to load chunk for fetched clip {}: {e:#}", clip.id);
                 continue;
             }
             // 既に保持しているクリップなら、旧所属側の参照と実体を先に外す
@@ -1257,10 +1288,7 @@ impl Timeline {
         // 登録先チャンクがアンロード中なら先に読み込む。失敗したら
         // 取り込まず、ログに残す。
         if let Err(e) = self.ensure_chunk_ready_for_insert(chunk_of(clip.position)) {
-            log::error!(
-                "failed to load chunk for upserted clip {}: {e:#}",
-                clip.id
-            );
+            log::error!("failed to load chunk for upserted clip {}: {e:#}", clip.id);
             return;
         }
         // レイヤー跨ぎ移動に対応するため、旧所属レイヤーからこのClipIdの参照を消去する
@@ -1296,6 +1324,14 @@ impl Timeline {
     pub fn remove_outline_folder_local(&mut self, id: LayerFolderId) {
         self.outline.remove_folder_entry_only(id);
     }
+
+    pub fn sec_to_tick_round(&self, sec: f64) -> TimelineTick {
+        (sec * self.tps).round() as TimelineTick
+    }
+
+    pub fn tick_to_sec(&self, tick: TimelineTick) -> f64 {
+        tick as f64 / self.tps
+    }
 }
 
 /// ProjectAll用の軽量版。Clip本体を含まない。
@@ -1312,6 +1348,8 @@ impl Timeline {
 pub struct TimelineMeta {
     pub id: u64,
     pub fps: f64,
+    /// タイムラインの解像度（幅・高さ、ピクセル）。
+    pub resolution: Resolution,
     pub layers: Vec<LayerMeta>,
     pub outline: LayerOutline,
 }
@@ -1321,6 +1359,7 @@ impl From<&Timeline> for TimelineMeta {
         Self {
             id: tl.id,
             fps: tl.tps,
+            resolution: tl.resolution,
             layers: tl.layers_meta(),
             outline: tl.outline.clone(),
         }

@@ -8,16 +8,18 @@ use esotereel_lib::{
     StreamState,
     decode::videostreamer::VideoStreamer,
     plugin::{
-        NamespacedID, PluginLoader, PluginPermission, clip::component::Scheduler,
+        NamespacedID, PluginLoader, PluginPermission,
+        clip::component::{ComponentCapability, Scheduler},
         script::api::PluginActionContext,
     },
     project::{
-        Project,
+        Project, Resolution, TimelineTick,
         command::{CommandHistory, CommandRequest},
         ids::TimelineId,
     },
     requests::{AddClipFromAsset, ArchivedAddClipFromAsset, ArchivedRequest, Request},
     responces::Response,
+    settings::AppSettings,
     util::result::{EsotereelError, EsotereelResult, LockExt, MutexExt},
 };
 use uuid::Uuid;
@@ -25,7 +27,7 @@ use uuid::Uuid;
 use crate::{
     network::ServerNetworkHandler,
     project::{
-        MediaPropertyPaths, clip_add_core,
+        clip_add_core,
         commands::command_to_history,
         history::{HistoryStack, execute_command_with_history, redo_command, undo_command},
     },
@@ -48,7 +50,17 @@ pub fn on_request_receive(
 
             let mut new_project = Project::new();
             let placeholder_fps = 60.0;
-            let timeline_key = new_project.insert_timeline(placeholder_fps);
+            // 新規タイムラインの初期解像度は設定のキャンバス寸法
+            // （`clip.canvas_width` / `clip.canvas_height`）から取ります。
+            // 無効な値なら既定解像度になります。
+            let settings = save::load_app_settings(state);
+            let initial_resolution = Resolution::new(
+                u32::try_from(settings.clip_canvas_width).unwrap_or(0),
+                u32::try_from(settings.clip_canvas_height).unwrap_or(0),
+            )
+            .valid_or(Resolution::default());
+            let timeline_key =
+                new_project.insert_timeline(placeholder_fps, initial_resolution);
 
             if timeline_key != 0 {
                 anyhow::bail!("main timeline should be first, got key {timeline_key}");
@@ -60,7 +72,6 @@ pub fn on_request_receive(
             // 設定のチャンク幅が実行時幅と違う場合は、黙って無視せず
             // 警告を残す（実行時幅は CHUNK_TICKS 固定で、設定キーは
             // 新規プロジェクトの既定値として宣言されている）。
-            let settings = save::load_app_settings(state);
             if settings.chunk_default_width_ticks != esotereel_lib::project::chunk::CHUNK_TICKS {
                 log::warn!(
                     "settings chunk.default_width_ticks={} differs from the runtime chunk width {}; dynamic chunk width is not supported yet",
@@ -161,6 +172,8 @@ pub fn on_request_receive(
             );
             let asset_id_raw: &str = asset_id;
             let path_str: &str = path;
+            // ファイルドロップ時の配置設定。プロジェクトのロックを取る前に読む。
+            let settings = save::load_app_settings(state);
             let result = (|| -> anyhow::Result<bool> {
                 let asset_uuid = parse_asset_ref(asset_id_raw)?;
                 let source_path = std::path::Path::new(path_str);
@@ -175,7 +188,7 @@ pub fn on_request_receive(
                 project.register_external_asset(asset_uuid, source_path)?;
                 let mut clip_added = false;
                 if let Some(add_clip) = add_clip {
-                    add_clip_from_asset(project, &loader_arc, &add_clip, path_str)?;
+                    add_clip_from_asset(project, &loader_arc, &add_clip, path_str, &settings)?;
                     clip_added = true;
                 }
                 Ok(clip_added)
@@ -242,6 +255,8 @@ pub fn on_request_receive(
                 Arc::clone(&state.common.plugin_loader),
             );
             let asset_id_raw: &str = asset_id;
+            // ファイルドロップ時の配置設定。プロジェクトのロックを取る前に読む。
+            let settings = save::load_app_settings(state);
             let result = (|| -> anyhow::Result<bool> {
                 let asset_uuid = parse_asset_ref(asset_id_raw)?;
                 let add_clip = deserialize_add_clip(add_clip)?;
@@ -264,7 +279,7 @@ pub fn on_request_receive(
                     let source = path
                         .to_str()
                         .ok_or_else(|| anyhow::anyhow!("asset path is not valid UTF-8"))?;
-                    add_clip_from_asset(project, &loader_arc, &add_clip, source)?;
+                    add_clip_from_asset(project, &loader_arc, &add_clip, source, &settings)?;
                     clip_added = true;
                 }
                 Ok(clip_added)
@@ -294,6 +309,8 @@ pub fn on_request_receive(
                 Arc::clone(&state.histories),
                 Arc::clone(&state.common.plugin_loader),
             );
+            // ファイルドロップ時の配置設定。プロジェクトのロックを取る前に読む。
+            let settings = save::load_app_settings(state);
             let mut project_guard = project_arc.write_or_err()?;
             let project = project_guard
                 .as_mut()
@@ -307,76 +324,8 @@ pub fn on_request_receive(
 
             for (timeline_id, command) in commands.iter() {
                 let command: CommandRequest = deserialize_validated(command);
-                let command = match command {
-                    CommandRequest::AddClipFromFile {
-                        layer_id,
-                        position,
-                        duration,
-                        kind_id,
-                        source_path,
-                    } => {
-                        let properties = match Scheduler::new().file_drop_properties(
-                            &loader,
-                            &kind_id,
-                            &source_path,
-                        ) {
-                            Ok(properties) => properties,
-                            Err(error) => {
-                                log::error!("File drop handler failed: {error:#}");
-                                pending_file_drop_failures.push(Response::Failed {
-                                    error: EsotereelError::FileDropFailed(format!(
-                                        "file drop `{source_path}`: {error:#}"
-                                    )),
-                                });
-                                continue;
-                            }
-                        };
-                        CommandRequest::AddClip {
-                            layer_id,
-                            position,
-                            duration,
-                            kind_id,
-                            properties,
-                        }
-                    }
-                    command => command,
-                };
 
                 log::debug!(target:"core_packet_request","request: {:?}", command);
-
-                // コンポーネント定義から能力ベースでメディアプロパティのパスを解決する。
-                // プラグインが宣言する能力（`frame-provider` とそのメンバー能力）から
-                // 逆引きし、ハードコードされたプロパティキーに依存しない（AGENTS.md 第9条）。
-                let media_paths = match &command {
-                    CommandRequest::ClipsResize { clips } if !clips.is_empty() => {
-                        // 解決に失敗してもバッチ全体は止めない。このコマンドだけを
-                        // 拒否として通知し、残りは続行する。
-                        let resolved = (|| -> anyhow::Result<MediaPropertyPaths> {
-                            let clip = project
-                                .timeline_ref(*timeline_id)
-                                .ok_or(EsotereelError::TimelineNotFound(*timeline_id))?
-                                .get_clip(clips[0].clip_id)
-                                .ok_or(EsotereelError::ClipNotFound(clips[0].clip_id))?;
-                            let runtime_def = loader.resolve_component_definition(&clip.kind_id)?;
-                            Ok(MediaPropertyPaths::resolve(&runtime_def))
-                        })();
-                        match resolved {
-                            Ok(paths) => Some(paths),
-                            Err(error) => {
-                                log::error!("Command rejected: {error:?}");
-                                pending_rejections.push(Response::Failed {
-                                    error: EsotereelError::CommandFailed(format!("{error:#}")),
-                                });
-                                continue;
-                            }
-                        }
-                    }
-                    CommandRequest::AddClip { kind_id, .. } => loader
-                        .resolve_component_definition(kind_id)
-                        .map(|def| MediaPropertyPaths::resolve(&def))
-                        .ok(),
-                    _ => None,
-                };
 
                 match command_to_history(project, *timeline_id, command.clone()) {
                     Ok(command_history) => {
@@ -389,7 +338,7 @@ pub fn on_request_receive(
                             *timeline_id,
                             command_history,
                             history,
-                            media_paths.as_ref(),
+                            &loader,
                         ) {
                             log::error!("Command execution error: {:?}", e);
                             pending_rejections.push(Response::Failed {
@@ -634,10 +583,7 @@ pub fn on_request_receive(
                             .entry(timeline_id)
                             .or_insert_with(|| HistoryStack::default());
 
-                        let media_paths = history.last_undo().and_then(|cmd| {
-                            resolve_media_paths(project, timeline_id, cmd, &loader)
-                        });
-                        undo_command(project, timeline_id, history, media_paths.as_ref())?;
+                        undo_command(project, timeline_id, history, &loader)?;
                     }
                     Request::Redo { timeline_id } => {
                         let mut project_guard = project_arc.write_or_err()?;
@@ -652,10 +598,7 @@ pub fn on_request_receive(
                             .entry(timeline_id)
                             .or_insert_with(|| HistoryStack::default());
 
-                        let media_paths = history.last_redo().and_then(|cmd| {
-                            resolve_media_paths(project, timeline_id, cmd, &loader)
-                        });
-                        redo_command(project, timeline_id, history, media_paths.as_ref())?;
+                        redo_command(project, timeline_id, history, &loader)?;
                     }
                     _ => {
                         log::warn!("Unhandled packet type in toolbar action: {:?}", packet);
@@ -689,12 +632,7 @@ pub fn on_request_receive(
                 .entry(*timeline_id)
                 .or_insert_with(|| HistoryStack::default());
 
-            // 履歴の最後のコマンドから能力ベースでメディアプロパティのパスを解決する。
-            let media_paths = history
-                .last_undo()
-                .and_then(|cmd| resolve_media_paths(project, *timeline_id, cmd, &loader));
-
-            undo_command(project, *timeline_id, history, media_paths.as_ref())?;
+            undo_command(project, *timeline_id, history, &loader)?;
             drop(project_guard);
             // must send to client
             network.notify_dirty();
@@ -719,42 +657,13 @@ pub fn on_request_receive(
                 .entry(*timeline_id)
                 .or_insert_with(|| HistoryStack::default());
 
-            let media_paths = history
-                .last_redo()
-                .and_then(|cmd| resolve_media_paths(project, *timeline_id, cmd, &loader));
-
-            redo_command(project, *timeline_id, history, media_paths.as_ref())?;
+            redo_command(project, *timeline_id, history, &loader)?;
             drop(project_guard);
             // must send to client
             network.notify_dirty();
         }
     }
     Ok(())
-}
-
-/// コマンド履歴からメディアプロパティのパスを能力ベースで解決する。
-///
-/// 履歴コマンドの対象クリップ（または追加されるクリップ）の種別から
-/// コンポーネント定義を引き、`FrameProvider` 能力とそのメンバー能力から
-/// パスを逆引きする。プラグインが宣言する能力からプロパティを参照し、
-/// ハードコードを避ける（AGENTS.md 第9条）。
-fn resolve_media_paths(
-    project: &Project,
-    timeline_id: TimelineId,
-    command: &CommandHistory,
-    loader: &PluginLoader,
-) -> Option<MediaPropertyPaths> {
-    let kind_id = match command {
-        CommandHistory::ClipsResize { clips } => {
-            let ctx = clips.first()?;
-            let clip = project.timeline_ref(timeline_id)?.get_clip(ctx.clip_id)?;
-            clip.kind_id.clone()
-        }
-        CommandHistory::AddClip { kind_id, .. } => kind_id.clone(),
-        _ => return None,
-    };
-    let runtime_def = loader.resolve_component_definition(&kind_id).ok()?;
-    Some(MediaPropertyPaths::resolve(&runtime_def))
 }
 
 /// コマンドが拒否された場合にクライアントへ送信する `CommandRejected` レスポンスを構築する。
@@ -857,23 +766,55 @@ fn add_clip_from_asset(
     loader_arc: &Arc<RwLock<PluginLoader>>,
     add_clip: &AddClipFromAsset,
     source_path: &str,
+    settings: &AppSettings,
 ) -> anyhow::Result<()> {
+    const FALLBACK_CLIP_DURA_SEC: f64 = 10.0;
+
     let loader_guard = loader_arc.read_or_err()?;
-    let properties =
-        Scheduler::new().file_drop_properties(&loader_guard, &add_clip.kind_id, source_path)?;
-    let media_paths = loader_guard
+    // ドロップ先タイムラインの解像度をキャンバスとして渡す。
+    let canvas = project
+        .timeline_ref(add_clip.timeline_id)
+        .map(|timeline| timeline.resolution())
+        .unwrap_or_default();
+    let outcome = Scheduler::new().file_drop_properties(
+        &loader_guard,
+        &add_clip.kind_id,
+        source_path,
+        settings.clip_drop_fit_to_screen,
+        canvas,
+    )?;
+    // メディアソースのプロパティパスを、クリップ種別が宣言する能力
+    // （frame-provider / media-source）から逆引きする。ID をハードコードしない。
+    let media_source_path = loader_guard
         .resolve_component_definition(&add_clip.kind_id)
-        .map(|def| MediaPropertyPaths::resolve(&def))
-        .ok();
+        .ok()
+        .and_then(|definition| {
+            definition.member_path(
+                &ComponentCapability::FrameProvider,
+                &ComponentCapability::MediaSource,
+            )
+        });
+
+    let duration = {
+        let timeline = project
+            .timeline_ref(add_clip.timeline_id)
+            .ok_or(EsotereelError::TimelineNotFound(add_clip.timeline_id))?;
+        timeline.sec_to_tick_round(
+            outcome
+                .clip_duration_seconds
+                .unwrap_or(FALLBACK_CLIP_DURA_SEC),
+        )
+    };
+
     clip_add_core(
         project,
         add_clip.timeline_id,
         add_clip.layer_id,
         add_clip.position,
-        add_clip.duration,
+        duration,
         add_clip.kind_id.clone(),
-        properties,
-        media_paths.as_ref(),
+        outcome.properties,
+        media_source_path.as_ref(),
         None,
     )?;
     Ok(())
