@@ -22,3 +22,6 @@ dist/
 
 # clangd
 .clangd
+
+# flatpak-builder の状態ディレクトリ (ダウンロードキャッシュ等)
+.flatpak-builder/
