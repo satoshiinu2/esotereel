@@ -9,7 +9,7 @@
 
 use super::*;
 use crate::ffi::{
-    app_settings::app_settings_get_value,
+    settings::settings_get_value,
     requests::req_fetch_frame,
     state::{ClientStateHandle, client_state_project_lock_read, client_state_project_unlock_read},
     stringview::FfiStringView,
@@ -120,8 +120,8 @@ fn concurrent_response_handling_and_gui_pattern_do_not_deadlock() {
 
             // ガード保持中に State ロックを取る FFI を呼ぶ
             let key = "core:log.level";
-            let value = unsafe { app_settings_get_value(raw, FfiStringView::from_str(key)) };
-            assert!(value.is_ok, "app_settings_get_value must succeed");
+            let value = unsafe { settings_get_value(raw, FfiStringView::from_str(key)) };
+            assert!(value.is_ok, "settings_get_value must succeed");
 
             let unlock = unsafe { client_state_project_unlock_read(guard_ptr) };
             assert!(unlock.is_ok, "project unlock_read must succeed");

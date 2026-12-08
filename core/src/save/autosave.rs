@@ -25,7 +25,7 @@ use crate::{save, state::ServerState};
 /// オートセーブの定期ループです。サーバー起動時に spawn します。
 pub async fn autosave_loop(state: Arc<ServerState>) {
     loop {
-        let interval = save::load_app_settings(&state)
+        let interval = save::load_settings_store(&state)
             .effective_int("autosave.interval_secs", 300)
             .max(5) as u64;
         tokio::time::sleep(Duration::from_secs(interval)).await;
@@ -35,7 +35,7 @@ pub async fn autosave_loop(state: Arc<ServerState>) {
 }
 
 fn run_autosave_tick(state: &ServerState) {
-    let store = save::load_app_settings(state);
+    let store = save::load_settings_store(state);
     unload_idle_chunks(state, &store);
     write_generation_if_dirty(state, &store);
 }

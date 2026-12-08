@@ -149,7 +149,7 @@ fn c_field_value_of(value: Option<FieldValue>) -> FfiOption<CFieldValue> {
 pub type CAppSettingArrayResult = FfiResult<FfiArray<CAppSetting>>;
 
 #[unsafe(no_mangle)]
-pub extern "C" fn app_settings_list(
+pub extern "C" fn settings_list(
     ptr_state: *const ClientStateHandle,
     layer: u8,
 ) -> CAppSettingArrayResult {
@@ -193,7 +193,7 @@ pub type CFieldValueResult = FfiResult<FfiOption<CFieldValue>>;
 
 /// 指定キーの実効値を返します。未宣言・未設定のキーは None です。
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn app_settings_get_value(
+pub unsafe extern "C" fn settings_get_value(
     ptr_state: *const ClientStateHandle,
     key: FfiStringView,
 ) -> CFieldValueResult {
@@ -219,7 +219,7 @@ pub unsafe extern "C" fn app_settings_get_value(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn app_settings_set(
+pub unsafe extern "C" fn settings_set(
     ptr_state: *const ClientStateHandle,
     layer: u8,
     key: FfiStringView,
@@ -291,7 +291,7 @@ pub unsafe extern "C" fn app_settings_set(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn app_settings_reset(
+pub unsafe extern "C" fn settings_reset(
     ptr_state: *const ClientStateHandle,
     layer: u8,
     key: FfiStringView,

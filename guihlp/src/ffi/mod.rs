@@ -2,7 +2,7 @@ use std::any::Any;
 
 use esotereel_lib::{project::Project, util::result::format_any_error};
 
-pub mod app_settings;
+pub mod settings;
 pub mod array;
 pub mod arrayview;
 pub mod commands;

@@ -557,7 +557,7 @@ fn is_temp_folder(state: &ServerState, folder: &Path) -> bool {
 /// 不備でサーバー自体を止めないため。未知キーの無視と同じく、設定は
 /// ベストエフォートで読む層です）。プラグインはサーバー側にないため、
 /// レジストリは組み込みキーのみです。
-pub fn load_app_settings(state: &ServerState) -> SettingsStore {
+pub fn load_settings_store(state: &ServerState) -> SettingsStore {
     let mut store = SettingsStore::new();
     if let Ok(path) = state.dir.client_settings_path() {
         if let Err(error) = store.load_user_layer(&path) {
