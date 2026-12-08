@@ -11,10 +11,7 @@
       "ESOTEREEL_PLUGIN_DIR": "${ZED_WORKTREE_ROOT}/plugins",
       "ESOTEREEL_WORKING_DIR": "${ZED_WORKTREE_ROOT}/build/working",
     },
-    "build": {
-      "command": "cmake",
-      "args": ["--build", "build/cmake"],
-    },
+    "build": "build gui debug",
   },
   {
     "label": "Build and debug CORE",
@@ -28,9 +25,6 @@
       "ESOTEREEL_PLUGIN_DIR": "${ZED_WORKTREE_ROOT}/plugins",
       "ESOTEREEL_WORKING_DIR": "${ZED_WORKTREE_ROOT}/build/working",
     },
-    "build": {
-      "command": "cmake",
-      "args": ["--build", "build/cmake", "--target", "rust_core"],
-    },
+    "build": "build core debug",
   },
 ]

@@ -58,6 +58,7 @@ pub struct Clip {
     pub duration: TimelineTick,
 
     pub kind_id: NamespacedID,
+    // TOOD: to struct ClipProperties;
     pub properties: HashMap<PropertyKey, ClipBindingValue>,
 
     /// 適用する compute シェーダのスタック。空なら変形なし（従来どおり描画）。
@@ -203,9 +204,7 @@ impl ClipBindingValue {
     }
 
     /// スキーマ一覧からデフォルト値のプロパティマップを構築します。
-    pub fn default_properties(
-        schema: &[PropertySchema],
-    ) -> HashMap<PropertyKey, ClipBindingValue> {
+    pub fn default_properties(schema: &[PropertySchema]) -> HashMap<PropertyKey, ClipBindingValue> {
         schema
             .iter()
             .map(|field| {

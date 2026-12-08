@@ -64,7 +64,7 @@ Result<QVector<ShaderStackField>> getShaderStackFields(ClientState *state, const
     return Result<QVector<ShaderStackField>>(
         raw, [](const esotereel_gui_helper::FfiShaderStackField &field) {
             return ShaderStackField{ClipPropertySchema(field.schema), field.stack_index,
-                                    esotereel::OwnedString::intoQString(field.local_key)};
+                                    esotereel::OwnedString::intoQString(field.local_key), std::nullopt};
         });
 }
 
@@ -81,6 +81,63 @@ Result<void> setShaderStackValue(ClientState *state, const Clip &clip, CommandQu
     esotereel_gui_helper::CFieldValue cValue = value.toC();
     auto raw = esotereel_gui_helper::clip_set_shader_stack_property_value(
         *state, clip, queue, timelineId, clipId, stackIndex,
+        esotereel::StringView::fromStdString(localKey.toStdString()), cValue);
+    FieldValue::freeC(cValue);
+    return Result<void>(raw);
+}
+
+Result<ClipPropertiesSnapshot> getPropertiesSnapshot(ClientState *state, const TimelineId &timelineId,
+                                                     const std::vector<ClipId> &clipIds) {
+    auto raw = esotereel_gui_helper::clip_get_properties_snapshot(*state, timelineId, clipIds.data(), clipIds.size());
+    return Result<ClipPropertiesSnapshot>(raw, [](esotereel_gui_helper::FfiClipPropertiesSnapshot snapshot) {
+        ClipPropertiesSnapshot out;
+
+        for (size_t i = 0; i < snapshot.fields.len; ++i) {
+            const auto &field = snapshot.fields.ptr[i];
+            ClipPropertyFieldSnapshot converted;
+            converted.schema = ClipPropertySchema(field.schema);
+            if (field.value.has_value) {
+                converted.value = ClipPropertyValue::fromC(field.value.value.some);
+            }
+            out.fields.append(std::move(converted));
+        }
+        esotereel::Array::free(snapshot.fields);
+
+        for (size_t i = 0; i < snapshot.shader_fields.len; ++i) {
+            const auto &entry = snapshot.shader_fields.ptr[i];
+            ShaderStackField converted;
+            converted.schema = ClipPropertySchema(entry.field.schema);
+            converted.stackIndex = entry.field.stack_index;
+            converted.localKey = esotereel::OwnedString::intoQString(entry.field.local_key);
+            if (entry.value.has_value) {
+                converted.value = FieldValue::fromC(entry.value.value.some);
+            }
+            out.shaderFields.append(std::move(converted));
+        }
+        esotereel::Array::free(snapshot.shader_fields);
+
+        for (size_t i = 0; i < snapshot.shader_stack.len; ++i) {
+            out.shaderStack.append(convertShaderStackEntry(snapshot.shader_stack.ptr[i]));
+        }
+        esotereel::Array::free(snapshot.shader_stack);
+
+        for (size_t i = 0; i < snapshot.compute_shaders.len; ++i) {
+            auto &info = snapshot.compute_shaders.ptr[i];
+            out.computeShaders.append(convertComputeShaderInfo(info));
+            esotereel::Array::free(info.properties);
+        }
+        esotereel::Array::free(snapshot.compute_shaders);
+
+        return out;
+    });
+}
+
+Result<void> setShaderStackValueById(ClientState *state, CommandQueue &queue, const TimelineId &timelineId,
+                                     const ClipId &clipId, quint32 stackIndex, const QString &localKey,
+                                     const FieldValue &value) {
+    esotereel_gui_helper::CFieldValue cValue = value.toC();
+    auto raw = esotereel_gui_helper::clip_set_shader_stack_property_value_by_id(
+        *state, queue, timelineId, clipId, stackIndex,
         esotereel::StringView::fromStdString(localKey.toStdString()), cValue);
     FieldValue::freeC(cValue);
     return Result<void>(raw);

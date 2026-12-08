@@ -1,4 +1,5 @@
 use super::*;
+use esotereel_lib::project::Resolution;
 
 use std::collections::BTreeMap;
 
@@ -34,7 +35,7 @@ fn convert_legacy_media_sources_rewrites_string_sources_via_plugin_definitions()
     )]);
 
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(60.0);
+    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()

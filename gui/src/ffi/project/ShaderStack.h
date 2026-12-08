@@ -32,6 +32,10 @@ struct ComputeShaderInfoData {
     }
 };
 
+// FFI の所有値を C++ 側の値へ変換する（所有文字列は変換時に解放される）。
+ShaderStackEntryData convertShaderStackEntry(const esotereel_gui_helper::CShaderStackEntry &entry);
+ComputeShaderInfoData convertComputeShaderInfo(const esotereel_gui_helper::CComputeShaderInfo &info);
+
 Result<QVector<ShaderStackEntryData>> getShaderStack(const Clip &clip);
 Result<QVector<ComputeShaderInfoData>> getAvailableComputeShaders(ClientState *state);
 Result<void> setShaderStack(CommandQueue &queue, const TimelineId &timelineId, const ClipId &clipId,

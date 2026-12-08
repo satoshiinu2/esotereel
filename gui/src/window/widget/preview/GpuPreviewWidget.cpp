@@ -63,14 +63,32 @@ void GpuPreviewWidget::ensureInitialized() {
     if (m_initFailTimer.isValid() && !m_initFailTimer.hasExpired(kInitRetryIntervalMs))
         return;
 
-    const qreal dpr = devicePixelRatioF();
-    const int w = qRound(width() * dpr);
-    const int h = qRound(height() * dpr);
-    if (w == 0 || h == 0)
+    const QSize size = desiredRenderSize();
+    if (size.width() == 0 || size.height() == 0)
         return;
 
     m_initialized = true; // 楽観的にtrue、失敗したらonInitFailedで戻す
-    emit requestInit(w, h);
+    m_renderWidth = size.width();
+    m_renderHeight = size.height();
+    emit requestInit(size.width(), size.height());
+}
+
+QSize GpuPreviewWidget::desiredRenderSize() {
+    auto projectResult = windowState->state->getProject();
+    if (projectResult.isOk()) {
+        auto project = std::move(projectResult.unwrap());
+        auto focusedTimelineWidget = windowState->focusedTimeline;
+        if (project.isValid() && focusedTimelineWidget) {
+            auto timeline = project.timelineOf(focusedTimelineWidget->canvas->timelineId);
+            const uint32_t w = timeline.resolutionWidth();
+            const uint32_t h = timeline.resolutionHeight();
+            if (w != 0 && h != 0)
+                return QSize(static_cast<int>(w), static_cast<int>(h));
+        }
+    }
+
+    const qreal dpr = devicePixelRatioF();
+    return QSize(qRound(width() * dpr), qRound(height() * dpr));
 }
 
 void GpuPreviewWidget::showEvent(QShowEvent *event) {
@@ -80,16 +98,11 @@ void GpuPreviewWidget::showEvent(QShowEvent *event) {
 
 void GpuPreviewWidget::resizeEvent(QResizeEvent *event) {
     QWidget::resizeEvent(event);
-    if (!m_initialized) {
+    // 描画ターゲットのサイズはタイムライン解像度で決まるため、
+    // ウィジェットの大きさが変わっても作り直さない。表示側の拡縮は
+    // paintEvent が行う。未初期化なら初期化だけ試みる。
+    if (!m_initialized)
         ensureInitialized();
-        return;
-    }
-    const qreal dpr = devicePixelRatioF();
-    const int w = qRound(width() * dpr);
-    const int h = qRound(height() * dpr);
-    if (w == 0 || h == 0)
-        return;
-    emit requestResize(w, h);
 }
 
 void GpuPreviewWidget::triggerRenderFrame() {
@@ -103,6 +116,18 @@ void GpuPreviewWidget::triggerRenderFrame() {
 
     // ワーカーが前のフレームを処理中ならスキップ(キューに溜めない)
     if (m_renderInFlight) {
+        return;
+    }
+
+    // タイムライン切替や解像度変更でターゲットサイズが変わっていたら
+    // 作り直す。このフレームは描かず、次の周期で新しいターゲットで描く。
+    const QSize desired = desiredRenderSize();
+    if (desired.width() != m_renderWidth || desired.height() != m_renderHeight) {
+        if (desired.width() == 0 || desired.height() == 0)
+            return;
+        m_renderWidth = desired.width();
+        m_renderHeight = desired.height();
+        emit requestResize(desired.width(), desired.height());
         return;
     }
 
@@ -154,6 +179,8 @@ void GpuPreviewWidget::onRenderFinished() {
 void GpuPreviewWidget::onInitFailed(QString reason) {
     qWarning() << "GpuPreviewWidget: init failed:" << reason;
     m_initialized = false;
+    m_renderWidth = 0;
+    m_renderHeight = 0;
     m_initFailTimer.start(); // この時刻から kInitRetryIntervalMs 後に再試行
 }
 

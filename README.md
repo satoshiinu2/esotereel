@@ -24,7 +24,6 @@ ESOTEREEL_WORKING_DIR="$PWD/build/working" \
 ## TODO
 
 ### High Priority
-- Project save/load
 - Export functionality (FFmpeg integration)
 - Error handling UI
 - Clip split
@@ -36,7 +35,6 @@ ESOTEREEL_WORKING_DIR="$PWD/build/working" \
 - Network conflict handling
 - Plugin security
 - LOD clip view
-- Timeline toolbar button icons (gui/src/window/widget/timeline/TimelineToolbarWidget.cpp:56)
 
 ### Low Priority
 - Variable and Formula

@@ -184,7 +184,15 @@ impl AssetRegistry {
     }
 
     /// 表示名を変更します。
+    ///
+    /// 空の名前と空白のみの名前はエラーとして拒否します。
     pub fn rename(&mut self, id: AssetRef, name: String) -> anyhow::Result<()> {
+        if name.trim().is_empty() {
+            return Err(EsotereelError::InvalidString(
+                "asset name must not be empty".to_string(),
+            )
+            .into());
+        }
         let entry = self
             .entries
             .get_mut(&id)

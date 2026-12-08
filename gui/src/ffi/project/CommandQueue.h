@@ -58,5 +58,6 @@ class CommandQueue {
                   const std::string &name) noexcept;
     void addFolder(TimelineId timelineIdx, std::optional<uint64_t> parentLayerId, std::optional<uint32_t> insertIndex,
                    const std::string &name) noexcept;
+    Result<void> setTimelineResolution(TimelineId timelineIdx, uint32_t width, uint32_t height) noexcept;
 };
 } // namespace esotereel

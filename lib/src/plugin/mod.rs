@@ -267,6 +267,7 @@ impl Plugin {
 
         let mut engine = script::new_script_engine();
         script::api::register_render_api(&mut engine, &manifest.permissions);
+        script::file_drop::register_file_drop_api(&mut engine);
 
         Ok(Self {
             manifest,
@@ -824,6 +825,12 @@ impl PluginLoader {
         log::info!("Starting plugin loading");
         let plugin_dirs = Self::discover_all_plugin_dirs(dirs_def)?;
         log::info!("Discovered {} plugin directories", plugin_dirs.len());
+        if plugin_dirs.is_empty() {
+            log::warn!(
+                "No plugin directories were discovered; no plugins will be loaded. \
+                 Check the plugin directory configuration (e.g. ESOTEREEL_PLUGIN_DIR)"
+            );
+        }
 
         let mut tasks = vec![];
         for dir in plugin_dirs {
@@ -1020,6 +1027,12 @@ impl PluginLoader {
             self.toolbars_index.len(),
             self.shader_registry.len()
         );
+        if self.clip_kinds.registry.iter().count() == 0 {
+            log::warn!(
+                "No clip kinds are registered; plugins may not have loaded correctly. \
+                 Clips cannot be created until at least one plugin provides a clip kind"
+            );
+        }
 
         Ok(())
     }
@@ -1109,13 +1122,23 @@ impl PluginLoader {
     ///
     /// プロパティはクリップ種別側ではなく、その種別を構成する各コンポーネントが
     /// 提供します。種別の宣言順にコンポーネントをたどり、スキーマを合成します。
-    /// 種別または構成コンポーネントが存在しない場合は `None` を返します。
+    /// 種別が存在しない場合は `None` を返します。構成コンポーネントが見つからない
+    /// 場合は、そのコンポーネントを警告ログに残してスキップし、解決できた分の
+    /// スキーマを返します。
     pub fn get_clip_properties(&self, id: &NamespacedID) -> Option<Vec<PropertySchema>> {
         let kind = self.clip_kinds.get(id)?;
         let mut schemas = Vec::new();
         for component_id in &kind.components {
-            let component = self.component_registry.get(component_id)?;
-            schemas.extend(component.properties.iter().cloned());
+            match self.component_registry.get(component_id) {
+                Some(component) => schemas.extend(component.properties.iter().cloned()),
+                None => {
+                    log::warn!(
+                        "clip kind `{}` references missing component `{}`; skipping its properties",
+                        id.full(),
+                        component_id.full()
+                    );
+                }
+            }
         }
         Some(schemas)
     }

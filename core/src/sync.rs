@@ -156,10 +156,27 @@ fn dispatch_changeset(
     let outline_folders_removed: Vec<LayerFolderId> =
         changeset.outline_folders_removed.iter().copied().collect();
 
+    // 解像度はガード解放前に捕捉する（変わった場合は次の差分として配信される）。
+    let resolution = timeline.resolution();
+
     // ロックを解放してからネットワーク送信を行う（デッドロック回避）
     drop(project_guard);
 
     // ネットワーク送信
+    if changeset.timeline_resolution_changed {
+        let targets = network.clients_watching_timeline(timeline_id);
+        if !targets.is_empty() {
+            network.send_to_many(
+                &targets,
+                &Response::UpdateTimelineResolution {
+                    timeline_id,
+                    width: resolution.width,
+                    height: resolution.height,
+                },
+            );
+        }
+    }
+
     for prop_change in &changeset.clip_properties_changed {
         let targets = network.clients_watching_timeline(timeline_id);
         if !targets.is_empty() {
