@@ -50,6 +50,9 @@ AssetRefEditorWidget::AssetRefEditorWidget(const FieldBinding &binding, QWidget 
     auto *layout = new QHBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     label_ = new QLabel(this);
+    // 狭いときは名前側が省略され、Select ボタンが押し出されない。
+    // 全文はツールチップで読める（refreshFromBinding で設定）。
+    label_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     layout->addWidget(label_, 1);
     auto *selectButton = new QPushButton(tr("Select..."), this);
     layout->addWidget(selectButton);
@@ -58,25 +61,26 @@ AssetRefEditorWidget::AssetRefEditorWidget(const FieldBinding &binding, QWidget 
 }
 
 void AssetRefEditorWidget::refreshFromBinding() {
+    QString text;
     const auto ref = binding_.getValue().asAssetRef();
     if (!ref.has_value()) {
         qWarning() << "AssetRefEditorWidget: expected AssetRef value but got different type";
-        label_->setText(tr("?"));
-        return;
-    }
-    if (isNilAssetRef(*ref)) {
-        label_->setText(tr("(No asset selected)"));
-        return;
-    }
-    if (binding_.listAssets) {
-        for (const auto &entry : binding_.listAssets()) {
-            if (entry.id == *ref) {
-                label_->setText(assetDisplayText(entry));
-                return;
+        text = tr("?");
+    } else if (isNilAssetRef(*ref)) {
+        text = tr("(No asset selected)");
+    } else {
+        text = tr("Unknown asset");
+        if (binding_.listAssets) {
+            for (const auto &entry : binding_.listAssets()) {
+                if (entry.id == *ref) {
+                    text = assetDisplayText(entry);
+                    break;
+                }
             }
         }
     }
-    label_->setText(tr("Unknown asset"));
+    label_->setText(text);
+    label_->setToolTip(text);
 }
 
 void AssetRefEditorWidget::openPicker() {
@@ -199,6 +203,8 @@ QWidget *FieldControlFactory::createControl(const SettingsField &field, const Fi
 
     if (field.kindType == SettingsFieldType::Int) {
         auto *spinBox = new QSpinBox();
+        // 範囲の桁数で最小幅が膨らまないよう上限を決める（狭いパネル対応）。
+        spinBox->setMinimumWidth(72);
         // TODO: schemaにmin/maxが乗ったらそちらを使う。それまでは表現できる全範囲。
         spinBox->setRange(std::numeric_limits<int>::min(), std::numeric_limits<int>::max());
 
@@ -223,6 +229,7 @@ QWidget *FieldControlFactory::createControl(const SettingsField &field, const Fi
 
     if (field.kindType == SettingsFieldType::Float) {
         auto *doubleSpinBox = new QDoubleSpinBox();
+        doubleSpinBox->setMinimumWidth(72);
         doubleSpinBox->setRange(-1.0e9, 1.0e9); // TODO: use schema min/max when exposed by FFI
 
         auto floatValue = currentValue.asFloat();
@@ -239,6 +246,9 @@ QWidget *FieldControlFactory::createControl(const SettingsField &field, const Fi
 
     if (field.kindType == SettingsFieldType::Enum) {
         auto *comboBox = new QComboBox();
+        // 選択肢の長さで最小幅が膨らまないようにする（狭いパネル対応）。
+        comboBox->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        comboBox->setMinimumContentsLength(6);
 
         auto qstringValue = currentValue.asQString();
         if (qstringValue.has_value()) {
@@ -288,16 +298,32 @@ QWidget *FieldControlFactory::createControl(const SettingsField &field, const Fi
             return unsupported;
         }
         auto *container = new QWidget();
+        // 成分は折り返さず1行に横並びにする（縦積みだと X/Y/Z の対応が
+        // 分かりづらい）。狭いパネルでも収まるよう、成分名ラベルを付けた上で
+        // スピンボックス側の最小幅を絞り、余った幅は均等に分ける。
         auto *layout = new QHBoxLayout(container);
         layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(2);
+        // vec2/vec3/vec4 は軸名、それ以外の長さの配列はラベルなし。
+        static constexpr std::array<const char *, 4> axisNames = {"X", "Y", "Z", "W"};
+        const bool labelled = values->size() >= 2 && values->size() <= axisNames.size();
         for (size_t index = 0; index < values->size(); ++index) {
+            if (labelled) {
+                auto *axisLabel = new QLabel(QString::fromLatin1(axisNames[index]), container);
+                layout->addWidget(axisLabel);
+            }
             auto *spinBox = new QDoubleSpinBox(container);
+            spinBox->setMinimumWidth(44);
+            spinBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            // 上下ボタンは幅を食って値が切れるので付けない（キー入力と
+            // ホイール、矢印キーで調整できる）。
+            spinBox->setButtonSymbols(QAbstractSpinBox::NoButtons);
             spinBox->setRange(-1.0e9, 1.0e9);
             const auto &value = (*values)[index];
             const bool isInteger = value.asInt().has_value();
             spinBox->setDecimals(isInteger ? 0 : 3);
             spinBox->setValue(isInteger ? static_cast<double>(*value.asInt()) : *value.asFloat());
-            layout->addWidget(spinBox);
+            layout->addWidget(spinBox, 1);
             QObject::connect(spinBox, QOverload<double>::of(&QDoubleSpinBox::valueChanged), spinBox,
                              [binding, index, isInteger](double number) {
                                  auto latest = binding.getValue().asArray();
