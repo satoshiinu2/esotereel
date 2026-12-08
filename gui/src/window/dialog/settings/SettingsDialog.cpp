@@ -29,23 +29,34 @@ QString scopeText(CSettingScope scope) {
     return QStringLiteral("overridable");
 }
 
+QString valueText(const FieldValue &value) {
+    if (const auto b = value.asBool()) {
+        return *b ? QStringLiteral("true") : QStringLiteral("false");
+    }
+    if (const auto i = value.asInt()) {
+        return QString::number(*i);
+    }
+    if (const auto f = value.asFloat()) {
+        return QString::number(*f);
+    }
+    if (const auto s = value.asQString()) {
+        return *s;
+    }
+    if (const auto m = value.asMap()) {
+        QStringList parts;
+        for (const auto &[key, item] : *m) {
+            parts.push_back(QString::fromStdString(key) + QStringLiteral(": ") + valueText(item));
+        }
+        return parts.join(QStringLiteral(", "));
+    }
+    return QStringLiteral("?");
+}
+
 QString valueText(const std::optional<FieldValue> &value) {
     if (!value.has_value()) {
         return QString();
     }
-    if (const auto b = value->asBool()) {
-        return *b ? QStringLiteral("true") : QStringLiteral("false");
-    }
-    if (const auto i = value->asInt()) {
-        return QString::number(*i);
-    }
-    if (const auto f = value->asFloat()) {
-        return QString::number(*f);
-    }
-    if (const auto s = value->asQString()) {
-        return *s;
-    }
-    return QStringLiteral("?");
+    return valueText(*value);
 }
 } // namespace
 

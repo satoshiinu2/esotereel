@@ -49,6 +49,10 @@ Result<void> AppSettingsFiles::setValue(ClientState *state, uint8_t layer, const
         *state, layer, StringView::fromQUtf8String(keyUtf8), cValue);
     // toC()で自前確保したバッファを解放（Rustが作るCFieldValueの解放とは別ルート）。
     FieldValue::freeC(cValue);
+    if (result.is_ok) {
+        // Qt側のログ設定はRust側と別に保持しているため、成功した変更を反映する。
+        applyQtLogSettings(state);
+    }
     return Result<void>(result);
 }
 
@@ -59,6 +63,10 @@ Result<void> AppSettingsFiles::reset(ClientState *state, uint8_t layer, const QS
     QByteArray keyUtf8 = key.toUtf8();
     auto result =
         esotereel_gui_helper::app_settings_reset(*state, layer, StringView::fromQUtf8String(keyUtf8));
+    if (result.is_ok) {
+        // Qt側のログ設定はRust側と別に保持しているため、成功した変更を反映する。
+        applyQtLogSettings(state);
+    }
     return Result<void>(result);
 }
 
