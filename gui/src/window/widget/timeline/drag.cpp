@@ -205,7 +205,7 @@ void TimelineCanvasWidget::drawDragGhost(const Project &project, QPainter &p, co
 /// 先頭）でだけ呼ぶこと。ガード保持中に呼ぶと State ロックとの逆順取得に
 /// なりデッドロックする。
 void TimelineCanvasWidget::refreshSnapThreshold() {
-    this->snapThresholdPx = AppSettingsFiles::getValue(windowState.state, "std::snap_threshold_px")
+    this->snapThresholdPx = AppSettingsFiles::getValue(windowState.state, "std:snap_threshold_px")
                                 .map([](auto v) { return v.asInt(); })
                                 .flatten()
                                 .value_or(12);

@@ -5,3 +5,11 @@ label = "Test Int"
 default = 0
 kind = { type = "int", min = 0, max = 100 }
 scope = "user_only"
+
+[[fields]]
+key = "snap_threshold_px"
+category = []
+label = "Snap Threshold"
+default = 12
+kind = { type = "int", min = 0, max = 100 }
+scope = "user_only"
