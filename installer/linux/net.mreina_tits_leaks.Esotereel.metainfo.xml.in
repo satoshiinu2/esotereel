@@ -2,7 +2,7 @@
 <!-- AppStream metainfo for Esotereel (Flatpak).
      @ESOTEREEL_VERSION@ / @ESOTEREEL_DATE@ are substituted at configure time (see CMakeLists.txt). -->
 <component type="desktop-application">
-  <id>net.mreina-tits-leaks.Esotereel</id>
+  <id>net.mreina_tits_leaks.Esotereel</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-only</project_license>
   <name>Esotereel</name>
@@ -20,7 +20,7 @@
   <launchable type="desktop-id">esotereel.desktop</launchable>
   <url type="homepage">https://github.com/satoshiinu2/esotereel</url>
   <url type="bugtracker">https://github.com/satoshiinu2/esotereel/issues</url>
-  <developer id="net.mreina-tits-leaks">
+  <developer id="net.mreina_tits_leaks">
     <name>satoshiinu2</name>
   </developer>
   <content_rating type="oars-1.1">

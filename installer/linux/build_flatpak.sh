@@ -9,8 +9,8 @@ set -Eeuo pipefail
 
 BUILD_DIR="${1:-build/flatpak-builder}"
 DIST_DIR="dist"
-MANIFEST="installer/linux/net.mreina-tits-leaks.Esotereel.json"
-APP_ID="net.mreina-tits-leaks.Esotereel"
+MANIFEST="installer/linux/net.mreina_tits_leaks.Esotereel.json"
+APP_ID="net.mreina_tits_leaks.Esotereel"
 
 TMP_MANIFEST="$(mktemp)"
 cp "$MANIFEST" "$TMP_MANIFEST"

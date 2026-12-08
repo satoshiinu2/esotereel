@@ -453,7 +453,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .flatpak-builder
-          key: ${{ runner.os }}-flatpak-builder-${{ hashFiles('installer/linux/net.mreina-tits-leaks.Esotereel.json', 'installer/linux/cargo-sources.json', 'installer/linux/cbindgen-sources.json') }}
+          key: ${{ runner.os }}-flatpak-builder-${{ hashFiles('installer/linux/net.mreina_tits_leaks.Esotereel.json', 'installer/linux/cargo-sources.json', 'installer/linux/cbindgen-sources.json') }}
 
       - name: Build .flatpak bundle
         run: bash installer/linux/build_flatpak.sh
@@ -461,13 +461,12 @@ jobs:
       # The metainfo and desktop files are validated from the built app
       # tree (before bundling), so a bad file fails the job here.
       # appstreamcli exits non-zero on warnings too; only errors fail
-      # the job. Known-accepted warning: cid-rdns-contains-hyphen
-      # (the app ID mirrors the domain mreina-tits-leaks.net, which
-      # contains hyphens by nature).
+      # the job. (The app ID uses underscores for the domain part
+      # because flatpak forbids hyphens outside the last segment.)
       - name: Validate app metadata
         run: |
           set -u
-          METAINFO="build/flatpak-builder/files/share/metainfo/net.mreina-tits-leaks.Esotereel.metainfo.xml"
+          METAINFO="build/flatpak-builder/files/share/metainfo/net.mreina_tits_leaks.Esotereel.metainfo.xml"
           DESKTOP="build/flatpak-builder/files/share/applications/esotereel.desktop"
           appstreamcli validate --no-net "$METAINFO" | tee "$RUNNER_TEMP/appstream.log" || true
           desktop-file-validate "$DESKTOP"
@@ -483,7 +482,7 @@ jobs:
           set -u
           LOG="$RUNNER_TEMP/esotereel-flatpak-smoke.log"
           flatpak install --user -y ./dist/esotereel.flatpak
-          dbus-run-session -- xvfb-run -a flatpak run net.mreina-tits-leaks.Esotereel >"$LOG" 2>&1 &
+          dbus-run-session -- xvfb-run -a flatpak run net.mreina_tits_leaks.Esotereel >"$LOG" 2>&1 &
           PID=$!
           sleep 15
           if ! kill -0 "$PID" 2>/dev/null; then

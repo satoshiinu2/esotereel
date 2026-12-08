@@ -367,10 +367,10 @@ if(LINUX)
     # AppStream metainfo (Flatpak で必須、deb/rpm でもあると良い)。
     string(TIMESTAMP ESOTEREEL_DATE "%Y-%m-%d")
     configure_file(
-        "${CMAKE_SOURCE_DIR}/installer/linux/net.mreina-tits-leaks.Esotereel.metainfo.xml.in"
-        "${CMAKE_BINARY_DIR}/net.mreina-tits-leaks.Esotereel.metainfo.xml"
+        "${CMAKE_SOURCE_DIR}/installer/linux/net.mreina_tits_leaks.Esotereel.metainfo.xml.in"
+        "${CMAKE_BINARY_DIR}/net.mreina_tits_leaks.Esotereel.metainfo.xml"
         @ONLY)
-    install(FILES "${CMAKE_BINARY_DIR}/net.mreina-tits-leaks.Esotereel.metainfo.xml"
+    install(FILES "${CMAKE_BINARY_DIR}/net.mreina_tits_leaks.Esotereel.metainfo.xml"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/metainfo" COMPONENT esotereel)
     install(FILES "${CMAKE_SOURCE_DIR}/installer/linux/copyright"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/doc/esotereel" COMPONENT esotereel)
