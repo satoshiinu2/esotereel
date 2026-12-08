@@ -564,3 +564,107 @@ fn folder_chunk_store_supports_unload_reload_and_independent_copy() {
 
     fs::remove_dir_all(&dir).unwrap();
 }
+
+/// アンロード中のチャンクがある状態で同じフォルダへ保存すると、
+/// そのチャンクのファイルは引き継がれ、読み戻しても全クリップが
+/// 復元すること。
+#[test]
+fn save_preserves_unloaded_chunk_files() {
+    use crate::project::chunk::ChunkState;
+
+    let dir = test_dir();
+    let (project, timeline_id) = sample_project();
+    save_project(&project, &dir).unwrap();
+
+    let mut loaded = load_project(&dir).unwrap().project;
+    loaded.attach_folder_chunk_stores(&dir);
+    let timeline = loaded.timeline_mut(timeline_id).unwrap();
+    timeline.unload_chunk(1).unwrap();
+    assert_eq!(timeline.chunk_state(1), Some(ChunkState::Unloaded));
+
+    let chunk1_path = dir
+        .join("timelines")
+        .join(timeline_id.to_string())
+        .join("chunks")
+        .join("1.json");
+    let chunk1_before = fs::read_to_string(&chunk1_path).unwrap();
+
+    save_project(&loaded, &dir).unwrap();
+
+    // アンロード中のチャンクファイルは書き換えられていない。
+    assert_eq!(fs::read_to_string(&chunk1_path).unwrap(), chunk1_before);
+
+    // 読み戻すと全クリップが揃う。
+    let reloaded = load_project(&dir).unwrap().project;
+    assert_eq!(
+        reloaded
+            .timeline_ref(timeline_id)
+            .unwrap()
+            .iter_placements()
+            .count(),
+        3
+    );
+
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// アンロード中のチャンクがあるプロジェクトを、チャンクファイルの
+/// 無い新しいフォルダへ保存すると、黙って実体を落とさず失敗し、
+/// 保存先には何も書かれないこと。
+#[test]
+fn save_to_new_folder_with_unloaded_chunk_fails() {
+    use crate::project::save::SaveError;
+
+    let dir = test_dir();
+    let (project, timeline_id) = sample_project();
+    save_project(&project, &dir).unwrap();
+
+    let mut loaded = load_project(&dir).unwrap().project;
+    loaded.attach_folder_chunk_stores(&dir);
+    loaded
+        .timeline_mut(timeline_id)
+        .unwrap()
+        .unload_chunk(1)
+        .unwrap();
+
+    let other = test_dir();
+    let result = save_project(&loaded, &other);
+    assert!(matches!(result, Err(SaveError::Invalid(_))));
+    assert!(!other.join("project.json").exists());
+
+    fs::remove_dir_all(&dir).unwrap();
+    fs::remove_dir_all(&other).unwrap();
+}
+
+/// 読み込み済みで変更の無いチャンクは、保存先にファイルがあれば
+/// 書き直されないこと。
+#[test]
+fn save_skips_clean_loaded_chunks_with_existing_files() {
+    let dir = test_dir();
+    let (project, timeline_id) = sample_project();
+    save_project(&project, &dir).unwrap();
+
+    let mut loaded = load_project(&dir).unwrap().project;
+    loaded.attach_folder_chunk_stores(&dir);
+    let timeline = loaded.timeline_mut(timeline_id).unwrap();
+    // アンロード→再読み込みで、チャンク 0 は変更なしの読み込み済みになる。
+    timeline.unload_chunk(0).unwrap();
+    timeline.ensure_chunk_loaded(0).unwrap();
+
+    // チャンク 0 のファイルを、同じ JSON のコンパクト表記に書き換える。
+    // 保存で書き直されれば pretty 表記に戻るため、書き直しの有無が見える。
+    let chunk0_path = dir
+        .join("timelines")
+        .join(timeline_id.to_string())
+        .join("chunks")
+        .join("0.json");
+    let value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&chunk0_path).unwrap()).unwrap();
+    let compact = serde_json::to_string(&value).unwrap();
+    fs::write(&chunk0_path, &compact).unwrap();
+
+    save_project(&loaded, &dir).unwrap();
+    assert_eq!(fs::read_to_string(&chunk0_path).unwrap(), compact);
+
+    fs::remove_dir_all(&dir).unwrap();
+}
