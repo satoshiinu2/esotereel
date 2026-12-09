@@ -62,8 +62,6 @@ pub fn register_fn_for<T: HostState>(
         register_wasm_api(engine, manifest, plugin_dir);
     }
 
-    // TODO: where is PluginPermission::PropertyRead
-
     if manifest.has_permission(PluginPermission::History) {
         register_history_api(engine);
     }
