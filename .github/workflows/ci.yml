@@ -547,7 +547,7 @@ jobs:
     steps:
       # The fedora base image may not include git; checkout needs it.
       - name: Install git and curl (for checkout)
-        run: dnf install -y git curl
+        run: dnf install -y git curl gcc gcc-c++
 
       - name: Checkout
         uses: actions/checkout@v4
