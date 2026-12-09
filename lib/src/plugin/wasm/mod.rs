@@ -23,7 +23,10 @@ use std::{
 
 use wasmtime::{Config, Engine, Instance, Module, Store, StoreLimitsBuilder};
 
-use crate::util::result::{LockExt, MutexExt};
+use crate::{
+    plugin::PluginManifest,
+    util::result::{LockExt, MutexExt},
+};
 
 /// ジョブ 1 件あたりの fuel 上限。おおよそ命令数に比例する決定的な CPU 上限で、
 /// ウォールクロックのタイムアウトは約束しない。
@@ -302,7 +305,9 @@ fn execute(
         .ok_or_else(|| anyhow::anyhow!("wasm module does not export `memory`"))?;
     let alloc = instance
         .get_typed_func::<u32, u32>(&mut store, "esotereel_alloc")
-        .map_err(|_| anyhow::anyhow!("wasm module does not export `esotereel_alloc(u32) -> u32`"))?;
+        .map_err(|_| {
+            anyhow::anyhow!("wasm module does not export `esotereel_alloc(u32) -> u32`")
+        })?;
     let job = instance
         .get_typed_func::<(u32, u32), u64>(&mut store, "esotereel_job")
         .map_err(|_| {
@@ -337,10 +342,7 @@ fn execute(
 
 /// プラグインの `wasm/<name>.wasm` を解決する。名前は単一のファイル名だけを
 /// 許し、区切り文字や `..` を含むものは拒否する（自プラグインの外は実行できない）。
-fn resolve_module_path(
-    plugin_dir: &Path,
-    name: &str,
-) -> Result<PathBuf, Box<rhai::EvalAltResult>> {
+fn resolve_module_path(plugin_dir: &Path, name: &str) -> Result<PathBuf, Box<rhai::EvalAltResult>> {
     let valid = !name.is_empty()
         && !name.contains("..")
         && name
@@ -356,12 +358,11 @@ fn resolve_module_path(
 
 /// Wasm ジョブ API をエンジンへ登録する。`wasm` 権限を宣言したプラグインの
 /// エンジンにだけ呼び出すこと（未宣言のプラグインには関数自体が存在しない）。
-pub fn register_wasm_api(engine: &mut rhai::Engine, plugin_id: &str, plugin_dir: &Path) {
+pub fn register_wasm_api(engine: &mut rhai::Engine, manifest: &PluginManifest, plugin_dir: &Path) {
     let pool = shared_pool();
 
     {
         let pool = Arc::clone(&pool);
-        let plugin_id = plugin_id.to_string();
         let plugin_dir = plugin_dir.to_path_buf();
         engine.register_fn(
             "wasm_submit",
@@ -374,11 +375,10 @@ pub fn register_wasm_api(engine: &mut rhai::Engine, plugin_id: &str, plugin_dir:
                     ))
                 })?;
                 let id = pool
-                    .submit(&plugin_id, bytes, input)
+                    .submit(&manifest.id, bytes, input)
                     .map_err(|error| Box::<rhai::EvalAltResult>::from(format!("{error:#}")))?;
-                i64::try_from(id).map_err(|_| {
-                    Box::<rhai::EvalAltResult>::from("wasm job id out of range")
-                })
+                i64::try_from(id)
+                    .map_err(|_| Box::<rhai::EvalAltResult>::from("wasm job id out of range"))
             },
         );
     }

@@ -11,8 +11,8 @@ permissions = ["property_read"]
 "#,
     )
     .unwrap();
-    assert!(manifest.allows(PluginPermission::PropertyRead));
-    assert!(!manifest.allows(PluginPermission::PropertyWrite));
+    assert!(manifest.has_permission(PluginPermission::PropertyRead));
+    assert!(!manifest.has_permission(PluginPermission::PropertyWrite));
 }
 
 #[test]

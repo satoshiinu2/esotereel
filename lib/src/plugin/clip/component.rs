@@ -10,12 +10,13 @@ pub use crate::plugin::property::{
     CapabilityCall, ComponentCapability, PropertyKey, PropertySchema, parse::PropertySchemaRaw,
     value::FieldValue,
 };
-use crate::plugin::script::api::PluginRenderContext;
 use crate::plugin::script::file_drop::FileDropContext;
 use crate::plugin::script::props::ComponentProps;
+use crate::plugin::script::render::PluginRenderContext;
 use crate::plugin::{NamespacedID, PluginLoader, PluginPermission};
-use crate::project::{Resolution, TimelineTick};
 use crate::project::clip::ClipBindingValue;
+use crate::project::{Resolution, TimelineTick};
+use crate::util::rhai_type::dynamic_to_field_value;
 
 /// コンポーネントが実行する処理のタイミング（フック）。
 ///
@@ -547,8 +548,7 @@ impl Scheduler {
                 continue;
             };
 
-            let Ok(result) =
-                script.call::<Dynamic>(engine, fn_name, (props.clone(), delta_ticks))
+            let Ok(result) = script.call::<Dynamic>(engine, fn_name, (props.clone(), delta_ticks))
             else {
                 log::warn!("clip-move-observable `{}` failed", component.id.full());
                 continue;
@@ -866,48 +866,6 @@ fn field_value_kind(value: &FieldValue) -> &'static str {
         FieldValue::Map(_) => "map",
         FieldValue::AssetRef(_) => "asset-ref",
     }
-}
-
-fn dynamic_to_field_value(value: Dynamic) -> anyhow::Result<FieldValue> {
-    dynamic_to_field_value_with_depth(value, 0)
-}
-
-fn dynamic_to_field_value_with_depth(value: Dynamic, depth: usize) -> anyhow::Result<FieldValue> {
-    if depth > MAX_VALUE_DEPTH {
-        anyhow::bail!("file-drop-handler returned a value nested too deeply");
-    }
-    if let Some(value) = value.clone().try_cast::<bool>() {
-        return Ok(FieldValue::Bool(value));
-    }
-    if let Some(value) = value.clone().try_cast::<i64>() {
-        return Ok(FieldValue::Int(value));
-    }
-    if let Some(value) = value.clone().try_cast::<f64>() {
-        return Ok(FieldValue::Float(value));
-    }
-    if let Some(value) = value.clone().try_cast::<String>() {
-        return Ok(FieldValue::String(value));
-    }
-    if let Some(values) = value.clone().try_cast::<rhai::Array>() {
-        return values
-            .into_iter()
-            .map(|value| dynamic_to_field_value_with_depth(value, depth + 1))
-            .collect::<anyhow::Result<Vec<_>>>()
-            .map(FieldValue::Array);
-    }
-    if let Some(values) = value.try_cast::<rhai::Map>() {
-        return values
-            .into_iter()
-            .map(|(key, value)| {
-                Ok((
-                    key.to_string(),
-                    dynamic_to_field_value_with_depth(value, depth + 1)?,
-                ))
-            })
-            .collect::<anyhow::Result<std::collections::BTreeMap<_, _>>>()
-            .map(FieldValue::Map);
-    }
-    anyhow::bail!("file-drop-handler returned an unsupported value type")
 }
 
 #[cfg(test)]

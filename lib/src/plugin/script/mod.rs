@@ -7,10 +7,12 @@ use log::warn;
 
 use crate::{plugin::registry::PluginDefinitionRegistry, util::result::EsotereelError};
 
+pub mod action;
 pub mod api;
 pub mod bridge;
 pub mod file_drop;
 pub mod props;
+pub mod render;
 
 /// 上限付きのスクリプトエンジンを作る。
 ///

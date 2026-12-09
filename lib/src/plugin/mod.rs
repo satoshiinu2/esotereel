@@ -13,6 +13,7 @@
 
 use std::{
     collections::HashMap,
+    hash::{Hash, Hasher},
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, RwLock},
 };
@@ -47,8 +48,8 @@ pub mod clip;
 pub mod property;
 pub mod registry;
 pub mod script;
-pub mod shader;
 pub mod settings;
+pub mod shader;
 pub mod toolbar;
 pub mod wasm;
 
@@ -102,8 +103,7 @@ impl NamespacedID {
         let (plugin_id, local_id) = full
             .split_once(':')
             .with_context(|| format!("invalid namespaced id (missing ':'): {full}"))?;
-        Self::new(plugin_id, local_id)
-            .with_context(|| format!("invalid namespaced id: {full}"))
+        Self::new(plugin_id, local_id).with_context(|| format!("invalid namespaced id: {full}"))
     }
 
     /// フル ID 文字列（`plugin_id:local_id`）を返します。
@@ -183,9 +183,9 @@ pub enum PluginPermission {
     /// 実行する（`wasm_submit` 等）。CPU／メモリ消費を伴うため専用の権限とする。
     #[serde(rename = "wasm")]
     Wasm,
-    /// 全ての権限（将来追加される権限も含む）。
-    #[serde(rename = "*")]
-    All,
+
+    #[serde(rename = "render")]
+    Render,
 }
 
 /// プラグインのマニフェスト（`manifest.toml` の内容）を表します。
@@ -204,9 +204,8 @@ pub struct PluginManifest {
 
 impl PluginManifest {
     /// 指定した権限が宣言されているか（`*` は全てを許可する）。
-    pub fn allows(&self, permission: PluginPermission) -> bool {
-        self.permissions.contains(&PluginPermission::All)
-            || self.permissions.contains(&permission)
+    pub fn has_permission(&self, permission: PluginPermission) -> bool {
+        self.permissions.contains(&permission)
     }
 }
 
@@ -217,7 +216,8 @@ impl PluginManifest {
 /// `PluginLoader` が所有し、他モジュールからは `PluginLoader` のアクセサ経由で
 /// 間接的に参照することを前提とします。
 pub struct Plugin {
-    pub manifest: PluginManifest,
+    /// PluginLoaderのロック時間を減らすため　[`crate::state::script_engine_for`]　Arcで所有権の拡張
+    pub manifest: Arc<PluginManifest>,
     pub setting_schemas: Vec<PropertySchema>,
     pub clip_kinds: HashMap<NamespacedID, ClipKind>,
     pub component_definitions: HashMap<NamespacedID, ComponentDefinition>,
@@ -228,8 +228,6 @@ pub struct Plugin {
     pub toolbar_button_scripts: HashMap<NamespacedID, CompiledScript>,
     pub script: Option<CompiledScript>,
     pub dir: PathBuf,
-    /// このプラグイン専用の描画エンジン。読み込み時に、マニフェストが
-    /// 宣言した権限でゲートした描画系 API を登録して構築する。
     pub engine: rhai::Engine,
 }
 
@@ -273,7 +271,7 @@ impl Plugin {
         let mut engine = script::new_script_engine();
         script::api::register_render_api(&mut engine, &manifest.permissions);
         script::file_drop::register_file_drop_api(&mut engine);
-        if manifest.allows(PluginPermission::Wasm) {
+        if manifest.has_permission(PluginPermission::Wasm) {
             wasm::register_wasm_api(&mut engine, &manifest.id, dir);
         }
 
@@ -384,7 +382,10 @@ impl Plugin {
             let text = match std::fs::read_to_string(&path) {
                 Ok(text) => text,
                 Err(error) => {
-                    log::error!("failed to read clip kind file at {}: {error}", path.display());
+                    log::error!(
+                        "failed to read clip kind file at {}: {error}",
+                        path.display()
+                    );
                     continue;
                 }
             };
@@ -446,7 +447,10 @@ impl Plugin {
             let text = match std::fs::read_to_string(&path) {
                 Ok(text) => text,
                 Err(error) => {
-                    log::error!("failed to read component file at {}: {error}", path.display());
+                    log::error!(
+                        "failed to read component file at {}: {error}",
+                        path.display()
+                    );
                     continue;
                 }
             };
@@ -520,7 +524,10 @@ impl Plugin {
             .filter_map(|entry| entry.ok())
             .filter(|entry| entry.file_type().is_file())
             .map(|entry| entry.path().to_path_buf())
-            .filter(|path| path.extension().is_some_and(|ext| ext == "wgsl" || ext == "wesl"))
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|ext| ext == "wgsl" || ext == "wesl")
+            })
             .collect();
         module_files.sort();
 
@@ -560,9 +567,8 @@ impl Plugin {
         for path in toml_paths {
             // 1ファイルの失敗でプラグイン全体を落とさない（load_clip_kinds と同じ方針）。
             let loaded = (|| -> anyhow::Result<ShaderDefinition> {
-                let text = std::fs::read_to_string(&path).with_context(|| {
-                    format!("failed to read shader file at {}", path.display())
-                })?;
+                let text = std::fs::read_to_string(&path)
+                    .with_context(|| format!("failed to read shader file at {}", path.display()))?;
                 let mut def = parse_shader_definition(&text, &manifest.id).with_context(|| {
                     format!(
                         "failed parse shader in `{}` for plugin `{}`",
@@ -733,7 +739,8 @@ pub struct PluginLoadedResult {
 /// `PluginLoader` 自体は `Arc<RwLock<PluginLoader>>` として共有され、
 /// 読み取りは `read`、書き込み（再読み込み・追加・削除）は `write` で保護されます。
 pub struct PluginLoader {
-    pub plugins: Vec<Plugin>,
+    /// PluginId2Plugin
+    plugins: HashMap<String, Plugin>,
     is_loaded: bool,
     clip_kinds: ClipKindStore,
     component_registry: ComponentRegistry,
@@ -754,7 +761,7 @@ pub struct PluginLoader {
 impl PluginLoader {
     pub fn new() -> Self {
         Self {
-            plugins: Vec::new(),
+            plugins: HashMap::new(),
             is_loaded: false,
             clip_kinds: ClipKindStore::new(),
             component_registry: ComponentRegistry::default(),
@@ -822,7 +829,7 @@ impl PluginLoader {
             let results = self
                 .plugins
                 .iter()
-                .map(|plugin| PluginLoadedResult {
+                .map(|(_, plugin)| PluginLoadedResult {
                     dir: plugin.dir.clone(),
                     result: Ok(plugin.manifest.clone()),
                 })
@@ -1292,34 +1299,31 @@ impl PluginLoader {
 
     /// プラグインのディレクトリを返します。
     pub fn plugin_dir(&self, plugin_id: &str) -> Option<PathBuf> {
-        self.plugins
-            .iter()
-            .find(|plugin| plugin.manifest.id == plugin_id)
-            .map(|plugin| plugin.dir.clone())
+        self.plugins.get(plugin_id).map(|plugin| plugin.dir.clone())
+    }
+
+    /// プラグインのマニフェストが宣言する権限を返します。
+    pub fn plugin_manifest(&self, plugin_id: &str) -> Option<&Arc<PluginManifest>> {
+        self.plugins.get(plugin_id).map(|plugin| &plugin.manifest)
     }
 
     /// プラグインのマニフェストが宣言する権限を返します。
     pub fn plugin_permissions(&self, plugin_id: &str) -> Option<&[PluginPermission]> {
         self.plugins
-            .iter()
-            .find(|plugin| plugin.manifest.id == plugin_id)
+            .get(plugin_id)
             .map(|plugin| plugin.manifest.permissions.as_slice())
     }
 
     /// プラグイン専用の描画エンジンを返します。
     pub fn plugin_engine(&self, plugin_id: &str) -> Option<&rhai::Engine> {
-        self.plugins
-            .iter()
-            .find(|plugin| plugin.manifest.id == plugin_id)
-            .map(|plugin| &plugin.engine)
+        self.plugins.get(plugin_id).map(|plugin| &plugin.engine)
     }
 
     /// プラグインが指定した権限を宣言しているかを返します。
     pub fn plugin_allows(&self, plugin_id: &str, permission: PluginPermission) -> bool {
         self.plugins
-            .iter()
-            .find(|plugin| plugin.manifest.id == plugin_id)
-            .is_some_and(|plugin| plugin.manifest.allows(permission))
+            .get(plugin_id)
+            .is_some_and(|plugin| plugin.manifest.has_permission(permission))
     }
 }
 

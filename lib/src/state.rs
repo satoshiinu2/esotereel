@@ -71,32 +71,34 @@ impl CommonState {
         &self,
         plugin_id: &str,
     ) -> anyhow::Result<Arc<rhai::Engine>> {
-        let (permissions, plugin_dir) = {
+        let (manifest, plugin_dir) = {
             let loader = self.plugin_loader.read_or_err()?;
-            let permissions = loader
-                .plugin_permissions(plugin_id)
-                .map(<[PluginPermission]>::to_vec)
+            let manifest = loader
+                .plugin_manifest(plugin_id)
+                .clone()
                 .ok_or_else(|| anyhow::anyhow!("Plugin '{}' not found", plugin_id))?;
             let plugin_dir = loader
                 .plugin_dir(plugin_id)
                 .ok_or_else(|| anyhow::anyhow!("Plugin '{}' not found", plugin_id))?;
-            (permissions, plugin_dir)
+            drop(loader);
+            (manifest, plugin_dir)
         };
         if let Some(engine) = self
             .action_engines
             .read_or_err()?
             .get(plugin_id)
-            .filter(|(cached, _)| *cached == permissions)
+            .filter(|(cached, _)| *cached == manifest.permissions)
             .map(|(_, engine)| Arc::clone(engine))
         {
             return Ok(engine);
         }
         let mut engine = new_script_engine();
-        register_fn_for::<T>(&mut engine, plugin_id, &plugin_dir, &permissions);
+        register_fn_for::<T>(&mut engine, &plugin_dir, &manifest);
         let engine = Arc::new(engine);
-        self.action_engines
-            .write_or_err()?
-            .insert(plugin_id.to_string(), (permissions, Arc::clone(&engine)));
+        self.action_engines.write_or_err()?.insert(
+            plugin_id.to_string(),
+            (manifest.permissions, Arc::clone(&engine)),
+        );
         Ok(engine)
     }
 
