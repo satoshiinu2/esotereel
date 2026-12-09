@@ -2,6 +2,7 @@ use super::*;
 use crate::plugin::Plugin;
 use crate::plugin::clip::component::{ClipInstance, RuntimeDefinition};
 use crate::plugin::script::props::ComponentProps;
+use crate::plugin::script::render::{PluginRenderContext, transform_matrix};
 use crate::project::clip::ClipBindingValue;
 
 #[test]
@@ -227,7 +228,13 @@ fn media_api_is_registered_only_with_media_permission() {
 
     // 権限なしでは get_texture が登録されず、呼び出しがエラーになる
     let mut denied_engine = rhai::Engine::new();
-    register_render_api(&mut denied_engine, &[]);
+    let denied_manifest = PluginManifest {
+        id: "test".to_string(),
+        name: "test".to_string(),
+        version: "0.0.0".to_string(),
+        permissions: vec![],
+    };
+    register_render_api(&mut denied_engine, &denied_manifest);
     let script = compile_probe(&denied_engine);
     let denied = script.call::<i64>(&denied_engine, "probe", (make_context(),));
     assert!(
@@ -237,7 +244,13 @@ fn media_api_is_registered_only_with_media_permission() {
 
     // media 権限があれば呼び出せる（未ロードのパスは -1）
     let mut allowed_engine = rhai::Engine::new();
-    register_render_api(&mut allowed_engine, &[PluginPermission::Media]);
+    let allowed_manifest = PluginManifest {
+        id: "test".to_string(),
+        name: "test".to_string(),
+        version: "0.0.0".to_string(),
+        permissions: vec![PluginPermission::Media],
+    };
+    register_render_api(&mut allowed_engine, &allowed_manifest);
     let script = compile_probe(&allowed_engine);
     let allowed = script.call::<i64>(&allowed_engine, "probe", (make_context(),));
     assert_eq!(allowed.unwrap(), -1);

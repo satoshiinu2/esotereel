@@ -269,14 +269,14 @@ impl Plugin {
         let script = Self::load_script(&manifest, &dir, &dir.join("script.rhai"))?;
 
         let mut engine = script::new_script_engine();
-        script::api::register_render_api(&mut engine, &manifest.permissions);
+        script::render::register_render_api(&mut engine, &manifest);
         script::file_drop::register_file_drop_api(&mut engine);
         if manifest.has_permission(PluginPermission::Wasm) {
-            wasm::register_wasm_api(&mut engine, &manifest.id, dir);
+            wasm::register_wasm_api(&mut engine, &manifest, dir);
         }
 
         Ok(Self {
-            manifest,
+            manifest: Arc::new(manifest),
             setting_schemas,
             clip_kinds,
             component_definitions,
@@ -831,7 +831,7 @@ impl PluginLoader {
                 .iter()
                 .map(|(_, plugin)| PluginLoadedResult {
                     dir: plugin.dir.clone(),
-                    result: Ok(plugin.manifest.clone()),
+                    result: Ok(plugin.manifest.as_ref().clone()),
                 })
                 .collect();
             return Ok(results);
@@ -895,7 +895,8 @@ impl PluginLoader {
             .into_iter()
             .filter_map(|r| r.ok())
             .filter_map(|r| r.result.ok())
-            .collect::<Vec<_>>();
+            .map(|plugin| (plugin.manifest.id.clone(), plugin))
+            .collect();
 
         self.rebuild_indices()?;
         self.is_loaded = true;
@@ -905,9 +906,9 @@ impl PluginLoader {
         Ok(self
             .plugins
             .iter()
-            .map(|plugin| PluginLoadedResult {
+            .map(|(_, plugin)| PluginLoadedResult {
                 dir: plugin.dir.clone(),
-                result: Ok(plugin.manifest.clone()),
+                result: Ok(plugin.manifest.as_ref().clone()),
             })
             .collect())
     }
@@ -923,7 +924,7 @@ impl PluginLoader {
         // ID が衝突した場合は先勝ちとし、衝突した側だけを落とす。
         // 1つの衝突で全プラグインが使えなくなる事態を避けるため。
         let mut merged_kinds: HashMap<NamespacedID, ClipKind> = HashMap::new();
-        for plugin in &self.plugins {
+        for (_, plugin) in &self.plugins {
             for (id, kind) in &plugin.clip_kinds {
                 if merged_kinds.contains_key(id) {
                     log::error!(
@@ -940,7 +941,7 @@ impl PluginLoader {
         // id 衝突があればエラーとし、どのプラグインがどのコンポーネントを
         // 所有するかを明確にする。
         let mut merged_components: HashMap<NamespacedID, ComponentDefinition> = HashMap::new();
-        for plugin in &self.plugins {
+        for (_, plugin) in &self.plugins {
             for (id, def) in &plugin.component_definitions {
                 if merged_components.contains_key(id) {
                     log::error!(
@@ -957,7 +958,7 @@ impl PluginLoader {
 
         // 全プラグインのshader_definitionsをマージする。id 衝突があればエラー。
         let mut merged_shaders: HashMap<NamespacedID, Arc<ShaderDefinition>> = HashMap::new();
-        for plugin in &self.plugins {
+        for (_, plugin) in &self.plugins {
             for (id, def) in &plugin.shader_definitions {
                 if merged_shaders.contains_key(id) {
                     log::error!(
@@ -985,7 +986,7 @@ impl PluginLoader {
         let mut schemas_index: Vec<PropertySchema> = Vec::new();
         let mut toolbars_index: Vec<(String, ToolbarButtonSpec)> = Vec::new();
 
-        for plugin in &self.plugins {
+        for (_, plugin) in &self.plugins {
             // scripts index (プラグイン共通 script.rhai)
             if let Some(script) = plugin.script.as_ref() {
                 scripts_index.insert(plugin.manifest.id.clone(), script.clone());
@@ -1059,14 +1060,14 @@ impl PluginLoader {
         let plugin = Plugin::load(dir)
             .with_context(|| format!("Failed to load plugin at {}", dir.display()))?;
         let manifest = plugin.manifest.clone();
-        self.plugins.push(plugin);
+        self.plugins.insert(plugin.manifest.id.clone(), plugin);
         // 再構築に失敗したら追加を取り消し、plugins とインデックスの乖離を防ぐ
         if let Err(error) = self.rebuild_indices() {
-            self.plugins.pop();
+            self.plugins.remove(&manifest.id);
             return Err(error);
         }
         log::info!("Loaded additional plugin '{}'", manifest.id);
-        Ok(manifest)
+        Ok(manifest.as_ref().clone())
     }
 
     /// 指定 ID のプラグインをディスクから再読み込み（ホットリロード）します。
@@ -1077,8 +1078,7 @@ impl PluginLoader {
         // 対象プラグインのディレクトリを取得
         let dir = self
             .plugins
-            .iter()
-            .find(|p| p.manifest.id == plugin_id)
+            .get(plugin_id)
             .map(|p| p.dir.clone())
             .ok_or_else(|| anyhow::anyhow!("Plugin `{}` not found in loaded plugins", plugin_id))?;
 
@@ -1086,31 +1086,35 @@ impl PluginLoader {
         let reloaded_plugin = Plugin::load(&dir)
             .with_context(|| format!("Failed to hot-reload plugin `{}`", plugin_id))?;
 
-        // 成功したら配列内の古いインスタンスを差し替え
-        if let Some(index) = self.plugins.iter().position(|p| p.manifest.id == plugin_id) {
-            let old_plugin = std::mem::replace(&mut self.plugins[index], reloaded_plugin);
-            // 他プラグインのpending propertiesが差し替え対象のkindを参照している
-            // 可能性があるため、必ず全プラグイン分を再解決する
-            if let Err(error) = self.rebuild_indices() {
-                // 再構築に失敗したら元のインスタンスに戻す
-                self.plugins[index] = old_plugin;
-                return Err(error);
+        // 成功したら古いインスタンスを差し替え
+        let old_plugin = self.plugins.insert(plugin_id.to_string(), reloaded_plugin);
+        // 他プラグインのpending propertiesが差し替え対象のkindを参照している
+        // 可能性があるため、必ず全プラグイン分を再解決する
+        if let Err(error) = self.rebuild_indices() {
+            // 再構築に失敗したら元のインスタンスに戻す
+            match old_plugin {
+                Some(old) => {
+                    self.plugins.insert(plugin_id.to_string(), old);
+                }
+                None => {
+                    self.plugins.remove(plugin_id);
+                }
             }
-            log::info!("Reloaded plugin '{}'", plugin_id);
+            return Err(error);
         }
+        log::info!("Reloaded plugin '{}'", plugin_id);
 
         Ok(())
     }
 
     /// 指定 ID のプラグインをアンロードし、インデックスを再構築します。
     pub fn unload_plugin_by_id(&mut self, plugin_id: &str) -> anyhow::Result<()> {
-        let Some(index) = self.plugins.iter().position(|p| p.manifest.id == plugin_id) else {
+        let Some(removed) = self.plugins.remove(plugin_id) else {
             anyhow::bail!("Plugin `{}` not found in loaded plugins", plugin_id);
         };
-        let removed = self.plugins.remove(index);
         // 再構築に失敗したら元に戻す
         if let Err(error) = self.rebuild_indices() {
-            self.plugins.insert(index, removed);
+            self.plugins.insert(plugin_id.to_string(), removed);
             return Err(error);
         }
         wasm::shared_pool().cancel_plugin(plugin_id);

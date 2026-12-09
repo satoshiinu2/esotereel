@@ -364,6 +364,7 @@ pub fn register_wasm_api(engine: &mut rhai::Engine, manifest: &PluginManifest, p
     {
         let pool = Arc::clone(&pool);
         let plugin_dir = plugin_dir.to_path_buf();
+        let plugin_id = manifest.id.clone();
         engine.register_fn(
             "wasm_submit",
             move |module: &str, input: rhai::Blob| -> Result<i64, Box<rhai::EvalAltResult>> {
@@ -375,7 +376,7 @@ pub fn register_wasm_api(engine: &mut rhai::Engine, manifest: &PluginManifest, p
                     ))
                 })?;
                 let id = pool
-                    .submit(&manifest.id, bytes, input)
+                    .submit(&plugin_id, bytes, input)
                     .map_err(|error| Box::<rhai::EvalAltResult>::from(format!("{error:#}")))?;
                 i64::try_from(id)
                     .map_err(|_| Box::<rhai::EvalAltResult>::from("wasm job id out of range"))
@@ -385,7 +386,7 @@ pub fn register_wasm_api(engine: &mut rhai::Engine, manifest: &PluginManifest, p
 
     {
         let pool = Arc::clone(&pool);
-        let plugin_id = plugin_id.to_string();
+        let plugin_id = manifest.id.clone();
         engine.register_fn(
             "wasm_poll",
             move |job: i64| -> Result<String, Box<rhai::EvalAltResult>> {
@@ -405,7 +406,7 @@ pub fn register_wasm_api(engine: &mut rhai::Engine, manifest: &PluginManifest, p
 
     {
         let pool = Arc::clone(&pool);
-        let plugin_id = plugin_id.to_string();
+        let plugin_id = manifest.id.clone();
         engine.register_fn(
             "wasm_job_error",
             move |job: i64| -> Result<String, Box<rhai::EvalAltResult>> {
@@ -423,7 +424,7 @@ pub fn register_wasm_api(engine: &mut rhai::Engine, manifest: &PluginManifest, p
 
     {
         let pool = Arc::clone(&pool);
-        let plugin_id = plugin_id.to_string();
+        let plugin_id = manifest.id.clone();
         engine.register_fn(
             "wasm_take_result",
             move |job: i64| -> Result<rhai::Blob, Box<rhai::EvalAltResult>> {

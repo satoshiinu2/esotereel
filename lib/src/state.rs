@@ -75,7 +75,7 @@ impl CommonState {
             let loader = self.plugin_loader.read_or_err()?;
             let manifest = loader
                 .plugin_manifest(plugin_id)
-                .clone()
+                .cloned()
                 .ok_or_else(|| anyhow::anyhow!("Plugin '{}' not found", plugin_id))?;
             let plugin_dir = loader
                 .plugin_dir(plugin_id)
@@ -97,7 +97,7 @@ impl CommonState {
         let engine = Arc::new(engine);
         self.action_engines.write_or_err()?.insert(
             plugin_id.to_string(),
-            (manifest.permissions, Arc::clone(&engine)),
+            (manifest.permissions.clone(), Arc::clone(&engine)),
         );
         Ok(engine)
     }

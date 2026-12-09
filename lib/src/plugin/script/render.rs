@@ -1,8 +1,10 @@
-use std::{ops::Range, sync::Arc};
+use std::{
+    ops::Range,
+    sync::{Arc, Mutex},
+};
 
 use dashmap::DashMap;
 use glam::{EulerRot, Mat4, Quat, Vec3};
-use tokio::sync::Mutex;
 
 use crate::{
     StreamState,
@@ -167,7 +169,7 @@ impl PluginRenderContext {
     }
 }
 
-fn transform_matrix(
+pub(crate) fn transform_matrix(
     position: rhai::Array,
     rotation: rhai::Array,
     scale: rhai::Array,

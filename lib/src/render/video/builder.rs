@@ -6,7 +6,7 @@ use crate::{
     plugin::{
         clip::component::{RuntimeDefinition, Scheduler},
         property::{ComponentCapability, PropertyKey, value::FieldValue},
-        script::api::PluginRenderContext,
+        script::render::PluginRenderContext,
     },
     project::{
         Clip,

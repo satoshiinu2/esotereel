@@ -119,7 +119,13 @@ fn module_with_imports_fails_to_instantiate() {
 fn rhai_api_runs_sample_job_end_to_end() {
     let plugin_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../plugins/std");
     let mut engine = new_script_engine();
-    register_wasm_api(&mut engine, "std", &plugin_dir);
+    let manifest = PluginManifest {
+        id: "std".to_string(),
+        name: "std".to_string(),
+        version: "0.0.0".to_string(),
+        permissions: vec![],
+    };
+    register_wasm_api(&mut engine, &manifest, &plugin_dir);
 
     // samples [0.5, -0.5] を f32 LE バイトで組み立てる
     let job_id: i64 = engine

@@ -10,7 +10,7 @@ use esotereel_lib::{
     plugin::{
         NamespacedID, PluginLoader, PluginPermission,
         clip::component::{ComponentCapability, Scheduler},
-        script::api::PluginActionContext,
+        script::action::PluginActionContext,
     },
     project::{
         Project, Resolution, TimelineTick,

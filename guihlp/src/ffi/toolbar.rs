@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use esotereel_lib::{
     plugin::{
-        script::api::PluginActionContext,
+        script::action::PluginActionContext,
         toolbar::{RunOn, ToolbarButtonSpec},
         NamespacedID, PluginPermission,
     },
