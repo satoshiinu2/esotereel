@@ -1,7 +1,11 @@
 #pragma once
 
 #include "ffi/FieldValue.h"
+#include "ffi/Option.h"
 #include "ffi/StringView.h"
+
+#include <cstdint>
+#include <optional>
 
 namespace esotereel {
 using CClipBindingValueTag = esotereel_gui_helper::CClipBindingValueTag;
@@ -17,13 +21,21 @@ class ClipPropertySchema {
     QString label;
     ClipPropertyFieldType kindType;
     FieldValue defaultValue;
+    // スキーマが宣言する min/max（未宣言は nullopt）。Int は minInt/maxInt、
+    // Float は minFloat/maxFloat を使う。
+    std::optional<std::int64_t> minInt;
+    std::optional<std::int64_t> maxInt;
+    std::optional<double> minFloat;
+    std::optional<double> maxFloat;
 
     ClipPropertySchema() = default;
 
     ClipPropertySchema(esotereel_gui_helper::FfiPropertySchema ffi)
         : key(OwnedString::toQString(ffi.key)), category(OwnedString::toQString(ffi.category)),
           label(OwnedString::toQString(ffi.label)), kindType(ffi.kind_type),
-          defaultValue(FieldValue::fromC(ffi.default_value)) {
+          defaultValue(FieldValue::fromC(ffi.default_value)),
+          minInt(Option::asOptional(ffi.min_int)), maxInt(Option::asOptional(ffi.max_int)),
+          minFloat(Option::asOptional(ffi.min_float)), maxFloat(Option::asOptional(ffi.max_float)) {
 
         OwnedString::free(ffi.key);
         OwnedString::free(ffi.category);

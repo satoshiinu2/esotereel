@@ -18,6 +18,13 @@ impl<T: Copy> From<Option<T>> for FfiOption<T> {
     }
 }
 
+impl<T: Copy> Default for FfiOption<T> {
+    /// 既定値は `None`（union フィールドを持つため derive は使えない）。
+    fn default() -> Self {
+        Self::none()
+    }
+}
+
 impl<T: Copy> FfiOption<T> {
     pub fn some(val: T) -> Self {
         Self {
@@ -37,6 +44,15 @@ impl<T: Copy> FfiOption<T> {
         match opt {
             Some(v) => Self::some(v),
             None => Self::none(),
+        }
+    }
+
+    /// `Some` の中身をコピーして返す。`None` なら `None`。
+    pub fn as_option(&self) -> Option<T> {
+        if self.has_value {
+            Some(unsafe { self.value.some })
+        } else {
+            None
         }
     }
 }

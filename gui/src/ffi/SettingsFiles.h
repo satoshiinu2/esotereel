@@ -22,6 +22,12 @@ struct SettingsField {
     QString label;
     SettingsFieldType kindType = SettingsFieldType::Int;
     FieldValue defaultValue;
+    // スキーマが宣言する min/max（未宣言は nullopt）。Int は minInt/maxInt、
+    // Float は minFloat/maxFloat を使う。
+    std::optional<std::int64_t> minInt;
+    std::optional<std::int64_t> maxInt;
+    std::optional<double> minFloat;
+    std::optional<double> maxFloat;
 };
 
 // 統一された設定の宣言済みキー1件分、ある層から見た状態。
@@ -37,6 +43,12 @@ struct SettingEntry {
     std::optional<FieldValue> effectiveValue;
     std::optional<FieldValue> defaultValue;
     SettingsFieldType kindType = SettingsFieldType::Int;
+    // スキーマが宣言する min/max（未宣言は nullopt）。Int は minInt/maxInt、
+    // Float は minFloat/maxFloat を使う。
+    std::optional<std::int64_t> minInt;
+    std::optional<std::int64_t> maxInt;
+    std::optional<double> minFloat;
+    std::optional<double> maxFloat;
 
     SettingEntry() = default;
     explicit SettingEntry(esotereel_gui_helper::CSetting ffi);

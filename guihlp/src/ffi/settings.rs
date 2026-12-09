@@ -88,6 +88,14 @@ pub struct CSetting {
     pub effective_value: FfiOption<CFieldValue>,
     /// 既定値（「未設定」が既定のキーでは None）。
     pub default_value: FfiOption<CFieldValue>,
+    /// Int kind の min（未宣言なら None）。
+    pub min_int: FfiOption<i64>,
+    /// Int kind の max（未宣言なら None）。
+    pub max_int: FfiOption<i64>,
+    /// Float kind の min（未宣言なら None）。
+    pub min_float: FfiOption<f64>,
+    /// Float kind の max（未宣言なら None）。
+    pub max_float: FfiOption<f64>,
 }
 
 fn check_ptr(ptr_state: *const ClientStateHandle) -> anyhow::Result<()> {
@@ -167,17 +175,24 @@ pub extern "C" fn settings_list(
         let entries: Vec<CSetting> = settings
             .list_for_layer(layer)
             .into_iter()
-            .map(|entry| CSetting {
-                key: FfiOwnedString::from_string(entry.key),
-                category: FfiOwnedString::from_string(entry.category.join(" > ")),
-                label: FfiOwnedString::from_string(entry.label),
-                scope: CSettingScope::from(entry.scope),
-                kind_type: settings_field_type(&entry.kind),
-                editable_here: entry.editable_here,
-                is_set: entry.is_set,
-                layer_value: c_field_value_of(entry.layer_value),
-                effective_value: c_field_value_of(entry.effective_value),
-                default_value: c_field_value_of(entry.default_value),
+            .map(|entry| {
+                let range = crate::settings::NumericRange::from_kind(&entry.kind);
+                CSetting {
+                    key: FfiOwnedString::from_string(entry.key),
+                    category: FfiOwnedString::from_string(entry.category.join(" > ")),
+                    label: FfiOwnedString::from_string(entry.label),
+                    scope: CSettingScope::from(entry.scope),
+                    kind_type: settings_field_type(&entry.kind),
+                    editable_here: entry.editable_here,
+                    is_set: entry.is_set,
+                    layer_value: c_field_value_of(entry.layer_value),
+                    effective_value: c_field_value_of(entry.effective_value),
+                    default_value: c_field_value_of(entry.default_value),
+                    min_int: range.min_int,
+                    max_int: range.max_int,
+                    min_float: range.min_float,
+                    max_float: range.max_float,
+                }
             })
             .collect();
         Ok(FfiArray::from_vec(entries))

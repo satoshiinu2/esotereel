@@ -2,6 +2,7 @@
 #include "ClientState.h"
 #include "Logger.h"
 #include "StringView.h"
+#include "ffi/Option.h"
 
 #include <QHash>
 
@@ -23,7 +24,9 @@ SettingEntry::SettingEntry(esotereel_gui_helper::CSetting ffi)
       editableHere(ffi.editable_here), isSet(ffi.is_set),
       layerValue(convertValue(ffi.layer_value)),
       effectiveValue(convertValue(ffi.effective_value)),
-      defaultValue(convertValue(ffi.default_value)), kindType(ffi.kind_type) {
+      defaultValue(convertValue(ffi.default_value)), kindType(ffi.kind_type),
+      minInt(Option::asOptional(ffi.min_int)), maxInt(Option::asOptional(ffi.max_int)),
+      minFloat(Option::asOptional(ffi.min_float)), maxFloat(Option::asOptional(ffi.max_float)) {
     OwnedString::free(ffi.key);
     OwnedString::free(ffi.category);
     OwnedString::free(ffi.label);
