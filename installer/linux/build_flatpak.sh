@@ -24,6 +24,8 @@ with open(manifest_path) as f:
     manifest = json.load(f)
 for module in manifest.get("modules", []):
     for source in module.get("sources", []):
+        if not isinstance(source, dict):
+            continue
         if source.get("type") == "git":
             source["commit"] = head
 with open(manifest_path, "w") as f:
