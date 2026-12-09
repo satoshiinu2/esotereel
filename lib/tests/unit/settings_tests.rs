@@ -75,6 +75,10 @@ fn defaults_match_documented_values() {
         Some(FieldValue::Int(1080))
     );
     assert_eq!(
+        store.effective_value("core:preview.quality_percent"),
+        Some(FieldValue::Int(100))
+    );
+    assert_eq!(
         store.effective_value("clip.drop_fit_to_screen"),
         Some(FieldValue::Bool(false))
     );
@@ -143,6 +147,31 @@ fn values_outside_declared_scope_are_ignored() {
         store.effective_value("chunk.width_ticks"),
         Some(FieldValue::Int(45000)),
         "プロジェクト側の width_ticks は有効"
+    );
+
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// プレビュー画質は UserOnly：ユーザー層の値が使われ、プロジェクト層の
+/// 値は無視されること。
+#[test]
+fn preview_quality_percent_is_user_only() {
+    let dir = test_dir("preview-quality");
+    let user = dir.join("user.toml");
+    let project_dir = dir.join("project");
+    write(&user, "\"core:preview.quality_percent\" = 50\n");
+    write(
+        &project_dir.join("settings.toml"),
+        "\"core:preview.quality_percent\" = 25\n",
+    );
+
+    let mut store = SettingsStore::new();
+    store.load_user_layer(&user).unwrap();
+    store.sync_project_layer(Some(&project_dir)).unwrap();
+    assert_eq!(
+        store.effective_value("core:preview.quality_percent"),
+        Some(FieldValue::Int(50)),
+        "UserOnly なのでプロジェクト層の値は無視されるべき"
     );
 
     fs::remove_dir_all(&dir).unwrap();
