@@ -65,10 +65,7 @@ fn fixture(
     );
     let mut components = vec![owner.clone(), provider];
     components.extend(extra_components);
-    let definition = RuntimeDefinition {
-        kind_id: NamespacedID::new("test", "clip").unwrap(),
-        components,
-    };
+    let definition = RuntimeDefinition::new(NamespacedID::new("test", "clip").unwrap(), components);
     let instance = ClipInstance {
         kind_id: definition.kind_id.clone(),
         properties: HashMap::from([

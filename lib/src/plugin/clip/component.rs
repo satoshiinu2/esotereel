@@ -7,8 +7,9 @@ use serde::{Deserialize, Serialize};
 use crate::decode::probe::probe_media;
 use crate::plugin::property::path::PropertyPath;
 pub use crate::plugin::property::{
-    CapabilityCall, ComponentCapability, PropertyKey, PropertySchema, parse::PropertySchemaRaw,
-    value::FieldValue,
+    CapabilityCall, ComponentCapability, PropertyKey, PropertySchema,
+    parse::PropertySchemaRaw,
+    value::{FieldTypeKind, FieldValue},
 };
 use crate::plugin::script::file_drop::FileDropContext;
 use crate::plugin::script::props::ComponentProps;
@@ -100,30 +101,100 @@ impl ComponentDefinition {
 #[derive(Debug, Clone)]
 pub struct RuntimeDefinition {
     pub kind_id: NamespacedID,
-
-    // TODO: ComponentCapability2ComponentDefinition HashMap
-    // fuck linear search in hot path
     pub components: Vec<ComponentDefinition>,
+    capability_index: CapabilityIndex,
+}
+
+/// 能力から構成内への逆引き索引。
+///
+/// `RuntimeDefinition` の構築時に一度だけ作り、ホットパスでの線形探索を
+/// 避ける。宣言順の「最初の一致」を保持するため、各能力につき最初に現れた
+/// 位置だけを記録する。線形探索版と同じ結果を返す。
+#[derive(Debug, Clone, Default)]
+struct CapabilityIndex {
+    /// 能力を宣言するプロパティの最初の出現位置 (component, property)。
+    property: HashMap<ComponentCapability, (usize, usize)>,
+    /// `FrameProvider` プロパティのメンバーが宣言する能力の最初の出現位置
+    /// (component, property, member)。
+    member: HashMap<ComponentCapability, (usize, usize, usize)>,
+    /// コンポーネント ID から構成内の位置への逆引き。
+    component: HashMap<NamespacedID, usize>,
+}
+
+impl CapabilityIndex {
+    fn build(components: &[ComponentDefinition]) -> Self {
+        let mut index = Self::default();
+        for (component_idx, component) in components.iter().enumerate() {
+            index
+                .component
+                .entry(component.id.clone())
+                .or_insert(component_idx);
+            for (property_idx, property) in component.properties.iter().enumerate() {
+                if let Some(capability) = &property.capability {
+                    index
+                        .property
+                        .entry(capability.clone())
+                        .or_insert((component_idx, property_idx));
+                }
+            }
+            // `ComponentDefinition::member_key_by_capability` と同じく、
+            // 最初の `FrameProvider` プロパティのメンバーだけを見る。
+            if let Some((property_idx, property)) =
+                component
+                    .properties
+                    .iter()
+                    .enumerate()
+                    .find(|(_, property)| {
+                        property.capability.as_ref() == Some(&ComponentCapability::FrameProvider)
+                    })
+            {
+                if let FieldTypeKind::Group { fields } = &property.kind {
+                    for (member_idx, member) in fields.iter().enumerate() {
+                        if let Some(capability) = &member.capability {
+                            index.member.entry(capability.clone()).or_insert((
+                                component_idx,
+                                property_idx,
+                                member_idx,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        index
+    }
 }
 
 impl RuntimeDefinition {
+    /// 実行時定義を作る。能力索引もここで一度だけ構築する。
+    pub fn new(kind_id: NamespacedID, components: Vec<ComponentDefinition>) -> Self {
+        let capability_index = CapabilityIndex::build(&components);
+        Self {
+            kind_id,
+            components,
+            capability_index,
+        }
+    }
+
     /// 指定された能力を持つプロパティのスキーマを、構成コンポーネント全体から
     /// 逆引きする。プロパティ ID のハードコードを避けるための解決経路（AGENTS.md §9）。
     pub fn property_by_capability(
         &self,
         capability: &ComponentCapability,
     ) -> Option<&PropertySchema> {
-        self.components
-            .iter()
-            .flat_map(|component| component.properties.iter())
-            .find(|property| property.capability.as_ref() == Some(capability))
+        let (component_idx, property_idx) = self.capability_index.property.get(capability)?;
+        Some(&self.components[*component_idx].properties[*property_idx])
     }
 
     /// 構成全体から、指定メンバー能力を持つメンバーキーを逆引きする。
     pub fn member_key_by_capability(&self, capability: &ComponentCapability) -> Option<&str> {
-        self.components
-            .iter()
-            .find_map(|component| component.member_key_by_capability(capability))
+        let (component_idx, property_idx, member_idx) =
+            self.capability_index.member.get(capability)?;
+        let property = &self.components[*component_idx].properties[*property_idx];
+        let FieldTypeKind::Group { fields } = &property.kind else {
+            return None;
+        };
+        Some(fields[*member_idx].key.local_name())
     }
 
     /// プロパティ能力とメンバー能力からプロパティパスを能力ベースで解決する。
@@ -151,10 +222,11 @@ impl RuntimeDefinition {
         owner: &ComponentDefinition,
         require: &ComponentRequire,
     ) -> Option<RequirementResolution<'a>> {
-        let component = self
-            .components
-            .iter()
-            .find(|component| component.id != owner.id && component.id == require.component)?;
+        let component_idx = self.capability_index.component.get(&require.component)?;
+        let component = &self.components[*component_idx];
+        if component.id == owner.id {
+            return None;
+        }
         Some(match component.properties.as_slice() {
             [] => RequirementResolution::DeclaredOnly { component },
             [schema] => RequirementResolution::Property { component, schema },
@@ -278,10 +350,7 @@ impl ComponentRegistry {
                 .with_context(|| format!("component definition `{}` not found", id.full()))?;
             components.push(def.clone());
         }
-        let definition = RuntimeDefinition {
-            kind_id: kind_id.clone(),
-            components,
-        };
+        let definition = RuntimeDefinition::new(kind_id.clone(), components);
         for component in &definition.components {
             for require in &component.requires {
                 if require.required && definition.resolve_requirement(component, require).is_none()

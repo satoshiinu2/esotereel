@@ -92,14 +92,14 @@ fn standard_video_script_uses_pixel_dimensions_from_transform_scale() {
     // Scheduler と同じ経路で props を構築する: render_frame を担う media
     // コンポーネントは、自プロパティと [[requires]] で宣言した transform
     // 依存がローカル名で解決できる。
-    let definition = RuntimeDefinition {
-        kind_id: crate::plugin::NamespacedID::new("std", "video").unwrap(),
-        components: vec![
+    let definition = RuntimeDefinition::new(
+        crate::plugin::NamespacedID::new("std", "video").unwrap(),
+        vec![
             media_component.clone(),
             transform_component.clone(),
             video_component.clone(),
         ],
-    };
+    );
     let mut instance = ClipInstance {
         kind_id: definition.kind_id.clone(),
         properties: props,

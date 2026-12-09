@@ -216,10 +216,7 @@ fn capability_call_mappings() {
 fn file_drop_values_merge_into_defaults_and_reject_unknown_fields() {
     let mut defaults = FieldValue::Map(std::collections::BTreeMap::from([
         ("source".to_string(), FieldValue::String(String::new())),
-        (
-            "source_offset".to_string(),
-            FieldValue::Int(0),
-        ),
+        ("source_offset".to_string(), FieldValue::Int(0)),
     ]));
     let returned = FieldValue::Map(std::collections::BTreeMap::from([(
         "source".to_string(),
@@ -235,10 +232,7 @@ fn file_drop_values_merge_into_defaults_and_reject_unknown_fields() {
                 "source".to_string(),
                 FieldValue::String("/media/clip.mp4".to_string()),
             ),
-            (
-                "source_offset".to_string(),
-                FieldValue::Int(0)
-            ),
+            ("source_offset".to_string(), FieldValue::Int(0)),
         ]))
     );
 
@@ -564,9 +558,9 @@ script = "video.rhai"
         properties: HashMap::new(),
         state: HashMap::new(),
     };
-    let def = RuntimeDefinition {
-        kind_id: NamespacedID::new("sched-test", "video").unwrap(),
-        components: vec![ComponentDefinition {
+    let def = RuntimeDefinition::new(
+        NamespacedID::new("sched-test", "video").unwrap(),
+        vec![ComponentDefinition {
             id: NamespacedID::new("sched-test", "video").unwrap(),
             name: "Video".to_string(),
             capabilities: BTreeSet::from([ComponentCapability::FrameProvider]),
@@ -575,7 +569,7 @@ script = "video.rhai"
             requires: Vec::new(),
             properties: Vec::new(),
         }],
-    };
+    );
 
     use crate::render::video::MediaFetchCache;
     use dashmap::DashMap;
