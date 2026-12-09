@@ -269,7 +269,9 @@ impl Plugin {
         let script = Self::load_script(&manifest, &dir, &dir.join("script.rhai"))?;
 
         let mut engine = script::new_script_engine();
-        script::render::register_render_api(&mut engine, &manifest);
+        if manifest.has_permission(PluginPermission::Render) {
+            script::render::register_render_api(&mut engine, &manifest);
+        }
         script::file_drop::register_file_drop_api(&mut engine);
         if manifest.has_permission(PluginPermission::Wasm) {
             wasm::register_wasm_api(&mut engine, &manifest, dir);
