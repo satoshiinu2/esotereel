@@ -454,6 +454,19 @@ jobs:
           # so the Flathub remote must exist in the system installation too.
           sudo flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
+          # The system install runs as the runner user, who has no
+          # authorization for system flatpak operations by default
+          # ("Flatpak system operation Deploy not allowed for user"),
+          # so grant it with a polkit rule.
+          sudo mkdir -p /etc/polkit-1/rules.d
+          sudo tee /etc/polkit-1/rules.d/49-flatpak-ci.rules > /dev/null <<'EOF'
+          polkit.addRule(function(action, subject) {
+            if (action.id.indexOf("org.freedesktop.Flatpak.") == 0 && subject.user == "runner") {
+              return polkit.Result.YES;
+            }
+          });
+          EOF
+
       - name: Cache flatpak-builder state
         uses: actions/cache@v4
         with:
