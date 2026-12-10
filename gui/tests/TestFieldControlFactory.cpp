@@ -15,6 +15,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QSpinBox>
+#include <limits>
 
 #include "ffi/Assets.h"
 #include "ffi/SettingsFiles.h"
@@ -81,6 +82,32 @@ class TestFieldControlFactory : public QObject {
         delete control;
     }
 
+    void intControlUsesSchemaMinMax() {
+        BindingStore store;
+        store.value = FieldValue::fromInt(42);
+        SettingsField field = makeField(SettingsFieldType::Int);
+        field.minInt = 0;
+        field.maxInt = 100;
+        auto *control = FieldControlFactory::createControl(field, store.binding());
+        auto *spinBox = qobject_cast<QSpinBox *>(control);
+        QVERIFY(spinBox != nullptr);
+        QCOMPARE(spinBox->minimum(), 0);
+        QCOMPARE(spinBox->maximum(), 100);
+        QCOMPARE(spinBox->value(), 42);
+        delete control;
+    }
+
+    void intControlFallsBackToFullRangeWithoutSchemaMinMax() {
+        BindingStore store;
+        store.value = FieldValue::fromInt(42);
+        auto *control = FieldControlFactory::createControl(makeField(SettingsFieldType::Int), store.binding());
+        auto *spinBox = qobject_cast<QSpinBox *>(control);
+        QVERIFY(spinBox != nullptr);
+        QCOMPARE(spinBox->minimum(), std::numeric_limits<int>::min());
+        QCOMPARE(spinBox->maximum(), std::numeric_limits<int>::max());
+        delete control;
+    }
+
     void floatControlReflectsAndWritesBack() {
         BindingStore store;
         store.value = FieldValue::fromFloat(1.5);
@@ -91,6 +118,32 @@ class TestFieldControlFactory : public QObject {
 
         spinBox->setValue(2.25);
         QCOMPARE(store.value.asFloat(), std::optional<double>(2.25));
+        delete control;
+    }
+
+    void floatControlUsesSchemaMinMax() {
+        BindingStore store;
+        store.value = FieldValue::fromFloat(0.5);
+        SettingsField field = makeField(SettingsFieldType::Float);
+        field.minFloat = 0.0;
+        field.maxFloat = 1.0;
+        auto *control = FieldControlFactory::createControl(field, store.binding());
+        auto *spinBox = qobject_cast<QDoubleSpinBox *>(control);
+        QVERIFY(spinBox != nullptr);
+        QCOMPARE(spinBox->minimum(), 0.0);
+        QCOMPARE(spinBox->maximum(), 1.0);
+        QCOMPARE(spinBox->value(), 0.5);
+        delete control;
+    }
+
+    void floatControlFallsBackWithoutSchemaMinMax() {
+        BindingStore store;
+        store.value = FieldValue::fromFloat(1.5);
+        auto *control = FieldControlFactory::createControl(makeField(SettingsFieldType::Float), store.binding());
+        auto *spinBox = qobject_cast<QDoubleSpinBox *>(control);
+        QVERIFY(spinBox != nullptr);
+        QCOMPARE(spinBox->minimum(), -1.0e9);
+        QCOMPARE(spinBox->maximum(), 1.0e9);
         delete control;
     }
 

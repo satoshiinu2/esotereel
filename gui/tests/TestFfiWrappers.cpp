@@ -179,6 +179,10 @@ class TestFfiWrappers : public QObject {
         ffi.kind_type = esotereel_gui_helper::SettingsFieldType::Float;
         ffi.default_value.tag = CFieldValueTag::Float;
         ffi.default_value.data.float_value = 0.75;
+        ffi.min_float.has_value = true;
+        ffi.min_float.value.some = 0.0;
+        ffi.max_float.has_value = true;
+        ffi.max_float.value.some = 1.0;
 
         ClipPropertySchema schema(ffi);
         QCOMPARE(schema.key, QString("opacity"));
@@ -186,6 +190,10 @@ class TestFfiWrappers : public QObject {
         QCOMPARE(schema.label, QString("Opacity"));
         QCOMPARE(schema.kindType, esotereel_gui_helper::SettingsFieldType::Float);
         QCOMPARE(schema.defaultValue.asFloat(), std::optional<double>(0.75));
+        QCOMPARE(schema.minFloat, std::optional<double>(0.0));
+        QCOMPARE(schema.maxFloat, std::optional<double>(1.0));
+        QVERIFY(!schema.minInt.has_value());
+        QVERIFY(!schema.maxInt.has_value());
     }
 
     void assetEntryFromFfi() {

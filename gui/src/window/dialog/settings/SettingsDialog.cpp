@@ -138,6 +138,10 @@ void SettingsDialog::loadLayer(int layer) {
         field.label = entry.label.isEmpty() ? entry.key : entry.label;
         field.category = entry.category;
         field.kindType = entry.kindType;
+        field.minInt = entry.minInt;
+        field.maxInt = entry.maxInt;
+        field.minFloat = entry.minFloat;
+        field.maxFloat = entry.maxFloat;
         if (entry.defaultValue.has_value()) {
             field.defaultValue = *entry.defaultValue;
         }

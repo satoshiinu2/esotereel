@@ -205,8 +205,26 @@ QWidget *FieldControlFactory::createControl(const SettingsField &field, const Fi
         auto *spinBox = new QSpinBox();
         // 範囲の桁数で最小幅が膨らまないよう上限を決める（狭いパネル対応）。
         spinBox->setMinimumWidth(72);
-        // TODO: schemaにmin/maxが乗ったらそちらを使う。それまでは表現できる全範囲。
-        spinBox->setRange(std::numeric_limits<int>::min(), std::numeric_limits<int>::max());
+        // スキーマの min/max があればそれを使い、無ければ表現できる全範囲。
+        // スキーマは i64 なので QSpinBox の int 範囲へ丸める。
+        // min > max の不正な宣言は無視して全範囲にする。
+        const int fullMin = std::numeric_limits<int>::min();
+        const int fullMax = std::numeric_limits<int>::max();
+        int minimum = fullMin;
+        int maximum = fullMax;
+        if (field.minInt.has_value()) {
+            minimum = static_cast<int>(std::clamp(*field.minInt, static_cast<std::int64_t>(fullMin),
+                                                   static_cast<std::int64_t>(fullMax)));
+        }
+        if (field.maxInt.has_value()) {
+            maximum = static_cast<int>(std::clamp(*field.maxInt, static_cast<std::int64_t>(fullMin),
+                                                   static_cast<std::int64_t>(fullMax)));
+        }
+        if (minimum > maximum) {
+            minimum = fullMin;
+            maximum = fullMax;
+        }
+        spinBox->setRange(minimum, maximum);
 
         auto intValue = currentValue.asInt();
         if (intValue.has_value()) {
@@ -230,7 +248,15 @@ QWidget *FieldControlFactory::createControl(const SettingsField &field, const Fi
     if (field.kindType == SettingsFieldType::Float) {
         auto *doubleSpinBox = new QDoubleSpinBox();
         doubleSpinBox->setMinimumWidth(72);
-        doubleSpinBox->setRange(-1.0e9, 1.0e9); // TODO: use schema min/max when exposed by FFI
+        // スキーマの min/max があればそれを使い、無ければ従来の暫定値。
+        // min > max の不正な宣言は無視して暫定値にする。
+        double minimum = field.minFloat.value_or(-1.0e9);
+        double maximum = field.maxFloat.value_or(1.0e9);
+        if (minimum > maximum) {
+            minimum = -1.0e9;
+            maximum = 1.0e9;
+        }
+        doubleSpinBox->setRange(minimum, maximum);
 
         auto floatValue = currentValue.asFloat();
         if (floatValue.has_value()) {
@@ -388,6 +414,10 @@ QWidget *FieldControlFactory::createControl(const ClipPropertySchema &field, con
     tempField.label = field.label;
     tempField.kindType = field.kindType;
     tempField.defaultValue = field.defaultValue;
+    tempField.minInt = field.minInt;
+    tempField.maxInt = field.maxInt;
+    tempField.minFloat = field.minFloat;
+    tempField.maxFloat = field.maxFloat;
     return createControl(tempField, binding);
 }
 
