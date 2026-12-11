@@ -1,4 +1,5 @@
 #include "TimelineCanvasWidget.h"
+#include "theme/Theme.h"
 #include "window/widget/timeline/select.h"
 
 using ClipId = esotereel_gui_helper::ClipId;
@@ -112,8 +113,8 @@ void TimelineCanvasWidget::drawSelectionRect(QPainter &p, const QRect &r) const 
 
     QRectF selRect(r.topLeft() + sel->start, r.topLeft() + sel->current);
 
-    p.setBrush(QColor(100, 150, 255, 64));
-    p.setPen(QPen(QColor(100, 150, 255), 1));
+    p.setBrush(theme::Theme::instance().color(QStringLiteral("timeline.selection")));
+    p.setPen(QPen(theme::Theme::instance().color(QStringLiteral("timeline.selectionBorder")), 1));
     p.drawRect(selRect);
 }
 } // namespace esotereel::window

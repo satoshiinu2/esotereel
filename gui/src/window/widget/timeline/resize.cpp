@@ -4,6 +4,7 @@
 #include "ffi/project/Clip.h"
 #include "ffi/project/CommandQueue.h"
 #include "ffi/project/Timeline.h"
+#include "theme/Theme.h"
 
 using ClipId = esotereel_gui_helper::ClipId;
 using TimelineTick = esotereel_gui_helper::TimelineTick;
@@ -170,8 +171,11 @@ void TimelineCanvasWidget::drawResizeGhost(const Project &project, QPainter &p, 
     auto timeline = project.timelineOf(this->timelineId);
     const TimelineTick delta = drag->curFrame - drag->srcFrame;
 
-    QColor bgColor = drag->isWrong ? QColor(180, 70, 70, 180) : QColor(70, 130, 180, 180);
-    QColor strokeColor = drag->isWrong ? QColor(255, 120, 120) : QColor(150, 200, 255);
+    QColor bgColor = drag->isWrong ? theme::Theme::instance().color(QStringLiteral("timeline.dragWrong"))
+                                   : theme::Theme::instance().color(QStringLiteral("timeline.clipGhost"));
+    QColor strokeColor = drag->isWrong
+                             ? theme::Theme::instance().color(QStringLiteral("timeline.dragWrongBorder"))
+                             : theme::Theme::instance().color(QStringLiteral("timeline.clipSelectedBorder"));
     p.setBrush(bgColor);
     p.setPen(QPen(strokeColor, 1));
 

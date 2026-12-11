@@ -1,7 +1,7 @@
 #include "theme/ThemeSettings.h"
 
 #include "ffi/ClientState.h"
-#include "ffi/Settings.h"
+#include "ffi/SettingsFiles.h"
 #include "theme/Theme.h"
 
 #include <QDebug>
@@ -11,7 +11,7 @@ namespace esotereel::theme {
 void applyThemeFromSettings(ClientState *state) {
     QString choice = QStringLiteral("System");
     if (state != nullptr) {
-        auto result = Settings::getValue(state, QString::fromLatin1(kSettingKey));
+        auto result = SettingsFiles::getValue(state, QString::fromLatin1(kSettingKey));
         if (result.isOk()) {
             if (const auto value = result.unwrap().asQString()) {
                 choice = *value;

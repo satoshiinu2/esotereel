@@ -7,6 +7,7 @@
 #include "ffi/SettingsFiles.h"
 #include "ffi/StringView.h"
 #include "network/boot.h"
+#include "theme/ThemeSettings.h"
 #include "window/MainWindow.h"
 #include <QApplication>
 #include <QDebug>
@@ -59,6 +60,7 @@ int main(int argc, char **argv) {
         state = &n;
 
         SettingsFiles::applyQtLogSettings(&n);
+        theme::applyThemeFromSettings(&n);
         n.logDirectoriesInfo();
         n.bootstrap();
 

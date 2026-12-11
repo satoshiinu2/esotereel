@@ -9,6 +9,7 @@ find_package(Qt6 REQUIRED COMPONENTS Test)
 add_library(esotereel_gui_test_support STATIC
     "${CMAKE_SOURCE_DIR}/gui/src/ffi/FieldValue.cpp"
     "${CMAKE_SOURCE_DIR}/gui/src/ffi/Assets.cpp"
+    "${CMAKE_SOURCE_DIR}/gui/src/theme/Theme.cpp"
     "${CMAKE_SOURCE_DIR}/gui/src/window/dialog/property/FieldControlFactory.cpp"
 )
 target_include_directories(esotereel_gui_test_support PUBLIC
@@ -35,7 +36,7 @@ function(esotereel_add_gui_test name)
     add_test(NAME ${name} COMMAND ${name})
     # Windows ランナーにはデスクトップセッションがあるため、ネイティブの
     # windows プラットフォームで実行する。offscreen を強制すると
-    # QApplication の生成前後で全3テストがハングし、ctest が 1500 秒で
+    # QApplication の生成前後でテストがハングし、ctest が 1500 秒で
     # タイムアウトする (Windows 2ジョブで確認)。Linux/macOS は引き続き
     # offscreen。TIMEOUT はハング時の切り上げ (1500 秒既定では1回の実行が
     # 75 分になるため)。LD_LIBRARY_PATH は継承値を残して
@@ -53,3 +54,4 @@ endfunction()
 esotereel_add_gui_test(TestFieldValue)
 esotereel_add_gui_test(TestFfiWrappers)
 esotereel_add_gui_test(TestFieldControlFactory)
+esotereel_add_gui_test(ThemeTest)

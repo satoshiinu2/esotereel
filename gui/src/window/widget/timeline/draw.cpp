@@ -4,6 +4,7 @@
 #include "ffi/ClientState.h"
 #include "ffi/project/LayerFolder.h"
 #include "ffi/project/RenderRows.h"
+#include "theme/Theme.h"
 
 using esotereel::contains;
 
@@ -91,16 +92,19 @@ void TimelineCanvasWidget::drawClip(const ClipRenderInfo &info, QPainter &p, con
 
     QColor bgColor;
     if (isSelected) {
-        bgColor = isDragging ? QColor(70, 130, 180, 50) : QColor(100, 150, 200);
+        bgColor = isDragging ? theme::Theme::instance().color(QStringLiteral("timeline.clipDragging"))
+                             : theme::Theme::instance().color(QStringLiteral("timeline.clipSelected"));
     } else {
-        bgColor = QColor(70, 130, 180);
+        bgColor = theme::Theme::instance().color(QStringLiteral("timeline.clip"));
     }
 
     QColor strokeColor;
     if (isSelected) {
-        strokeColor = isDragging ? QColor(100, 160, 210, 50) : QColor(150, 200, 255);
+        strokeColor = isDragging
+                          ? theme::Theme::instance().color(QStringLiteral("timeline.clipDraggingBorder"))
+                          : theme::Theme::instance().color(QStringLiteral("timeline.clipSelectedBorder"));
     } else {
-        strokeColor = QColor(100, 160, 210);
+        strokeColor = theme::Theme::instance().color(QStringLiteral("timeline.clipBorder"));
     }
 
     double_t x = r.left() + this->frameToX(info.abs_frame);
@@ -116,7 +120,7 @@ void TimelineCanvasWidget::drawPlayhead(int64_t playhead_frame, QPainter &p, con
     QRect innerRect = getInnerRect();
     double_t drawPosX = r.left() + this->frameToX(playhead_frame);
 
-    QPen pen(QColor(255, 80, 80));
+    QPen pen(theme::Theme::instance().color(QStringLiteral("timeline.playhead")));
     pen.setWidth(2);
 
     p.setPen(pen);
