@@ -65,8 +65,13 @@ class GpuPreviewWidget : public QWidget {
     /// 現在のフレーム（m_currentFrame）をウィジェット内に描く矩形を返します。
     /// アスペクト比は維持し、ズームが Fit ならウィジェットに収まる最大、
     /// 固定倍率ならプロジェクト解像度のその割合の大きさになります。
-    /// 枠外はペーストボードで、描画ターゲット自体は解像度のままです。
+    /// 枠外はペーストボードで、描画ターゲットは解像度×画質倍率です。
     QRect frameRect() const;
+    /// 枠の論理サイズ（プロジェクト解像度）を返します。画質設定で描画
+    /// サイズが小さくなっても、ズーム%の基準はプロジェクト解像度のままに
+    /// するため、描画フレームのサイズではなくこちらを使います。まだ不明な
+    /// ときは描画フレームのサイズにフォールバックします。
+    QSize displayFrameSize() const;
     /// 現在のズーム倍率を返します。Fit ならウィジェットに収まる倍率です。
     qreal zoomScale() const;
     /// ズームを設定します。std::nullopt なら Fit で、パンを中央へ戻します。
@@ -93,5 +98,6 @@ class GpuPreviewWidget : public QWidget {
     QPoint m_panOffset;                     // 枠の中心の、ウィジェット中心からのずれ
     bool m_panning = false;                 // 左ドラッグでパンの最中
     QPoint m_panLastPos;                    // パン中の前回のマウス位置
+    QSize m_logicalFrameSize; // 枠の論理サイズ（プロジェクト解像度）。空なら未取得
 };
 } // namespace esotereel::window

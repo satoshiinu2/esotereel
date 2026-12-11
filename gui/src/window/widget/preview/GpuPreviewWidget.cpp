@@ -154,7 +154,7 @@ qreal GpuPreviewWidget::zoomScale() const {
         return *m_zoomScale;
     }
 
-    const QSize frameSize = m_currentFrame.size();
+    const QSize frameSize = displayFrameSize();
     if (frameSize.width() == 0 || frameSize.height() == 0) {
         return 1.0;
     }
@@ -162,11 +162,18 @@ qreal GpuPreviewWidget::zoomScale() const {
     return std::min(static_cast<qreal>(width()) / frameSize.width(), static_cast<qreal>(height()) / frameSize.height());
 }
 
+QSize GpuPreviewWidget::displayFrameSize() const {
+    if (m_logicalFrameSize.width() != 0 && m_logicalFrameSize.height() != 0) {
+        return m_logicalFrameSize;
+    }
+    return m_currentFrame.size();
+}
+
 QRect GpuPreviewWidget::frameRect() const {
     if (m_currentFrame.isNull()) {
         return QRect();
     }
-    const QSize frameSize = m_currentFrame.size();
+    const QSize frameSize = displayFrameSize();
     const qreal scale = zoomScale();
     const int w = qMax(1, qRound(frameSize.width() * scale));
     const int h = qMax(1, qRound(frameSize.height() * scale));
@@ -433,7 +440,7 @@ void GpuPreviewWidget::paintEvent(QPaintEvent *event) {
     }
 
     // 枠の外はペーストボード、枠の中だけがプロジェクト解像度の映像。
-    // 描画ターゲットは解像度のままで、ここでは表示だけを拡縮する。
+    // 描画ターゲットは解像度×画質倍率で、ここでは表示だけを拡縮する。
     painter.fillRect(rect(), QColor(kPasteboardGray, kPasteboardGray, kPasteboardGray));
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
     const QRect frame = frameRect();
@@ -445,9 +452,14 @@ void GpuPreviewWidget::paintEvent(QPaintEvent *event) {
 void GpuPreviewWidget::onFrameReady(QImage img) {
     const bool sizeChanged = img.size() != m_currentFrame.size();
     m_currentFrame = img;
+    // 枠の論理サイズ（プロジェクト解像度）を覚える。画質設定で描画サイズが
+    // 小さくなっても、ズーム%の基準はプロジェクト解像度のままにする。
+    const QSize logicalSize = desiredRenderSize();
+    const bool logicalChanged = logicalSize != m_logicalFrameSize;
+    m_logicalFrameSize = logicalSize;
 
     // 解像度が変わったらパンが枠を逃がしていないか直す
-    if (sizeChanged) {
+    if (sizeChanged || logicalChanged) {
         clampPan();
     }
 
