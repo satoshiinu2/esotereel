@@ -14,7 +14,7 @@
 #include <QWheelEvent>
 #include <QWidget>
 #include <cstdint>
-#include "NonZeroOptional.h"
+#include <optional>
 
 namespace esotereel::window {
 class GpuPreviewWidget : public QWidget {
@@ -60,8 +60,8 @@ class GpuPreviewWidget : public QWidget {
     QRect frameRect() const;
     /// 現在のズーム倍率を返します。Fit ならウィジェットに収まる倍率です。
     qreal zoomScale() const;
-    /// ズームを設定します。scale が 0 なら Fit で、パンを中央へ戻します。
-    void setZoomScale(qreal scale);
+    /// ズームを設定します。std::nullopt なら Fit で、パンを中央へ戻します。
+    void setZoomScale(std::optional<qreal> scale);
     /// 1 段階ズームします。direction > 0 が拡大、< 0 が縮小です。
     void zoomStep(int direction);
     /// パンが枠をウィジェット外へ逃がさないよう範囲を制限します。
@@ -77,7 +77,7 @@ class GpuPreviewWidget : public QWidget {
     QElapsedTimer m_initFailTimer;          // 初期化失敗後のリトライ間隔制御
     uint32_t m_renderWidth = 0;             // ワーカーへ最後に要求したターゲット幅
     uint32_t m_renderHeight = 0;            // ワーカーへ最後に要求したターゲット高さ
-    NonZeroOptional<float> m_zoomScale = 0.0f; // 表示倍率（%）。0 は Fit
+    std::optional<qreal> m_zoomScale; // 表示倍率。値なしは Fit
     QPoint m_panOffset;                     // 枠の中心の、ウィジェット中心からのずれ
     bool m_panning = false;                 // 左ドラッグでパンの最中
     QPoint m_panLastPos;                    // パン中の前回のマウス位置

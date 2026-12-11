@@ -14,13 +14,18 @@
 #include <QPainter>
 #include <QThread>
 #include <cmath>
+#include <iterator>
 
 namespace esotereel::window {
 namespace {
 constexpr int kRenderIntervalMs = 16;
 constexpr qint64 kInitRetryIntervalMs = 1000; // 初期化失敗後、再試行までの待ち時間
-constexpr float kZoomLevels[] = {0.10, 0.25, 0.50, 0.75, 1.00, 1.50, 2.00};
-constexpr int kZoomLevelCount = sizeof(kZoomLevels) / sizeof(kZoomLevels[0]);
+constexpr qreal kZoomLevels[] = {0.10, 0.25, 0.50, 0.75, 1.00, 1.50, 2.00, 3.00, 4.00};
+// ホイールズームが固定倍率の範囲外に出たときの拡縮の限界。Fit が固定倍率の
+// 範囲外（小さい枠を大きなパネルで見る等）のとき、ホイールで何も起きない
+// のを避けるためのフォールバックで使う。
+constexpr qreal kMinZoomScale = 0.05;
+constexpr qreal kMaxZoomScale = 8.00;
 // ペーストボードの色。Premiere のプログラムモニターの灰色の作業領域に相当する。
 constexpr int kPasteboardGray = 0x40;
 } // namespace
@@ -62,12 +67,14 @@ GpuPreviewWidget::~GpuPreviewWidget() {
 }
 
 void GpuPreviewWidget::ensureInitialized() {
-    if (m_initialized || !isVisible())
+    if (m_initialized || !isVisible()) {
         return;
+    }
 
     // 失敗直後に16ms周期で再試行し続けないようにする
-    if (m_initFailTimer.isValid() && !m_initFailTimer.hasExpired(kInitRetryIntervalMs))
+    if (m_initFailTimer.isValid() && !m_initFailTimer.hasExpired(kInitRetryIntervalMs)) {
         return;
+    }
 
     const QSize size = desiredRenderSize();
     if (size.width() == 0 || size.height() == 0) {
@@ -104,7 +111,7 @@ qreal GpuPreviewWidget::zoomScale() const {
         return 1.0;
     }
 
-    if (m_zoomScale != 0) {
+    if (m_zoomScale.has_value()) {
         return *m_zoomScale;
     }
 
@@ -117,8 +124,9 @@ qreal GpuPreviewWidget::zoomScale() const {
 }
 
 QRect GpuPreviewWidget::frameRect() const {
-    if (m_currentFrame.isNull())
+    if (m_currentFrame.isNull()) {
         return QRect();
+    }
     const QSize frameSize = m_currentFrame.size();
     const qreal scale = zoomScale();
     const int w = qMax(1, qRound(frameSize.width() * scale));
@@ -127,33 +135,44 @@ QRect GpuPreviewWidget::frameRect() const {
     return QRect(center.x() - w / 2, center.y() - h / 2, w, h);
 }
 
-void GpuPreviewWidget::setZoomScale(qreal scale) {
+void GpuPreviewWidget::setZoomScale(std::optional<qreal> scale) {
     m_zoomScale = scale;
-    if (scale == 0)
+    if (!scale.has_value()) {
         m_panOffset = QPoint(0, 0);
+    }
     clampPan();
     update();
 }
 
 void GpuPreviewWidget::zoomStep(int direction) {
     const qreal current = zoomScale();
-    qreal next = 0;
+    std::optional<qreal> next;
     if (direction > 0) {
-        for (int i = 0; i < kZoomLevelCount; ++i) {
-            if (kZoomLevels[i] > current) {
-                next = kZoomLevels[i];
+        for (const qreal level : kZoomLevels) {
+            if (level > current) {
+                next = level;
                 break;
             }
         }
+        // Fit の倍率が最大の固定倍率を超えているときは、固定倍率だけでは
+        // ホイールで拡大できなくなるので、倍率を少しずつ上げる。
+        if (!next.has_value()) {
+            next = qMin(current * 1.25, kMaxZoomScale);
+        }
     } else {
-        for (int i = kZoomLevelCount - 1; i >= 0; --i) {
+        for (int i = static_cast<int>(std::size(kZoomLevels)) - 1; i >= 0; --i) {
             if (kZoomLevels[i] < current) {
                 next = kZoomLevels[i];
                 break;
             }
         }
+        // 拡大時と対称に、Fit の倍率が最小の固定倍率を下回っているときは
+        // 倍率を少しずつ下げる。
+        if (!next.has_value()) {
+            next = qMax(current / 1.25, kMinZoomScale);
+        }
     }
-    if (next == 0) {
+    if (!next.has_value() || *next == current) {
         return;
     }
     setZoomScale(next);
@@ -168,14 +187,18 @@ void GpuPreviewWidget::clampPan() {
     constexpr int kMinVisiblePx = 50;
     QRect frame = frameRect();
     QPoint offset = m_panOffset;
-    if (frame.right() < kMinVisiblePx)
+    if (frame.right() < kMinVisiblePx) {
         offset.rx() += kMinVisiblePx - frame.right();
-    if (frame.left() > width() - kMinVisiblePx)
+    }
+    if (frame.left() > width() - kMinVisiblePx) {
         offset.rx() -= frame.left() - (width() - kMinVisiblePx);
-    if (frame.bottom() < kMinVisiblePx)
+    }
+    if (frame.bottom() < kMinVisiblePx) {
         offset.ry() += kMinVisiblePx - frame.bottom();
-    if (frame.top() > height() - kMinVisiblePx)
+    }
+    if (frame.top() > height() - kMinVisiblePx) {
         offset.ry() -= frame.top() - (height() - kMinVisiblePx);
+    }
     m_panOffset = offset;
 }
 
@@ -190,8 +213,9 @@ void GpuPreviewWidget::resizeEvent(QResizeEvent *event) {
     // ウィジェットの大きさが変わっても作り直さない。表示側の拡縮は
     // paintEvent が行う。未初期化なら初期化だけ試みる。
     clampPan();
-    if (!m_initialized)
+    if (!m_initialized) {
         ensureInitialized();
+    }
 }
 
 void GpuPreviewWidget::wheelEvent(QWheelEvent *event) {
@@ -245,7 +269,7 @@ void GpuPreviewWidget::mouseReleaseEvent(QMouseEvent *event) {
 
 void GpuPreviewWidget::mouseDoubleClickEvent(QMouseEvent *event) {
     if (event->button() == Qt::LeftButton) {
-        setZoomScale(0); // Fit に戻す
+        setZoomScale(std::nullopt); // Fit に戻す
         event->accept();
         return;
     }
@@ -256,22 +280,22 @@ void GpuPreviewWidget::contextMenuEvent(QContextMenuEvent *event) {
     QMenu menu(this);
     QAction *fitAction = menu.addAction(QStringLiteral("Fit"));
     fitAction->setCheckable(true);
-    fitAction->setChecked(m_zoomScale == 0);
-    connect(fitAction, &QAction::triggered, this, [this] { setZoomScale(0); });
+    fitAction->setChecked(!m_zoomScale.has_value());
+    connect(fitAction, &QAction::triggered, this, [this] { setZoomScale(std::nullopt); });
     menu.addSeparator();
-    for (int i = 0; i < kZoomLevelCount; ++i) {
-        const qreal scale = kZoomLevels[i];
+    for (const qreal scale : kZoomLevels) {
         QAction *action = menu.addAction(QStringLiteral("%1%").arg(qRound(scale * 100)));
         action->setCheckable(true);
-        action->setChecked(m_zoomScale == scale);
+        action->setChecked(m_zoomScale.has_value() && *m_zoomScale == scale);
         connect(action, &QAction::triggered, this, [this, scale] { setZoomScale(scale); });
     }
     menu.exec(event->globalPos());
 }
 
 void GpuPreviewWidget::triggerRenderFrame() {
-    if (!isVisible())
+    if (!isVisible()) {
         return; // 非表示中は描画しない
+    }
 
     ensureInitialized();
     if (!m_initialized) {
@@ -287,8 +311,9 @@ void GpuPreviewWidget::triggerRenderFrame() {
     // 作り直す。このフレームは描かず、次の周期で新しいターゲットで描く。
     const QSize desired = desiredRenderSize();
     if (desired.width() != m_renderWidth || desired.height() != m_renderHeight) {
-        if (desired.width() == 0 || desired.height() == 0)
+        if (desired.width() == 0 || desired.height() == 0) {
             return;
+        }
         m_renderWidth = desired.width();
         m_renderHeight = desired.height();
         emit requestResize(desired.width(), desired.height());
