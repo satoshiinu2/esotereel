@@ -188,7 +188,13 @@ jobs:
 
       - name: Install FFmpeg dev libs (macOS)
         if: runner.os == 'macOS'
-        run: brew install ffmpeg pkg-config
+        # python@3.15 のリンク衝突 (macOS Intel ランナー、run 48828503615) で
+        # 失敗したら --overwrite で繋ぎ直して再試行する。
+        run: |
+          brew install ffmpeg pkg-config || {
+            brew link --overwrite python@3.15
+            brew install ffmpeg pkg-config
+          }
 
       - name: Install FFmpeg dev libs (Windows)
         if: runner.os == 'Windows'
