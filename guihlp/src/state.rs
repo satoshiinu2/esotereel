@@ -122,7 +122,7 @@ impl ClientState {
             });
 
         // 組み込みキーは SettingsStore::new() のレジストリに含まれる。
-        // core:log.* の初期値は prebootstrap ファイルから入れる。
+        // core:log.* と core:ui.theme の初期値は prebootstrap ファイルから入れる。
         let mut settings = SettingsStore::new();
         settings
             .set_memory_value(
@@ -139,6 +139,12 @@ impl ClientState {
         settings
             .set_memory_value("core:log.filters", FieldValue::Map(log_filters))
             .expect("built-in log filters setting must exist");
+        settings
+            .set_memory_value(
+                "core:ui.theme",
+                FieldValue::Enum(prebootstrap_settings.ui.theme.as_name().to_owned()),
+            )
+            .expect("built-in ui theme setting must exist");
 
         // 異常終了の検知: 正常終了マーカーが残っていれば前回は異常終了。
         // 検知したら今回分のマーカーを置き直す（正常終了時に消す）。
@@ -251,6 +257,13 @@ impl ClientState {
                         .map(|level| (target.clone(), level))
                 })
                 .collect();
+        }
+        if let Some(FieldValue::Enum(theme) | FieldValue::String(theme)) =
+            store.effective_value("core:ui.theme").as_ref()
+        {
+            if let Some(theme) = esotereel_lib::prebootstrap::ThemeChoice::parse(theme) {
+                settings.ui.theme = theme;
+            }
         }
 
         let path = self.dir.prebootstrap_settings_path()?;

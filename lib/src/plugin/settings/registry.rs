@@ -101,6 +101,15 @@ fn log_level_kind() -> FieldTypeKind {
     }
 }
 
+fn theme_kind() -> FieldTypeKind {
+    FieldTypeKind::Enum {
+        options: ["Light", "Dark", "System"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+    }
+}
+
 /// 宣言済みの全組み込みキーを返します。
 pub fn declared_keys() -> Vec<SettingKeyInfo> {
     vec![
@@ -232,6 +241,17 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             default_value: Some(FieldValue::Map(Default::default())),
             category: vec!["Core".to_string(), "Logging".to_string()],
             label: "Log ID Filters".to_string(),
+            core_backed: true,
+        },
+        SettingKeyInfo {
+            key: "core:ui.theme".to_string(),
+            // テーマ選択は起動前に読む必要があるため、層ファイルではなく
+            // PreBootstrapSettings（prebootstrap.toml）で永続化する。
+            scope: SettingScope::UserOnly,
+            kind: theme_kind(),
+            default_value: Some(FieldValue::Enum("System".to_string())),
+            category: vec!["Core".to_string(), "Appearance".to_string()],
+            label: "Theme".to_string(),
             core_backed: true,
         },
         SettingKeyInfo {

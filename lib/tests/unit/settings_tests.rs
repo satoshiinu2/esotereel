@@ -376,3 +376,34 @@ fn pending_values_apply_when_schema_arrives_later() {
 
     fs::remove_dir_all(&dir).unwrap();
 }
+
+/// core:ui.theme は SettingsStore のレジストリに core_backed キーとして
+/// 宣言され、既定値は System であること。テーマ選択は起動前に読むため
+/// prebootstrap.toml で永続化する（core:log.level と同じ形）。
+#[test]
+fn ui_theme_is_declared_as_core_backed_setting() {
+    let store = SettingsStore::new();
+    let theme = store
+        .registry()
+        .iter()
+        .find(|info| info.key == "core:ui.theme")
+        .unwrap();
+    assert_eq!(theme.scope, SettingScope::UserOnly);
+    assert!(theme.core_backed);
+    assert_eq!(
+        theme.default_value,
+        Some(FieldValue::Enum("System".to_string()))
+    );
+    assert!(matches!(
+        theme.kind,
+        FieldTypeKind::Enum { ref options }
+            if options.iter().map(String::as_str).collect::<Vec<_>>()
+                == vec!["Light", "Dark", "System"]
+    ));
+    assert!(check_value_against_kind(&theme.kind, &FieldValue::Enum("Dark".to_string())).is_ok());
+    assert!(check_value_against_kind(&theme.kind, &FieldValue::Enum("Nope".to_string())).is_err());
+    assert_eq!(
+        store.effective_value("core:ui.theme"),
+        Some(FieldValue::Enum("System".to_string()))
+    );
+}

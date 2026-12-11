@@ -7,7 +7,7 @@
 
 namespace esotereel::theme {
 
-// The `core:ui.theme` setting key (declared in guihlp/src/state.rs).
+// The `core:ui.theme` setting key (declared in lib/src/plugin/settings/registry.rs).
 inline constexpr const char *kSettingKey = "core:ui.theme";
 
 // One VSCode-style theme: a flat `colors` dictionary loaded from a JSON
