@@ -438,6 +438,21 @@ jobs:
   # source commit to the current checkout before building.
   linux-flatpak:
     runs-on: ubuntu-24.04
+  # .deb packaging against system Qt (Qt 6.4+). The GUI was verified to
+  # build against Ubuntu 24.04's Qt 6.4.2; Qt 6.2 (22.04) is not covered
+  # because the code uses APIs introduced after 6.2 is unproven there.
+  # The .deb is installed and smoke-tested on the same runner.
+  linux-deb:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: "x86_64"
+          - os: ubuntu-24.04-arm
+            arch: "aarch64"
+
+    runs-on: ${{ matrix.os }}
 
     steps:
       - name: Checkout
@@ -501,6 +516,175 @@ jobs:
           LOG="$RUNNER_TEMP/esotereel-flatpak-smoke.log"
           flatpak install --user -y ./dist/esotereel.flatpak
           dbus-run-session -- xvfb-run -a flatpak run net.mreina_tits_leaks.Esotereel >"$LOG" 2>&1 &
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cbindgen
+        run: cargo install cbindgen --locked
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "."
+
+      - name: Cache FetchContent deps
+        uses: actions/cache@v4
+        with:
+          path: build/deb/_deps/ads-src
+          key: ${{ runner.os }}-${{ matrix.arch }}-ads-5.0.0-v2
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y \
+            ninja-build \
+            qt6-base-dev qt6-tools-dev qt6-base-private-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libavdevice-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
+            libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
+            libxcb-xinerama0 libxcb-xkb1 libwayland-dev \
+            libgl1-mesa-dev \
+            dpkg-dev lintian desktop-file-utils xvfb
+
+      - name: Configure
+        run: cmake -S . -B build/deb -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+
+      - name: Build
+        run: cmake --build build/deb --config Release --parallel
+
+      - name: Package .deb
+        run: bash installer/linux/build_deb.sh build/deb
+
+      # lintian exits non-zero on errors and warnings alike, so filter
+      # for error tags only. Directory-permission warnings caused by
+      # the runner's umask are environment noise, not package defects.
+      - name: Lint .deb package
+        run: |
+          set -u
+          DEB=$(echo dist/*.deb)
+          lintian "$DEB" | tee "$RUNNER_TEMP/lintian.log" || true
+          mkdir -p "$RUNNER_TEMP/deb-check"
+          dpkg-deb -x "$DEB" "$RUNNER_TEMP/deb-check"
+          desktop-file-validate "$RUNNER_TEMP/deb-check/usr/share/applications/esotereel.desktop"
+          if grep -q '^E: ' "$RUNNER_TEMP/lintian.log"; then
+            echo "::error::lintian reported errors"
+            cat "$RUNNER_TEMP/lintian.log"
+            exit 1
+          fi
+          echo "lintian OK: no errors"
+
+      - name: Install .deb package
+        run: sudo apt-get install -y ./dist/*.deb
+
+      - name: Smoke test installed app launch
+        run: |
+          set -u
+          LOG="$RUNNER_TEMP/esotereel-smoke.log"
+          xvfb-run -a /usr/bin/esotereel >"$LOG" 2>&1 &
+          PID=$!
+          sleep 15
+          if ! kill -0 "$PID" 2>/dev/null; then
+            CODE=0
+            wait "$PID" || CODE=$?
+            echo "::error::esotereel exited within 15s (code $CODE)"
+            cat "$LOG"
+            exit 1
+          fi
+          kill "$PID" 2>/dev/null || true
+          pkill -f esotereel 2>/dev/null || true
+          echo "smoke OK: alive after 15s"
+
+      - name: Upload .deb artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: esotereel-deb-${{ matrix.os }}
+          path: dist/*.deb
+          if-no-files-found: error
+
+  # .rpm packaging, built natively in a Fedora container: the package
+  # depends on system Qt, so the Qt it links must come from Fedora's
+  # Qt packages, not Ubuntu's.
+  linux-rpm:
+    runs-on: ubuntu-24.04
+    container: fedora:42
+
+    steps:
+      # The fedora base image may not include git; checkout needs it.
+      - name: Install git and curl (for checkout)
+        run: dnf install -y git curl gcc gcc-c++
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cbindgen
+        run: cargo install cbindgen --locked
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "."
+
+      - name: Cache FetchContent deps
+        uses: actions/cache@v4
+        with:
+          path: build/rpm/_deps/ads-src
+          key: fedora-42-x86_64-ads-5.0.0-v2
+
+      - name: Install system dependencies
+        run: |
+          dnf install -y \
+            gcc gcc-c++ cmake ninja-build pkg-config clang \
+            qt6-qtbase-devel qt6-qttools-devel qt6-qtbase-private-devel \
+            ffmpeg-free-devel \
+            libxkbcommon-devel wayland-devel mesa-libGL-devel vulkan-headers \
+            rpm-build rpmlint desktop-file-utils cpio xorg-x11-server-Xvfb
+
+      - name: Configure
+        run: cmake -S . -B build/rpm -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+
+      - name: Build
+        run: cmake --build build/rpm --config Release --parallel
+
+      - name: Package .rpm
+        run: bash installer/linux/build_rpm.sh build/rpm
+
+      # rpmlint flags three known-accepted errors, filtered out here:
+      # - no-signature: CI builds are not GPG-signed (signing is a
+      #   release-process decision).
+      # - no-packager-tag: CPack 3.28 generates no Packager tag.
+      # - zero-length .../std/script.rhai: the empty common script is
+      #   an intentional placeholder in the std plugin (docs say the
+      #   common script is optional).
+      - name: Lint .rpm package
+        run: |
+          set -u
+          RPM=$(echo dist/*.rpm)
+          RPM_ABS="$PWD/$RPM"
+          rpmlint "$RPM" | tee "$RUNNER_TEMP/rpmlint.log" || true
+          mkdir -p "$RUNNER_TEMP/rpm-check"
+          (cd "$RUNNER_TEMP/rpm-check" && rpm2cpio "$RPM_ABS" | cpio -idm --quiet ./usr/share/applications/esotereel.desktop)
+          desktop-file-validate "$RUNNER_TEMP/rpm-check/usr/share/applications/esotereel.desktop"
+          grep -E ': E: ' "$RUNNER_TEMP/rpmlint.log" \
+            | grep -v -E 'no-signature|no-packager-tag|zero-length /usr/share/esotereel/std_plugins/std/script\.rhai' \
+            > "$RUNNER_TEMP/rpmlint-errors.log" || true
+          if [ -s "$RUNNER_TEMP/rpmlint-errors.log" ]; then
+            echo "::error::rpmlint reported errors"
+            cat "$RUNNER_TEMP/rpmlint-errors.log"
+            exit 1
+          fi
+          echo "rpmlint OK: no unexpected errors"
+
+      - name: Install .rpm package
+        run: dnf install -y ./dist/*.rpm
+
+      - name: Smoke test installed app launch
+        run: |
+          set -u
+          LOG="$RUNNER_TEMP/esotereel-smoke.log"
+          xvfb-run -a /usr/bin/esotereel >"$LOG" 2>&1 &
           PID=$!
           sleep 15
           if ! kill -0 "$PID" 2>/dev/null; then
@@ -519,4 +703,9 @@ jobs:
         with:
           name: esotereel-flatpak
           path: dist/*.flatpak
+      - name: Upload .rpm artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: esotereel-rpm-fedora-42
+          path: dist/*.rpm
           if-no-files-found: error

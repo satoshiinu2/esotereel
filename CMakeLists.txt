@@ -276,6 +276,8 @@ endif()
 # Flatpak は KDE ランタイムの Qt を使う。ESOTEREEL_FLATPAK=ON で
 # Flatpak 用のランチャー (APPDIR を設定しないもの) を入れる。
 option(ESOTEREEL_FLATPAK "Install the Flatpak launcher instead of the system launcher" OFF)
+# ========== Linux パッケージング (deb / rpm) ==========
+# システム Qt に依存するパッケージ。AppImage と違い Qt はバンドルしない。
 if(LINUX)
     include(GNUInstallDirs)
 
@@ -337,6 +339,10 @@ if(LINUX)
             "${CMAKE_BINARY_DIR}/esotereel-launcher"
             @ONLY)
     endif()
+    configure_file(
+        "${CMAKE_SOURCE_DIR}/installer/linux/esotereel.sh.in"
+        "${CMAKE_BINARY_DIR}/esotereel-launcher"
+        @ONLY)
     install(PROGRAMS "${CMAKE_BINARY_DIR}/esotereel-launcher"
         DESTINATION "${CMAKE_INSTALL_BINDIR}" RENAME esotereel COMPONENT esotereel)
     install(TARGETS esotereel_gui
@@ -386,6 +392,13 @@ if(LINUX)
         @ONLY)
     install(FILES "${CMAKE_BINARY_DIR}/net.mreina_tits_leaks.Esotereel.metainfo.xml"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/metainfo" COMPONENT esotereel)
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/esotereel/std_plugins" COMPONENT esotereel
+        USE_SOURCE_PERMISSIONS)
+    install(FILES "${CMAKE_SOURCE_DIR}/installer/linux/esotereel.desktop"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/applications" COMPONENT esotereel)
+    install(FILES "${CMAKE_SOURCE_DIR}/installer/icon.png"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps"
+        RENAME esotereel.png COMPONENT esotereel)
     install(FILES "${CMAKE_SOURCE_DIR}/installer/linux/copyright"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/doc/esotereel" COMPONENT esotereel)
 
