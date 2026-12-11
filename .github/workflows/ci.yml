@@ -432,6 +432,12 @@ jobs:
           path: dist/*
           if-no-files-found: ${{ matrix.dist }}
 
+  # .flatpak packaging, built with flatpak-builder against the KDE runtime
+  # (Qt comes from the runtime, not the host). The bundle is produced by
+  # installer/linux/build_flatpak.sh, which refreshes the manifest's git
+  # source commit to the current checkout before building.
+  linux-flatpak:
+    runs-on: ubuntu-24.04
   # .deb packaging against system Qt (Qt 6.4+). The GUI was verified to
   # build against Ubuntu 24.04's Qt 6.4.2; Qt 6.2 (22.04) is not covered
   # because the code uses APIs introduced after 6.2 is unproven there.
@@ -452,6 +458,64 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Install flatpak and flatpak-builder
+        run: |
+          sudo apt-get update && sudo apt-get install -y \
+            flatpak flatpak-builder \
+            appstream desktop-file-utils dbus-x11 xvfb
+
+          # flatpak-builder installs deps with `flatpak --system install`,
+          # which cannot see the user remote added by build_flatpak.sh,
+          # so the Flathub remote must exist in the system installation too.
+          sudo flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+
+          # The system install runs as the runner user, who has no
+          # authorization for system flatpak operations by default
+          # ("Flatpak system operation Deploy not allowed for user"),
+          # so grant it with a polkit rule.
+          sudo mkdir -p /etc/polkit-1/rules.d
+          sudo tee /etc/polkit-1/rules.d/49-flatpak-ci.rules > /dev/null <<'EOF'
+          polkit.addRule(function(action, subject) {
+            if (action.id.indexOf("org.freedesktop.Flatpak.") == 0 && subject.user == "runner") {
+              return polkit.Result.YES;
+            }
+          });
+          EOF
+
+      - name: Cache flatpak-builder state
+        uses: actions/cache@v4
+        with:
+          path: .flatpak-builder
+          key: ${{ runner.os }}-flatpak-builder-${{ hashFiles('installer/linux/net.mreina_tits_leaks.Esotereel.json', 'installer/linux/cargo-sources.json', 'installer/linux/cbindgen-sources.json') }}
+
+      - name: Build .flatpak bundle
+        run: bash installer/linux/build_flatpak.sh
+
+      # The metainfo and desktop files are validated from the built app
+      # tree (before bundling), so a bad file fails the job here.
+      # appstreamcli exits non-zero on warnings too; only errors fail
+      # the job. (The app ID uses underscores for the domain part
+      # because flatpak forbids hyphens outside the last segment.)
+      - name: Validate app metadata
+        run: |
+          set -u
+          METAINFO="build/flatpak-builder/files/share/metainfo/net.mreina_tits_leaks.Esotereel.metainfo.xml"
+          DESKTOP="build/flatpak-builder/files/share/applications/net.mreina_tits_leaks.Esotereel.desktop"
+          appstreamcli validate --no-net "$METAINFO" | tee "$RUNNER_TEMP/appstream.log" || true
+          desktop-file-validate "$DESKTOP"
+          if grep -q '^E: ' "$RUNNER_TEMP/appstream.log"; then
+            echo "::error::appstreamcli reported errors"
+            cat "$RUNNER_TEMP/appstream.log"
+            exit 1
+          fi
+          echo "appstream OK: no errors"
+
+      - name: Install bundle and smoke test launch
+        run: |
+          set -u
+          LOG="$RUNNER_TEMP/esotereel-flatpak-smoke.log"
+          flatpak install --user -y ./dist/esotereel.flatpak
+          dbus-run-session -- xvfb-run -a flatpak run net.mreina_tits_leaks.Esotereel >"$LOG" 2>&1 &
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
@@ -634,6 +698,11 @@ jobs:
           pkill -f esotereel 2>/dev/null || true
           echo "smoke OK: alive after 15s"
 
+      - name: Upload .flatpak artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: esotereel-flatpak
+          path: dist/*.flatpak
       - name: Upload .rpm artifact
         uses: actions/upload-artifact@v4
         with:

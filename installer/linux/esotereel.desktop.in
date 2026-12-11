@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Esotereel
+GenericName=Video Editor
+Comment=Video editing application with a client-server architecture
+Exec=esotereel
+Icon=@ESOTEREEL_DESKTOP_ICON@
+Terminal=false
+Categories=AudioVideo;Video;AudioVideoEditing;
+Keywords=video;editor;editing;
+StartupWMClass=esotereel
