@@ -123,10 +123,41 @@
 
 ## 10. Rustのimportとalias
 
-- 可能な場合は完全修飾パスを繰り返さず、`use`でimportして参照する
+- 型の解決は原則 `use` で先頭に import して短い名前で参照する。インラインの完全修飾パスは避ける
 - 特別な理由がない限り、importにaliasを付けない
-- 同名の型やtraitが衝突する場合など、明確な理由がある場合はaliasを許容する（例: `rkyv::Serialize` と `serde::Serialize`）
+- 同名の型やtraitが衝突する場合は、aliasではなく完全修飾で区別する。`rkyv` と `serde` はこの例外とする（例: `rkyv::Serialize` と `serde::Serialize`）
 
 ---
-*最終更新: 2026-10-15*
+## 11. コーディングスタイル（2026-12-11決定）
+
+### C++
+
+- `if` / `else` / `for` / `while` は1文でも必ず `{}` をつける。`return` だけでも省略しない
+  - 悪い例: `if (cond)` の次の行に `return;` だけ書く
+  - 良い例:
+    ```cpp
+    if (cond) {
+        return;
+    }
+    ```
+- 条件は必ず `()` で囲む（C++の言語仕様）
+
+### Rust
+
+- `if` の条件に `()` はつけない。`if cond { }` と書く。`if (cond)` は `unused_parens` 警告が出る
+- `{}` は言語で必須
+
+### 関数とメソッド
+
+- ある型を主語にする処理は、その型の `impl` メソッドにする。型を引数に取る普通の関数は作らない
+  - 悪い例: `fn get_project_clips(project: &Project) -> ...`
+  - 良い例: `impl Project { fn clips(&self) -> ... }` として `project.clips()` と呼ぶ
+- 型に属さない処理だけ普通の関数でよい。複数型にまたがる処理、汎用ユーティリティ、エントリポイントなど
+
+### コミットメッセージ
+
+- 英語で書く。`type(scope): description` の形式で prefix をつける。種類は CONTRIBUTING.md の Commit messages 参照
+
+---
+*最終更新: 2026-12-11*
 *このファイルはプロジェクトの進化に合わせて更新されるべきです*

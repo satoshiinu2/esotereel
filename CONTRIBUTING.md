@@ -133,6 +133,24 @@ call the interface change out in the description.
 
 - C++ code is formatted with `.clang-format` in the repository root.
 - Match the style of the surrounding code, and keep comments minimal.
+- C++: always use braces for `if` / `else` / `for` / `while`, even for a
+  single statement (including a bare `return`). Do not write
+  `if (cond)` followed by a lone `return;` — write it with braces,
+  with the body on its own line.
+- Rust: do not parenthesize `if` conditions (`if cond { }`, not
+  `if (cond) { }` — the latter triggers the `unused_parens` warning).
+  Braces are required by the language.
+- Rust: resolve types with `use` imports at the top of the file; avoid
+  fully qualified paths inline. The exception is name collisions:
+  qualify `rkyv::Serialize` vs `serde::Serialize` (and similar) instead
+  of aliasing.
+- Prefer methods over free functions for operations centred on a type:
+  do not write `fn get_project_clips(project: &Project)`; write a
+  method on `Project` and call `project.clips()` instead. Free functions
+  are for type-agnostic work: operations spanning several types, generic
+  utilities, and entry points.
+- The full rulebook for AI agents, including these rules, is in
+  [AGENTS.md](AGENTS.md).
 
 ## Issues
 
