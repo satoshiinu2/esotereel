@@ -668,3 +668,124 @@ fn save_skips_clean_loaded_chunks_with_existing_files() {
 
     fs::remove_dir_all(&dir).unwrap();
 }
+
+/// 引き継ぐチャンク（アンロード中）に削除済みレイヤーのクリップが
+/// 混ざっていても、保存が成功し、開き直しても削除したクリップが
+/// 戻らないこと。ファイルを引き継ぐだけだと overview と実体が
+/// 食い違い、開けないプロジェクトになってしまう。
+#[test]
+fn save_filters_deleted_layer_clips_from_preserved_chunks() {
+    let dir = test_dir();
+    let (project, timeline_id) = sample_project();
+    save_project(&project, &dir).unwrap();
+
+    let mut loaded = load_project(&dir).unwrap().project;
+    loaded.attach_folder_chunk_stores(&dir);
+    let (layer1_id, nested_layer_id) = {
+        let timeline = loaded.timeline_ref(timeline_id).unwrap();
+        let find = |name: &str| {
+            *timeline
+                .iter_layers()
+                .find(|(_, layer)| layer.name == name)
+                .unwrap()
+                .0
+        };
+        (find("Layer 1"), find("Nested"))
+    };
+    // チャンク 1 に、生き残るレイヤーのクリップも置く（35_000 のクリップと同居）。
+    loaded
+        .new_clip_in_timeline(
+            timeline_id,
+            layer1_id,
+            40_000,
+            120,
+            NamespacedID::new("std", "video").unwrap(),
+            HashMap::new(),
+        )
+        .unwrap();
+
+    let timeline = loaded.timeline_mut(timeline_id).unwrap();
+    timeline.remove_layer(nested_layer_id).unwrap();
+    timeline.unload_chunk(1).unwrap();
+
+    // 保存は成功し、チャンク 1 のファイルからは削除済みレイヤーの
+    // 実体だけが除かれている。
+    save_project(&loaded, &dir).unwrap();
+    let chunk1_text = fs::read_to_string(
+        dir.join("timelines")
+            .join(timeline_id.to_string())
+            .join("chunks")
+            .join("1.json"),
+    )
+    .unwrap();
+    let chunk1_json: serde_json::Value = serde_json::from_str(&chunk1_text).unwrap();
+    assert_eq!(chunk1_json["clips"].as_array().unwrap().len(), 1);
+
+    // 開き直せて、削除したクリップは戻らない。
+    let reloaded = load_project(&dir).unwrap().project;
+    let timeline = reloaded.timeline_ref(timeline_id).unwrap();
+    let mut positions: Vec<i64> = timeline
+        .iter_placements()
+        .map(|(_, placement)| placement.position)
+        .collect();
+    positions.sort_unstable();
+    assert_eq!(positions, vec![0, 29_000, 40_000]);
+
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 読み込み済みで変更のあるチャンクは、保存先にファイルがあっても
+/// 書き直され、変更が読み戻しに反映されること。
+#[test]
+fn save_rewrites_dirty_loaded_chunks() {
+    let dir = test_dir();
+    let (project, timeline_id) = sample_project();
+    save_project(&project, &dir).unwrap();
+
+    let mut loaded = load_project(&dir).unwrap().project;
+    loaded.attach_folder_chunk_stores(&dir);
+    let timeline = loaded.timeline_mut(timeline_id).unwrap();
+    // アンロード→再読み込みで、チャンク 1 は変更なしの読み込み済みになる。
+    timeline.unload_chunk(1).unwrap();
+    timeline.ensure_chunk_loaded(1).unwrap();
+    let clip_id = timeline
+        .iter_placements()
+        .find(|(_, placement)| placement.position == 35_000)
+        .map(|(clip_id, _)| clip_id)
+        .unwrap();
+
+    // チャンク 1 のファイルをコンパクト表記に書き換える。保存で
+    // 書き直されれば pretty 表記に戻るため、書き直しの有無が見える。
+    let chunk1_path = dir
+        .join("timelines")
+        .join(timeline_id.to_string())
+        .join("chunks")
+        .join("1.json");
+    let value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&chunk1_path).unwrap()).unwrap();
+    let compact = serde_json::to_string(&value).unwrap();
+    fs::write(&chunk1_path, &compact).unwrap();
+
+    // クリップを動かしてチャンクを変更ありにする。
+    loaded
+        .timeline_mut(timeline_id)
+        .unwrap()
+        .move_clip(clip_id, 36_000)
+        .unwrap();
+
+    save_project(&loaded, &dir).unwrap();
+    assert_ne!(fs::read_to_string(&chunk1_path).unwrap(), compact);
+
+    // 読み戻すと移動が反映されている。
+    let reloaded = load_project(&dir).unwrap().project;
+    let timeline = reloaded.timeline_ref(timeline_id).unwrap();
+    assert!(
+        timeline
+            .iter_placements()
+            .any(|(_, placement)| placement.position == 36_000),
+        "移動したクリップが読み戻しに反映されていない"
+    );
+    assert_eq!(timeline.iter_placements().count(), 3);
+
+    fs::remove_dir_all(&dir).unwrap();
+}
