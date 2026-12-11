@@ -342,7 +342,8 @@ if(LINUX)
         LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}/esotereel"
         COMPONENT esotereel NAMELINK_COMPONENT ads-dev)
     install(DIRECTORY "${CMAKE_SOURCE_DIR}/plugins/"
-        DESTINATION "${CMAKE_INSTALL_DATADIR}/esotereel/std_plugins" COMPONENT esotereel)
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/esotereel/std_plugins" COMPONENT esotereel
+        USE_SOURCE_PERMISSIONS)
     install(FILES "${CMAKE_SOURCE_DIR}/installer/linux/esotereel.desktop"
         DESTINATION "${CMAKE_INSTALL_DATADIR}/applications" COMPONENT esotereel)
     install(FILES "${CMAKE_SOURCE_DIR}/installer/icon.png"
