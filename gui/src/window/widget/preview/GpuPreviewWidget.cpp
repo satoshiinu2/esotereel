@@ -13,6 +13,7 @@
 #include <QMenu>
 #include <QMetaObject>
 #include <QPainter>
+#include <QPalette>
 #include <QThread>
 #include <cmath>
 #include <iterator>
@@ -27,8 +28,6 @@ constexpr qreal kZoomLevels[] = {0.10, 0.25, 0.50, 0.75, 1.00, 1.50, 2.00, 3.00,
 // のを避けるためのフォールバックで使う。
 constexpr qreal kMinZoomScale = 0.05;
 constexpr qreal kMaxZoomScale = 8.00;
-// ペーストボードの色。Premiere のプログラムモニターの灰色の作業領域に相当する。
-constexpr int kPasteboardGray = 0x40;
 // preview.quality_percent が取りうる描画倍率。設定値は自由な整数だが、
 // 描画サイズは 100% / 50% / 25% のいずれかに寄せる（中途半端な倍率は
 // テクスチャ再生成のたびにサイズが変わるのを避けるため）。
@@ -441,11 +440,13 @@ void GpuPreviewWidget::paintEvent(QPaintEvent *event) {
 
     // 枠の外はペーストボード、枠の中だけがプロジェクト解像度の映像。
     // 描画ターゲットは解像度×画質倍率で、ここでは表示だけを拡縮する。
-    painter.fillRect(rect(), QColor(kPasteboardGray, kPasteboardGray, kPasteboardGray));
+    // ペーストボードは固定の灰色ではなくウィジェットの背景色（palette の
+    // Window）にして、周りの UI と馴染ませる。テーマが変わっても追従する。
+    painter.fillRect(rect(), palette().color(QPalette::Window));
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
     const QRect frame = frameRect();
     painter.drawImage(frame, m_currentFrame);
-    painter.setPen(QPen(Qt::white, 1));
+    painter.setPen(QPen(palette().color(QPalette::Mid), 1));
     painter.drawRect(frame.adjusted(0, 0, -1, -1));
 }
 
