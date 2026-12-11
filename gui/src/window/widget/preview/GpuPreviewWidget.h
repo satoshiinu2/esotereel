@@ -2,12 +2,16 @@
 
 #include "GpuRenderWorker.h"
 #include "window/MainWindow.h"
+#include <QContextMenuEvent>
 #include <QElapsedTimer>
 #include <QImage>
+#include <QMouseEvent>
+#include <QPoint>
 #include <QResizeEvent>
 #include <QShowEvent>
 #include <QThread>
 #include <QTimer>
+#include <QWheelEvent>
 #include <QWidget>
 
 namespace esotereel::window {
@@ -21,6 +25,12 @@ class GpuPreviewWidget : public QWidget {
     void paintEvent(QPaintEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     void showEvent(QShowEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
+    void contextMenuEvent(QContextMenuEvent *event) override;
 
   signals:
     void requestInit(int w, int h);
@@ -41,6 +51,19 @@ class GpuPreviewWidget : public QWidget {
     /// フォールバックします。表示側の拡縮は paintEvent が行うため、
     /// ウィジェットの大きさ自体はターゲットサイズに影響しません。
     QSize desiredRenderSize();
+    /// 現在のフレーム（m_currentFrame）をウィジェット内に描く矩形を返します。
+    /// アスペクト比は維持し、ズームが Fit ならウィジェットに収まる最大、
+    /// 固定倍率ならプロジェクト解像度のその割合の大きさになります。
+    /// 枠外はペーストボードで、描画ターゲット自体は解像度のままです。
+    QRect frameRect() const;
+    /// 現在のズーム倍率を返します。Fit ならウィジェットに収まる倍率です。
+    qreal zoomScale() const;
+    /// ズームを設定します。percent が 0 なら Fit で、パンを中央へ戻します。
+    void setZoomPercent(int percent);
+    /// 1 段階ズームします。direction > 0 が拡大、< 0 が縮小です。
+    void zoomStep(int direction);
+    /// パンが枠をウィジェット外へ逃がさないよう範囲を制限します。
+    void clampPan();
 
     WindowGState *windowState;
     QThread *m_thread;
@@ -52,5 +75,9 @@ class GpuPreviewWidget : public QWidget {
     QElapsedTimer m_initFailTimer;  // 初期化失敗後のリトライ間隔制御
     int m_renderWidth = 0;          // ワーカーへ最後に要求したターゲット幅
     int m_renderHeight = 0;         // ワーカーへ最後に要求したターゲット高さ
+    int m_zoomPercent = 0;          // 表示倍率（%）。0 は Fit
+    QPoint m_panOffset;             // 枠の中心の、ウィジェット中心からのずれ
+    bool m_panning = false;         // 左ドラッグでパンの最中
+    QPoint m_panLastPos;            // パン中の前回のマウス位置
 };
 } // namespace esotereel::window
