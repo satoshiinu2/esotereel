@@ -7,6 +7,7 @@
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QStyle>
 #include <QStyleFactory>
 #include <QStyleHints>
 #include <QWidget>
@@ -119,7 +120,16 @@ QColor Theme::lifted(const QColor &color, int points, bool dark) {
     qreal saturation = 0.0;
     qreal lightness = 0.0;
     qreal alpha = 0.0;
-    color.getHslF(&hue, &saturation, &lightness, &alpha);
+    // getHslF takes float* even when qreal is double.
+    float hueF = 0.0F;
+    float saturationF = 0.0F;
+    float lightnessF = 0.0F;
+    float alphaF = 0.0F;
+    color.getHslF(&hueF, &saturationF, &lightnessF, &alphaF);
+    hue = hueF;
+    saturation = saturationF;
+    lightness = lightnessF;
+    alpha = alphaF;
     if (hue < 0.0) {
         hue = 0.0;
     }
