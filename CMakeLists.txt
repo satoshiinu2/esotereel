@@ -218,6 +218,18 @@ qt_add_translations(esotereel_gui
         gui/lang/esotereel_en.ts
 )
 
+# C++ / Qt tests (the theme resolver is the only Qt-tested unit so far;
+# the Rust workspace tests run via `cargo test --workspace`).
+option(ESOTEREEL_BUILD_GUI_TESTS "Build the Qt GUI tests" ON)
+if(ESOTEREEL_BUILD_GUI_TESTS)
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    enable_testing()
+    add_executable(theme_test gui/tests/ThemeTest.cpp gui/src/theme/Theme.cpp)
+    target_include_directories(theme_test PRIVATE "${CMAKE_SOURCE_DIR}/gui/src")
+    target_link_libraries(theme_test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+    add_test(NAME theme_test COMMAND theme_test)
+endif()
+
 # .clangd ファイルの動的生成設定
 set(CLANGD_REMOVE_FLAG "  Remove: [-mno-direct-extern-access]\n")
 set(CLANGD_CONTENT
