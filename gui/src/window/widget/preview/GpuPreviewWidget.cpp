@@ -19,10 +19,10 @@ namespace esotereel::window {
 namespace {
 constexpr int kRenderIntervalMs = 16;
 constexpr qint64 kInitRetryIntervalMs = 1000; // 初期化失敗後、再試行までの待ち時間
-constexpr int kZoomLevels[] = {10, 25, 50, 75, 100, 150, 200};
+constexpr float kZoomLevels[] = {0.10, 0.25, 0.50, 0.75, 1.00, 1.50, 2.00};
 constexpr int kZoomLevelCount = sizeof(kZoomLevels) / sizeof(kZoomLevels[0]);
 // ペーストボードの色。Premiere のプログラムモニターの灰色の作業領域に相当する。
-constexpr int kPasteboardGray = 0x80;
+constexpr int kPasteboardGray = 0x40;
 } // namespace
 
 GpuPreviewWidget::GpuPreviewWidget(WindowGState *windowState, QWidget *parent)
@@ -70,8 +70,9 @@ void GpuPreviewWidget::ensureInitialized() {
         return;
 
     const QSize size = desiredRenderSize();
-    if (size.width() == 0 || size.height() == 0)
+    if (size.width() == 0 || size.height() == 0) {
         return;
+    }
 
     m_initialized = true; // 楽観的にtrue、失敗したらonInitFailedで戻す
     m_renderWidth = size.width();
@@ -88,8 +89,9 @@ QSize GpuPreviewWidget::desiredRenderSize() {
             auto timeline = project.timelineOf(focusedTimelineWidget->canvas->timelineId);
             const uint32_t w = timeline.resolutionWidth();
             const uint32_t h = timeline.resolutionHeight();
-            if (w != 0 && h != 0)
+            if (w != 0 && h != 0) {
                 return QSize(static_cast<int>(w), static_cast<int>(h));
+            }
         }
     }
 
@@ -98,15 +100,20 @@ QSize GpuPreviewWidget::desiredRenderSize() {
 }
 
 qreal GpuPreviewWidget::zoomScale() const {
-    if (m_currentFrame.isNull())
+    if (m_currentFrame.isNull()) {
         return 1.0;
-    if (m_zoomPercent != 0)
-        return m_zoomPercent / 100.0;
+    }
+
+    if (m_zoomScale != 0) {
+        return *m_zoomScale;
+    }
+
     const QSize frameSize = m_currentFrame.size();
-    if (frameSize.width() == 0 || frameSize.height() == 0)
+    if (frameSize.width() == 0 || frameSize.height() == 0) {
         return 1.0;
-    return std::min(static_cast<qreal>(width()) / frameSize.width(),
-                    static_cast<qreal>(height()) / frameSize.height());
+    }
+
+    return std::min(static_cast<qreal>(width()) / frameSize.width(), static_cast<qreal>(height()) / frameSize.height());
 }
 
 QRect GpuPreviewWidget::frameRect() const {
@@ -120,17 +127,17 @@ QRect GpuPreviewWidget::frameRect() const {
     return QRect(center.x() - w / 2, center.y() - h / 2, w, h);
 }
 
-void GpuPreviewWidget::setZoomPercent(int percent) {
-    m_zoomPercent = percent;
-    if (percent == 0)
+void GpuPreviewWidget::setZoomScale(qreal scale) {
+    m_zoomScale = scale;
+    if (scale == 0)
         m_panOffset = QPoint(0, 0);
     clampPan();
     update();
 }
 
 void GpuPreviewWidget::zoomStep(int direction) {
-    const int current = qRound(zoomScale() * 100);
-    int next = -1;
+    const qreal current = zoomScale();
+    qreal next = 0;
     if (direction > 0) {
         for (int i = 0; i < kZoomLevelCount; ++i) {
             if (kZoomLevels[i] > current) {
@@ -146,9 +153,10 @@ void GpuPreviewWidget::zoomStep(int direction) {
             }
         }
     }
-    if (next < 0)
+    if (next == 0) {
         return;
-    setZoomPercent(next);
+    }
+    setZoomScale(next);
 }
 
 void GpuPreviewWidget::clampPan() {
@@ -237,7 +245,7 @@ void GpuPreviewWidget::mouseReleaseEvent(QMouseEvent *event) {
 
 void GpuPreviewWidget::mouseDoubleClickEvent(QMouseEvent *event) {
     if (event->button() == Qt::LeftButton) {
-        setZoomPercent(0); // Fit に戻す
+        setZoomScale(0); // Fit に戻す
         event->accept();
         return;
     }
@@ -248,15 +256,15 @@ void GpuPreviewWidget::contextMenuEvent(QContextMenuEvent *event) {
     QMenu menu(this);
     QAction *fitAction = menu.addAction(QStringLiteral("Fit"));
     fitAction->setCheckable(true);
-    fitAction->setChecked(m_zoomPercent == 0);
-    connect(fitAction, &QAction::triggered, this, [this] { setZoomPercent(0); });
+    fitAction->setChecked(m_zoomScale == 0);
+    connect(fitAction, &QAction::triggered, this, [this] { setZoomScale(0); });
     menu.addSeparator();
     for (int i = 0; i < kZoomLevelCount; ++i) {
-        const int percent = kZoomLevels[i];
-        QAction *action = menu.addAction(QStringLiteral("%1%").arg(percent));
+        const qreal scale = kZoomLevels[i];
+        QAction *action = menu.addAction(QStringLiteral("%1%").arg(qRound(scale * 100)));
         action->setCheckable(true);
-        action->setChecked(m_zoomPercent == percent);
-        connect(action, &QAction::triggered, this, [this, percent] { setZoomPercent(percent); });
+        action->setChecked(m_zoomScale == scale);
+        connect(action, &QAction::triggered, this, [this, scale] { setZoomScale(scale); });
     }
     menu.exec(event->globalPos());
 }
@@ -320,6 +328,7 @@ void GpuPreviewWidget::paintEvent(QPaintEvent *event) {
         painter.fillRect(rect(), Qt::black);
         return;
     }
+
     // 枠の外はペーストボード、枠の中だけがプロジェクト解像度の映像。
     // 描画ターゲットは解像度のままで、ここでは表示だけを拡縮する。
     painter.fillRect(rect(), QColor(kPasteboardGray, kPasteboardGray, kPasteboardGray));
@@ -333,9 +342,14 @@ void GpuPreviewWidget::paintEvent(QPaintEvent *event) {
 void GpuPreviewWidget::onFrameReady(QImage img) {
     const bool sizeChanged = img.size() != m_currentFrame.size();
     m_currentFrame = img;
-    if (sizeChanged)
-        clampPan(); // 解像度が変わったらパンが枠を逃がしていないか直す
-    update(); // paintEventをスケジュール
+
+    // 解像度が変わったらパンが枠を逃がしていないか直す
+    if (sizeChanged) {
+        clampPan();
+    }
+
+    // paintEventをスケジュール
+    update();
 }
 
 void GpuPreviewWidget::onRenderFinished() {
