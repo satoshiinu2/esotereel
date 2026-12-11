@@ -1,0 +1,12 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Esotereel
+Upstream-Contact: satoshiinu2 <satoshiinu2@users.noreply.github.com>
+Source: https://github.com/satoshiinu2/esotereel
+
+Files: *
+Copyright: 2026 satoshiinu2
+License: GPL-3.0-only
+
+License: GPL-3.0-only
+ On Debian systems, the complete text of the GNU General Public License
+ version 3 can be found in "/usr/share/common-licenses/GPL-3".

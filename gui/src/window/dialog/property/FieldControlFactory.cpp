@@ -195,7 +195,8 @@ QWidget *FieldControlFactory::createControl(const SettingsField &field, const Fi
             qWarning() << "FieldControlFactory: expected Bool value for" << field.key << "but got different type";
         }
 
-        QObject::connect(checkBox, &QCheckBox::checkStateChanged, checkBox, [binding](Qt::CheckState state) {
+        // checkStateChanged は Qt 6.7 以降のみ。stateChanged(int) は 6.4 でも使える同等品。
+        QObject::connect(checkBox, &QCheckBox::stateChanged, checkBox, [binding](int state) {
             binding.setValue(FieldValue::fromBool(state == Qt::Checked));
         });
         return checkBox;
