@@ -438,21 +438,6 @@ jobs:
   # source commit to the current checkout before building.
   linux-flatpak:
     runs-on: ubuntu-24.04
-  # .deb packaging against system Qt (Qt 6.4+). The GUI was verified to
-  # build against Ubuntu 24.04's Qt 6.4.2; Qt 6.2 (22.04) is not covered
-  # because the code uses APIs introduced after 6.2 is unproven there.
-  # The .deb is installed and smoke-tested on the same runner.
-  linux-deb:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            arch: "x86_64"
-          - os: ubuntu-24.04-arm
-            arch: "aarch64"
-
-    runs-on: ${{ matrix.os }}
 
     steps:
       - name: Checkout
@@ -516,6 +501,46 @@ jobs:
           LOG="$RUNNER_TEMP/esotereel-flatpak-smoke.log"
           flatpak install --user -y ./dist/esotereel.flatpak
           dbus-run-session -- xvfb-run -a flatpak run net.mreina_tits_leaks.Esotereel >"$LOG" 2>&1 &
+          PID=$!
+          sleep 15
+          if ! kill -0 "$PID" 2>/dev/null; then
+            CODE=0
+            wait "$PID" || CODE=$?
+            echo "::error::esotereel exited within 15s (code $CODE)"
+            cat "$LOG"
+            exit 1
+          fi
+          kill "$PID" 2>/dev/null || true
+          pkill -f esotereel 2>/dev/null || true
+          echo "smoke OK: alive after 15s"
+
+      - name: Upload .flatpak artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: esotereel-flatpak
+          path: dist/*.flatpak
+          if-no-files-found: error
+
+  # .deb packaging against system Qt (Qt 6.4+). The GUI was verified to
+  # build against Ubuntu 24.04's Qt 6.4.2; Qt 6.2 (22.04) is not covered
+  # because the code uses APIs introduced after 6.2 is unproven there.
+  # The .deb is installed and smoke-tested on the same runner.
+  linux-deb:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: "x86_64"
+          - os: ubuntu-24.04-arm
+            arch: "aarch64"
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
@@ -698,11 +723,6 @@ jobs:
           pkill -f esotereel 2>/dev/null || true
           echo "smoke OK: alive after 15s"
 
-      - name: Upload .flatpak artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: esotereel-flatpak
-          path: dist/*.flatpak
       - name: Upload .rpm artifact
         uses: actions/upload-artifact@v4
         with:
