@@ -8,11 +8,11 @@ use rhai::{Array, Dynamic, Map};
 use crate::{
     plugin::{
         NamespacedID, PluginManifest, PluginPermission,
-        property::{PropertyKey, PropertyPath},
+        property::{PropertyKey, PropertyPath, value::FieldValue},
         script::action::PluginActionContext,
     },
     project::{
-        clip::ClipBindingValue,
+        clip::{ClipBindingValue, ShaderStackEntry},
         command::{ClipMoveCtx, ClipResizeCtx, CommandRequest},
         ids::TimelineId,
     },
@@ -248,6 +248,68 @@ impl PluginProjectContext {
         })
     }
 
+    /// シェーダスタックエントリの固有プロパティの値を設定するリクエストを
+    /// 発行します。`key` はシェーダ定義側で宣言されたローカルキーです。
+    pub fn request_set_shader_stack_property_value(
+        &self,
+        clip_id: u64,
+        stack_index: i64,
+        key: &str,
+        value: Dynamic,
+    ) -> Result<(), Box<rhai::EvalAltResult>> {
+        let stack_index = u32_from(stack_index, "stack_index")?;
+        let value = dynamic_to_field_value(value).map_err(|e| {
+            Box::<rhai::EvalAltResult>::from(format!("value normalization failed: {e}"))
+        })?;
+        self.push_command(CommandRequest::SetShaderStackPropertyValue {
+            clip_id,
+            stack_index,
+            key: key.to_owned(),
+            value,
+        })
+    }
+
+    /// クリップのシェーダスタックを丸ごと差し替えるリクエストを発行します。
+    ///
+    /// 各要素は `#{shader_id, properties}` のマップです。`properties` は
+    /// 省略でき、その場合は空になります。
+    pub fn request_set_clip_shader_stack(
+        &self,
+        clip_id: u64,
+        stack: Array,
+    ) -> Result<(), Box<rhai::EvalAltResult>> {
+        let mut entries = Vec::with_capacity(stack.len());
+        for entry in stack {
+            let map = entry
+                .try_cast::<Map>()
+                .ok_or_else(|| Box::<rhai::EvalAltResult>::from("each stack entry must be a map"))?;
+            let shader_id = map_string(&map, "shader_id")?;
+            let shader_id = NamespacedID::parse(&shader_id).map_err(|e| {
+                Box::<rhai::EvalAltResult>::from(format!("invalid shader_id `{shader_id}`: {e}"))
+            })?;
+            let mut properties = HashMap::new();
+            if let Some(props) = map.get("properties") {
+                let props = props.clone().try_cast::<Map>().ok_or_else(|| {
+                    Box::<rhai::EvalAltResult>::from("`properties` must be a map")
+                })?;
+                for (key, value) in props {
+                    let value = dynamic_to_field_value(value).map_err(|e| {
+                        Box::<rhai::EvalAltResult>::from(format!("value normalization failed: {e}"))
+                    })?;
+                    properties.insert(key.to_string(), value);
+                }
+            }
+            entries.push(ShaderStackEntry {
+                shader_id,
+                properties,
+            });
+        }
+        self.push_command(CommandRequest::SetClipShaderStack {
+            clip_id,
+            stack: entries,
+        })
+    }
+
     /// `CommandRequest` を1件だけ含む `Request::Command` を積みます。
     fn push_command(&self, command: CommandRequest) -> Result<(), Box<rhai::EvalAltResult>> {
         self.push(Request::Command {
@@ -281,6 +343,19 @@ fn map_bool(map: &Map, key: &str) -> Result<bool, Box<rhai::EvalAltResult>> {
         .clone()
         .try_cast::<bool>()
         .ok_or_else(|| Box::<rhai::EvalAltResult>::from(format!("field `{key}` must be a boolean")))
+}
+
+fn map_string(map: &Map, key: &str) -> Result<String, Box<rhai::EvalAltResult>> {
+    let value = map_field(map, key)?;
+    value
+        .clone()
+        .try_cast::<String>()
+        .ok_or_else(|| Box::<rhai::EvalAltResult>::from(format!("field `{key}` must be a string")))
+}
+
+fn u32_from(value: i64, field: &str) -> Result<u32, Box<rhai::EvalAltResult>> {
+    u32::try_from(value)
+        .map_err(|_| Box::<rhai::EvalAltResult>::from(format!("`{field}` must be between 0 and {}", u32::MAX)))
 }
 
 fn u64_from(value: i64, field: &str) -> Result<u64, Box<rhai::EvalAltResult>> {
@@ -366,6 +441,22 @@ pub fn register_project_api(engine: &mut rhai::Engine, manifest: &PluginManifest
              path: &str,
              value: Dynamic| {
                 project.request_set_clip_property_value(clip_id, path, value)
+            },
+        );
+        engine.register_fn(
+            "request_set_shader_stack_property_value",
+            |project: &mut PluginProjectContext,
+             clip_id: u64,
+             stack_index: i64,
+             key: &str,
+             value: Dynamic| {
+                project.request_set_shader_stack_property_value(clip_id, stack_index, key, value)
+            },
+        );
+        engine.register_fn(
+            "request_set_clip_shader_stack",
+            |project: &mut PluginProjectContext, clip_id: u64, stack: Array| {
+                project.request_set_clip_shader_stack(clip_id, stack)
             },
         );
     }

@@ -338,3 +338,87 @@ fn request_add_folder_enqueues_command() {
         other => panic!("unexpected command: {other:?}"),
     }
 }
+
+#[test]
+fn request_set_shader_stack_property_value_enqueues_command() {
+    let context = context();
+    context
+        .project()
+        .request_set_shader_stack_property_value(5, 0, "amplitude", Dynamic::from(2.5))
+        .unwrap();
+    match command_of(&context.take_packets()) {
+        CommandRequest::SetShaderStackPropertyValue {
+            clip_id,
+            stack_index,
+            key,
+            value,
+        } => {
+            assert_eq!(*clip_id, 5);
+            assert_eq!(*stack_index, 0);
+            assert_eq!(key, "amplitude");
+            assert!(matches!(value, FieldValue::Float(v) if *v == 2.5));
+        }
+        other => panic!("unexpected command: {other:?}"),
+    }
+}
+
+#[test]
+fn request_set_shader_stack_property_value_rejects_negative_index() {
+    let context = context();
+    let error = context
+        .project()
+        .request_set_shader_stack_property_value(5, -1, "amplitude", Dynamic::from(1_i64))
+        .unwrap_err();
+    assert!(error.to_string().contains("stack_index"));
+    assert!(context.take_packets().is_empty());
+}
+
+#[test]
+fn request_set_clip_shader_stack_enqueues_command() {
+    let context = context();
+    let mut entry = rhai::Map::new();
+    entry.insert("shader_id".into(), Dynamic::from("std:blur".to_string()));
+    let mut properties = rhai::Map::new();
+    properties.insert("radius".into(), Dynamic::from(3_i64));
+    entry.insert("properties".into(), Dynamic::from_map(properties));
+    let mut bare_entry = rhai::Map::new();
+    bare_entry.insert("shader_id".into(), Dynamic::from("std:grade".to_string()));
+    context
+        .project()
+        .request_set_clip_shader_stack(
+            5,
+            vec![
+                Dynamic::from_map(entry),
+                Dynamic::from_map(bare_entry),
+            ],
+        )
+        .unwrap();
+    match command_of(&context.take_packets()) {
+        CommandRequest::SetClipShaderStack { clip_id, stack } => {
+            assert_eq!(*clip_id, 5);
+            assert_eq!(stack.len(), 2);
+            assert_eq!(stack[0].shader_id.full(), "std:blur");
+            assert_eq!(stack[0].properties.len(), 1);
+            assert!(matches!(
+                stack[0].properties.get("radius").unwrap(),
+                FieldValue::Int(3)
+            ));
+            assert_eq!(stack[1].shader_id.full(), "std:grade");
+            assert!(stack[1].properties.is_empty());
+        }
+        other => panic!("unexpected command: {other:?}"),
+    }
+}
+
+#[test]
+fn request_set_clip_shader_stack_rejects_invalid_shader_id() {
+    let context = context();
+    let mut entry = rhai::Map::new();
+    entry.insert("shader_id".into(), Dynamic::from("no-colon".to_string()));
+    let error = context
+        .project()
+        .request_set_clip_shader_stack(5, vec![Dynamic::from_map(entry)])
+        .unwrap_err();
+    assert!(error.to_string().contains("shader_id"));
+    assert!(context.take_packets().is_empty());
+}
