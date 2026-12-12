@@ -31,6 +31,34 @@ action = { entry = "toolbar_pause" }
 }
 
 #[test]
+fn toolbar_button_run_on_server_is_a_load_error() {
+    let text = r#"
+[[buttons]]
+id = "play"
+label = "Play"
+action = { entry = "toolbar_play", run_on = "server" }
+script = "buttons/play.rhai"
+"#;
+    let error = ToolbarButtonSpec::parse_toml(text, "std").unwrap_err();
+    assert!(
+        format!("{error:#}").contains("server"),
+        "server run_on must fail visibly: {error:#}"
+    );
+}
+
+#[test]
+fn toolbar_button_run_on_unknown_value_is_a_load_error() {
+    let text = r#"
+[[buttons]]
+id = "play"
+label = "Play"
+action = { entry = "toolbar_play", run_on = "elsewhere" }
+script = "buttons/play.rhai"
+"#;
+    assert!(ToolbarButtonSpec::parse_toml(text, "std").is_err());
+}
+
+#[test]
 fn toolbar_button_script_loading_via_loader() {
     let dir = env::temp_dir().join("esotereel_toolbar_script_test");
     let _ = fs::remove_dir_all(&dir);

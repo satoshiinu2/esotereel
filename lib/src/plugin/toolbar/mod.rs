@@ -22,8 +22,9 @@ pub struct ToolbarAction {
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RunOn {
+    /// Toolbar actions always execute on the client. Server-side
+    /// execution was abolished: `run_on = "server"` is a load error.
     Client,
-    Server,
 }
 
 impl Default for RunOn {

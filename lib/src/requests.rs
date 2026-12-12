@@ -75,13 +75,6 @@ pub enum Request {
     },
     /// デバッグ用：プロジェクト構造を取得。
     DebugFetchProjectStruct,
-    /// ツールバーボタンのアクションを実行。
-    ToolbarAction {
-        button_id: String,
-        func_name: String,
-        run_on: Option<TimelineId>,
-        timeline_id: TimelineId,
-    },
     /// 操作を元に戻す（Undo）。
     Undo { timeline_id: TimelineId },
     /// 操作をやり直す（Redo）。

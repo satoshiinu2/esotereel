@@ -8,9 +8,8 @@ use esotereel_lib::{
     StreamState,
     decode::videostreamer::VideoStreamer,
     plugin::{
-        NamespacedID, PluginLoader, PluginPermission,
+        NamespacedID, PluginLoader,
         clip::component::{ComponentCapability, Scheduler},
-        script::action::PluginActionContext,
     },
     project::{
         Project, Resolution, TimelineTick,
@@ -512,109 +511,6 @@ pub fn on_request_receive(
 
             network.send(client_id, &Response::DebugProjectStruct(None));
             network.send(client_id, &&Response::DebugProjectStruct(Some(str)));
-        }
-        ArchivedRequest::ToolbarAction {
-            button_id,
-            func_name,
-            run_on: _,
-            timeline_id,
-        } => {
-            let button_id = NamespacedID::parse(button_id.as_ref())?;
-            let func_name = func_name.as_ref();
-
-            let plugin_id = button_id.plugin_id();
-
-            // Phase 1: 必要な Arc の取り出しと、実行するスクリプトの
-            // クローンだけを先に行う（lock-order.md）
-            let network = Arc::clone(&state.network);
-            let project_arc = Arc::clone(&state.project);
-            let histories_arc = Arc::clone(&state.histories);
-            let loader_arc = Arc::clone(&state.common.plugin_loader);
-
-            // エンジンと権限は実行するプラグインの宣言から解決する
-            let script_engine = state.common.script_engine_for::<ServerState>(plugin_id)?;
-            let (allow_cross_plugin, allow_property_read) = {
-                let loader = loader_arc.read_or_err()?;
-                (
-                    loader.plugin_allows(plugin_id, PluginPermission::CrossPlugin),
-                    loader.plugin_allows(plugin_id, PluginPermission::PropertyRead),
-                )
-            };
-
-            let context = PluginActionContext::new(
-                Arc::clone(&network),
-                Arc::clone(&project_arc),
-                *timeline_id,
-                plugin_id.to_owned(),
-                allow_cross_plugin,
-                allow_property_read,
-            );
-
-            // スクリプトはクローンして所有し、PluginLoader の read ガードは
-            // 実行前に drop する。スクリプトは set_clip_property 経由で
-            // Project の write ロックを取りうるため、Loader ロック保持中の
-            // 実行は禁止（lock-order.md）。
-            let script = {
-                let loader = loader_arc.read_or_err()?;
-                loader
-                    .get_script(&plugin_id)
-                    .cloned()
-                    .ok_or_else(|| anyhow::anyhow!("Plugin '{}' not found", plugin_id))?
-            }; // loader ガードはここで drop される
-
-            // script_engine は Arc なので、クローンを取り出しておけば
-            // 他のロックを保持せずにスクリプトを実行できる。
-            script
-                .call::<()>(&script_engine, func_name, (context.clone(),))
-                .map_err(|e| anyhow::anyhow!("Failed to execute toolbar script: {}", e))?;
-
-            // スクリプト内で積まれた Request を回収して処理する。
-            // ここからはクローンした Arc だけで処理する。
-            let packets = context.take_packets();
-
-            for packet in packets {
-                match packet {
-                    Request::Undo { timeline_id } => {
-                        let mut project_guard = project_arc.write_or_err()?;
-                        let project = project_guard
-                            .as_mut()
-                            .ok_or(EsotereelError::ProjectNotFound)?;
-
-                        let loader = loader_arc.read_or_err()?;
-
-                        let mut histories = histories_arc.lock_or_err()?;
-                        let history = histories
-                            .entry(timeline_id)
-                            .or_insert_with(|| HistoryStack::default());
-
-                        undo_command(project, timeline_id, history, &loader)?;
-                    }
-                    Request::Redo { timeline_id } => {
-                        let mut project_guard = project_arc.write_or_err()?;
-                        let project = project_guard
-                            .as_mut()
-                            .ok_or(EsotereelError::ProjectNotFound)?;
-
-                        let loader = loader_arc.read_or_err()?;
-
-                        let mut histories = histories_arc.lock_or_err()?;
-                        let history = histories
-                            .entry(timeline_id)
-                            .or_insert_with(|| HistoryStack::default());
-
-                        redo_command(project, timeline_id, history, &loader)?;
-                    }
-                    _ => {
-                        log::warn!("Unhandled packet type in toolbar action: {:?}", packet);
-                    }
-                }
-            }
-
-            log::debug!(target: "core_toolbar_action",
-                "Core: Executed toolbar action {} from plugin {}",
-                func_name,
-                plugin_id
-            );
         }
         ArchivedRequest::Undo { timeline_id } => {
             // 実行は取り出した Arc だけで行う。

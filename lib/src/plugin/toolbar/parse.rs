@@ -26,7 +26,7 @@ pub(super) fn from_toml_value(v: &toml::Value) -> Result<Self> {
 
         let action = ToolbarAction {
             func_name: get_string(table, "entry")?,
-            run_on: get_run_on(table, "run_on").unwrap_or(RunOn::Client),
+            run_on: get_run_on(table, "run_on")?,
         };
 
         Ok(action)
@@ -41,13 +41,17 @@ fn get_string(table: &toml::value::Table, key: &str) -> Result<String> {
         .with_context(|| format!("missing or invalid string field `{key}`"))
 }
 
-fn get_run_on(table: &toml::value::Table, key: &str) -> Option<RunOn> {
-    table
-        .get(key)
-        .and_then(|v| v.as_str())
-        .and_then(|s| match s.to_lowercase().as_str() {
-            "client" => Some(RunOn::Client),
-            "server" => Some(RunOn::Server),
-            _ => None,
-        })
+/// `run_on` の値を解決します。省略時は `client` です。
+///
+/// サーバー側でのツールバーアクション実行は廃止されたため、`"server"`
+/// は読み込みエラーになります。未知の値も黙って `client` にはしません。
+fn get_run_on(table: &toml::value::Table, key: &str) -> Result<RunOn> {
+    match table.get(key).and_then(|v| v.as_str()) {
+        None => Ok(RunOn::Client),
+        Some(s) if s.eq_ignore_ascii_case("client") => Ok(RunOn::Client),
+        Some(s) if s.eq_ignore_ascii_case("server") => {
+            anyhow::bail!("`run_on = \"server\"` is no longer supported: server-side toolbar actions were abolished; toolbar actions always run on the client")
+        }
+        Some(s) => anyhow::bail!("unknown `run_on` value `{s}` (expected \"client\")"),
+    }
 }

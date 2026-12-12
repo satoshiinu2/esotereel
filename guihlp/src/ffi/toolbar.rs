@@ -4,7 +4,7 @@ use std::sync::Arc;
 use esotereel_lib::{
     plugin::{
         script::action::PluginActionContext,
-        toolbar::{RunOn, ToolbarButtonSpec},
+        toolbar::ToolbarButtonSpec,
         NamespacedID, PluginPermission,
     },
     project::ids::TimelineId,
@@ -35,10 +35,9 @@ pub struct FfiToolbarButton {
 
 impl FfiToolbarButton {
     fn from_spec(spec: &ToolbarButtonSpec) -> Self {
-        let run_on_str = match spec.action.run_on {
-            RunOn::Client => "client",
-            RunOn::Server => "server",
-        };
+        // Toolbar actions always run on the client (server-side
+        // execution was abolished), so this is always "client".
+        let run_on_str = "client";
         Self {
             id: FfiOwnedString::from_string(spec.id.to_string()),
             label: FfiOwnedString::from_string(spec.label.clone()),
@@ -158,37 +157,22 @@ pub unsafe extern "C" fn toolbar_handle_action(
         let state = ClientStateHandle::from_ptr(ptr_state);
         let button_id = NamespacedID::parse(button_id.as_str()?)?;
 
-        // ボタンの実行先と関数名だけを toolbar の read ロックで取り出し、
-        // ガードは実行前に解放する
-        let (run_on, func_name) = {
+        // ボタンの関数名だけを toolbar の read ロックで取り出し、
+        // ガードは実行前に解放する。ツールバーアクションは常に
+        // クライアント側で実行する（サーバー側実行は廃止）。
+        let func_name = {
             let toolbar = state.toolbar_arc();
             let toolbar = toolbar.read_or_err()?;
             let button = toolbar
                 .registry
                 .get_button_by(&button_id)
                 .ok_or_else(|| anyhow::anyhow!("ToolbarButton not found"))?;
-            (
-                button.action.run_on.clone(),
-                button.action.func_name.clone(),
-            )
+            button.action.func_name.clone()
         };
 
         let network = state.network_arc();
 
-        // run_onをチェック
-        if matches!(run_on, RunOn::Server) {
-            // サーバーで実行するリクエストを送信する
-            let request = Request::ToolbarAction {
-                button_id: button_id.to_string(),
-                func_name,
-                run_on: Some(timeline_id),
-                timeline_id,
-            };
-            network.send(&request);
-            return Ok(());
-        }
-
-        // clientまたは指定なしの場合はローカルで実行
+        // ローカルで実行し、スクリプトが積んだリクエストをサーバーへ送る
         // PluginActionContextを作成
         let project = state.project_arc();
         let plugin_id = button_id.plugin_id();
