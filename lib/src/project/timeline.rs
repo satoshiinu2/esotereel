@@ -41,6 +41,17 @@ pub struct ClipPlacement {
     pub kind: KindId,
 }
 
+/// 保存判定に使うチャンクの状態です。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ChunkSaveInfo {
+    /// 実体の読み込み状態です。
+    pub state: ChunkState,
+    /// 最後に読み込まれてから実体が変更されたかどうかです。
+    pub is_dirty: bool,
+    /// チャンク内のクリップ終了位置の最大値です。
+    pub max_end: i64,
+}
+
 /// タイムラインの実体です。
 ///
 /// レイヤー（`Layer`）、クリップ、アウトライン（`LayerOutline`）を保持し、
@@ -877,6 +888,15 @@ impl Timeline {
     /// チャンクの読み込み状態を返します。チャンクが無ければ `None`。
     pub fn chunk_state(&self, chunk_id: ChunkId) -> Option<ChunkState> {
         self.chunks.get(&chunk_id).map(|chunk| chunk.state())
+    }
+
+    /// 保存判定に使うチャンクの状態を返します。チャンクが無ければ `None`。
+    pub(crate) fn chunk_save_info(&self, chunk_id: ChunkId) -> Option<ChunkSaveInfo> {
+        self.chunks.get(&chunk_id).map(|chunk| ChunkSaveInfo {
+            state: chunk.state(),
+            is_dirty: chunk.is_dirty(),
+            max_end: chunk.max_end(),
+        })
     }
 
     /// クリップ実体が読み込まれているかどうかを返します。
