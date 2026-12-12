@@ -148,6 +148,25 @@ ctx.project.request_set_clip_property_value(clip_id, "std:media#media/source_off
 - 文字列は bool → 整数 → 小数の順に解釈を試み、すべて失敗した場合は文字列として扱われます
 - 配列とマップは要素ごとに再帰的に変換されます
 
+### 4.3 権限とゲート（まとめ）
+
+書き込みはすべて `ctx.project.request_*` 経由で、読み取り・描画・`wasm_submit` は直接の API のままです。ゲートの表は次のとおりです。新しい権限は新設していません。
+
+| 権限 | 登録される `request_*` |
+|------|------------------------|
+| なし（`ctx.project` 自体は常時登録） | `request_clips_move` / `request_clips_resize` / `request_add_clip` / `request_add_layer` / `request_add_folder` / `request_set_timeline_resolution` |
+| `history` | `request_undo` / `request_redo` |
+| `property_write` | `request_set_clip_property_value` / `request_set_shader_stack_property_value` / `request_set_clip_shader_stack` |
+| `cross_plugin` | `property_write` 系の対象を他プラグインのプロパティまで広げます（`request_set_clip_property_value` の発行時に所有者を検査します） |
+
+構造変更系にゲートを付けない理由は、GUI の同じ操作と等価で、サーバー側でコマンド実行・ステールネス検出・履歴記録を通るためです。`request_*` はスクリプト内では検証（パスの構文、ID の符号、値の型変換）だけを行い、クリップやレイヤーの存在、スキーマ、ステールネスはサーバー側のコマンド実行で検証されます。失敗したコマンドはサーバー側で拒否され、クライアントには `CommandRejected` などで通知されます。
+
+実行の流れは次のとおりです。
+
+1. スクリプトが `ctx.project.request_*` を呼ぶと、リクエストはコンテキスト内のパケット列に積まれます
+2. スクリプト終了後、ホストがパケットを回収してサーバーへ送信します
+3. サーバーは `Request::Command` / `Undo` / `Redo` として受け取り、コマンド実行と履歴記録を行って他のクライアントへ同期します
+
 ## 5. 設定とツールバーの定義
 
 ### 5.1 settings.toml
