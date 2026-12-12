@@ -12,12 +12,12 @@ use std::collections::BTreeMap;
 use crate::{
     StreamState,
     decode::streamplayer::StreamPlayer,
-    network::NetworkHandler,
     plugin::{
         PluginManifest, PluginPermission,
         property::{path::PropertyPath, value::FieldValue},
         script::{
-            action::{PluginActionContext, register_history_api},
+            action::{PluginActionContext, register_action_api},
+            project::register_project_api,
             render::register_render_api,
         },
         wasm::register_wasm_api,
@@ -32,7 +32,6 @@ use crate::{
         video::{MediaFetchCache, builder::VertexBatch},
     },
     requests::Request,
-    state::HostState,
     util::result::{LockExt, MutexExt},
 };
 
@@ -42,18 +41,18 @@ use crate::{
 
 /// クライアント/サーバー用の関数を登録
 ///
-/// アクション系は権限でゲートする: `set_property` は `property_write`、
-/// `undo` / `redo` は `history` がある場合だけ登録する。`get_property` は
-/// 自プラグインの読み取りに権限が要らないため常時登録し、他プラグインの
-/// 読み取りは実行時に `property_read` でゲートする。どの権限も無い
-/// プラグインには ActionContext 自体を登録しない。
-pub fn register_fn_for<T: HostState>(
+/// 書き込みは `ctx.project.request_*` 経由で行い、読み取りは直接行う。
+/// `request_undo` / `request_redo` は `history` 権限がある場合だけ登録し、
+/// `set_property` は `property_write` 権限がある場合だけ登録する（直接
+/// 書き込みの `set_property` は次の整理で request 化されるまでの暫定）。
+/// `get_property` は自プラグインの読み取りに権限が要らないため常時登録し、
+/// 他プラグインの読み取りは実行時に `property_read` でゲートする。
+/// `ctx.project` 自体は常時登録する。
+pub fn register_fn_for(
     engine: &mut rhai::Engine,
     plugin_dir: &Path,
     manifest: &PluginManifest,
 ) {
-    type NetworkHandlerT<T: HostState> = <T as HostState>::NetworkHandler;
-
     if manifest.has_permission(PluginPermission::Render) {
         register_render_api(engine, manifest);
     }
@@ -62,14 +61,14 @@ pub fn register_fn_for<T: HostState>(
         register_wasm_api(engine, manifest, plugin_dir);
     }
 
-    if manifest.has_permission(PluginPermission::History) {
-        register_history_api(engine);
-    }
+    register_action_api(engine);
+    register_project_api(engine, manifest);
+
     if manifest.has_permission(PluginPermission::PropertyWrite) {
         // `ctx.set_property(clip_id, path, value)` — クリッププロパティを正規化付きで設定
         engine.register_fn(
             "set_property",
-            |ctx: &mut PluginActionContext<NetworkHandlerT<T>>,
+            |ctx: &mut PluginActionContext,
              clip_id: u64,
              path: &str,
              value: rhai::Dynamic|

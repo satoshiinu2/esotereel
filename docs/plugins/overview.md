@@ -72,7 +72,7 @@ permissions = ["media", "history"]
 |------|----------------|
 | `media` | `ctx.get_texture` / `ctx.get_video_texture`（メディアファイルの読み取り） |
 | `property_write` | `ctx.set_property`（対象は自プラグインのコンポーネントが所有するプロパティのみ） |
-| `history` | `ctx.network.undo` / `ctx.network.redo` |
+| `history` | `ctx.project.request_undo` / `ctx.project.request_redo` |
 | `cross_plugin` | `property_write` の対象を他プラグインのプロパティまで広げます |
 | `*` | 全ての権限（将来追加される権限も含みます） |
 

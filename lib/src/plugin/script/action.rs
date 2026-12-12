@@ -1,38 +1,22 @@
 use std::sync::{Arc, Mutex, RwLock};
 
 use crate::{
-    network::NetworkHandler,
     plugin::property::PropertyPath,
     project::{Project, clip::ClipBindingValue, ids::TimelineId},
     requests::Request,
-    state::HostState,
     util::{
         result::{LockExt, MutexExt},
         rhai_type::dynamic_to_field_value,
     },
 };
 
-/// ネットワーク通信（パケット発行）専用のサブコンテキスト
-#[deprecated = "use an alternative like PluginMessage and ProjectActionRequest instead"]
-pub struct PluginNetworkContext<T> {
-    pub timeline_id: TimelineId,
-    packets: Arc<Mutex<Vec<T>>>,
-}
+use super::project::PluginProjectContext;
 
-impl<T> Clone for PluginNetworkContext<T> {
-    fn clone(&self) -> Self {
-        Self {
-            timeline_id: self.timeline_id,
-            packets: Arc::clone(&self.packets),
-        }
-    }
-}
 /// プラグインスクリプトからアクションを呼び出すためのコンテキスト
-pub struct PluginActionContext<N: NetworkHandler> {
+pub struct PluginActionContext {
     project: Arc<RwLock<Option<Project>>>,
     pub timeline_id: TimelineId,
     packets: Arc<Mutex<Vec<Request>>>,
-    network: Arc<N>,
     /// スクリプトを実行しているプラグインの ID（権限チェック用）。
     plugin_id: String,
     /// `cross_plugin` 権限の有無。他プラグイン所有のプロパティへの
@@ -43,13 +27,12 @@ pub struct PluginActionContext<N: NetworkHandler> {
     allow_property_read: bool,
 }
 
-impl<N: NetworkHandler> Clone for PluginActionContext<N> {
+impl Clone for PluginActionContext {
     fn clone(&self) -> Self {
         Self {
             project: Arc::clone(&self.project),
             timeline_id: self.timeline_id,
             packets: Arc::clone(&self.packets),
-            network: Arc::clone(&self.network),
             plugin_id: self.plugin_id.clone(),
             allow_cross_plugin: self.allow_cross_plugin,
             allow_property_read: self.allow_property_read,
@@ -57,9 +40,8 @@ impl<N: NetworkHandler> Clone for PluginActionContext<N> {
     }
 }
 
-impl<N: NetworkHandler> PluginActionContext<N> {
+impl PluginActionContext {
     pub fn new(
-        network: Arc<N>,
         project: Arc<RwLock<Option<Project>>>,
         timeline_id: TimelineId,
         plugin_id: String,
@@ -69,7 +51,6 @@ impl<N: NetworkHandler> PluginActionContext<N> {
         Self {
             project,
             timeline_id,
-            network,
             packets: Arc::new(Mutex::new(Vec::new())),
             plugin_id,
             allow_cross_plugin,
@@ -77,11 +58,17 @@ impl<N: NetworkHandler> PluginActionContext<N> {
         }
     }
 
-    pub fn network(&self) -> PluginNetworkContext<Request> {
-        PluginNetworkContext {
-            timeline_id: self.timeline_id,
-            packets: Arc::clone(&self.packets),
-        }
+    /// 書き込みリクエスト発行用のサブコンテキストを返します。
+    ///
+    /// 共有のパケットベクタを使うため、ここで発行したリクエストは
+    /// `take_packets` で回収されます。
+    pub fn project(&self) -> PluginProjectContext {
+        PluginProjectContext::new(
+            self.timeline_id,
+            Arc::clone(&self.packets),
+            self.plugin_id.clone(),
+            self.allow_cross_plugin,
+        )
     }
 
     pub fn take_packets(&self) -> Vec<Request> {
@@ -188,74 +175,18 @@ impl<N: NetworkHandler> PluginActionContext<N> {
     }
 }
 
-pub(super) fn register_network_api<T: HostState>(engine: &mut rhai::Engine) {
-    type NetworkHandlerT<T: HostState> = <T as HostState>::NetworkHandler;
+/// ActionContext 型と読み取り API（`ctx.get_property`）を登録する。
+///
+/// 読み取りは直接行い、書き込みは `ctx.project.request_*` 経由で行う。
+/// `get_property` は自プラグインの読み取りに権限が要らないため常時登録し、
+/// 他プラグインの読み取りは実行時に `property_read` でゲートする。
+pub(super) fn register_action_api(engine: &mut rhai::Engine) {
+    engine.register_type_with_name::<PluginActionContext>("ActionContext");
 
-    engine.register_type_with_name::<PluginActionContext<NetworkHandlerT<T>>>("ActionContext");
-    engine.register_type_with_name::<PluginNetworkContext<Request>>("NetworkContext");
-
-    // `ctx.network` のゲッター
-    engine.register_get(
-        "network",
-        |ctx: &mut PluginActionContext<NetworkHandlerT<T>>| ctx.network(),
-    );
-
-    // `ctx.get_property(clip_id, path)` — 自プラグイン分は無条件、
-    // 他プラグイン分はコンテキスト側で `property_read` を確認する
     engine.register_fn(
         "get_property",
-        |ctx: &mut PluginActionContext<NetworkHandlerT<T>>,
-         clip_id: u64,
-         path: &str|
-         -> Result<rhai::Dynamic, Box<rhai::EvalAltResult>> {
+        |ctx: &mut PluginActionContext, clip_id: u64, path: &str| {
             ctx.get_clip_property(clip_id, path)
-        },
-    );
-}
-
-/// `history` 権限の API（NetworkContext の undo / redo）を登録する。
-pub(super) fn register_history_api(engine: &mut rhai::Engine) {
-    engine.register_fn("undo", |net: &mut PluginNetworkContext<Request>| {
-        if let Ok(mut guard) = net.packets.lock_or_err() {
-            guard.push(Request::Undo {
-                timeline_id: net.timeline_id,
-            });
-        } else {
-            log::warn!("packets lock poisoned");
-        }
-    });
-    engine.register_fn(
-        "undo",
-        |net: &mut PluginNetworkContext<Request>, timeline_id: i64| {
-            if let Ok(mut guard) = net.packets.lock_or_err() {
-                guard.push(Request::Undo {
-                    timeline_id: timeline_id as u64,
-                });
-            } else {
-                log::warn!("packets lock poisoned");
-            }
-        },
-    );
-
-    engine.register_fn("redo", |net: &mut PluginNetworkContext<Request>| {
-        if let Ok(mut guard) = net.packets.lock_or_err() {
-            guard.push(Request::Redo {
-                timeline_id: net.timeline_id,
-            });
-        } else {
-            log::warn!("packets lock poisoned");
-        }
-    });
-    engine.register_fn(
-        "redo",
-        |net: &mut PluginNetworkContext<Request>, timeline_id: i64| {
-            if let Ok(mut guard) = net.packets.lock_or_err() {
-                guard.push(Request::Redo {
-                    timeline_id: timeline_id as u64,
-                });
-            } else {
-                log::warn!("packets lock poisoned");
-            }
         },
     );
 }

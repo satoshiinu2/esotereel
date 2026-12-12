@@ -1,5 +1,4 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::Arc;
 
 use esotereel_lib::{
     plugin::{
@@ -8,7 +7,6 @@ use esotereel_lib::{
         NamespacedID, PluginPermission,
     },
     project::ids::TimelineId,
-    requests::Request,
     util::result::{EsotereelError, LockExt},
 };
 
@@ -184,7 +182,6 @@ pub unsafe extern "C" fn toolbar_handle_action(
             )
         };
         let context = PluginActionContext::new(
-            Arc::clone(&network),
             project,
             timeline_id,
             plugin_id.to_owned(),

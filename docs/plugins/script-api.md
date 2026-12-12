@@ -105,22 +105,20 @@ fn render_frame(ctx, props) {
 
 ```rhai
 fn toolbar_undo(ctx) {
-    ctx.network.undo();
+    ctx.project.request_undo();
 }
 ```
 
-### 4.1 ctx.network
+### 4.1 ctx.project
 
-`undo` / `redo` はマニフェストの `history` 権限を宣言したプラグインでのみ使えます。
+プロジェクトへの書き込みは `ctx.project.request_*` 経由で行います。発行されたリクエストはスクリプト終了後にホストが回収し、サーバーへ送信され、サーバー側でコマンド実行と履歴記録が行われます。`ctx.network` は廃止されました。
 
-| メソッド | 説明 |
-|----------|------|
-| `ctx.network.undo()` | 対象タイムラインの Undo リクエストを発行します |
-| `ctx.network.undo(timeline_id)` | タイムライン ID（整数）を明示する形式 |
-| `ctx.network.redo()` | 対象タイムラインの Redo リクエストを発行します |
-| `ctx.network.redo(timeline_id)` | タイムライン ID を明示する形式 |
-
-発行されたリクエストはスクリプト終了後にホストが回収し、クライアント側で実行した場合はサーバーへ送信され、サーバー側で実行した場合はそのまま処理されます。
+| メソッド | 権限 | 説明 |
+|----------|------|------|
+| `ctx.project.request_undo()` | `history` | 対象タイムラインの Undo リクエストを発行します |
+| `ctx.project.request_undo(timeline_id)` | `history` | タイムライン ID（整数）を明示する形式。負の値はエラーになります |
+| `ctx.project.request_redo()` | `history` | 対象タイムラインの Redo リクエストを発行します |
+| `ctx.project.request_redo(timeline_id)` | `history` | タイムライン ID（整数）を明示する形式。負の値はエラーになります |
 
 ### 4.2 ctx.set_property
 
