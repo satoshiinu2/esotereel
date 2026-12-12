@@ -1,10 +1,26 @@
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+};
+
+use rhai::Dynamic;
 
 use crate::{
-    plugin::{PluginManifest, PluginPermission, script::action::PluginActionContext},
-    project::ids::TimelineId,
+    plugin::{
+        PluginManifest, PluginPermission,
+        property::PropertyPath,
+        script::action::PluginActionContext,
+    },
+    project::{
+        clip::ClipBindingValue,
+        command::CommandRequest,
+        ids::TimelineId,
+    },
     requests::Request,
-    util::result::MutexExt,
+    util::{
+        result::MutexExt,
+        rhai_type::dynamic_to_field_value,
+    },
 };
 
 /// プラグインスクリプトからプロジェクトへの書き込みリクエストを発行する
@@ -17,11 +33,7 @@ use crate::{
 pub struct PluginProjectContext {
     timeline_id: TimelineId,
     packets: Arc<Mutex<Vec<Request>>>,
-    // Used by request_set_clip_property_value (next commit) for the
-    // cross_plugin owner check.
-    #[allow(dead_code)]
     plugin_id: String,
-    #[allow(dead_code)]
     allow_cross_plugin: bool,
 }
 
@@ -86,6 +98,46 @@ impl PluginProjectContext {
         let timeline_id = self.timeline_id_from(timeline_id)?;
         self.push(Request::Redo { timeline_id })
     }
+
+    /// クリッププロパティの値を設定するリクエストを発行します。
+    ///
+    /// 値の正規化規則は旧 `ctx.set_property` と同じです。クリップの
+    /// 存在やスキーマの検証はサーバー側のコマンド実行で行うため、ここでは
+    /// パスの構文と `cross_plugin` の所有者チェックだけを行います。
+    pub fn request_set_clip_property_value(
+        &self,
+        clip_id: u64,
+        path: &str,
+        value: Dynamic,
+    ) -> Result<(), Box<rhai::EvalAltResult>> {
+        let prop_path = PropertyPath::parse(path).map_err(|e| {
+            Box::<rhai::EvalAltResult>::from(format!("invalid property path `{path}`: {e}"))
+        })?;
+
+        let owner_plugin = prop_path.root().owner().plugin_id();
+        if owner_plugin != self.plugin_id && !self.allow_cross_plugin {
+            return Err(Box::<rhai::EvalAltResult>::from(format!(
+                "permission denied: writing properties of plugin `{owner_plugin}` requires the `cross_plugin` permission"
+            )));
+        }
+
+        let normalized = dynamic_to_field_value(value).map_err(|e| {
+            Box::<rhai::EvalAltResult>::from(format!("value normalization failed: {e}"))
+        })?;
+
+        self.push_command(CommandRequest::SetClipPropertyValue {
+            clip_id,
+            key: prop_path,
+            value: ClipBindingValue::Static(normalized),
+        })
+    }
+
+    /// `CommandRequest` を1件だけ含む `Request::Command` を積みます。
+    fn push_command(&self, command: CommandRequest) -> Result<(), Box<rhai::EvalAltResult>> {
+        self.push(Request::Command {
+            commands: VecDeque::from([(self.timeline_id, command)]),
+        })
+    }
 }
 
 /// `ctx.project` のゲッターと `request_*` をエンジンへ登録する。
@@ -118,6 +170,18 @@ pub fn register_project_api(engine: &mut rhai::Engine, manifest: &PluginManifest
             "request_redo",
             |project: &mut PluginProjectContext, timeline_id: i64| {
                 project.request_redo_on(timeline_id)
+            },
+        );
+    }
+
+    if manifest.has_permission(PluginPermission::PropertyWrite) {
+        engine.register_fn(
+            "request_set_clip_property_value",
+            |project: &mut PluginProjectContext,
+             clip_id: u64,
+             path: &str,
+             value: Dynamic| {
+                project.request_set_clip_property_value(clip_id, path, value)
             },
         );
     }

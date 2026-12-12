@@ -48,9 +48,10 @@ Project の write を取る処理（レスポンス適用など）とサイク�
 - GUI コールバック（`GuiCallbacks` の関数ポインタ呼び出し）
 - ネットワーク送信（`network.send` / `send_to_many` 等）
 - プラグインスクリプトの実行（Rhai の `call` / `call_script`）
-  - スクリプトは `PluginActionContext::set_clip_property` 経由で
-    Project の write ロックを取りうるため、Loader ロック保持中の
-    実行も禁止する
+  - スクリプトは `ctx.project.request_*` 経由でリクエストを積むだけで、
+    Project の write ロックは直接取らない。リクエストの実行はスクリプト
+    終了後にホストが行う。`ctx.get_property` は Project の read ロックを
+    取るため、Loader ロック保持中の実行も引き続き禁止する
   - `script_engine` は `Arc` なので、クローンを取り出せばどのロックも
     保持せずに実行できる
 - デコード等の重い処理（`StreamPlayer::process_packet` 等）

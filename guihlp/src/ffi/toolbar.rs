@@ -190,9 +190,8 @@ pub unsafe extern "C" fn toolbar_handle_action(
         );
 
         // スクリプトはクローンして所有し、PluginLoader の read ガードは
-        // 実行前に必ず drop する。スクリプトは
-        // PluginActionContext::set_clip_property 経由で Project の write
-        // ロック等を取りうるため、Loader ロック保持中の実行は禁止
+        // 実行前に必ず drop する。スクリプトは request_* 経由でパケットを
+        // 積むだけで、Project の write ロックは直接取らない
         // （docs/architecture/lock-order.md）。
         let script = {
             let loader = state.common.plugin_loader.read_or_err()?;

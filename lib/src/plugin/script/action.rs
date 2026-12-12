@@ -2,12 +2,9 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use crate::{
     plugin::property::PropertyPath,
-    project::{Project, clip::ClipBindingValue, ids::TimelineId},
+    project::{Project, ids::TimelineId},
     requests::Request,
-    util::{
-        result::{LockExt, MutexExt},
-        rhai_type::dynamic_to_field_value,
-    },
+    util::result::{LockExt, MutexExt},
 };
 
 use super::project::PluginProjectContext;
@@ -79,54 +76,6 @@ impl PluginActionContext {
                 Vec::new()
             }
         }
-    }
-
-    /// クリップのプロパティをパス指定で設定します。
-    ///
-    /// Rhai スクリプトから `set_property(clip_id, "std:media#media/source_offset", 100)` のように
-    /// 呼び出し、値を型に応じて正規化（int⇄float 相互変換、文字列→数値パース、bool パースなど）
-    /// した上でクリッププロパティに書き込みます。
-    pub fn set_clip_property(
-        &self,
-        clip_id: u64,
-        path: &str,
-        value: rhai::Dynamic,
-    ) -> Result<(), Box<rhai::EvalAltResult>> {
-        let prop_path = PropertyPath::parse(path).map_err(|e| {
-            Box::<rhai::EvalAltResult>::from(format!("invalid property path `{path}`: {e}"))
-        })?;
-
-        // 他プラグインが所有するプロパティへの書き込みは `cross_plugin`
-        // 権限がなければ拒否する（自プラグインのプロパティは対象外）。
-        let owner_plugin = prop_path.root().owner().plugin_id();
-        if owner_plugin != self.plugin_id && !self.allow_cross_plugin {
-            return Err(Box::<rhai::EvalAltResult>::from(format!(
-                "permission denied: writing properties of plugin `{owner_plugin}` requires the `cross_plugin` permission"
-            )));
-        }
-
-        let normalized = dynamic_to_field_value(value).map_err(|e| {
-            Box::<rhai::EvalAltResult>::from(format!("value normalization failed: {e}"))
-        })?;
-
-        let mut project_guard = self
-            .project
-            .write_or_err()
-            .map_err(|_| Box::<rhai::EvalAltResult>::from("project lock poisoned"))?;
-        let project = project_guard
-            .as_mut()
-            .ok_or_else(|| Box::<rhai::EvalAltResult>::from("project not found"))?;
-
-        let timeline = project
-            .timeline_mut(self.timeline_id)
-            .ok_or_else(|| Box::<rhai::EvalAltResult>::from("timeline not found"))?;
-
-        let clip = timeline
-            .get_clip_mut(clip_id)
-            .ok_or_else(|| Box::<rhai::EvalAltResult>::from(format!("clip {clip_id} not found")))?;
-
-        clip.set_property_path(&prop_path, ClipBindingValue::Static(normalized))
-            .map_err(|e| Box::<rhai::EvalAltResult>::from(format!("failed to set property: {e}")))
     }
 
     /// クリップのプロパティをパス指定で取得します。

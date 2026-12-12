@@ -120,12 +120,12 @@ fn toolbar_undo(ctx) {
 | `ctx.project.request_redo()` | `history` | 対象タイムラインの Redo リクエストを発行します |
 | `ctx.project.request_redo(timeline_id)` | `history` | タイムライン ID（整数）を明示する形式。負の値はエラーになります |
 
-### 4.2 ctx.set_property
+### 4.2 ctx.project.request_set_clip_property_value
 
-マニフェストの `property_write` 権限を宣言したプラグインでのみ使えます。書き込み対象は自プラグインのコンポーネントが所有するプロパティに限られ、他プラグインのプロパティを書くには `cross_plugin` 権限も必要です（権限が無い場合はエラーになります）。
+マニフェストの `property_write` 権限を宣言したプラグインでのみ使えます。書き込み対象は自プラグインのコンポーネントが所有するプロパティに限られ、他プラグインのプロパティを書くには `cross_plugin` 権限も必要です（権限が無い場合はエラーになります）。旧 `ctx.set_property` の直接書き込みは廃止され、このリクエスト経由でのみ書けます。実際の適用・履歴記録・変更通知はサーバー側のコマンド実行で行います。
 
 ```rhai
-ctx.set_property(clip_id, "std:media#media/source_offset", 100);
+ctx.project.request_set_clip_property_value(clip_id, "std:media#media/source_offset", 100);
 ```
 
 - 第 1 引数: クリップ ID（整数）
