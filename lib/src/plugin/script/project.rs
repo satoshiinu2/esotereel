@@ -310,6 +310,24 @@ impl PluginProjectContext {
         })
     }
 
+    /// タイムラインの解像度を設定するリクエストを発行します。
+    ///
+    /// 幅・高さは両方とも 0 より大きい必要があります。
+    pub fn request_set_timeline_resolution(
+        &self,
+        width: i64,
+        height: i64,
+    ) -> Result<(), Box<rhai::EvalAltResult>> {
+        let width = u32_from(width, "width")?;
+        let height = u32_from(height, "height")?;
+        if width == 0 || height == 0 {
+            return Err(Box::<rhai::EvalAltResult>::from(
+                "width and height must both be greater than 0",
+            ));
+        }
+        self.push_command(CommandRequest::SetTimelineResolution { width, height })
+    }
+
     /// `CommandRequest` を1件だけ含む `Request::Command` を積みます。
     fn push_command(&self, command: CommandRequest) -> Result<(), Box<rhai::EvalAltResult>> {
         self.push(Request::Command {
@@ -507,6 +525,12 @@ pub fn register_project_api(engine: &mut rhai::Engine, manifest: &PluginManifest
          insert_index: Dynamic,
          name: &str| {
             project.request_add_folder(parent_folder_id, insert_index, name)
+        },
+    );
+    engine.register_fn(
+        "request_set_timeline_resolution",
+        |project: &mut PluginProjectContext, width: i64, height: i64| {
+            project.request_set_timeline_resolution(width, height)
         },
     );
 }

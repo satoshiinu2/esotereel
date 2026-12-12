@@ -422,3 +422,32 @@ fn request_set_clip_shader_stack_rejects_invalid_shader_id() {
     assert!(error.to_string().contains("shader_id"));
     assert!(context.take_packets().is_empty());
 }
+
+#[test]
+fn request_set_timeline_resolution_enqueues_command() {
+    let context = context();
+    context
+        .project()
+        .request_set_timeline_resolution(1280, 720)
+        .unwrap();
+    match command_of(&context.take_packets()) {
+        CommandRequest::SetTimelineResolution { width, height } => {
+            assert_eq!(*width, 1280);
+            assert_eq!(*height, 720);
+        }
+        other => panic!("unexpected command: {other:?}"),
+    }
+}
+
+#[test]
+fn request_set_timeline_resolution_rejects_zero_or_negative() {
+    let context = context();
+    for (width, height) in [(0, 720), (1280, 0), (-1, 720)] {
+        let error = context
+            .project()
+            .request_set_timeline_resolution(width, height)
+            .unwrap_err();
+        assert!(!error.to_string().is_empty());
+    }
+    assert!(context.take_packets().is_empty());
+}

@@ -126,6 +126,7 @@ fn toolbar_undo(ctx) {
 | `ctx.project.request_add_folder(parent_folder_id, insert_index, name)` | — | 新しいフォルダーの追加リクエストを発行します |
 | `ctx.project.request_set_shader_stack_property_value(clip_id, stack_index, key, value)` | `property_write` | シェーダスタックエントリの固有プロパティの値を設定するリクエストを発行します |
 | `ctx.project.request_set_clip_shader_stack(clip_id, stack)` | `property_write` | クリップのシェーダスタックを丸ごと差し替えるリクエストを発行します |
+| `ctx.project.request_set_timeline_resolution(width, height)` | — | タイムラインの解像度を設定するリクエストを発行します。幅・高さは両方とも 0 より大きい必要があります |
 
 `request_clips_move` の各要素は `#{clip_id, base_position, base_duration, new_position, new_duration, new_layer_id}`、`request_clips_resize` の各要素は `#{clip_id, left_edge, base_position, base_duration, new_position, new_duration}` のマップです。`base_*` はクライアントが認識している現在値で、サーバー側のステールネス検出に使います。`request_add_clip` の `properties` はプロパティキー（`"std:media#media"` 形式）から値へのマップ、`drop_source_path` は unit（なし）か文字列です。`request_add_layer` / `request_add_folder` の `parent_folder_id` と `insert_index` は unit（なし）か整数です。`request_set_clip_shader_stack` の各要素は `#{shader_id, properties}` のマップで、`properties` は省略すると空になります。
 
