@@ -17,10 +17,7 @@ use crate::{
         ids::TimelineId,
     },
     requests::Request,
-    util::{
-        result::MutexExt,
-        rhai_type::dynamic_to_field_value,
-    },
+    util::{result::MutexExt, rhai_type::dynamic_to_field_value},
 };
 
 /// プラグインスクリプトからプロジェクトへの書き込みリクエストを発行する
