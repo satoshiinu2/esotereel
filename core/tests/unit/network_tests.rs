@@ -52,11 +52,15 @@ async fn start_server(state: &Arc<ServerState>) -> String {
     let state = Arc::clone(state);
     tokio::spawn(async move {
         let _ = network
-            .run(state, "127.0.0.1:0", Some(|ok, addr: &str| {
-                if ok {
-                    let _ = tx.send(addr.to_string());
-                }
-            }))
+            .run(
+                state,
+                "127.0.0.1:0",
+                Some(|ok, addr: &str| {
+                    if ok {
+                        let _ = tx.send(addr.to_string());
+                    }
+                }),
+            )
             .await;
     });
     timeout(RECV_TIMEOUT, rx)
@@ -128,11 +132,7 @@ async fn sent_response_reads_back_as_the_same_response() {
     let addr = start_server(&state).await;
     let (_writer, mut reader) = connect_client(&addr).await;
 
-    let frame = read_frame_after_send(
-        || state.network.send(0, &Response::Test),
-        &mut reader,
-    )
-    .await;
+    let frame = read_frame_after_send(|| state.network.send(0, &Response::Test), &mut reader).await;
     assert!(matches!(decode_response(&frame), Response::Test));
 
     let frame = read_frame_after_send(
@@ -296,11 +296,9 @@ async fn added_clip_is_delivered_as_update_clip() {
         } => {
             assert_eq!(tid, timeline_id);
             assert!(
-                clips
-                    .iter()
-                    .any(|(layer, clip)| *layer == layer_id
-                        && clip.id == new_clip_id
-                        && clip.position == 200),
+                clips.iter().any(|(layer, clip)| *layer == layer_id
+                    && clip.id == new_clip_id
+                    && clip.position == 200),
                 "the added clip must be in the delivered UpdateClip"
             );
         }
@@ -327,10 +325,10 @@ async fn removed_clip_is_delivered_as_remove_clip() {
     {
         let mut guard = state.project.write().expect("project write lock");
         let project = guard.as_mut().expect("project installed");
-        let timeline = project
-            .timeline_mut(timeline_id)
-            .expect("timeline exists");
-        timeline.remove_clip_by_id(clip_id).expect("removing a clip");
+        let timeline = project.timeline_mut(timeline_id).expect("timeline exists");
+        timeline
+            .remove_clip_by_id(clip_id)
+            .expect("removing a clip");
     }
     on_project_event(&state)
         .await
