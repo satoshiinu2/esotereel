@@ -175,6 +175,8 @@ tests.
 
 ## License
 
-Esotereel is licensed under the GNU General Public License v3.0.
+Esotereel is licensed under the GNU General Public License v3.0,
+except for the contents of `plugins/`, which are licensed under the
+BSD 3-Clause License (see `plugins/LICENSE`).
 By submitting a contribution, you agree that it is included under the
 same license.

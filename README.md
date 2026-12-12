@@ -20,6 +20,10 @@ ESOTEREEL_WORKING_DIR="$PWD/build/working" \
 ./build/cmake/esotereel_gui
 ```
 
+## License
+
+Esotereel is licensed under the GNU General Public License v3.0 (see [LICENSE](LICENSE)).
+The contents of `plugins/` are licensed under the BSD 3-Clause License (see [plugins/LICENSE](plugins/LICENSE)).
 
 ## TODO
 
