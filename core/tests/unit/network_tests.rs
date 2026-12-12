@@ -19,7 +19,9 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
 
+use crate::network::ServerNetworkHandler;
 use crate::sync::on_project_event;
+use tokio::sync::Notify;
 
 use crate::state::ServerState;
 
@@ -350,6 +352,104 @@ async fn removed_clip_is_delivered_as_remove_clip() {
         }
         _ => panic!("expected RemoveClip"),
     }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn view_handler() -> ServerNetworkHandler {
+    ServerNetworkHandler::new(Arc::new(Notify::new()))
+}
+
+/// Only clients whose view overlaps the queried range are returned.
+///
+/// Client 0 watches 0..100, client 1 watches 200..300 on the same
+/// timeline, client 2 watches another timeline. A query must return
+/// exactly the overlapping clients, and ranges that only touch at
+/// an edge do not count as overlapping.
+///
+/// This pins the `FetchClipsInRange` → `update_client_view` →
+/// `clients_watching_in` correspondence from issue #34 (RF-011).
+#[test]
+fn clients_watching_in_returns_only_overlapping_views() {
+    let network = view_handler();
+    network.update_client_view(0, 0, 0..100);
+    network.update_client_view(1, 0, 200..300);
+    network.update_client_view(2, 1, 0..100);
+
+    let mut watching = network.clients_watching_in(0, &(50..150));
+    watching.sort_unstable();
+    assert_eq!(watching, vec![0]);
+
+    let mut watching = network.clients_watching_in(0, &(150..250));
+    watching.sort_unstable();
+    assert_eq!(watching, vec![1]);
+
+    assert!(network.clients_watching_in(0, &(300..400)).is_empty());
+    assert_eq!(network.clients_watching_in(1, &(0..100)), vec![2]);
+    assert!(
+        network.clients_watching_in(0, &(100..200)).is_empty(),
+        "ranges touching at an edge do not overlap"
+    );
+}
+
+/// Re-registering a view replaces the previous range instead of
+/// adding a second one.
+#[test]
+fn updating_a_view_replaces_the_previous_range() {
+    let network = view_handler();
+    network.update_client_view(0, 0, 0..100);
+    assert_eq!(network.clients_watching_in(0, &(50..150)), vec![0]);
+
+    network.update_client_view(0, 0, 200..300);
+    assert!(network.clients_watching_in(0, &(50..150)).is_empty());
+    assert_eq!(network.clients_watching_in(0, &(250..260)), vec![0]);
+}
+
+/// A disconnected client's view must not linger.
+///
+/// The client registers a view with a real `FetchClipsInRange`
+/// request, then drops the connection; the server removes the view
+/// on disconnect, so `clients_watching_in` must become empty.
+#[tokio::test]
+async fn view_is_gone_after_the_client_disconnects() {
+    let (state, dir) = test_server_state("view-disconnect");
+    let (project, timeline_id, _layer_id, _clip_id) = project_with_one_clip();
+    install_project(&state, project);
+    let addr = start_server(&state).await;
+    let (mut writer, mut rx) = connect_client_with_channel(&addr).await;
+    send_request(
+        &mut writer,
+        &Request::FetchClipsInRange {
+            timeline_id,
+            range: i64::MIN..i64::MAX,
+        },
+    )
+    .await;
+    wait_for_response(&mut rx, |resp| matches!(resp, Response::UpdateClip { .. })).await;
+    assert_eq!(
+        state.network.clients_watching_in(timeline_id, &(0..1000)),
+        vec![0]
+    );
+
+    drop(writer);
+    drop(rx);
+    let gone = timeout(Duration::from_secs(5), async {
+        loop {
+            if state
+                .network
+                .clients_watching_in(timeline_id, &(0..1000))
+                .is_empty()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(
+        gone.is_ok(),
+        "the disconnected client's view must be removed"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
