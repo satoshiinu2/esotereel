@@ -295,3 +295,7 @@ impl ServerNetworkHandler {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/network_tests.rs"]
+mod tests;
