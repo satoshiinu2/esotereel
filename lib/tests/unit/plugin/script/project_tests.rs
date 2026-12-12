@@ -147,3 +147,103 @@ fn request_set_clip_property_value_rejects_invalid_path() {
     assert!(error.to_string().contains("invalid property path"));
     assert!(context.take_packets().is_empty());
 }
+
+fn move_map() -> rhai::Map {
+    let mut map = rhai::Map::new();
+    map.insert("clip_id".into(), Dynamic::from(1_i64));
+    map.insert("base_position".into(), Dynamic::from(0_i64));
+    map.insert("base_duration".into(), Dynamic::from(60_i64));
+    map.insert("new_position".into(), Dynamic::from(120_i64));
+    map.insert("new_duration".into(), Dynamic::from(60_i64));
+    map.insert("new_layer_id".into(), Dynamic::from(2_i64));
+    map
+}
+
+fn resize_map() -> rhai::Map {
+    let mut map = rhai::Map::new();
+    map.insert("clip_id".into(), Dynamic::from(1_i64));
+    map.insert("left_edge".into(), Dynamic::from(true));
+    map.insert("base_position".into(), Dynamic::from(0_i64));
+    map.insert("base_duration".into(), Dynamic::from(60_i64));
+    map.insert("new_position".into(), Dynamic::from(10_i64));
+    map.insert("new_duration".into(), Dynamic::from(50_i64));
+    map
+}
+
+fn command_of(packets: &[Request]) -> &CommandRequest {
+    assert_eq!(packets.len(), 1);
+    match &packets[0] {
+        Request::Command { commands } => {
+            assert_eq!(commands.len(), 1);
+            assert_eq!(commands[0].0, 7);
+            &commands[0].1
+        }
+        other => panic!("unexpected packet: {other:?}"),
+    }
+}
+
+#[test]
+fn request_clips_move_enqueues_command() {
+    let context = context();
+    context
+        .project()
+        .request_clips_move(vec![Dynamic::from_map(move_map())])
+        .unwrap();
+    match command_of(&context.take_packets()) {
+        CommandRequest::ClipsMove { clips } => {
+            assert_eq!(clips.len(), 1);
+            assert_eq!(clips[0].clip_id, 1);
+            assert_eq!(clips[0].base_position, 0);
+            assert_eq!(clips[0].base_duration, 60);
+            assert_eq!(clips[0].new_position, 120);
+            assert_eq!(clips[0].new_duration, 60);
+            assert_eq!(clips[0].new_layer_id, 2);
+        }
+        other => panic!("unexpected command: {other:?}"),
+    }
+}
+
+#[test]
+fn request_clips_resize_enqueues_command() {
+    let context = context();
+    context
+        .project()
+        .request_clips_resize(vec![Dynamic::from_map(resize_map())])
+        .unwrap();
+    match command_of(&context.take_packets()) {
+        CommandRequest::ClipsResize { clips } => {
+            assert_eq!(clips.len(), 1);
+            assert_eq!(clips[0].clip_id, 1);
+            assert!(clips[0].left_edge);
+            assert_eq!(clips[0].new_position, 10);
+            assert_eq!(clips[0].new_duration, 50);
+        }
+        other => panic!("unexpected command: {other:?}"),
+    }
+}
+
+#[test]
+fn request_clips_move_rejects_negative_clip_id() {
+    let context = context();
+    let mut map = move_map();
+    map.insert("clip_id".into(), Dynamic::from(-1_i64));
+    let error = context
+        .project()
+        .request_clips_move(vec![Dynamic::from_map(map)])
+        .unwrap_err();
+    assert!(error.to_string().contains("clip_id"));
+    assert!(context.take_packets().is_empty());
+}
+
+#[test]
+fn request_clips_resize_rejects_missing_field() {
+    let context = context();
+    let mut map = resize_map();
+    map.remove("left_edge");
+    let error = context
+        .project()
+        .request_clips_resize(vec![Dynamic::from_map(map)])
+        .unwrap_err();
+    assert!(error.to_string().contains("left_edge"));
+    assert!(context.take_packets().is_empty());
+}

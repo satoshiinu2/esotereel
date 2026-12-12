@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use rhai::Dynamic;
+use rhai::{Array, Dynamic, Map};
 
 use crate::{
     plugin::{
@@ -13,7 +13,7 @@ use crate::{
     },
     project::{
         clip::ClipBindingValue,
-        command::CommandRequest,
+        command::{ClipMoveCtx, ClipResizeCtx, CommandRequest},
         ids::TimelineId,
     },
     requests::Request,
@@ -132,6 +132,51 @@ impl PluginProjectContext {
         })
     }
 
+    /// 複数クリップの移動リクエストを発行します。
+    ///
+    /// 各要素は `#{clip_id, base_position, base_duration, new_position,
+    /// new_duration, new_layer_id}` のマップです。`base_*` はクライアント
+    /// が認識している現在値で、サーバー側のステールネス検出に使います。
+    pub fn request_clips_move(&self, clips: Array) -> Result<(), Box<rhai::EvalAltResult>> {
+        let mut entries = Vec::with_capacity(clips.len());
+        for clip in clips {
+            let map = clip
+                .try_cast::<Map>()
+                .ok_or_else(|| Box::<rhai::EvalAltResult>::from("each clip must be a map"))?;
+            entries.push(ClipMoveCtx {
+                clip_id: map_u64(&map, "clip_id")?,
+                base_position: map_i64(&map, "base_position")?,
+                base_duration: map_i64(&map, "base_duration")?,
+                new_position: map_i64(&map, "new_position")?,
+                new_duration: map_i64(&map, "new_duration")?,
+                new_layer_id: map_u64(&map, "new_layer_id")?,
+            });
+        }
+        self.push_command(CommandRequest::ClipsMove { clips: entries })
+    }
+
+    /// 複数クリップのリサイズリクエストを発行します。
+    ///
+    /// 各要素は `#{clip_id, left_edge, base_position, base_duration,
+    /// new_position, new_duration}` のマップです。
+    pub fn request_clips_resize(&self, clips: Array) -> Result<(), Box<rhai::EvalAltResult>> {
+        let mut entries = Vec::with_capacity(clips.len());
+        for clip in clips {
+            let map = clip
+                .try_cast::<Map>()
+                .ok_or_else(|| Box::<rhai::EvalAltResult>::from("each clip must be a map"))?;
+            entries.push(ClipResizeCtx {
+                clip_id: map_u64(&map, "clip_id")?,
+                left_edge: map_bool(&map, "left_edge")?,
+                base_position: map_i64(&map, "base_position")?,
+                base_duration: map_i64(&map, "base_duration")?,
+                new_position: map_i64(&map, "new_position")?,
+                new_duration: map_i64(&map, "new_duration")?,
+            });
+        }
+        self.push_command(CommandRequest::ClipsResize { clips: entries })
+    }
+
     /// `CommandRequest` を1件だけ含む `Request::Command` を積みます。
     fn push_command(&self, command: CommandRequest) -> Result<(), Box<rhai::EvalAltResult>> {
         self.push(Request::Command {
@@ -140,10 +185,40 @@ impl PluginProjectContext {
     }
 }
 
+fn map_field<'a>(map: &'a Map, key: &str) -> Result<&'a Dynamic, Box<rhai::EvalAltResult>> {
+    map.get(key)
+        .ok_or_else(|| Box::<rhai::EvalAltResult>::from(format!("missing field `{key}`")))
+}
+
+fn map_i64(map: &Map, key: &str) -> Result<i64, Box<rhai::EvalAltResult>> {
+    let value = map_field(map, key)?;
+    value
+        .clone()
+        .try_cast::<i64>()
+        .ok_or_else(|| Box::<rhai::EvalAltResult>::from(format!("field `{key}` must be an integer")))
+}
+
+fn map_u64(map: &Map, key: &str) -> Result<u64, Box<rhai::EvalAltResult>> {
+    let value = map_i64(map, key)?;
+    u64::try_from(value)
+        .map_err(|_| Box::<rhai::EvalAltResult>::from(format!("field `{key}` must not be negative")))
+}
+
+fn map_bool(map: &Map, key: &str) -> Result<bool, Box<rhai::EvalAltResult>> {
+    let value = map_field(map, key)?;
+    value
+        .clone()
+        .try_cast::<bool>()
+        .ok_or_else(|| Box::<rhai::EvalAltResult>::from(format!("field `{key}` must be a boolean")))
+}
+
 /// `ctx.project` のゲッターと `request_*` をエンジンへ登録する。
 ///
 /// `ctx.project` 自体と読み取り API は常時登録する。`request_undo` /
-/// `request_redo` は `history` 権限がある場合だけ登録する。
+/// `request_redo` は `history` 権限がある場合だけ、プロパティ書き込み系は
+/// `property_write` 権限がある場合だけ登録する。構造変更系（移動・
+/// リサイズ・追加・解像度）は GUI の同じ操作と等価のため権限ゲートなしで
+/// 登録する。
 pub fn register_project_api(engine: &mut rhai::Engine, manifest: &PluginManifest) {
     engine.register_type_with_name::<PluginProjectContext>("ProjectContext");
     engine.register_get(
@@ -185,6 +260,18 @@ pub fn register_project_api(engine: &mut rhai::Engine, manifest: &PluginManifest
             },
         );
     }
+
+    // 構造変更（移動・リサイズ・追加・解像度）は権限ゲートなしで登録する。
+    // GUI の同じ操作と等価で、サーバー側のコマンド実行と履歴記録を通る
+    // ため、専用の権限を新設しない。
+    engine.register_fn(
+        "request_clips_move",
+        |project: &mut PluginProjectContext, clips: Array| project.request_clips_move(clips),
+    );
+    engine.register_fn(
+        "request_clips_resize",
+        |project: &mut PluginProjectContext, clips: Array| project.request_clips_resize(clips),
+    );
 }
 
 #[cfg(test)]

@@ -119,6 +119,10 @@ fn toolbar_undo(ctx) {
 | `ctx.project.request_undo(timeline_id)` | `history` | タイムライン ID（整数）を明示する形式。負の値はエラーになります |
 | `ctx.project.request_redo()` | `history` | 対象タイムラインの Redo リクエストを発行します |
 | `ctx.project.request_redo(timeline_id)` | `history` | タイムライン ID（整数）を明示する形式。負の値はエラーになります |
+| `ctx.project.request_clips_move(clips)` | — | 複数クリップの移動リクエストを発行します |
+| `ctx.project.request_clips_resize(clips)` | — | 複数クリップのリサイズリクエストを発行します |
+
+`request_clips_move` の各要素は `#{clip_id, base_position, base_duration, new_position, new_duration, new_layer_id}`、`request_clips_resize` の各要素は `#{clip_id, left_edge, base_position, base_duration, new_position, new_duration}` のマップです。`base_*` はクライアントが認識している現在値で、サーバー側のステールネス検出に使います。
 
 ### 4.2 ctx.project.request_set_clip_property_value
 
