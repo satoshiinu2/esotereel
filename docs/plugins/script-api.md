@@ -121,8 +121,11 @@ fn toolbar_undo(ctx) {
 | `ctx.project.request_redo(timeline_id)` | `history` | タイムライン ID（整数）を明示する形式。負の値はエラーになります |
 | `ctx.project.request_clips_move(clips)` | — | 複数クリップの移動リクエストを発行します |
 | `ctx.project.request_clips_resize(clips)` | — | 複数クリップのリサイズリクエストを発行します |
+| `ctx.project.request_add_clip(layer_id, position, duration, kind_id, properties, drop_source_path)` | — | 新しいクリップの追加リクエストを発行します |
+| `ctx.project.request_add_layer(parent_folder_id, insert_index, name)` | — | 新しいレイヤーの追加リクエストを発行します |
+| `ctx.project.request_add_folder(parent_folder_id, insert_index, name)` | — | 新しいフォルダーの追加リクエストを発行します |
 
-`request_clips_move` の各要素は `#{clip_id, base_position, base_duration, new_position, new_duration, new_layer_id}`、`request_clips_resize` の各要素は `#{clip_id, left_edge, base_position, base_duration, new_position, new_duration}` のマップです。`base_*` はクライアントが認識している現在値で、サーバー側のステールネス検出に使います。
+`request_clips_move` の各要素は `#{clip_id, base_position, base_duration, new_position, new_duration, new_layer_id}`、`request_clips_resize` の各要素は `#{clip_id, left_edge, base_position, base_duration, new_position, new_duration}` のマップです。`base_*` はクライアントが認識している現在値で、サーバー側のステールネス検出に使います。`request_add_clip` の `properties` はプロパティキー（`"std:media#media"` 形式）から値へのマップ、`drop_source_path` は unit（なし）か文字列です。`request_add_layer` / `request_add_folder` の `parent_folder_id` と `insert_index` は unit（なし）か整数です。
 
 ### 4.2 ctx.project.request_set_clip_property_value
 

@@ -247,3 +247,94 @@ fn request_clips_resize_rejects_missing_field() {
     assert!(error.to_string().contains("left_edge"));
     assert!(context.take_packets().is_empty());
 }
+
+#[test]
+fn request_add_clip_enqueues_command() {
+    let context = context();
+    let mut properties = rhai::Map::new();
+    properties.insert(
+        "test:comp#volume".into(),
+        Dynamic::from(7_i64),
+    );
+    context
+        .project()
+        .request_add_clip(2, 0, 60, "test:video", properties, Dynamic::UNIT)
+        .unwrap();
+    match command_of(&context.take_packets()) {
+        CommandRequest::AddClip {
+            layer_id,
+            position,
+            duration,
+            kind_id,
+            properties,
+            drop_source_path,
+        } => {
+            assert_eq!(*layer_id, 2);
+            assert_eq!(*position, 0);
+            assert_eq!(*duration, 60);
+            assert_eq!(kind_id.full(), "test:video");
+            assert_eq!(properties.len(), 1);
+            assert!(matches!(
+                properties
+                    .get(&PropertyKey::parse("test:comp#volume").unwrap())
+                    .unwrap(),
+                ClipBindingValue::Static(FieldValue::Int(7))
+            ));
+            assert_eq!(*drop_source_path, None);
+        }
+        other => panic!("unexpected command: {other:?}"),
+    }
+}
+
+#[test]
+fn request_add_clip_rejects_invalid_kind_id() {
+    let context = context();
+    let error = context
+        .project()
+        .request_add_clip(2, 0, 60, "no-colon", rhai::Map::new(), Dynamic::UNIT)
+        .unwrap_err();
+    assert!(error.to_string().contains("kind_id"));
+    assert!(context.take_packets().is_empty());
+}
+
+#[test]
+fn request_add_layer_enqueues_command() {
+    let context = context();
+    context
+        .project()
+        .request_add_layer(Dynamic::UNIT, Dynamic::from(1_i64), "Video")
+        .unwrap();
+    match command_of(&context.take_packets()) {
+        CommandRequest::AddLayer {
+            parent_folder_id,
+            insert_index,
+            name,
+        } => {
+            assert_eq!(*parent_folder_id, None);
+            assert_eq!(*insert_index, Some(1));
+            assert_eq!(name, "Video");
+        }
+        other => panic!("unexpected command: {other:?}"),
+    }
+}
+
+#[test]
+fn request_add_folder_enqueues_command() {
+    let context = context();
+    context
+        .project()
+        .request_add_folder(Dynamic::from(3_i64), Dynamic::UNIT, "Group")
+        .unwrap();
+    match command_of(&context.take_packets()) {
+        CommandRequest::AddFolder {
+            parent_folder_id,
+            insert_index,
+            name,
+        } => {
+            assert_eq!(*parent_folder_id, Some(3));
+            assert_eq!(*insert_index, None);
+            assert_eq!(name, "Group");
+        }
+        other => panic!("unexpected command: {other:?}"),
+    }
+}

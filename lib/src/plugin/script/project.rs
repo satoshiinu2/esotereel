@@ -1,5 +1,5 @@
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     sync::{Arc, Mutex},
 };
 
@@ -7,8 +7,8 @@ use rhai::{Array, Dynamic, Map};
 
 use crate::{
     plugin::{
-        PluginManifest, PluginPermission,
-        property::PropertyPath,
+        NamespacedID, PluginManifest, PluginPermission,
+        property::{PropertyKey, PropertyPath},
         script::action::PluginActionContext,
     },
     project::{
@@ -177,6 +177,77 @@ impl PluginProjectContext {
         self.push_command(CommandRequest::ClipsResize { clips: entries })
     }
 
+    /// 新しいクリップの追加リクエストを発行します。
+    ///
+    /// `properties` はプロパティキー（`"std:media#media"` 形式）から値への
+    /// マップです。`drop_source_path` は unit（なし）か文字列です。
+    /// クリップ種別やレイヤーの存在はサーバー側で検証します。
+    pub fn request_add_clip(
+        &self,
+        layer_id: i64,
+        position: i64,
+        duration: i64,
+        kind_id: &str,
+        properties: Map,
+        drop_source_path: Dynamic,
+    ) -> Result<(), Box<rhai::EvalAltResult>> {
+        let layer_id = u64_from(layer_id, "layer_id")?;
+        let kind_id = NamespacedID::parse(kind_id).map_err(|e| {
+            Box::<rhai::EvalAltResult>::from(format!("invalid kind_id `{kind_id}`: {e}"))
+        })?;
+        let mut props = HashMap::new();
+        for (key, value) in properties {
+            let key = PropertyKey::parse(&key).map_err(|e| {
+                Box::<rhai::EvalAltResult>::from(format!("invalid property key `{key}`: {e}"))
+            })?;
+            let value = dynamic_to_field_value(value).map_err(|e| {
+                Box::<rhai::EvalAltResult>::from(format!("value normalization failed: {e}"))
+            })?;
+            props.insert(key, ClipBindingValue::Static(value));
+        }
+        let drop_source_path = opt_string(&drop_source_path, "drop_source_path")?;
+        self.push_command(CommandRequest::AddClip {
+            layer_id,
+            position,
+            duration,
+            kind_id,
+            properties: props,
+            drop_source_path,
+        })
+    }
+
+    /// 新しいレイヤーの追加リクエストを発行します。
+    ///
+    /// `parent_folder_id` と `insert_index` は unit（なし）か整数です。
+    pub fn request_add_layer(
+        &self,
+        parent_folder_id: Dynamic,
+        insert_index: Dynamic,
+        name: &str,
+    ) -> Result<(), Box<rhai::EvalAltResult>> {
+        self.push_command(CommandRequest::AddLayer {
+            parent_folder_id: opt_u64(&parent_folder_id, "parent_folder_id")?,
+            insert_index: opt_usize(&insert_index, "insert_index")?,
+            name: name.to_owned(),
+        })
+    }
+
+    /// 新しいフォルダーの追加リクエストを発行します。
+    ///
+    /// 引数は `request_add_layer` と同じです。
+    pub fn request_add_folder(
+        &self,
+        parent_folder_id: Dynamic,
+        insert_index: Dynamic,
+        name: &str,
+    ) -> Result<(), Box<rhai::EvalAltResult>> {
+        self.push_command(CommandRequest::AddFolder {
+            parent_folder_id: opt_u64(&parent_folder_id, "parent_folder_id")?,
+            insert_index: opt_usize(&insert_index, "insert_index")?,
+            name: name.to_owned(),
+        })
+    }
+
     /// `CommandRequest` を1件だけ含む `Request::Command` を積みます。
     fn push_command(&self, command: CommandRequest) -> Result<(), Box<rhai::EvalAltResult>> {
         self.push(Request::Command {
@@ -210,6 +281,44 @@ fn map_bool(map: &Map, key: &str) -> Result<bool, Box<rhai::EvalAltResult>> {
         .clone()
         .try_cast::<bool>()
         .ok_or_else(|| Box::<rhai::EvalAltResult>::from(format!("field `{key}` must be a boolean")))
+}
+
+fn u64_from(value: i64, field: &str) -> Result<u64, Box<rhai::EvalAltResult>> {
+    u64::try_from(value)
+        .map_err(|_| Box::<rhai::EvalAltResult>::from(format!("`{field}` must not be negative")))
+}
+
+fn opt_u64(value: &Dynamic, field: &str) -> Result<Option<u64>, Box<rhai::EvalAltResult>> {
+    if value.is_unit() {
+        return Ok(None);
+    }
+    let value = value
+        .clone()
+        .try_cast::<i64>()
+        .ok_or_else(|| Box::<rhai::EvalAltResult>::from(format!("`{field}` must be an integer or unit")))?;
+    Ok(Some(u64_from(value, field)?))
+}
+
+fn opt_usize(value: &Dynamic, field: &str) -> Result<Option<usize>, Box<rhai::EvalAltResult>> {
+    let value = opt_u64(value, field)?;
+    value
+        .map(|v| {
+            usize::try_from(v).map_err(|_| {
+                Box::<rhai::EvalAltResult>::from(format!("`{field}` is too large"))
+            })
+        })
+        .transpose()
+}
+
+fn opt_string(value: &Dynamic, field: &str) -> Result<Option<String>, Box<rhai::EvalAltResult>> {
+    if value.is_unit() {
+        return Ok(None);
+    }
+    value
+        .clone()
+        .try_cast::<String>()
+        .map(Some)
+        .ok_or_else(|| Box::<rhai::EvalAltResult>::from(format!("`{field}` must be a string or unit")))
 }
 
 /// `ctx.project` のゲッターと `request_*` をエンジンへ登録する。
@@ -271,6 +380,43 @@ pub fn register_project_api(engine: &mut rhai::Engine, manifest: &PluginManifest
     engine.register_fn(
         "request_clips_resize",
         |project: &mut PluginProjectContext, clips: Array| project.request_clips_resize(clips),
+    );
+    engine.register_fn(
+        "request_add_clip",
+        |project: &mut PluginProjectContext,
+         layer_id: i64,
+         position: i64,
+         duration: i64,
+         kind_id: &str,
+         properties: Map,
+         drop_source_path: Dynamic| {
+            project.request_add_clip(
+                layer_id,
+                position,
+                duration,
+                kind_id,
+                properties,
+                drop_source_path,
+            )
+        },
+    );
+    engine.register_fn(
+        "request_add_layer",
+        |project: &mut PluginProjectContext,
+         parent_folder_id: Dynamic,
+         insert_index: Dynamic,
+         name: &str| {
+            project.request_add_layer(parent_folder_id, insert_index, name)
+        },
+    );
+    engine.register_fn(
+        "request_add_folder",
+        |project: &mut PluginProjectContext,
+         parent_folder_id: Dynamic,
+         insert_index: Dynamic,
+         name: &str| {
+            project.request_add_folder(parent_folder_id, insert_index, name)
+        },
     );
 }
 
