@@ -1,14 +1,25 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use esotereel_lib::dirs::Directories;
+use esotereel_lib::plugin::NamespacedID;
+use esotereel_lib::project::Project;
+use esotereel_lib::project::Resolution;
+use esotereel_lib::project::ids::{ClipId, LayerId, TimelineId};
+use esotereel_lib::requests::Request;
 use esotereel_lib::responces::Response;
-use rkyv::{Deserialize, check_archived_root};
-use tokio::io::AsyncReadExt;
+use rkyv::ser::Serializer;
+use rkyv::ser::serializers::AllocSerializer;
+use rkyv::{AlignedVec, Deserialize, check_archived_root};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::sync::mpsc;
 use tokio::time::timeout;
+
+use crate::sync::on_project_event;
 
 use crate::state::ServerState;
 
@@ -128,6 +139,217 @@ async fn sent_response_reads_back_as_the_same_response() {
     )
     .await;
     assert!(matches!(decode_response(&frame), Response::Test));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Serializes a request the way a client does: rkyv bytes behind a
+/// 4-byte little-endian length prefix.
+fn serialize_request(req: &Request) -> AlignedVec {
+    let mut serializer = AllocSerializer::<8192>::default();
+    serializer
+        .serialize_value(req)
+        .expect("request serialization must succeed");
+    serializer.into_serializer().into_inner()
+}
+
+async fn send_request(writer: &mut OwnedWriteHalf, req: &Request) {
+    let bytes = serialize_request(req);
+    writer
+        .write_all(&(bytes.len() as u32).to_le_bytes())
+        .await
+        .expect("send request length");
+    writer
+        .write_all(&bytes)
+        .await
+        .expect("send request payload");
+    writer.flush().await.expect("flush request");
+}
+
+/// Connects and spawns a task forwarding length-prefixed frames into
+/// a channel, like the smoke-test client does.
+async fn connect_client_with_channel(
+    addr: &str,
+) -> (OwnedWriteHalf, mpsc::UnboundedReceiver<Vec<u8>>) {
+    let stream = TcpStream::connect(addr)
+        .await
+        .expect("connect to test server");
+    let (mut reader, writer) = stream.into_split();
+    let (tx, rx) = mpsc::unbounded_channel::<Vec<u8>>();
+    tokio::spawn(async move {
+        let mut len_buf = [0u8; 4];
+        while reader.read_exact(&mut len_buf).await.is_ok() {
+            let len = u32::from_le_bytes(len_buf) as usize;
+            let mut buf = vec![0u8; len];
+            if reader.read_exact(&mut buf).await.is_err() {
+                break;
+            }
+            if tx.send(buf).is_err() {
+                break;
+            }
+        }
+    });
+    (writer, rx)
+}
+
+/// Reads frames until one satisfies `pred`, then returns it.
+/// Frames for other responses (kind/asset table syncs) are skipped.
+async fn wait_for_response(
+    rx: &mut mpsc::UnboundedReceiver<Vec<u8>>,
+    mut pred: impl FnMut(&Response) -> bool,
+) -> Response {
+    timeout(RECV_TIMEOUT, async {
+        while let Some(frame) = rx.recv().await {
+            let decoded = decode_response(&frame);
+            if pred(&decoded) {
+                return decoded;
+            }
+        }
+        panic!("connection closed while waiting for a response");
+    })
+    .await
+    .expect("timed out waiting for a response")
+}
+
+/// Builds a project with one timeline, one layer, and one clip at
+/// position 10 with duration 30.
+fn project_with_one_clip() -> (Project, TimelineId, LayerId, ClipId) {
+    let mut project = Project::new();
+    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let layer_id = *project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .iter_layers()
+        .next()
+        .unwrap()
+        .0;
+    let kind_id = NamespacedID::new("test", "clip").unwrap();
+    let clip_id = project
+        .new_clip_in_timeline(timeline_id, layer_id, 10, 30, kind_id, HashMap::new())
+        .expect("adding a clip");
+    (project, timeline_id, layer_id, clip_id)
+}
+
+fn install_project(state: &Arc<ServerState>, project: Project) {
+    let mut guard = state.project.write().expect("project write lock");
+    *guard = Some(project);
+}
+
+/// Registers `timeline_id` as watched by sending a real
+/// `FetchClipsInRange` request, then flushes the changes accumulated
+/// while setting the project up, so the next `on_project_event`
+/// only delivers the deliberate change under test.
+async fn watch_timeline_and_flush_setup(
+    state: &Arc<ServerState>,
+    writer: &mut OwnedWriteHalf,
+    rx: &mut mpsc::UnboundedReceiver<Vec<u8>>,
+    timeline_id: TimelineId,
+) {
+    send_request(
+        writer,
+        &Request::FetchClipsInRange {
+            timeline_id,
+            range: i64::MIN..i64::MAX,
+        },
+    )
+    .await;
+    wait_for_response(rx, |resp| matches!(resp, Response::UpdateClip { .. })).await;
+    on_project_event(state)
+        .await
+        .expect("flushing setup changes");
+    wait_for_response(rx, |resp| matches!(resp, Response::UpdateClip { .. })).await;
+}
+
+/// An added clip must reach a watching client as `UpdateClip`
+/// carrying that clip.
+///
+/// This pins the `clips_upserted` → `UpdateClip` leg of the
+/// change → delivery mapping from issue #34 (RF-011).
+#[tokio::test]
+async fn added_clip_is_delivered_as_update_clip() {
+    let (state, dir) = test_server_state("change-delivery-add");
+    let (project, timeline_id, layer_id, _first_clip) = project_with_one_clip();
+    install_project(&state, project);
+    let addr = start_server(&state).await;
+    let (mut writer, mut rx) = connect_client_with_channel(&addr).await;
+    watch_timeline_and_flush_setup(&state, &mut writer, &mut rx, timeline_id).await;
+
+    let kind_id = NamespacedID::new("test", "clip").unwrap();
+    let new_clip_id = {
+        let mut guard = state.project.write().expect("project write lock");
+        let project = guard.as_mut().expect("project installed");
+        project
+            .new_clip_in_timeline(timeline_id, layer_id, 200, 40, kind_id, HashMap::new())
+            .expect("adding a clip")
+    };
+    on_project_event(&state)
+        .await
+        .expect("dispatching the change");
+    let delivered =
+        wait_for_response(&mut rx, |resp| matches!(resp, Response::UpdateClip { .. })).await;
+    match delivered {
+        Response::UpdateClip {
+            timeline_id: tid,
+            clips,
+        } => {
+            assert_eq!(tid, timeline_id);
+            assert!(
+                clips
+                    .iter()
+                    .any(|(layer, clip)| *layer == layer_id
+                        && clip.id == new_clip_id
+                        && clip.position == 200),
+                "the added clip must be in the delivered UpdateClip"
+            );
+        }
+        _ => panic!("expected UpdateClip"),
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A removed clip must reach a watching client as `RemoveClip`
+/// carrying that clip's id.
+///
+/// This pins the `clips_removed` → `RemoveClip` leg of the
+/// change → delivery mapping from issue #34 (RF-011).
+#[tokio::test]
+async fn removed_clip_is_delivered_as_remove_clip() {
+    let (state, dir) = test_server_state("change-delivery-remove");
+    let (project, timeline_id, layer_id, clip_id) = project_with_one_clip();
+    install_project(&state, project);
+    let addr = start_server(&state).await;
+    let (mut writer, mut rx) = connect_client_with_channel(&addr).await;
+    watch_timeline_and_flush_setup(&state, &mut writer, &mut rx, timeline_id).await;
+
+    {
+        let mut guard = state.project.write().expect("project write lock");
+        let project = guard.as_mut().expect("project installed");
+        let timeline = project
+            .timeline_mut(timeline_id)
+            .expect("timeline exists");
+        timeline.remove_clip_by_id(clip_id).expect("removing a clip");
+    }
+    on_project_event(&state)
+        .await
+        .expect("dispatching the change");
+    let delivered =
+        wait_for_response(&mut rx, |resp| matches!(resp, Response::RemoveClip { .. })).await;
+    match delivered {
+        Response::RemoveClip {
+            timeline_id: tid,
+            clip_ids,
+        } => {
+            assert_eq!(tid, timeline_id);
+            assert!(
+                clip_ids
+                    .iter()
+                    .any(|(layer, id)| *layer == layer_id && *id == clip_id),
+                "the removed clip must be in the delivered RemoveClip"
+            );
+        }
+        _ => panic!("expected RemoveClip"),
+    }
 
     let _ = std::fs::remove_dir_all(&dir);
 }
