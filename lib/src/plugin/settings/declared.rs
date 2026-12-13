@@ -8,29 +8,48 @@ use crate::{
 };
 
 const CORE_NAMESPACE: &str = "core";
-const CHUNK_DEFAULT_WIDTH_TICKS: &str = "chunk.default_width_ticks";
-const CHUNK_WIDTH_TICKS: &str = "chunk.width_ticks";
-const CHUNK_UNLOAD_AFTER_SECS: &str = "chunk.unload_after_secs";
-const CHUNK_KEEP_FREQUENTLY_USED: &str = "chunk.keep_frequently_used";
-const AUTOSAVE_INTERVAL_SECS: &str = "autosave.interval_secs";
-const AUTOSAVE_GENERATIONS: &str = "autosave.generations";
-const AUTOSAVE_MAX_TOTAL_BYTES: &str = "autosave.max_total_bytes";
-const CLIP_CANVAS_WIDTH: &str = "clip.canvas_width";
-const CLIP_CANVAS_HEIGHT: &str = "clip.canvas_height";
-const PREVIEW_QUALITY_PERCENT: &str = "preview.quality_percent";
-const LOG_LEVEL: &str = "log.level";
-const LOG_FILTERS: &str = "log.filters";
-const CLIP_DROP_FIT_TO_SCREEN: &str = "clip.drop_fit_to_screen";
+const CHUNK_DEFAULT_WIDTH_TICKS: NamespacedID =
+    NamespacedID::new_or_panic(CORE_NAMESPACE, "chunk.default_width_ticks");
 
-fn make_key(name: &str) -> NamespacedID {
-    NamespacedID::new(CORE_NAMESPACE, name).unwrap()
-}
+const CHUNK_WIDTH_TICKS: NamespacedID =
+    NamespacedID::new_or_panic(CORE_NAMESPACE, "chunk.width_ticks");
+
+const CHUNK_UNLOAD_AFTER_SECS: NamespacedID =
+    NamespacedID::new_or_panic(CORE_NAMESPACE, "chunk.unload_after_secs");
+
+const CHUNK_KEEP_FREQUENTLY_USED: NamespacedID =
+    NamespacedID::new_or_panic(CORE_NAMESPACE, "chunk.keep_frequently_used");
+
+const AUTOSAVE_INTERVAL_SECS: NamespacedID =
+    NamespacedID::new_or_panic(CORE_NAMESPACE, "autosave.interval_secs");
+
+const AUTOSAVE_GENERATIONS: NamespacedID =
+    NamespacedID::new_or_panic(CORE_NAMESPACE, "autosave.generations");
+
+const AUTOSAVE_MAX_TOTAL_BYTES: NamespacedID =
+    NamespacedID::new_or_panic(CORE_NAMESPACE, "autosave.max_total_bytes");
+
+const CLIP_CANVAS_WIDTH: NamespacedID =
+    NamespacedID::new_or_panic(CORE_NAMESPACE, "clip.canvas_width");
+
+const CLIP_CANVAS_HEIGHT: NamespacedID =
+    NamespacedID::new_or_panic(CORE_NAMESPACE, "clip.canvas_height");
+
+const PREVIEW_QUALITY_PERCENT: NamespacedID =
+    NamespacedID::new_or_panic(CORE_NAMESPACE, "preview.quality_percent");
+
+const LOG_LEVEL: NamespacedID = NamespacedID::new_or_panic(CORE_NAMESPACE, "log.level");
+
+const LOG_FILTERS: NamespacedID = NamespacedID::new_or_panic(CORE_NAMESPACE, "log.filters");
+
+const CLIP_DROP_FIT_TO_SCREEN: NamespacedID =
+    NamespacedID::new_or_panic(CORE_NAMESPACE, "clip.drop_fit_to_screen");
 
 /// 宣言済みの全組み込みキーを返します。
 pub fn declared_keys() -> Vec<SettingKeyInfo> {
     vec![
         SettingKeyInfo {
-            key: make_key(CHUNK_DEFAULT_WIDTH_TICKS),
+            key: CHUNK_DEFAULT_WIDTH_TICKS,
             scope: SettingScope::UserOnly,
             kind: FieldTypeKind::Int {
                 min: None,
@@ -42,7 +61,7 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             prebootstraped: false,
         },
         SettingKeyInfo {
-            key: make_key(CHUNK_WIDTH_TICKS),
+            key: CHUNK_WIDTH_TICKS,
             scope: SettingScope::ProjectOnly,
             kind: FieldTypeKind::Int {
                 min: None,
@@ -54,7 +73,7 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             prebootstraped: false,
         },
         SettingKeyInfo {
-            key: make_key(CHUNK_UNLOAD_AFTER_SECS),
+            key: CHUNK_UNLOAD_AFTER_SECS,
             scope: SettingScope::Overridable,
             kind: FieldTypeKind::Int {
                 min: Some(0),
@@ -66,7 +85,7 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             prebootstraped: false,
         },
         SettingKeyInfo {
-            key: make_key(CHUNK_KEEP_FREQUENTLY_USED),
+            key: CHUNK_KEEP_FREQUENTLY_USED,
             scope: SettingScope::Overridable,
             kind: FieldTypeKind::Bool,
             default_value: Some(FieldValue::Bool(true)),
@@ -75,7 +94,7 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             prebootstraped: false,
         },
         SettingKeyInfo {
-            key: make_key(AUTOSAVE_INTERVAL_SECS),
+            key: AUTOSAVE_INTERVAL_SECS,
             scope: SettingScope::UserOnly,
             kind: FieldTypeKind::Int {
                 min: Some(0),
@@ -87,7 +106,7 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             prebootstraped: false,
         },
         SettingKeyInfo {
-            key: make_key(AUTOSAVE_GENERATIONS),
+            key: AUTOSAVE_GENERATIONS,
             scope: SettingScope::Overridable,
             kind: FieldTypeKind::Int {
                 min: Some(0),
@@ -99,7 +118,7 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             prebootstraped: false,
         },
         SettingKeyInfo {
-            key: make_key(AUTOSAVE_MAX_TOTAL_BYTES),
+            key: AUTOSAVE_MAX_TOTAL_BYTES,
             scope: SettingScope::UserOnly,
             kind: FieldTypeKind::Int {
                 min: Some(0),
@@ -111,7 +130,7 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             prebootstraped: false,
         },
         SettingKeyInfo {
-            key: make_key(CLIP_CANVAS_WIDTH),
+            key: CLIP_CANVAS_WIDTH,
             // プロジェクトごとの値で、設定は新規プロジェクト作成時の初期値だけに使う
             // （chunk.default_width_ticks と同じ位置づけ）。
             scope: SettingScope::UserOnly,
@@ -125,7 +144,7 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             prebootstraped: false,
         },
         SettingKeyInfo {
-            key: make_key(CLIP_CANVAS_HEIGHT),
+            key: CLIP_CANVAS_HEIGHT,
             // プロジェクトごとの値で、設定は新規プロジェクト作成時の初期値だけに使う
             // （chunk.default_width_ticks と同じ位置づけ）。
             scope: SettingScope::UserOnly,
@@ -139,7 +158,7 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             prebootstraped: false,
         },
         SettingKeyInfo {
-            key: make_key(PREVIEW_QUALITY_PERCENT),
+            key: PREVIEW_QUALITY_PERCENT,
             // プレビュー専用の描画解像度倍率（%）。エクスポートや
             // 最終出力には影響しない。プレビュー表示専用なので UserOnly。
             scope: SettingScope::UserOnly,
@@ -153,7 +172,7 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             prebootstraped: false,
         },
         SettingKeyInfo {
-            key: make_key(LOG_LEVEL),
+            key: LOG_LEVEL,
             scope: SettingScope::UserOnly,
             kind: log_level_kind(),
             default_value: Some(FieldValue::Enum("Info".to_string())),
@@ -162,7 +181,7 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             prebootstraped: true,
         },
         SettingKeyInfo {
-            key: make_key(LOG_FILTERS),
+            key: LOG_FILTERS,
             scope: SettingScope::UserOnly,
             kind: FieldTypeKind::Map {
                 value_kind: Box::new(log_level_kind()),
@@ -174,7 +193,7 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             prebootstraped: true,
         },
         SettingKeyInfo {
-            key: make_key(CLIP_DROP_FIT_TO_SCREEN),
+            key: CLIP_DROP_FIT_TO_SCREEN,
             scope: SettingScope::Overridable,
             kind: FieldTypeKind::Bool,
             default_value: Some(FieldValue::Bool(false)),

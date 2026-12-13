@@ -7,6 +7,7 @@ edition = "2024"
 crate-type = ["rlib"]
 
 [dependencies]
+const-regex = { git = "https://github.com/satoshiinu2/const-regex-continued", branch = "modernize/regex-automata-0.4" }
 anyhow = "1.0"
 bytemuck = "1.25"
 log = "0.4"
@@ -37,7 +38,13 @@ walkdir = "2.5.0"
 wesl = "0.6"
 naga = { version = "29", features = ["wgsl-in"] }
 thiserror = "2.0.20"
-wasmtime = { version = "51", default-features = false, features = ["anyhow", "cranelift", "runtime", "std", "wat"] }
+wasmtime = { version = "51", default-features = false, features = [
+    "anyhow",
+    "cranelift",
+    "runtime",
+    "std",
+    "wat",
+] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"

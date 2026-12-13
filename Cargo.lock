@@ -560,6 +560,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "const-regex"
+version = "0.2.0"
+source = "git+https://github.com/satoshiinu2/const-regex-continued?branch=modernize%2Fregex-automata-0.4#bd10be308f294913800db0eb3139b5de50fcedb5"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "regex-automata",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "constant_time_eq"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1002,6 +1013,7 @@ dependencies = [
  "blake3",
  "bytemuck",
  "colored",
+ "const-regex",
  "dashmap",
  "directories",
  "ffmpeg-next",

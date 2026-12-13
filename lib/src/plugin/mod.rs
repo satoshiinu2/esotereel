@@ -12,6 +12,7 @@
 //!   1 つのプラグインの失敗が全体を止めません（`load_from_disk`）。
 
 use std::{
+    borrow::Cow,
     collections::HashMap,
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
@@ -21,7 +22,7 @@ use std::{
 use anyhow::Context;
 use log;
 use regex::Regex;
-use rkyv::{Archive, CheckBytes, bytecheck};
+use rkyv::{Archive, CheckBytes, bytecheck, with::AsOwned};
 
 use crate::{
     dirs::Directories,
@@ -65,34 +66,48 @@ pub mod wasm;
 )]
 #[archive_attr(derive(CheckBytes))]
 pub struct NamespacedID {
-    /// `plugin_id:local_id` 形式のフル ID 文字列。
-    full: String,
     /// プラグイン識別子。
-    plugin_id: String,
+    #[with(AsOwned)]
+    plugin_id: Cow<'static, str>,
     /// プラグイン内部でのローカル識別子。
-    local_id: String,
+    #[with(AsOwned)]
+    local_id: Cow<'static, str>,
 }
 
-static ID_VALIDATION_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[a-zA-Z0-9_.:-]+$").unwrap());
-
 impl NamespacedID {
+    const fn is_valid_id(s: &str) -> bool {
+        const_regex::match_regex!(r"^[a-zA-Z0-9_.:-]+$", s.as_bytes())
+    }
     /// `plugin_id:local_id` 形式の新しい `NamespacedID` を作成します。
     ///
     /// 入力は ASCII 英字・数字・`.` `_` `-` `:` のみを含む必要があります
     /// （`local_id` には `:` を含む階層形も使えます）。
     /// 不正な場合は `anyhow::bail!` でエラーを返します。
     pub fn new(plugin_id: &str, local_id: &str) -> anyhow::Result<Self> {
-        if !ID_VALIDATION_REGEX.is_match(plugin_id) || !ID_VALIDATION_REGEX.is_match(local_id) {
+        if Self::is_valid_id(plugin_id) && Self::is_valid_id(local_id) {
+            Ok(Self {
+                plugin_id: Cow::Owned(plugin_id.to_string()),
+                local_id: Cow::Owned(local_id.to_string()),
+            })
+        } else {
             anyhow::bail!(
                 "plugin_id/local_id must contain only ASCII letters, digits, '.', '_', '-' or ':': {plugin_id}:{local_id}"
             );
         }
-        Ok(Self {
-            full: format!("{plugin_id}:{local_id}"),
-            plugin_id: plugin_id.to_string(),
-            local_id: local_id.to_string(),
-        })
+    }
+
+    /// use at comptime
+    pub const fn new_or_panic(plugin_id: &'static str, local_id: &'static str) -> Self {
+        if Self::is_valid_id(plugin_id) && Self::is_valid_id(local_id) {
+            Self {
+                plugin_id: Cow::Borrowed(plugin_id),
+                local_id: Cow::Borrowed(local_id),
+            }
+        } else {
+            panic!(
+                "plugin_id/local_id must contain only ASCII letters, digits, '.', '_', '-' or ':'"
+            )
+        }
     }
 
     /// `plugin_id:local_id` 形式の文字列をパースして `NamespacedID` を作成します。
@@ -107,8 +122,10 @@ impl NamespacedID {
     }
 
     /// フル ID 文字列（`plugin_id:local_id`）を返します。
-    pub fn full(&self) -> &str {
-        &self.full
+    pub fn full(&self) -> String {
+        let plugin_id = &self.plugin_id;
+        let local_id = &self.local_id;
+        format!("{plugin_id}:{local_id}")
     }
 
     /// プラグイン識別子を返します。
