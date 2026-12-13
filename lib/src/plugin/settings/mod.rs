@@ -12,11 +12,11 @@
 //! このストアはメモリ上の値を保持し、FFI 側が prebootstrap ファイルへの
 //! 保存を行います。
 
-mod declared;
+pub mod declared;
 mod layer_file;
 mod registry;
 
-pub use declared::{BuiltinSetting, declared_keys};
+pub use declared::declared_keys;
 pub use layer_file::{
     LayerValues, check_value_against_kind, field_value_to_toml, read_layer_file, resolve_effective,
     write_layer_value,
@@ -60,51 +60,6 @@ impl SettingsStore {
     /// レジストリへの参照を返します。
     pub fn registry(&self) -> &[SettingKeyInfo] {
         &self.registry
-    }
-
-    /// 組み込み設定のIDをレジストリから取得します。
-    pub fn builtin_key(&self, setting: BuiltinSetting) -> Option<&NamespacedID> {
-        self.registry
-            .iter()
-            .find(|info| {
-                info.key.plugin_id() == "core" && info.key.local_id() == setting.local_id()
-            })
-            .map(|info| &info.key)
-    }
-
-    pub fn effective_builtin_value(&self, setting: BuiltinSetting) -> Option<FieldValue> {
-        self.builtin_key(setting)
-            .and_then(|key| self.effective_value(key))
-    }
-
-    pub fn effective_builtin_int(&self, setting: BuiltinSetting, fallback: i64) -> i64 {
-        self.builtin_key(setting)
-            .map_or(fallback, |key| self.effective_int(key, fallback))
-    }
-
-    pub fn effective_builtin_bool(&self, setting: BuiltinSetting, fallback: bool) -> bool {
-        self.builtin_key(setting)
-            .map_or(fallback, |key| self.effective_bool(key, fallback))
-    }
-
-    pub fn set_builtin_memory_value(
-        &mut self,
-        setting: BuiltinSetting,
-        value: FieldValue,
-    ) -> anyhow::Result<()> {
-        let key = self
-            .builtin_key(setting)
-            .cloned()
-            .ok_or_else(|| anyhow::anyhow!("built-in setting {:?} is not registered", setting))?;
-        self.set_memory_value(&key, value)
-    }
-
-    pub fn reset_builtin_memory_value(&mut self, setting: BuiltinSetting) -> anyhow::Result<()> {
-        let key = self
-            .builtin_key(setting)
-            .cloned()
-            .ok_or_else(|| anyhow::anyhow!("built-in setting {:?} is not registered", setting))?;
-        self.reset_memory_value(&key)
     }
 
     /// プラグインの設定スキーマをレジストリへ追加します。

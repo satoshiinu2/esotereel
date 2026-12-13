@@ -222,7 +222,7 @@ pub unsafe extern "C" fn settings_get_value(
         let settings = state.settings_arc();
         let settings = settings.read_or_err()?;
         Ok(settings
-            .effective_value(key)
+            .effective_value(&key)
             .map(|value| CFieldValue::wrap_ffi(&value)))
     }
 

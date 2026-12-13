@@ -251,7 +251,6 @@ pub fn write_layer_value(
         toml_edit::DocumentMut::new()
     };
     let key = key.full();
-    let key = key.full();
     match value {
         Some(value) => {
             let toml_value = field_value_to_toml(kind, value)?;

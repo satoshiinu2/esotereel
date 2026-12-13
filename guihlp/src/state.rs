@@ -13,7 +13,7 @@ use esotereel_lib::{
     plugin::{
         PluginLoader,
         property::value::FieldValue,
-        settings::{BuiltinSetting, SettingsStore},
+        settings::{SettingsStore, declared},
         toolbar::ToolbarStore,
     },
     prebootstrap::PreBootstrapSettings,
@@ -127,8 +127,8 @@ impl ClientState {
         // 組み込みキーは SettingsStore::new() のレジストリに含まれる。
         // core:log.* の初期値は prebootstrap ファイルから入れる。
         let mut settings = SettingsStore::new();
-        if let Err(error) = settings.set_builtin_memory_value(
-            BuiltinSetting::LogLevel,
+        if let Err(error) = settings.set_memory_value(
+            declared::LogLevel,
             FieldValue::Enum(prebootstrap_settings.logging.level.as_name().to_owned()),
         ) {
             log::error!("failed to initialize built-in log level setting: {error}");
@@ -139,8 +139,8 @@ impl ClientState {
             .iter()
             .map(|(target, level)| (target.clone(), FieldValue::Enum(level.as_name().to_owned())))
             .collect();
-        if let Err(error) = settings
-            .set_builtin_memory_value(BuiltinSetting::LogFilters, FieldValue::Map(log_filters))
+        if let Err(error) =
+            settings.set_memory_value(declared::LogFilters, FieldValue::Map(log_filters))
         {
             log::error!("failed to initialize built-in log filters setting: {error}");
         }
@@ -214,18 +214,15 @@ impl ClientState {
             return;
         };
 
-        if let Some(FieldValue::Enum(level) | FieldValue::String(level)) = settings
-            .effective_builtin_value(BuiltinSetting::LogLevel)
-            .as_ref()
+        if let Some(FieldValue::Enum(level) | FieldValue::String(level)) =
+            settings.effective_value(declared::LogLevel).as_ref()
         {
             if let Some(level) = crate::logger::level_filter_from_name(level) {
                 crate::logger::set_default_log_level(level);
             }
         }
 
-        if let Some(FieldValue::Map(filters)) =
-            settings.effective_builtin_value(BuiltinSetting::LogFilters)
-        {
+        if let Some(FieldValue::Map(filters)) = settings.effective_value(declared::LogFilters) {
             let filters = filters
                 .iter()
                 .filter_map(|(target, value)| {
@@ -246,17 +243,14 @@ impl ClientState {
 
         let store = self.settings.read_or_err()?;
 
-        if let Some(FieldValue::Enum(level) | FieldValue::String(level)) = store
-            .effective_builtin_value(BuiltinSetting::LogLevel)
-            .as_ref()
+        if let Some(FieldValue::Enum(level) | FieldValue::String(level)) =
+            store.effective_value(declared::LogLevel).as_ref()
         {
             if let Some(level) = esotereel_lib::prebootstrap::LogLevel::parse(level) {
                 settings.logging.level = level;
             }
         }
-        if let Some(FieldValue::Map(filters)) =
-            store.effective_builtin_value(BuiltinSetting::LogFilters)
-        {
+        if let Some(FieldValue::Map(filters)) = store.effective_value(declared::LogFilters) {
             settings.logging.filters = filters
                 .iter()
                 .filter_map(|(target, value)| {

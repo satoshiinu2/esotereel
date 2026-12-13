@@ -11,7 +11,7 @@ use esotereel_lib::{
         NamespacedID, PluginLoader, PluginPermission,
         clip::component::{ComponentCapability, Scheduler},
         script::action::PluginActionContext,
-        settings::BuiltinSetting,
+        settings::declared,
     },
     project::{
         Project, Resolution, TimelineTick,
@@ -55,10 +55,8 @@ pub fn on_request_receive(
             // 無効な値なら既定解像度になります。
             let store = save::load_settings_store(state);
             let initial_resolution = Resolution::new(
-                u32::try_from(store.effective_builtin_int(BuiltinSetting::ClipCanvasWidth, 1920))
-                    .unwrap_or(0),
-                u32::try_from(store.effective_builtin_int(BuiltinSetting::ClipCanvasHeight, 1080))
-                    .unwrap_or(0),
+                u32::try_from(store.effective_int(declared::ClipCanvasWidth, 1920)).unwrap_or(0),
+                u32::try_from(store.effective_int(declared::ClipCanvasHeight, 1080)).unwrap_or(0),
             )
             .valid_or(Resolution::default());
             let timeline_key = new_project.insert_timeline(placeholder_fps, initial_resolution);
@@ -73,15 +71,15 @@ pub fn on_request_receive(
             // 設定のチャンク幅が実行時幅と違う場合は、黙って無視せず
             // 警告を残す（実行時幅は CHUNK_TICKS 固定で、設定キーは
             // 新規プロジェクトの既定値として宣言されている）。
-            if store.effective_builtin_int(
-                BuiltinSetting::ChunkDefaultWidthTicks,
+            if store.effective_int(
+                declared::ChunkDefaultWidthTicks,
                 esotereel_lib::project::chunk::CHUNK_TICKS,
             ) != esotereel_lib::project::chunk::CHUNK_TICKS
             {
                 log::warn!(
                     "settings chunk.default_width_ticks={} differs from the runtime chunk width {}; dynamic chunk width is not supported yet",
-                    store.effective_builtin_int(
-                        BuiltinSetting::ChunkDefaultWidthTicks,
+                    store.effective_int(
+                        declared::ChunkDefaultWidthTicks,
                         esotereel_lib::project::chunk::CHUNK_TICKS
                     ),
                     esotereel_lib::project::chunk::CHUNK_TICKS
@@ -201,7 +199,7 @@ pub fn on_request_receive(
                         &loader_arc,
                         &add_clip,
                         path_str,
-                        store.effective_builtin_bool(BuiltinSetting::ClipDropFitToScreen, false),
+                        store.effective_bool(declared::ClipDropFitToScreen, false),
                     )?;
                     clip_added = true;
                 }
@@ -298,7 +296,7 @@ pub fn on_request_receive(
                         &loader_arc,
                         &add_clip,
                         source,
-                        store.effective_builtin_bool(BuiltinSetting::ClipDropFitToScreen, false),
+                        store.effective_bool(declared::ClipDropFitToScreen, false),
                     )?;
                     clip_added = true;
                 }

@@ -15,7 +15,7 @@ use std::{
 };
 
 use esotereel_lib::{
-    plugin::settings::{BuiltinSetting, SettingsStore},
+    plugin::settings::{SettingsStore, declared},
     project::{autosave::write_autosave_generation, chunk::ChunkResidencyConfig},
     util::result::LockExt,
 };
@@ -26,7 +26,7 @@ use crate::{save, state::ServerState};
 pub async fn autosave_loop(state: Arc<ServerState>) {
     loop {
         let interval = save::load_settings_store(&state)
-            .effective_builtin_int(BuiltinSetting::AutosaveIntervalSecs, 300)
+            .effective_int(declared::AutosaveIntervalSecs, 300)
             .max(5) as u64;
         tokio::time::sleep(Duration::from_secs(interval)).await;
         let tick_state = Arc::clone(&state);
@@ -47,11 +47,10 @@ fn unload_idle_chunks(state: &ServerState, store: &SettingsStore) {
     let config = ChunkResidencyConfig {
         idle_timeout: Duration::from_secs(
             store
-                .effective_builtin_int(BuiltinSetting::ChunkUnloadAfterSecs, 600)
+                .effective_int(declared::ChunkUnloadAfterSecs, 600)
                 .max(0) as u64,
         ),
-        frequent_access_threshold: if store
-            .effective_builtin_bool(BuiltinSetting::ChunkKeepFrequentlyUsed, true)
+        frequent_access_threshold: if store.effective_bool(declared::ChunkKeepFrequentlyUsed, true)
         {
             ChunkResidencyConfig::default().frequent_access_threshold
         } else {
@@ -103,11 +102,9 @@ fn write_generation_if_dirty(state: &ServerState, store: &SettingsStore) {
         let generation = write_autosave_generation(
             &data_dir,
             project,
+            store.effective_int(declared::AutosaveGenerations, 5).max(0) as u32,
             store
-                .effective_builtin_int(BuiltinSetting::AutosaveGenerations, 5)
-                .max(0) as u32,
-            store
-                .effective_builtin_int(BuiltinSetting::AutosaveMaxTotalBytes, 1024 * 1024 * 1024)
+                .effective_int(declared::AutosaveMaxTotalBytes, 1024 * 1024 * 1024)
                 .max(0) as u64,
         )?;
         log::info!(
