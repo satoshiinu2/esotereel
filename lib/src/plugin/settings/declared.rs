@@ -7,6 +7,44 @@ use crate::{
     project::chunk::CHUNK_TICKS,
 };
 
+/// 組み込み設定キーの識別子です。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuiltinSetting {
+    ChunkDefaultWidthTicks,
+    ChunkWidthTicks,
+    ChunkUnloadAfterSecs,
+    ChunkKeepFrequentlyUsed,
+    AutosaveIntervalSecs,
+    AutosaveGenerations,
+    AutosaveMaxTotalBytes,
+    ClipCanvasWidth,
+    ClipCanvasHeight,
+    PreviewQualityPercent,
+    LogLevel,
+    LogFilters,
+    ClipDropFitToScreen,
+}
+
+impl BuiltinSetting {
+    pub fn local_id(self) -> &'static str {
+        match self {
+            Self::ChunkDefaultWidthTicks => "chunk.default_width_ticks",
+            Self::ChunkWidthTicks => "chunk.width_ticks",
+            Self::ChunkUnloadAfterSecs => "chunk.unload_after_secs",
+            Self::ChunkKeepFrequentlyUsed => "chunk.keep_frequently_used",
+            Self::AutosaveIntervalSecs => "autosave.interval_secs",
+            Self::AutosaveGenerations => "autosave.generations",
+            Self::AutosaveMaxTotalBytes => "autosave.max_total_bytes",
+            Self::ClipCanvasWidth => "clip.canvas_width",
+            Self::ClipCanvasHeight => "clip.canvas_height",
+            Self::PreviewQualityPercent => "preview.quality_percent",
+            Self::LogLevel => "log.level",
+            Self::LogFilters => "log.filters",
+            Self::ClipDropFitToScreen => "clip.drop_fit_to_screen",
+        }
+    }
+}
+
 /// 宣言済みの全組み込みキーを返します。
 pub fn declared_keys() -> Vec<SettingKeyInfo> {
     vec![

@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use esotereel_lib::{
     plugin::{
+        NamespacedID,
         property::value::{FieldTypeKind, FieldValue},
         settings::{Layer, SettingScope},
     },
@@ -175,7 +176,7 @@ pub extern "C" fn settings_list(
             .map(|entry| {
                 let range = crate::settings::NumericRange::from_kind(&entry.kind);
                 CSetting {
-                    key: FfiOwnedString::from_string(entry.key),
+                    key: FfiOwnedString::from_string(entry.key.full().to_string()),
                     category: FfiOwnedString::from_string(entry.category.join(" > ")),
                     label: FfiOwnedString::from_string(entry.label),
                     scope: CSettingScope::from(entry.scope),
@@ -216,6 +217,7 @@ pub unsafe extern "C" fn settings_get_value(
         check_ptr(ptr_state)?;
         let state = state_of(ptr_state);
         let key = key.as_str()?;
+        let key = NamespacedID::parse(key)?;
         sync_project_layer(&state)?;
         let settings = state.settings_arc();
         let settings = settings.read_or_err()?;
@@ -246,7 +248,7 @@ pub unsafe extern "C" fn settings_set(
         check_ptr(ptr_state)?;
         let state = state_of(ptr_state);
         let layer = layer_of(layer)?;
-        let key = key.as_str()?.to_string();
+        let key = NamespacedID::parse(key.as_str()?)?;
         let value = value.unwrap_ffi()?;
         sync_project_layer(&state)?;
         let is_core_backed = {
@@ -316,7 +318,7 @@ pub unsafe extern "C" fn settings_reset(
         check_ptr(ptr_state)?;
         let state = state_of(ptr_state);
         let layer = layer_of(layer)?;
-        let key = key.as_str()?.to_string();
+        let key = NamespacedID::parse(key.as_str()?)?;
         sync_project_layer(&state)?;
         let is_core_backed = {
             let settings = state.settings_arc();
