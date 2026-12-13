@@ -562,7 +562,6 @@ dependencies = [
 [[package]]
 name = "const-regex"
 version = "0.2.0"
-source = "git+https://github.com/satoshiinu2/const-regex-continued?branch=modernize%2Fregex-automata-0.4#bd10be308f294913800db0eb3139b5de50fcedb5"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1047,7 +1046,6 @@ dependencies = [
  "ordered-float",
  "pollster",
  "raw-window-handle",
- "regex",
  "rhai",
  "rkyv",
  "serde",

@@ -7,7 +7,7 @@ edition = "2024"
 crate-type = ["rlib"]
 
 [dependencies]
-const-regex = { git = "https://github.com/satoshiinu2/const-regex-continued", branch = "modernize/regex-automata-0.4" }
+const-regex = { path = "../vendor/const-regex" }
 anyhow = "1.0"
 bytemuck = "1.25"
 log = "0.4"
@@ -33,7 +33,6 @@ directories = "6.0.0"
 toml = "1.1.5"
 toml_edit = "0.25.13"
 rhai = { version = "1.26.0", features = ["sync"] }
-regex = "1.13.1"
 walkdir = "2.5.0"
 wesl = "0.6"
 naga = { version = "29", features = ["wgsl-in"] }
