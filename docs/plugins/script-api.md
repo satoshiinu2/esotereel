@@ -198,7 +198,7 @@ scope = "user_only"
 id = "undo"
 label = "Undo"
 tooltip = "Undo"
-action = { entry = "toolbar_undo", run_on = "client" }
+action = { entry = "toolbar_undo" }
 script = "buttons/undo.rhai"
 ```
 
@@ -207,7 +207,7 @@ script = "buttons/undo.rhai"
 | `id` | 文字列 | ○ | ボタンのローカル ID |
 | `label` | 文字列 | ○ | ボタンの表示ラベル |
 | `script` | 文字列 | ○ | このボタン専用のスクリプト。プラグインルートからの相対パス |
-| `action` | テーブル | ○ | `entry`（呼ぶ関数名、必須）と `run_on`（`"client"` のみ。省略時は `"client"`。`"server"` は読み込みエラーになります） |
+| `action` | テーブル | ○ | `entry`（呼ぶ関数名、必須  |
 | `target` | 文字列 | ― | 属するツールバーの名前。省略時は `"timeline"` |
 | `tooltip` | 文字列 | ― | ツールチップ。省略時は空 |
 | `icon` | 文字列 | ― | アイコンの指定（任意） |

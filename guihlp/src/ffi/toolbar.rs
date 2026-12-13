@@ -28,21 +28,17 @@ pub struct FfiToolbarButton {
     /// アイコン未指定なら空文字列。
     pub icon: FfiOwnedString,
     pub action: FfiOwnedString,
-    pub run_on: FfiOwnedString,
 }
 
 impl FfiToolbarButton {
     fn from_spec(spec: &ToolbarButtonSpec) -> Self {
-        // Toolbar actions always run on the client (server-side
-        // execution was abolished), so this is always "client".
-        let run_on_str = "client";
+
         Self {
             id: FfiOwnedString::from_string(spec.id.to_string()),
             label: FfiOwnedString::from_string(spec.label.clone()),
             tooltip: FfiOwnedString::from_string(spec.tooltip.clone()),
             icon: FfiOwnedString::from_string(spec.icon.clone().unwrap_or_default()),
             action: FfiOwnedString::from_string(spec.action.func_name.clone()),
-            run_on: FfiOwnedString::from_string(run_on_str.to_string()),
         }
     }
 }

@@ -15,22 +15,6 @@ mod parse;
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
 pub struct ToolbarAction {
     pub func_name: String,
-    #[serde(default)]
-    pub run_on: RunOn,
-}
-
-#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum RunOn {
-    /// Toolbar actions always execute on the client. Server-side
-    /// execution was abolished: `run_on = "server"` is a load error.
-    Client,
-}
-
-impl Default for RunOn {
-    fn default() -> Self {
-        RunOn::Client
-    }
 }
 
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
