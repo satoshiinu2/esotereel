@@ -89,7 +89,8 @@ void MainWindow::setupWidgets(WidgetManager &widgetManager) {
     // Timeline は下段全幅。
     // Preview widget（中央）
 #ifdef ESOTEREEL_ENABLE_GPU_PREVIEW
-    widgetManager.createWidget<GpuPreviewWidget>("Preview", ads::TopDockWidgetArea, &windowState);
+    this->previewWidget =
+        widgetManager.createWidget<GpuPreviewWidget>("Preview", ads::TopDockWidgetArea, &windowState);
 #else
     auto *previewPlaceholder = new QLabel(
         tr("GPU preview is disabled.\nConfigure with -DESOTEREEL_ENABLE_GPU_PREVIEW=ON to enable it."));
@@ -210,6 +211,10 @@ void MainWindow::refreshAssets() {
 void MainWindow::openSettingsDialog() {
     dialog::SettingsDialog settingsDialog(windowState, this);
     settingsDialog.exec();
+    // 画質設定が変わっていたらプレビューの描画サイズを作り直す。
+    if (previewWidget) {
+        previewWidget->refreshPreviewQuality();
+    }
 }
 
 void MainWindow::showRecoveryDialog() {

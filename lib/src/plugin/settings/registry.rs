@@ -214,6 +214,20 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             core_backed: false,
         },
         SettingKeyInfo {
+            key: "core:preview.quality_percent".to_string(),
+            // プレビュー専用の描画解像度倍率（%）。エクスポートや
+            // 最終出力には影響しない。プレビュー表示専用なので UserOnly。
+            scope: SettingScope::UserOnly,
+            kind: FieldTypeKind::Int {
+                min: Some(1),
+                max: Some(100),
+            },
+            default_value: Some(FieldValue::Int(100)),
+            category: vec!["Preview".to_string()],
+            label: "Preview quality (%)".to_string(),
+            core_backed: false,
+        },
+        SettingKeyInfo {
             key: "core:log.level".to_string(),
             scope: SettingScope::UserOnly,
             kind: log_level_kind(),
