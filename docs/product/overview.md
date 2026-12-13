@@ -67,7 +67,7 @@ Esotereelは、クリエイター向けのハイブリッドアーキテクチ�
 
 ### コンポーネント
 - **GUI (gui/)**: Qt6/C++ ユーザーインターフェース
-- **Bridge (guihlp/)**: Rust FFIブリッジライブラリ
+- **Bridge (gui-lib/ + gui-lib-c/)**: Rust ブリッジ（gui-lib は純 Rust、gui-lib-c は C ABI）
 - **Core (core/)**: Rust コアサーバーアプリケーション
 - **Shared Library (lib/)**: 共有Rustライブラリ
 
