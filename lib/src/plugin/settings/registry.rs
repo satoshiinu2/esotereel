@@ -101,6 +101,15 @@ fn log_level_kind() -> FieldTypeKind {
     }
 }
 
+fn preview_quality_kind() -> FieldTypeKind {
+    FieldTypeKind::Enum {
+        options: ["Full", "Half", "Quarter"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+    }
+}
+
 /// 宣言済みの全組み込みキーを返します。
 pub fn declared_keys() -> Vec<SettingKeyInfo> {
     vec![
@@ -214,17 +223,14 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             core_backed: false,
         },
         SettingKeyInfo {
-            key: "core:preview.quality_percent".to_string(),
-            // プレビュー専用の描画解像度倍率（%）。エクスポートや
+            key: "core:preview.quality".to_string(),
+            // プレビュー専用の描画解像度（Full/Half/Quarter）。エクスポートや
             // 最終出力には影響しない。プレビュー表示専用なので UserOnly。
             scope: SettingScope::UserOnly,
-            kind: FieldTypeKind::Int {
-                min: Some(1),
-                max: Some(100),
-            },
-            default_value: Some(FieldValue::Int(100)),
+            kind: preview_quality_kind(),
+            default_value: Some(FieldValue::Enum("Full".to_string())),
             category: vec!["Preview".to_string()],
-            label: "Preview quality (%)".to_string(),
+            label: "Preview quality".to_string(),
             core_backed: false,
         },
         SettingKeyInfo {

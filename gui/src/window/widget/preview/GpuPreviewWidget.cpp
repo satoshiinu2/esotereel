@@ -26,28 +26,27 @@ constexpr qreal kZoomLevels[] = {0.10, 0.25, 0.50, 0.75, 1.00, 1.50, 2.00, 3.00,
 // ホイールズームの拡縮の限界。連続ズームではこの範囲でクランプする。
 constexpr qreal kMinZoomScale = 0.05;
 constexpr qreal kMaxZoomScale = 8.00;
-// preview.quality_percent が取りうる描画倍率。設定値は自由な整数だが、
-// 描画サイズは 100% / 50% / 25% のいずれかに寄せる（中途半端な倍率は
-// テクスチャ再生成のたびにサイズが変わるのを避けるため）。
-constexpr int kPreviewQualityFull = 100;
-constexpr int kPreviewQualityHalf = 50;
-constexpr int kPreviewQualityQuarter = 25;
-
-// 設定値を最も近い対応倍率に寄せる（範囲外は 1〜100 に丸める）。
-int snappedPreviewQualityPercent(int percent) {
-    const int clamped = qBound(1, percent, kPreviewQualityFull);
-    if (clamped <= (kPreviewQualityQuarter + kPreviewQualityHalf) / 2) {
-        return kPreviewQualityQuarter;
+// core:preview.quality の選択肢 (Full/Half/Quarter) に対応する描画倍率 (%)。
+// 設定の検証で選択肢外は弾かれるので、ここに来るのはこの3つのはず。
+// 未知の値は nullopt を返し、呼び出し元が警告して既定のままにする。
+std::optional<int> previewQualityPercent(const std::string &quality) {
+    if (quality == "Full") {
+        return 100;
     }
-    if (clamped <= (kPreviewQualityHalf + kPreviewQualityFull) / 2) {
-        return kPreviewQualityHalf;
+    if (quality == "Half") {
+        return 50;
     }
-    return kPreviewQualityFull;
+    if (quality == "Quarter") {
+        return 25;
+    }
+    return std::nullopt;
 }
 
+// 描画サイズ: 基準サイズにプレビュー倍率を掛けたもの。倍率は
+// core:preview.quality から決まる 100/50/25 のいずれか。
+// 整数割り算の切り捨てを四捨五入にするため、割る数の半分を足してから割る。
 int scaledPreviewDimension(int base, int percent) {
-    const int snapped = snappedPreviewQualityPercent(percent);
-    return qMax(1, (base * snapped + kPreviewQualityFull / 2) / kPreviewQualityFull);
+    return qMax(1, (base * percent + 100 / 2) / 100);
 }
 } // namespace
 
@@ -336,19 +335,24 @@ void GpuPreviewWidget::reloadPreviewQuality() {
         return;
     }
     for (const SettingEntry &entry : result.unwrap()) {
-        if (entry.key != QStringLiteral("core:preview.quality_percent")) {
+        if (entry.key != QStringLiteral("core:preview.quality")) {
             continue;
         }
         const std::optional<FieldValue> value =
             entry.effectiveValue.has_value() ? entry.effectiveValue : entry.defaultValue;
         if (value.has_value()) {
-            if (const auto percent = value->asInt()) {
-                m_previewQualityPercent = static_cast<int>(*percent);
+            if (const auto quality = value->asEnum()) {
+                if (const auto percent = previewQualityPercent(*quality)) {
+                    m_previewQualityPercent = *percent;
+                } else {
+                    qWarning() << "GpuPreviewWidget: unknown preview quality:"
+                               << QString::fromStdString(*quality);
+                }
             }
         }
         return;
     }
-    qWarning() << "GpuPreviewWidget: core:preview.quality_percent is not declared";
+    qWarning() << "GpuPreviewWidget: core:preview.quality is not declared";
 }
 
 void GpuPreviewWidget::triggerRenderFrame() {

@@ -58,7 +58,7 @@ class GpuPreviewWidget : public QWidget {
     /// フォールバックします。表示側の拡縮は paintEvent が行うため、
     /// ウィジェットの大きさ自体はターゲットサイズに影響しません。
     QSize desiredRenderSize();
-    // SettingsStore から core:preview.quality_percent の実効値を読み直す。
+    // SettingsStore から core:preview.quality の実効値を読み直す。
     void reloadPreviewQuality();
     // プレビュー描画サイズ: desiredRenderSize() にプレビュー倍率を掛けたもの。
     QSize previewTargetSize();
@@ -92,7 +92,7 @@ class GpuPreviewWidget : public QWidget {
     QElapsedTimer m_initFailTimer;          // 初期化失敗後のリトライ間隔制御
     uint32_t m_renderWidth = 0;             // ワーカーへ最後に要求したターゲット幅
     uint32_t m_renderHeight = 0;            // ワーカーへ最後に要求したターゲット高さ
-    // core:preview.quality_percent のキャッシュ（既定 100）。設定変更は
+    // core:preview.quality のキャッシュ（既定 100）。設定変更は
     // refreshPreviewQuality() で読み直す（毎フレームの読み込みはしない）。
     int m_previewQualityPercent = 100;
     std::optional<qreal> m_zoomScale; // 表示倍率。値なしは Fit

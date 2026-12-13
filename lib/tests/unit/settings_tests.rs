@@ -75,8 +75,8 @@ fn defaults_match_documented_values() {
         Some(FieldValue::Int(1080))
     );
     assert_eq!(
-        store.effective_value("core:preview.quality_percent"),
-        Some(FieldValue::Int(100))
+        store.effective_value("core:preview.quality"),
+        Some(FieldValue::Enum("Full".to_string()))
     );
     assert_eq!(
         store.effective_value("clip.drop_fit_to_screen"),
@@ -155,22 +155,22 @@ fn values_outside_declared_scope_are_ignored() {
 /// プレビュー画質は UserOnly：ユーザー層の値が使われ、プロジェクト層の
 /// 値は無視されること。
 #[test]
-fn preview_quality_percent_is_user_only() {
+fn preview_quality_is_user_only() {
     let dir = test_dir("preview-quality");
     let user = dir.join("user.toml");
     let project_dir = dir.join("project");
-    write(&user, "\"core:preview.quality_percent\" = 50\n");
+    write(&user, "\"core:preview.quality\" = \"Half\"\n");
     write(
         &project_dir.join("settings.toml"),
-        "\"core:preview.quality_percent\" = 25\n",
+        "\"core:preview.quality\" = \"Quarter\"\n",
     );
 
     let mut store = SettingsStore::new();
     store.load_user_layer(&user).unwrap();
     store.sync_project_layer(Some(&project_dir)).unwrap();
     assert_eq!(
-        store.effective_value("core:preview.quality_percent"),
-        Some(FieldValue::Int(50)),
+        store.effective_value("core:preview.quality"),
+        Some(FieldValue::Enum("Half".to_string())),
         "UserOnly なのでプロジェクト層の値は無視されるべき"
     );
 
