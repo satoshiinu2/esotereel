@@ -1,3 +1,3 @@
 fn toolbar_undo(ctx) {
-    ctx.network.undo();
+    ctx.project.request_undo();
 }

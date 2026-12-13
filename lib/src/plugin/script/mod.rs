@@ -11,6 +11,7 @@ pub mod action;
 pub mod api;
 pub mod bridge;
 pub mod file_drop;
+pub mod project;
 pub mod props;
 pub mod render;
 

@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 
-use crate::plugin::toolbar::{RunOn, ToolbarAction};
+use crate::plugin::toolbar::{ ToolbarAction};
 
 /// ツールバーボタンの生 TOML デシリアライズ構造体です。
 #[derive(Debug, serde::Deserialize)]
@@ -26,7 +26,6 @@ pub(super) fn from_toml_value(v: &toml::Value) -> Result<Self> {
 
         let action = ToolbarAction {
             func_name: get_string(table, "entry")?,
-            run_on: get_run_on(table, "run_on").unwrap_or(RunOn::Client),
         };
 
         Ok(action)
@@ -39,15 +38,4 @@ fn get_string(table: &toml::value::Table, key: &str) -> Result<String> {
         .and_then(|v| v.as_str())
         .map(|s| s.to_string())
         .with_context(|| format!("missing or invalid string field `{key}`"))
-}
-
-fn get_run_on(table: &toml::value::Table, key: &str) -> Option<RunOn> {
-    table
-        .get(key)
-        .and_then(|v| v.as_str())
-        .and_then(|s| match s.to_lowercase().as_str() {
-            "client" => Some(RunOn::Client),
-            "server" => Some(RunOn::Server),
-            _ => None,
-        })
 }

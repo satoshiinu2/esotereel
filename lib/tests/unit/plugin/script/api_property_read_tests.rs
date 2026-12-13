@@ -6,16 +6,9 @@ use crate::{
     project::ids::IdGenerator,
 };
 
-struct StubNetwork;
-
-impl NetworkHandler for StubNetwork {
-    type Packet = Request;
-    type State = ();
-}
-
 /// プロパティを2つ持つクリップ（自プラグイン所有と他プラグイン所有が1つずつ）
 /// を置いたプロジェクトと、それを実行するプラグイン `reader` のコンテキストを作る。
-fn context_with_clip(allow_property_read: bool) -> (PluginActionContext<StubNetwork>, ClipId) {
+fn context_with_clip(allow_property_read: bool) -> (PluginActionContext, ClipId) {
     let mut properties = std::collections::HashMap::new();
     properties.insert(
         PropertyKey::new(NamespacedID::new("reader", "comp").unwrap(), "volume").unwrap(),
@@ -45,7 +38,6 @@ fn context_with_clip(allow_property_read: bool) -> (PluginActionContext<StubNetw
         .unwrap();
 
     let context = PluginActionContext::new(
-        Arc::new(StubNetwork),
         Arc::new(RwLock::new(Some(project))),
         timeline_id,
         "reader".to_owned(),

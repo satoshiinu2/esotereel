@@ -1,14 +1,12 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::Arc;
 
 use esotereel_lib::{
     plugin::{
         script::action::PluginActionContext,
-        toolbar::{RunOn, ToolbarButtonSpec},
+        toolbar::ToolbarButtonSpec,
         NamespacedID, PluginPermission,
     },
     project::ids::TimelineId,
-    requests::Request,
     util::result::{EsotereelError, LockExt},
 };
 
@@ -30,22 +28,17 @@ pub struct FfiToolbarButton {
     /// アイコン未指定なら空文字列。
     pub icon: FfiOwnedString,
     pub action: FfiOwnedString,
-    pub run_on: FfiOwnedString,
 }
 
 impl FfiToolbarButton {
     fn from_spec(spec: &ToolbarButtonSpec) -> Self {
-        let run_on_str = match spec.action.run_on {
-            RunOn::Client => "client",
-            RunOn::Server => "server",
-        };
+
         Self {
             id: FfiOwnedString::from_string(spec.id.to_string()),
             label: FfiOwnedString::from_string(spec.label.clone()),
             tooltip: FfiOwnedString::from_string(spec.tooltip.clone()),
             icon: FfiOwnedString::from_string(spec.icon.clone().unwrap_or_default()),
             action: FfiOwnedString::from_string(spec.action.func_name.clone()),
-            run_on: FfiOwnedString::from_string(run_on_str.to_string()),
         }
     }
 }
@@ -158,37 +151,22 @@ pub unsafe extern "C" fn toolbar_handle_action(
         let state = ClientStateHandle::from_ptr(ptr_state);
         let button_id = NamespacedID::parse(button_id.as_str()?)?;
 
-        // ボタンの実行先と関数名だけを toolbar の read ロックで取り出し、
-        // ガードは実行前に解放する
-        let (run_on, func_name) = {
+        // ボタンの関数名だけを toolbar の read ロックで取り出し、
+        // ガードは実行前に解放する。ツールバーアクションは常に
+        // クライアント側で実行する（サーバー側実行は廃止）。
+        let func_name = {
             let toolbar = state.toolbar_arc();
             let toolbar = toolbar.read_or_err()?;
             let button = toolbar
                 .registry
                 .get_button_by(&button_id)
                 .ok_or_else(|| anyhow::anyhow!("ToolbarButton not found"))?;
-            (
-                button.action.run_on.clone(),
-                button.action.func_name.clone(),
-            )
+            button.action.func_name.clone()
         };
 
         let network = state.network_arc();
 
-        // run_onをチェック
-        if matches!(run_on, RunOn::Server) {
-            // サーバーで実行するリクエストを送信する
-            let request = Request::ToolbarAction {
-                button_id: button_id.to_string(),
-                func_name,
-                run_on: Some(timeline_id),
-                timeline_id,
-            };
-            network.send(&request);
-            return Ok(());
-        }
-
-        // clientまたは指定なしの場合はローカルで実行
+        // ローカルで実行し、スクリプトが積んだリクエストをサーバーへ送る
         // PluginActionContextを作成
         let project = state.project_arc();
         let plugin_id = button_id.plugin_id();
@@ -200,7 +178,6 @@ pub unsafe extern "C" fn toolbar_handle_action(
             )
         };
         let context = PluginActionContext::new(
-            Arc::clone(&network),
             project,
             timeline_id,
             plugin_id.to_owned(),
@@ -209,9 +186,8 @@ pub unsafe extern "C" fn toolbar_handle_action(
         );
 
         // スクリプトはクローンして所有し、PluginLoader の read ガードは
-        // 実行前に必ず drop する。スクリプトは
-        // PluginActionContext::set_clip_property 経由で Project の write
-        // ロック等を取りうるため、Loader ロック保持中の実行は禁止
+        // 実行前に必ず drop する。スクリプトは request_* 経由でパケットを
+        // 積むだけで、Project の write ロックは直接取らない
         // （docs/architecture/lock-order.md）。
         let script = {
             let loader = state.common.plugin_loader.read_or_err()?;
