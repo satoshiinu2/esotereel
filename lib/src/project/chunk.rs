@@ -301,6 +301,12 @@ impl Chunk {
     pub(crate) fn mark_clean(&mut self) {
         self.dirty = false;
     }
+
+    /// dirty を立てます（ファイル側にだけ残る実体を次回保存で
+    /// 書き直して掃除させたい場合などに呼びます）。
+    pub(crate) fn mark_dirty(&mut self) {
+        self.dirty = true;
+    }
 }
 
 /// チャンク実体の外部ストレージです。

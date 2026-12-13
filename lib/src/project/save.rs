@@ -22,6 +22,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -47,10 +48,14 @@ use crate::project::timeline::Timeline;
 /// 1.1.1: タイムラインごとに解像度を持った（`timeline.json` に
 /// `resolution` を追加）。旧ファイルは既定解像度で補完し、旧リーダーは
 /// 未知フィールドを無視して読めるため revision の上げに留めています。
+/// 1.2.0: チャンクマニフェストに `deleted_clips`（引き継ぐチャンク
+/// ファイルに残る削除済みクリップの ID 一覧）を追加。旧リーダーは
+/// このフィールドを無視すると削除済み実体を孤立として拒否してしまう
+/// ため minor を上げています。
 pub const CURRENT_PROJECT_VERSION: ProjectVersion = ProjectVersion {
     major: 1,
-    minor: 1,
-    revision: 1,
+    minor: 2,
+    revision: 0,
 };
 
 const PROJECT_FILE: &str = "project.json";
@@ -191,6 +196,11 @@ struct ChunkManifestEntry {
     index: i64,
     start: i64,
     max_end: i64,
+    /// チャンクファイルに実体が残っている削除済みクリップの ID 一覧。
+    /// ファイルを引き継ぐチャンクでのみ現れ、読み込み側はこれらの実体を
+    /// スキップします。1.2.0 で追加。旧ファイルには無いため空で補完します。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    deleted_clips: Vec<ClipId>,
 }
 
 /// `timelines/<id>/overview.json` の内容です。
@@ -298,7 +308,11 @@ pub fn save_project(project: &Project, dir: &Path) -> Result<(), SaveError> {
 /// アンロード中のチャンクは実体が保存先のファイルにしかないため、
 /// ファイルが無い保存先へは書けず、見える失敗にします。配置は
 /// アンロード中でも常駐するため、引き継ぐチャンクのクリップも
-/// overview とマニフェストには残ります。
+/// overview とマニフェストには残ります。引き継ぐチャンクに削除済み
+/// レイヤーの配置が残っている場合は、その実体がファイルに残るため、
+/// マニフェストの `deleted_clips` に ID を記録し、読み込み側で
+/// スキップさせます（そのまま引き継ぐと overview と食い違って
+/// 開き直せなくなるため）。
 fn build_timeline_files(
     id: TimelineId,
     timeline: &Timeline,
@@ -310,25 +324,32 @@ fn build_timeline_files(
     let mut preserved: BTreeMap<ChunkId, i64> = BTreeMap::new();
     // チャンクごとに書き直すかどうかの判定キャッシュ。
     let mut rewrite: BTreeMap<ChunkId, bool> = BTreeMap::new();
+    // チャンクごとの削除済みレイヤーのクリップ ID。
+    let mut deleted_clips: BTreeMap<ChunkId, Vec<ClipId>> = BTreeMap::new();
     let kind_table = timeline.kind_table();
 
     for (clip_id, placement) in timeline.iter_placements() {
         // 削除済みレイヤーに残った配置は、従来（レイヤー駆動の走査）と同じく
-        // 保存対象から外れる。
+        // 保存対象から外れる。ただし、引き継ぐチャンクのファイルには実体が
+        // 残るため、マニフェストへ記録できるよう ID を控えておく。
         if timeline.get_layer(placement.layer_id).is_none() {
+            deleted_clips
+                .entry(chunk_of(placement.position))
+                .or_default()
+                .push(clip_id);
             continue;
         }
         let owner = chunk_of(placement.position);
         let rewrite_chunk = match rewrite.get(&owner) {
             Some(&flag) => flag,
             None => {
-                let Some((state, dirty, max_end)) = timeline.chunk_save_info(owner) else {
+                let Some(info) = timeline.chunk_save_info(owner) else {
                     return Err(SaveError::Invalid(format!(
                         "clip {clip_id} placement references missing chunk {owner}"
                     )));
                 };
                 let exists = existing_chunks.contains(&owner);
-                if state != ChunkState::Loaded && !exists {
+                if info.state != ChunkState::Loaded && !exists {
                     // 実体は保存先のファイルにしかなく、そのファイルも無い。
                     return Err(SaveError::Invalid(format!(
                         "clip {clip_id} is in an unloaded chunk and the destination has no file for chunk {owner}; load it before saving"
@@ -336,9 +357,9 @@ fn build_timeline_files(
                 }
                 // 読み込み済みで変更があるか、保存先にファイルが無ければ
                 // 実体から書き直す。それ以外は保存先のファイルを引き継ぐ。
-                let flag = state == ChunkState::Loaded && (dirty || !exists);
+                let flag = info.state == ChunkState::Loaded && (info.is_dirty || !exists);
                 if !flag {
-                    preserved.insert(owner, max_end);
+                    preserved.insert(owner, info.max_end);
                 }
                 rewrite.insert(owner, flag);
                 flag
@@ -359,6 +380,8 @@ fn build_timeline_files(
                 }
             }
             // 配置と実体の位置が食い違う場合は、実体を優先する。
+            // Timeline の移動操作は配置と実体を同時に更新するため、公開
+            // API 経由では食い違いは起きない想定の防御的な処理。
             placements.push(Placement {
                 clip: clip_id,
                 layer: placement.layer_id,
@@ -407,6 +430,8 @@ fn build_timeline_files(
                 index,
                 start: index * CHUNK_TICKS,
                 max_end,
+                // 書き直したファイルに削除済み実体は含まれない。
+                deleted_clips: Vec::new(),
             },
         );
         chunk_files.push(ChunkFile {
@@ -416,13 +441,17 @@ fn build_timeline_files(
         });
     }
     // 引き継ぐチャンクは、常駐情報から導いた max_end でマニフェストへ残す。
-    // 実体が書き込まれたチャンク（配置と実体のチャンクが食い違う場合）が
-    // あれば、そちらのエントリが優先される。
+    // ファイルに残る削除済み実体は deleted_clips に記録し、読み込み側で
+    // スキップさせる。実体が書き込まれたチャンク（配置と実体のチャンクが
+    // 食い違う場合）があれば、そちらのエントリが優先される。
     for (index, max_end) in &preserved {
+        let mut deleted = deleted_clips.get(index).cloned().unwrap_or_default();
+        deleted.sort_unstable();
         manifest.entry(*index).or_insert(ChunkManifestEntry {
             index: *index,
             start: index * CHUNK_TICKS,
             max_end: *max_end,
+            deleted_clips: deleted,
         });
     }
 
@@ -501,6 +530,9 @@ fn load_timeline(dir: &Path, timeline_id: TimelineId) -> Result<Timeline, SaveEr
     }
 
     let mut bodies: HashMap<ClipId, (LayerId, Clip)> = HashMap::new();
+    // 削除済み実体をスキップしたチャンク。次回保存でファイルを書き直して
+    // 掃除させるため、後で dirty を立てる。
+    let mut skipped_chunks: Vec<ChunkId> = Vec::new();
     for entry in &timeline_file.chunks {
         let chunk_path = timeline_dir
             .join(TIMELINE_CHUNKS_DIR)
@@ -532,6 +564,15 @@ fn load_timeline(dir: &Path, timeline_id: TimelineId) -> Result<Timeline, SaveEr
                     "clip {} at {} does not belong to chunk {}",
                     clip.id, clip.position, entry.index
                 )));
+            }
+            // マニフェストで削除済みと記録された実体は、配置解決より前に
+            // 除く。残すと overview の整合チェックが不整合と判定して
+            // 実体から配置を再生成し、削除したクリップが復活してしまう。
+            if entry.deleted_clips.contains(&clip.id) {
+                if !skipped_chunks.contains(&entry.index) {
+                    skipped_chunks.push(entry.index);
+                }
+                continue;
             }
             let clip_id = clip.id;
             if bodies.insert(clip_id, (chunk_clip.layer, clip)).is_some() {
@@ -590,6 +631,12 @@ fn load_timeline(dir: &Path, timeline_id: TimelineId) -> Result<Timeline, SaveEr
         return Err(SaveError::Invalid(format!(
             "chunk body for clip {orphan_id} has no placement"
         )));
+    }
+
+    // 削除済み実体をスキップしたチャンクは、ファイルに実体が残ったまま
+    // 引き継がれてフラグだけ消えることがないよう、次回保存で書き直す。
+    for chunk_id in skipped_chunks {
+        timeline.mark_chunk_dirty(chunk_id);
     }
 
     // 読み込み時の place_clip が付けた変更マークを捨てる。
@@ -734,6 +781,13 @@ pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<(), SaveError> {
     Ok(())
 }
 
+/// `<n>.json` 形式のチャンクファイル名から連番を取り出します。
+fn parse_chunk_file_index(name: &OsStr) -> Option<ChunkId> {
+    name.to_str()
+        .and_then(|n| n.strip_suffix(".json"))
+        .and_then(|stem| stem.parse::<ChunkId>().ok())
+}
+
 /// 保存先のチャンクフォルダに既にあるチャンクファイルの連番を集めます。
 /// フォルダが無い場合は空です。
 fn existing_chunk_indices(chunks_dir: &Path) -> HashSet<ChunkId> {
@@ -742,12 +796,7 @@ fn existing_chunk_indices(chunks_dir: &Path) -> HashSet<ChunkId> {
         return out;
     };
     for entry in entries.flatten() {
-        let name = entry.file_name();
-        if let Some(index) = name
-            .to_str()
-            .and_then(|n| n.strip_suffix(".json"))
-            .and_then(|stem| stem.parse::<ChunkId>().ok())
-        {
+        if let Some(index) = parse_chunk_file_index(&entry.file_name()) {
             out.insert(index);
         }
     }
@@ -764,11 +813,7 @@ fn remove_stale_chunks(chunks_dir: &Path, live: HashSet<i64>) {
         return;
     };
     for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(stem) = name.to_str().and_then(|n| n.strip_suffix(".json")) else {
-            continue;
-        };
-        let Ok(index) = stem.parse::<i64>() else {
+        let Some(index) = parse_chunk_file_index(&entry.file_name()) else {
             continue;
         };
         if live.contains(&index) {
