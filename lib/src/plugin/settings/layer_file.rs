@@ -59,7 +59,7 @@ pub fn read_layer_file(path: &Path, registry: &[SettingKeyInfo]) -> anyhow::Resu
         table.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
 
     for info in registry {
-        if info.core_backed {
+        if info.prebootstraped {
             // PreBootstrapSettings が正。層ファイルに書かれていても読まない。
             continue;
         }

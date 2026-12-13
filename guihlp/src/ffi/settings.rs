@@ -20,7 +20,7 @@ use esotereel_lib::{
     util::result::{EsotereelError, LockExt},
 };
 
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::{
     ffi::{
@@ -161,10 +161,7 @@ pub extern "C" fn settings_list(
     ptr_state: *const ClientStateHandle,
     layer: u8,
 ) -> CSettingArrayResult {
-    fn inner(
-        ptr_state: *const ClientStateHandle,
-        layer: u8,
-    ) -> anyhow::Result<FfiArray<CSetting>> {
+    fn inner(ptr_state: *const ClientStateHandle, layer: u8) -> anyhow::Result<FfiArray<CSetting>> {
         check_ptr(ptr_state)?;
         let state = state_of(ptr_state);
         let layer = layer_of(layer)?;
@@ -257,7 +254,7 @@ pub unsafe extern "C" fn settings_set(
             let settings = settings.read_or_err()?;
             settings
                 .info(&key)
-                .map(|info| info.core_backed)
+                .map(|info| info.prebootstraped)
                 .unwrap_or(false)
         };
         if is_core_backed {
@@ -326,7 +323,7 @@ pub unsafe extern "C" fn settings_reset(
             let settings = settings.read_or_err()?;
             settings
                 .info(&key)
-                .map(|info| info.core_backed)
+                .map(|info| info.prebootstraped)
                 .unwrap_or(false)
         };
         if is_core_backed {

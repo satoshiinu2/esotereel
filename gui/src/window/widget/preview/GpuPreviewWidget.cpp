@@ -1,8 +1,8 @@
 #include "GpuPreviewWidget.h"
 #include "GpuRenderWorker.h"
-#include "ffi/SettingsFiles.h"
 #include "ffi/ClientState.h"
 #include "ffi/Result.h"
+#include "ffi/SettingsFiles.h"
 #include "ffi/project/Project.h"
 #include "ffi/project/Timeline.h"
 #include "window/MainWindow.h"
@@ -15,7 +15,7 @@
 #include <QPainter>
 #include <QPalette>
 #include <QThread>
-#include <cmath>
+#include <QtGlobal>
 #include <iterator>
 
 namespace esotereel::window {
@@ -219,7 +219,6 @@ void GpuPreviewWidget::clampPan() {
     m_panOffset = offset;
 }
 
-
 void GpuPreviewWidget::showEvent(QShowEvent *event) {
     QWidget::showEvent(event);
     ensureInitialized();
@@ -330,8 +329,7 @@ void GpuPreviewWidget::refreshPreviewQuality() {
 void GpuPreviewWidget::reloadPreviewQuality() {
     auto result = SettingsFiles::list(windowState->state, 0);
     if (result.isError()) {
-        qWarning() << "GpuPreviewWidget: failed to read preview quality:"
-                   << QString::fromStdString(*result.getError());
+        qWarning() << "GpuPreviewWidget: failed to read preview quality:" << QString::fromStdString(*result.getError());
         return;
     }
     for (const SettingEntry &entry : result.unwrap()) {

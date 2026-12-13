@@ -12,12 +12,13 @@
 //! このストアはメモリ上の値を保持し、FFI 側が prebootstrap ファイルへの
 //! 保存を行います。
 
+mod declared;
 mod layer_file;
 mod registry;
 
 pub use layer_file::{
-    LayerValues, check_value_against_kind, field_value_to_toml, read_layer_file,
-    resolve_effective, write_layer_value,
+    LayerValues, check_value_against_kind, field_value_to_toml, read_layer_file, resolve_effective,
+    write_layer_value,
 };
 pub use registry::{Layer, SettingKeyInfo, SettingScope, declared_keys};
 
@@ -86,7 +87,7 @@ impl SettingsStore {
                 default_value: Some(field.default.clone()),
                 category: field.category.clone(),
                 label: field.label.clone(),
-                core_backed: false,
+                prebootstraped: false,
             });
         }
         for info in infos {
@@ -135,7 +136,7 @@ impl SettingsStore {
             if self
                 .registry
                 .iter()
-                .any(|info| info.key == key && info.core_backed)
+                .any(|info| info.key == key && info.prebootstraped)
             {
                 user.values.insert(key, value);
             }
@@ -260,7 +261,7 @@ impl SettingsStore {
             .iter()
             .find(|info| info.key == key)
             .ok_or_else(|| anyhow::anyhow!("unknown setting key `{key}`"))?;
-        if info.core_backed {
+        if info.prebootstraped {
             anyhow::bail!(
                 "setting `{key}` is stored in the prebootstrap file, not in a layer file"
             );
@@ -294,7 +295,7 @@ impl SettingsStore {
             .iter()
             .find(|info| info.key == key)
             .ok_or_else(|| anyhow::anyhow!("unknown setting key `{key}`"))?;
-        if info.core_backed {
+        if info.prebootstraped {
             anyhow::bail!(
                 "setting `{key}` is stored in the prebootstrap file, not in a layer file"
             );
@@ -355,16 +356,6 @@ impl SettingsStore {
     }
 }
 
-#[cfg(test)]
-#[path = "../../../tests/unit/settings_tests.rs"]
-mod tests;
-
-impl Default for SettingsStore {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 /// ある層から見た設定エントリ1件です。FFI の `CSetting` に対応します。
 #[derive(Debug, Clone)]
 pub struct ListedSetting {
@@ -378,4 +369,14 @@ pub struct ListedSetting {
     pub category: Vec<String>,
     pub label: String,
     pub kind: crate::plugin::property::value::FieldTypeKind,
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/settings_tests.rs"]
+mod tests;
+
+impl Default for SettingsStore {
+    fn default() -> Self {
+        Self::new()
+    }
 }
