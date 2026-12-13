@@ -178,6 +178,8 @@ impl PluginProjectContext {
     ///
     /// `properties` はプロパティキー（`"std:media#media"` 形式）から値への
     /// マップです。`drop_source_path` は unit（なし）か文字列です。
+    /// 各プロパティキーは所有者のチェックを受け、他プラグインのプロパティを
+    /// 初期値に入れるには `cross_plugin` 権限が必要です。
     /// クリップ種別やレイヤーの存在はサーバー側で検証します。
     pub fn request_add_clip(
         &self,
@@ -197,6 +199,12 @@ impl PluginProjectContext {
             let key = PropertyKey::parse(&key).map_err(|e| {
                 Box::<rhai::EvalAltResult>::from(format!("invalid property key `{key}`: {e}"))
             })?;
+            let owner_plugin = key.owner().plugin_id();
+            if owner_plugin != self.plugin_id && !self.allow_cross_plugin {
+                return Err(Box::<rhai::EvalAltResult>::from(format!(
+                    "permission denied: writing properties of plugin `{owner_plugin}` requires the `cross_plugin` permission"
+                )));
+            }
             let value = dynamic_to_field_value(value).map_err(|e| {
                 Box::<rhai::EvalAltResult>::from(format!("value normalization failed: {e}"))
             })?;

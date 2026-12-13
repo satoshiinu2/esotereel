@@ -158,7 +158,7 @@ ctx.project.request_set_clip_property_value(clip_id, "std:media#media/source_off
 | `edit` | `request_clips_move` / `request_clips_resize` / `request_add_clip` / `request_add_layer` / `request_add_folder` / `request_set_timeline_resolution` |
 | `history` | `request_undo` / `request_redo` |
 | `property_write` | `request_set_clip_property_value` / `request_set_shader_stack_property_value` / `request_set_clip_shader_stack` |
-| `cross_plugin` | `property_write` 系の対象を他プラグインのプロパティまで広げます（`request_set_clip_property_value` の発行時に所有者を検査します） |
+| `cross_plugin` | `property_write` 系の対象を他プラグインのプロパティまで広げます（`request_set_clip_property_value` と `request_add_clip` の発行時に所有者を検査します） |
 
 構造変更系は `edit` 権限でゲートします。GUI の同じ操作と等価でサーバー側でコマンド実行・ステールネス検出・履歴記録を通るとはいえ、プロジェクトの形を変える操作なので無宣言では使えません。`request_*` はスクリプト内では検証（パスの構文、ID の符号、値の型変換）だけを行い、クリップやレイヤーの存在、スキーマ、ステールネスはサーバー側のコマンド実行で検証されます。失敗したコマンドはサーバー側で拒否され、クライアントには `CommandRejected` などで通知されます。
 

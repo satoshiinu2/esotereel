@@ -298,6 +298,34 @@ fn request_add_clip_rejects_invalid_kind_id() {
 }
 
 #[test]
+fn request_add_clip_denies_other_plugin_property_without_cross_plugin() {
+    let context = context();
+    let mut properties = rhai::Map::new();
+    properties.insert("other:comp#volume".into(), Dynamic::from(1_i64));
+    let error = context
+        .project()
+        .request_add_clip(2, 0, 60, "test:video", properties, Dynamic::UNIT)
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("cross_plugin"),
+        "denial must name the missing permission: {error}"
+    );
+    assert!(context.take_packets().is_empty());
+}
+
+#[test]
+fn request_add_clip_allows_other_plugin_property_with_cross_plugin() {
+    let context = context_with_cross(true);
+    let mut properties = rhai::Map::new();
+    properties.insert("other:comp#volume".into(), Dynamic::from(1_i64));
+    context
+        .project()
+        .request_add_clip(2, 0, 60, "test:video", properties, Dynamic::UNIT)
+        .unwrap();
+    assert_eq!(context.take_packets().len(), 1);
+}
+
+#[test]
 fn request_add_layer_enqueues_command() {
     let context = context();
     context
