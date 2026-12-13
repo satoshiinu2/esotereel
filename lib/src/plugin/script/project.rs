@@ -415,9 +415,8 @@ fn opt_string(value: &Dynamic, field: &str) -> Result<Option<String>, Box<rhai::
 ///
 /// `ctx.project` 自体と読み取り API は常時登録する。`request_undo` /
 /// `request_redo` は `history` 権限がある場合だけ、プロパティ書き込み系は
-/// `property_write` 権限がある場合だけ登録する。構造変更系（移動・
-/// リサイズ・追加・解像度）は GUI の同じ操作と等価のため権限ゲートなしで
-/// 登録する。
+/// `property_write` 権限がある場合だけ、構造変更系（移動・リサイズ・
+/// 追加・解像度）は `edit` 権限がある場合だけ登録する。
 pub fn register_project_api(engine: &mut rhai::Engine, manifest: &PluginManifest) {
     engine.register_type_with_name::<PluginProjectContext>("ProjectContext");
     engine.register_get(
@@ -476,60 +475,62 @@ pub fn register_project_api(engine: &mut rhai::Engine, manifest: &PluginManifest
         );
     }
 
-    // 構造変更（移動・リサイズ・追加・解像度）は権限ゲートなしで登録する。
-    // GUI の同じ操作と等価で、サーバー側のコマンド実行と履歴記録を通る
-    // ため、専用の権限を新設しない。
-    engine.register_fn(
-        "request_clips_move",
-        |project: &mut PluginProjectContext, clips: Array| project.request_clips_move(clips),
-    );
-    engine.register_fn(
-        "request_clips_resize",
-        |project: &mut PluginProjectContext, clips: Array| project.request_clips_resize(clips),
-    );
-    engine.register_fn(
-        "request_add_clip",
-        |project: &mut PluginProjectContext,
-         layer_id: i64,
-         position: i64,
-         duration: i64,
-         kind_id: &str,
-         properties: Map,
-         drop_source_path: Dynamic| {
-            project.request_add_clip(
-                layer_id,
-                position,
-                duration,
-                kind_id,
-                properties,
-                drop_source_path,
-            )
-        },
-    );
-    engine.register_fn(
-        "request_add_layer",
-        |project: &mut PluginProjectContext,
-         parent_folder_id: Dynamic,
-         insert_index: Dynamic,
-         name: &str| {
-            project.request_add_layer(parent_folder_id, insert_index, name)
-        },
-    );
-    engine.register_fn(
-        "request_add_folder",
-        |project: &mut PluginProjectContext,
-         parent_folder_id: Dynamic,
-         insert_index: Dynamic,
-         name: &str| {
-            project.request_add_folder(parent_folder_id, insert_index, name)
-        },
-    );
-    engine.register_fn(
-        "request_set_timeline_resolution",
-        |project: &mut PluginProjectContext, width: i64, height: i64| {
-            project.request_set_timeline_resolution(width, height)
-        },
-    );
+    // 構造変更（移動・リサイズ・追加・解像度）は `edit` 権限がある
+    // 場合だけ登録する。サーバー側のコマンド実行と履歴記録を通るとは
+    // いえ、プロジェクトの形を変える操作なので無宣言では使えない。
+    if manifest.has_permission(PluginPermission::Edit) {
+        engine.register_fn(
+            "request_clips_move",
+            |project: &mut PluginProjectContext, clips: Array| project.request_clips_move(clips),
+        );
+        engine.register_fn(
+            "request_clips_resize",
+            |project: &mut PluginProjectContext, clips: Array| project.request_clips_resize(clips),
+        );
+        engine.register_fn(
+            "request_add_clip",
+            |project: &mut PluginProjectContext,
+             layer_id: i64,
+             position: i64,
+             duration: i64,
+             kind_id: &str,
+             properties: Map,
+             drop_source_path: Dynamic| {
+                project.request_add_clip(
+                    layer_id,
+                    position,
+                    duration,
+                    kind_id,
+                    properties,
+                    drop_source_path,
+                )
+            },
+        );
+        engine.register_fn(
+            "request_add_layer",
+            |project: &mut PluginProjectContext,
+             parent_folder_id: Dynamic,
+             insert_index: Dynamic,
+             name: &str| {
+                project.request_add_layer(parent_folder_id, insert_index, name)
+            },
+        );
+        engine.register_fn(
+            "request_add_folder",
+            |project: &mut PluginProjectContext,
+             parent_folder_id: Dynamic,
+             insert_index: Dynamic,
+             name: &str| {
+                project.request_add_folder(parent_folder_id, insert_index, name)
+            },
+        );
+        engine.register_fn(
+            "request_set_timeline_resolution",
+            |project: &mut PluginProjectContext, width: i64, height: i64| {
+                project.request_set_timeline_resolution(width, height)
+            },
+        );
+    }
 }
 
 #[cfg(test)]

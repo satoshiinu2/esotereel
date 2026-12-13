@@ -451,3 +451,61 @@ fn request_set_timeline_resolution_rejects_zero_or_negative() {
     }
     assert!(context.take_packets().is_empty());
 }
+
+/// 構造変更系の `request_*` は `edit` 権限がある場合だけエンジンへ
+/// 登録される。権限なしではスクリプトからの呼び出しがエラーになり、
+/// 権限ありではパケットが積まれる。
+#[test]
+fn structural_requests_are_registered_only_with_edit_permission() {
+    fn manifest_with(permissions: Vec<PluginPermission>) -> PluginManifest {
+        PluginManifest {
+            id: "test".to_string(),
+            name: "test".to_string(),
+            version: "0.0.0".to_string(),
+            permissions,
+        }
+    }
+    fn probe(engine: &rhai::Engine) -> crate::plugin::script::CompiledScript {
+        let ast = engine
+            .compile("fn probe(ctx) { ctx.project.request_set_timeline_resolution(1920, 1080); }")
+            .unwrap();
+        crate::plugin::script::CompiledScript {
+            ast,
+            available_functions: vec!["probe".to_string()],
+        }
+    }
+
+    // edit 権限なしでは呼び出しがエラーになる
+    let mut denied_engine = rhai::Engine::new();
+    crate::plugin::script::api::register_fn_for(
+        &mut denied_engine,
+        std::path::Path::new("."),
+        &manifest_with(vec![]),
+    );
+    let script = probe(&denied_engine);
+    let denied = script.call::<()>(&denied_engine, "probe", (context(),));
+    assert!(
+        denied.is_err(),
+        "request_set_timeline_resolution must not be callable without the edit permission: {denied:?}"
+    );
+
+    // edit 権限があれば呼び出せてパケットが積まれる
+    let mut allowed_engine = rhai::Engine::new();
+    crate::plugin::script::api::register_fn_for(
+        &mut allowed_engine,
+        std::path::Path::new("."),
+        &manifest_with(vec![PluginPermission::Edit]),
+    );
+    let script = probe(&allowed_engine);
+    let context = context();
+    script
+        .call::<()>(&allowed_engine, "probe", (context.clone(),))
+        .unwrap();
+    match command_of(&context.take_packets()) {
+        CommandRequest::SetTimelineResolution { width, height } => {
+            assert_eq!(*width, 1920);
+            assert_eq!(*height, 1080);
+        }
+        other => panic!("unexpected command: {other:?}"),
+    }
+}

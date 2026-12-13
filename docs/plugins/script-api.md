@@ -119,14 +119,14 @@ fn toolbar_undo(ctx) {
 | `ctx.project.request_undo(timeline_id)` | `history` | タイムライン ID（整数）を明示する形式。負の値はエラーになります |
 | `ctx.project.request_redo()` | `history` | 対象タイムラインの Redo リクエストを発行します |
 | `ctx.project.request_redo(timeline_id)` | `history` | タイムライン ID（整数）を明示する形式。負の値はエラーになります |
-| `ctx.project.request_clips_move(clips)` | — | 複数クリップの移動リクエストを発行します |
-| `ctx.project.request_clips_resize(clips)` | — | 複数クリップのリサイズリクエストを発行します |
-| `ctx.project.request_add_clip(layer_id, position, duration, kind_id, properties, drop_source_path)` | — | 新しいクリップの追加リクエストを発行します |
-| `ctx.project.request_add_layer(parent_folder_id, insert_index, name)` | — | 新しいレイヤーの追加リクエストを発行します |
-| `ctx.project.request_add_folder(parent_folder_id, insert_index, name)` | — | 新しいフォルダーの追加リクエストを発行します |
+| `ctx.project.request_clips_move(clips)` | `edit` | 複数クリップの移動リクエストを発行します |
+| `ctx.project.request_clips_resize(clips)` | `edit` | 複数クリップのリサイズリクエストを発行します |
+| `ctx.project.request_add_clip(layer_id, position, duration, kind_id, properties, drop_source_path)` | `edit` | 新しいクリップの追加リクエストを発行します |
+| `ctx.project.request_add_layer(parent_folder_id, insert_index, name)` | `edit` | 新しいレイヤーの追加リクエストを発行します |
+| `ctx.project.request_add_folder(parent_folder_id, insert_index, name)` | `edit` | 新しいフォルダーの追加リクエストを発行します |
 | `ctx.project.request_set_shader_stack_property_value(clip_id, stack_index, key, value)` | `property_write` | シェーダスタックエントリの固有プロパティの値を設定するリクエストを発行します |
 | `ctx.project.request_set_clip_shader_stack(clip_id, stack)` | `property_write` | クリップのシェーダスタックを丸ごと差し替えるリクエストを発行します |
-| `ctx.project.request_set_timeline_resolution(width, height)` | — | タイムラインの解像度を設定するリクエストを発行します。幅・高さは両方とも 0 より大きい必要があります |
+| `ctx.project.request_set_timeline_resolution(width, height)` | `edit` | タイムラインの解像度を設定するリクエストを発行します。幅・高さは両方とも 0 より大きい必要があります |
 
 `request_clips_move` の各要素は `#{clip_id, base_position, base_duration, new_position, new_duration, new_layer_id}`、`request_clips_resize` の各要素は `#{clip_id, left_edge, base_position, base_duration, new_position, new_duration}` のマップです。`base_*` はクライアントが認識している現在値で、サーバー側のステールネス検出に使います。`request_add_clip` の `properties` はプロパティキー（`"std:media#media"` 形式）から値へのマップ、`drop_source_path` は unit（なし）か文字列です。`request_add_layer` / `request_add_folder` の `parent_folder_id` と `insert_index` は unit（なし）か整数です。`request_set_clip_shader_stack` の各要素は `#{shader_id, properties}` のマップで、`properties` は省略すると空になります。
 
@@ -150,16 +150,17 @@ ctx.project.request_set_clip_property_value(clip_id, "std:media#media/source_off
 
 ### 4.3 権限とゲート（まとめ）
 
-書き込みはすべて `ctx.project.request_*` 経由で、読み取り・描画・`wasm_submit` は直接の API のままです。ゲートの表は次のとおりです。新しい権限は新設していません。
+書き込みはすべて `ctx.project.request_*` 経由で、読み取り・描画・`wasm_submit` は直接の API のままです。ゲートの表は次のとおりです。
 
 | 権限 | 登録される `request_*` |
 |------|------------------------|
-| なし（`ctx.project` 自体は常時登録） | `request_clips_move` / `request_clips_resize` / `request_add_clip` / `request_add_layer` / `request_add_folder` / `request_set_timeline_resolution` |
+| なし（`ctx.project` 自体は常時登録） | （なし） |
+| `edit` | `request_clips_move` / `request_clips_resize` / `request_add_clip` / `request_add_layer` / `request_add_folder` / `request_set_timeline_resolution` |
 | `history` | `request_undo` / `request_redo` |
 | `property_write` | `request_set_clip_property_value` / `request_set_shader_stack_property_value` / `request_set_clip_shader_stack` |
 | `cross_plugin` | `property_write` 系の対象を他プラグインのプロパティまで広げます（`request_set_clip_property_value` の発行時に所有者を検査します） |
 
-構造変更系にゲートを付けない理由は、GUI の同じ操作と等価で、サーバー側でコマンド実行・ステールネス検出・履歴記録を通るためです。`request_*` はスクリプト内では検証（パスの構文、ID の符号、値の型変換）だけを行い、クリップやレイヤーの存在、スキーマ、ステールネスはサーバー側のコマンド実行で検証されます。失敗したコマンドはサーバー側で拒否され、クライアントには `CommandRejected` などで通知されます。
+構造変更系は `edit` 権限でゲートします。GUI の同じ操作と等価でサーバー側でコマンド実行・ステールネス検出・履歴記録を通るとはいえ、プロジェクトの形を変える操作なので無宣言では使えません。`request_*` はスクリプト内では検証（パスの構文、ID の符号、値の型変換）だけを行い、クリップやレイヤーの存在、スキーマ、ステールネスはサーバー側のコマンド実行で検証されます。失敗したコマンドはサーバー側で拒否され、クライアントには `CommandRejected` などで通知されます。
 
 実行の流れは次のとおりです。
 

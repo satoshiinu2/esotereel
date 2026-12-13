@@ -168,6 +168,10 @@ pub enum PluginPermission {
     /// コンポーネントが所有するプロパティに限る。
     #[serde(rename = "property_write")]
     PropertyWrite,
+    /// プロジェクトの構造変更（クリップの移動・リサイズ・追加、レイヤー／
+    /// フォルダーの追加、タイムライン解像度の設定）。
+    #[serde(rename = "edit")]
+    Edit,
     /// 他プラグインのプロパティの読み取り（`get_property`）。
     /// 自プラグインのプロパティの読み取りには不要。
     #[serde(rename = "property_read")]
