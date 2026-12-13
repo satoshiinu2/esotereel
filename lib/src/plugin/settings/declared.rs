@@ -1,4 +1,5 @@
 use crate::{
+    namespaced_id,
     plugin::{
         NamespacedID,
         property::value::{FieldTypeKind, FieldValue},
@@ -9,41 +10,37 @@ use crate::{
 
 const CORE_NAMESPACE: &str = "core";
 const CHUNK_DEFAULT_WIDTH_TICKS: NamespacedID =
-    NamespacedID::new_or_panic(CORE_NAMESPACE, "chunk.default_width_ticks");
+    namespaced_id!(CORE_NAMESPACE, "chunk.default_width_ticks");
 
-const CHUNK_WIDTH_TICKS: NamespacedID =
-    NamespacedID::new_or_panic(CORE_NAMESPACE, "chunk.width_ticks");
+const CHUNK_WIDTH_TICKS: NamespacedID = namespaced_id!(CORE_NAMESPACE, "chunk.width_ticks");
 
 const CHUNK_UNLOAD_AFTER_SECS: NamespacedID =
-    NamespacedID::new_or_panic(CORE_NAMESPACE, "chunk.unload_after_secs");
+    namespaced_id!(CORE_NAMESPACE, "chunk.unload_after_secs");
 
 const CHUNK_KEEP_FREQUENTLY_USED: NamespacedID =
-    NamespacedID::new_or_panic(CORE_NAMESPACE, "chunk.keep_frequently_used");
+    namespaced_id!(CORE_NAMESPACE, "chunk.keep_frequently_used");
 
 const AUTOSAVE_INTERVAL_SECS: NamespacedID =
-    NamespacedID::new_or_panic(CORE_NAMESPACE, "autosave.interval_secs");
+    namespaced_id!(CORE_NAMESPACE, "autosave.interval_secs");
 
-const AUTOSAVE_GENERATIONS: NamespacedID =
-    NamespacedID::new_or_panic(CORE_NAMESPACE, "autosave.generations");
+const AUTOSAVE_GENERATIONS: NamespacedID = namespaced_id!(CORE_NAMESPACE, "autosave.generations");
 
 const AUTOSAVE_MAX_TOTAL_BYTES: NamespacedID =
-    NamespacedID::new_or_panic(CORE_NAMESPACE, "autosave.max_total_bytes");
+    namespaced_id!(CORE_NAMESPACE, "autosave.max_total_bytes");
 
-const CLIP_CANVAS_WIDTH: NamespacedID =
-    NamespacedID::new_or_panic(CORE_NAMESPACE, "clip.canvas_width");
+const CLIP_CANVAS_WIDTH: NamespacedID = namespaced_id!(CORE_NAMESPACE, "clip.canvas_width");
 
-const CLIP_CANVAS_HEIGHT: NamespacedID =
-    NamespacedID::new_or_panic(CORE_NAMESPACE, "clip.canvas_height");
+const CLIP_CANVAS_HEIGHT: NamespacedID = namespaced_id!(CORE_NAMESPACE, "clip.canvas_height");
 
 const PREVIEW_QUALITY_PERCENT: NamespacedID =
-    NamespacedID::new_or_panic(CORE_NAMESPACE, "preview.quality_percent");
+    namespaced_id!(CORE_NAMESPACE, "preview.quality_percent");
 
-const LOG_LEVEL: NamespacedID = NamespacedID::new_or_panic(CORE_NAMESPACE, "log.level");
+const LOG_LEVEL: NamespacedID = namespaced_id!(CORE_NAMESPACE, "log.level");
 
-const LOG_FILTERS: NamespacedID = NamespacedID::new_or_panic(CORE_NAMESPACE, "log.filters");
+const LOG_FILTERS: NamespacedID = namespaced_id!(CORE_NAMESPACE, "log.filters");
 
 const CLIP_DROP_FIT_TO_SCREEN: NamespacedID =
-    NamespacedID::new_or_panic(CORE_NAMESPACE, "clip.drop_fit_to_screen");
+    namespaced_id!(CORE_NAMESPACE, "clip.drop_fit_to_screen");
 
 /// 宣言済みの全組み込みキーを返します。
 pub fn declared_keys() -> Vec<SettingKeyInfo> {

@@ -45,6 +45,7 @@ wasmtime = { version = "51", default-features = false, features = [
     "std",
     "wat",
 ] }
+const_format = "0.2.37"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"
