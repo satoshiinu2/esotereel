@@ -7,7 +7,7 @@ include!("ffi_types.rs");
 fn gen_header_path() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
-        .expect("guihlp must have a parent directory")
+        .expect("gui-lib-c must have a parent directory")
         .join("build/include/esotereel_gui_helper.h")
 }
 
@@ -29,7 +29,7 @@ fn main() {
     .expect("failed to create header directory");
 
     let status = Command::new("cbindgen")
-        .args(["--config", "cbindgen.toml", "--crate", "esotereel_gui_helper"])
+        .args(["--config", "cbindgen.toml", "--crate", "gui-lib-c"])
         .arg("--output")
         .arg(&header_path)
         .status()

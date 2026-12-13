@@ -7,14 +7,27 @@
 //! 並行に再現し、制限時間内に全ワーカーが完了することを確認する。
 //! タイムアウト = デッドロック検出として失敗扱いにする。
 
-use super::*;
+use std::sync::Arc;
+
 use crate::ffi::{
-    settings::settings_get_value,
     requests::req_fetch_frame,
+    settings::settings_get_value,
     state::{ClientStateHandle, client_state_project_lock_read, client_state_project_unlock_read},
     stringview::FfiStringView,
 };
-use esotereel_lib::{dirs::Directories, responces::Response};
+use esotereel_lib::{
+    dirs::Directories,
+    project::{
+        Project, Resolution,
+        ids::{LayerId, TimelineId},
+        layer::LayerMeta,
+    },
+    responces::Response,
+};
+use gui_lib::{
+    responces::on_responce_recveve,
+    state::{ClientCallbacks, ClientState},
+};
 use rkyv::ser::{Serializer, serializers::AllocSerializer};
 use std::{
     sync::atomic::{AtomicUsize, Ordering},
@@ -23,24 +36,19 @@ use std::{
 
 static DIRTY_CALLS: AtomicUsize = AtomicUsize::new(0);
 
-extern "C" fn cb_on_test() {}
-extern "C" fn cb_mark_dirty(_id: TimelineId) {
-    DIRTY_CALLS.fetch_add(1, Ordering::Relaxed);
-}
-extern "C" fn cb_on_connected() {}
-extern "C" fn cb_on_assets_changed() {}
-
 fn make_state() -> Arc<ClientState> {
-    let callbacks = crate::GuiCallbacks {
-        on_test: cb_on_test,
-        mark_dirty_timeline: cb_mark_dirty,
-        on_connected: cb_on_connected,
-        on_assets_changed: cb_on_assets_changed,
+    let callbacks = ClientCallbacks {
+        on_test: Arc::new(|| {}),
+        mark_dirty_timeline: Arc::new(|_id| {
+            DIRTY_CALLS.fetch_add(1, Ordering::Relaxed);
+        }),
+        on_connected: Arc::new(|| {}),
+        on_assets_changed: Arc::new(|| {}),
     };
     // ClientState::new はセッションマーカーを data_dir へ書くため、実データ
     // ディレクトリではなくプロセス専用の一時ワークディレクトリを使う。
     let working_dir = std::env::temp_dir().join(format!(
-        "esotereel-guihlp-lock-order-test-{}",
+        "esotereel-gui-lib-lock-order-test-{}",
         std::process::id()
     ));
     Arc::new(ClientState::new(

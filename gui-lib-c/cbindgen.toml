@@ -8,7 +8,7 @@ sys_includes = ["QVector3D", "QMatrix4x4", "cstdint"]
 [parse]
 parse_deps = true
 clean = true
-include = ["esotereel_lib"]
+include = ["esotereel_lib", "gui-lib"]
 
 [export.rename]
 "Vec3" = "QVector3D"

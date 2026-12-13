@@ -10,19 +10,11 @@ use esotereel_lib::{
 
 use crate::state::ClientState;
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct FrameRenderResult {
-    pub width: u32,
-    pub height: u32,
-    pub data: crate::ffi::array::FfiArray<u8>,
-}
-
 /// GPUレンダリング（コマンド記録+submit+ネットワーク送信）を実行。
 /// Project の read ロックはスナップショット抽出の間だけ保持し、
 /// 頂点構築・スクリプト実行・GPU コマンド記録はロック外で行う。
 /// readbackは呼び出し側で実行する。
-pub fn render_frame_offscreen_ffi(
+pub fn render_frame(
     wgpuutil: &mut WGpuUtil,
     offscreen: &OffscreenTarget,
     state: &ClientState,

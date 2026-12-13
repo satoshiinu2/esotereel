@@ -2,39 +2,14 @@ use esotereel_lib::util::result::LockExt;
 use log::{LevelFilter, Log, Metadata, Record};
 use std::{
     collections::HashMap,
-    sync::{LazyLock, OnceLock, RwLock},
+    sync::{Arc, LazyLock, OnceLock, RwLock},
 };
 
-pub type LogOutCStrFn = extern "C" fn(
-    level: usize,
-    target: crate::ffi::stringview::FfiStringView,
-    msg: crate::ffi::stringview::FfiStringView,
-);
+/// ログ出力先への通知（純 Rust）。引数はレベル（`log::Level` の判別値）、
+/// target、メッセージ。C ABI の関数ポインタからは `gui-lib-c` が変換する。
+pub type LogCallback = Arc<dyn Fn(usize, &str, &str) + Send + Sync>;
 
-pub(crate) static LOG_C_CALLBACK: OnceLock<LogOutCStrFn> = OnceLock::new();
-
-#[repr(u8)]
-pub enum CLogLevel {
-    Off,
-    Error,
-    Warn,
-    Info,
-    Debug,
-    Trace,
-}
-
-impl From<CLogLevel> for LevelFilter {
-    fn from(value: CLogLevel) -> Self {
-        match value {
-            CLogLevel::Off => LevelFilter::Off,
-            CLogLevel::Error => LevelFilter::Error,
-            CLogLevel::Warn => LevelFilter::Warn,
-            CLogLevel::Info => LevelFilter::Info,
-            CLogLevel::Debug => LevelFilter::Debug,
-            CLogLevel::Trace => LevelFilter::Trace,
-        }
-    }
-}
+static LOG_CALLBACK: OnceLock<LogCallback> = OnceLock::new();
 
 struct GuiLogger {
     default_level: RwLock<LevelFilter>,
@@ -80,15 +55,15 @@ pub fn replace_log_filters(filters: HashMap<String, LevelFilter>) {
     }
 }
 
-pub fn init_rust_logger(callback: LogOutCStrFn) {
-    LOG_C_CALLBACK.set(callback).ok();
+pub fn init_rust_logger(callback: LogCallback) {
+    LOG_CALLBACK.set(callback).ok();
     let _ = log::set_logger(&*LOGGER);
     log::set_max_level(LevelFilter::Trace);
 }
 
-pub fn set_log_level(target: &str, level: CLogLevel) {
+pub fn set_log_level(target: &str, level: LevelFilter) {
     if let Ok(mut guard) = LOGGER.filters.write_or_err() {
-        guard.insert(target.to_string(), level.into());
+        guard.insert(target.to_string(), level);
     } else {
         log::warn!("gui logger: filters write lock poisoned");
     }
@@ -117,11 +92,10 @@ impl Log for GuiLogger {
             return;
         }
 
-        if let Some(log_cb) = LOG_C_CALLBACK.get() {
-            let target = record.target();
+        if let Some(log_cb) = LOG_CALLBACK.get() {
             let msg = format!("{}", record.args());
 
-            log_cb(record.level() as usize, target.into(), msg.as_str().into());
+            log_cb(record.level() as usize, record.target(), &msg);
         }
     }
 

@@ -25,8 +25,8 @@ use crate::ffi::{
     state::ClientStateHandle,
     stringview::{FfiOwnedString, FfiStringView},
 };
-use crate::network::ClientNetworkHandler;
-use crate::state::ClientState;
+use gui_lib::network::ClientNetworkHandler;
+use gui_lib::state::ClientState;
 
 fn network_of(ptr_state: *const ClientStateHandle) -> Arc<ClientNetworkHandler> {
     ClientStateHandle::from_ptr(ptr_state).network_arc()

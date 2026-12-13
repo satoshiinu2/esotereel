@@ -1,5 +1,5 @@
 [package]
-name = "esotereel_gui_helper"
+name = "gui-lib-c"
 version = "0.1.0"
 edition = "2024"
 
@@ -10,14 +10,10 @@ crate-type = ["cdylib"]
 anyhow = "1.0"
 esotereel_lib = { package = "esotereel_lib", path = "../lib" }
 esotereel_core = { package = "esotereel_core", path = "../core" }
-# esotereel_debug_ui = { package = "esotereel_debug_ui", path = "../dbg-ui" }
-rkyv = { version = "0.7", features = ["validation"] }
-bytecheck = "0.6"
+gui-lib = { path = "../gui-lib" }
 log = "0.4"
-colored = "3.0"
-dashmap = "6.1"
 tokio = { version = "1", features = ["full"] }
-glam = { version = "0.33", features = ["bytemuck"] }
 toml = "1.1.5"
-paste = "1"
-uuid = "1"
+
+[dev-dependencies]
+rkyv = { version = "0.7", features = ["validation"] }

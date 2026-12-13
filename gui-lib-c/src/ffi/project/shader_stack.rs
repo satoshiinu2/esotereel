@@ -18,16 +18,15 @@ use esotereel_lib::{
     util::result::{EsotereelError, LockExt},
 };
 
-use crate::{
-    commands::CommandQueue,
-    ffi::{
-        array::FfiArray,
-        field_value::CFieldValue,
-        result::{FfiResult, FfiResultVoid},
-        state::ClientStateHandle,
-        stringview::FfiOwnedString,
-    },
+use gui_lib::commands::CommandQueue;
+
+use crate::ffi::{
+    array::FfiArray,
+    field_value::CFieldValue,
+    result::{FfiResult, FfiResultVoid},
     settings::FfiPropertySchema,
+    state::ClientStateHandle,
+    stringview::FfiOwnedString,
 };
 
 /// 名前空間付き ID の C 表現。`plugin_id` と `local_id` を分けて渡し、

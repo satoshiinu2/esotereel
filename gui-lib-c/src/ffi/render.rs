@@ -9,11 +9,18 @@ use esotereel_lib::{
     util::result::EsotereelError,
 };
 
-use crate::{
-    ffi::{array::FfiArray, result::FfiResult, state::ClientStateHandle},
-    render::{render_frame_offscreen_ffi, FrameRenderResult},
-    state::ClientState,
-};
+use gui_lib::render::render_frame;
+use gui_lib::state::ClientState;
+
+use crate::ffi::{array::FfiArray, result::FfiResult, state::ClientStateHandle};
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct FrameRenderResult {
+    pub width: u32,
+    pub height: u32,
+    pub data: FfiArray<u8>,
+}
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wgpuutil_render_frame_offscreen(
@@ -44,7 +51,7 @@ pub unsafe extern "C" fn wgpuutil_render_frame_offscreen(
 
         // Phase 1: GPUレンダリングコマンドを記録（高速）。
         // Project の read ロックはスナップショット抽出の間だけ保持される。
-        render_frame_offscreen_ffi(
+        render_frame(
             wgpuutil,
             offscreen,
             &state_arc,

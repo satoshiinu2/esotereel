@@ -10,7 +10,7 @@ use esotereel_lib::{
     util::result::{EsotereelError, LockExt},
 };
 
-use crate::state::ClientState;
+use gui_lib::state::ClientState;
 
 use crate::ffi::{
     array::FfiArray,
