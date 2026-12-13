@@ -158,6 +158,12 @@
 
 - 英語で書く。`type(scope): description` の形式で prefix をつける。種類は CONTRIBUTING.md の Commit messages 参照
 
+## 12. gui-lib / gui-lib-c の境界
+
+- 処理は `gui-lib`（純 Rust、rlib）に置く。ポインターや `extern "C"` 型を持ち込まず、`unsafe` は使わない（`#![forbid(unsafe_code)]`）
+- `gui-lib-c`（cdylib）は C ABI の薄いラッパーで、ポインター変換と `extern "C"` 関数だけを持つ。`unsafe` はこのクレート内に閉じる
+- 生成ヘッダ（`build/include/esotereel_gui_helper.h`）と namespace（`esotereel_gui_helper`）は変えない。C++ 側（`gui/src`）はこの境界を意識しない
+
 ---
-*最終更新: 2026-12-11*
+*最終更新: 2026-12-14*
 *このファイルはプロジェクトの進化に合わせて更新されるべきです*
