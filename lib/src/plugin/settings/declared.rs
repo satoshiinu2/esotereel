@@ -9,37 +9,36 @@ use crate::{
 };
 
 const CORE_NAMESPACE: &str = "core";
-const CHUNK_DEFAULT_WIDTH_TICKS: NamespacedID =
+pub const CHUNK_DEFAULT_WIDTH_TICKS: NamespacedID =
     namespaced_id!(CORE_NAMESPACE, "chunk.default_width_ticks");
 
-const CHUNK_WIDTH_TICKS: NamespacedID = namespaced_id!(CORE_NAMESPACE, "chunk.width_ticks");
+pub const CHUNK_WIDTH_TICKS: NamespacedID = namespaced_id!(CORE_NAMESPACE, "chunk.width_ticks");
 
-const CHUNK_UNLOAD_AFTER_SECS: NamespacedID =
+pub const CHUNK_UNLOAD_AFTER_SECS: NamespacedID =
     namespaced_id!(CORE_NAMESPACE, "chunk.unload_after_secs");
 
-const CHUNK_KEEP_FREQUENTLY_USED: NamespacedID =
+pub const CHUNK_KEEP_FREQUENTLY_USED: NamespacedID =
     namespaced_id!(CORE_NAMESPACE, "chunk.keep_frequently_used");
 
-const AUTOSAVE_INTERVAL_SECS: NamespacedID =
+pub const AUTOSAVE_INTERVAL_SECS: NamespacedID =
     namespaced_id!(CORE_NAMESPACE, "autosave.interval_secs");
 
-const AUTOSAVE_GENERATIONS: NamespacedID = namespaced_id!(CORE_NAMESPACE, "autosave.generations");
+pub const AUTOSAVE_GENERATIONS: NamespacedID = namespaced_id!(CORE_NAMESPACE, "autosave.generations");
 
-const AUTOSAVE_MAX_TOTAL_BYTES: NamespacedID =
+pub const AUTOSAVE_MAX_TOTAL_BYTES: NamespacedID =
     namespaced_id!(CORE_NAMESPACE, "autosave.max_total_bytes");
 
-const CLIP_CANVAS_WIDTH: NamespacedID = namespaced_id!(CORE_NAMESPACE, "clip.canvas_width");
+pub const CLIP_CANVAS_WIDTH: NamespacedID = namespaced_id!(CORE_NAMESPACE, "clip.canvas_width");
 
-const CLIP_CANVAS_HEIGHT: NamespacedID = namespaced_id!(CORE_NAMESPACE, "clip.canvas_height");
+pub const CLIP_CANVAS_HEIGHT: NamespacedID = namespaced_id!(CORE_NAMESPACE, "clip.canvas_height");
 
-const PREVIEW_QUALITY_PERCENT: NamespacedID =
-    namespaced_id!(CORE_NAMESPACE, "preview.quality_percent");
+pub const PREVIEW_QUALITY: NamespacedID = namespaced_id!(CORE_NAMESPACE, "preview.quality");
 
-const LOG_LEVEL: NamespacedID = namespaced_id!(CORE_NAMESPACE, "log.level");
+pub const LOG_LEVEL: NamespacedID = namespaced_id!(CORE_NAMESPACE, "log.level");
 
-const LOG_FILTERS: NamespacedID = namespaced_id!(CORE_NAMESPACE, "log.filters");
+pub const LOG_FILTERS: NamespacedID = namespaced_id!(CORE_NAMESPACE, "log.filters");
 
-const CLIP_DROP_FIT_TO_SCREEN: NamespacedID =
+pub const CLIP_DROP_FIT_TO_SCREEN: NamespacedID =
     namespaced_id!(CORE_NAMESPACE, "clip.drop_fit_to_screen");
 
 /// 宣言済みの全組み込みキーを返します。
@@ -155,17 +154,14 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             prebootstraped: false,
         },
         SettingKeyInfo {
-            key: PREVIEW_QUALITY_PERCENT,
-            // プレビュー専用の描画解像度倍率（%）。エクスポートや
+            key: PREVIEW_QUALITY,
+            // プレビュー専用の描画解像度（Full/Half/Quarter）。エクスポートや
             // 最終出力には影響しない。プレビュー表示専用なので UserOnly。
             scope: SettingScope::UserOnly,
-            kind: FieldTypeKind::Int {
-                min: Some(1),
-                max: Some(100),
-            },
-            default_value: Some(FieldValue::Int(100)),
+            kind: preview_quality_kind(),
+            default_value: Some(FieldValue::Enum("Full".to_string())),
             category: vec!["Preview".to_string()],
-            label: "Preview quality (%)".to_string(),
+            label: "Preview quality".to_string(),
             prebootstraped: false,
         },
         SettingKeyInfo {
@@ -199,6 +195,15 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             prebootstraped: false,
         },
     ]
+}
+
+fn preview_quality_kind() -> FieldTypeKind {
+    FieldTypeKind::Enum {
+        options: ["Full", "Half", "Quarter"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+    }
 }
 
 fn log_level_kind() -> FieldTypeKind {

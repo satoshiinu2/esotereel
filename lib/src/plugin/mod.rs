@@ -16,12 +16,11 @@ use std::{
     collections::HashMap,
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock, RwLock},
+    sync::{Arc, RwLock},
 };
 
 use anyhow::Context;
 use log;
-use regex::Regex;
 use rkyv::{Archive, CheckBytes, bytecheck, with::AsOwned};
 
 use crate::{
