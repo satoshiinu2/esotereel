@@ -76,8 +76,9 @@ class GpuPreviewWidget : public QWidget {
     qreal zoomScale() const;
     /// ズームを設定します。std::nullopt なら Fit で、パンを中央へ戻します。
     void setZoomScale(std::optional<qreal> scale);
-    /// 1 段階ズームします。direction > 0 が拡大、< 0 が縮小です。
-    void zoomStep(int direction);
+    /// ホイールの回転量に応じてズーム倍率を連続的に変えます。
+    /// factor > 1 が拡大、< 1 が縮小です。
+    void zoomByFactor(qreal factor);
     /// パンが枠をウィジェット外へ逃がさないよう範囲を制限します。
     void clampPan();
 

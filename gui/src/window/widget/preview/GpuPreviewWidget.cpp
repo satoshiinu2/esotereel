@@ -23,9 +23,7 @@ namespace {
 constexpr int kRenderIntervalMs = 16;
 constexpr qint64 kInitRetryIntervalMs = 1000; // 初期化失敗後、再試行までの待ち時間
 constexpr qreal kZoomLevels[] = {0.10, 0.25, 0.50, 0.75, 1.00, 1.50, 2.00, 3.00, 4.00};
-// ホイールズームが固定倍率の範囲外に出たときの拡縮の限界。Fit が固定倍率の
-// 範囲外（小さい枠を大きなパネルで見る等）のとき、ホイールで何も起きない
-// のを避けるためのフォールバックで使う。
+// ホイールズームの拡縮の限界。連続ズームではこの範囲でクランプする。
 constexpr qreal kMinZoomScale = 0.05;
 constexpr qreal kMaxZoomScale = 8.00;
 // preview.quality_percent が取りうる描画倍率。設定値は自由な整数だが、
@@ -189,35 +187,10 @@ void GpuPreviewWidget::setZoomScale(std::optional<qreal> scale) {
     update();
 }
 
-void GpuPreviewWidget::zoomStep(int direction) {
+void GpuPreviewWidget::zoomByFactor(qreal factor) {
     const qreal current = zoomScale();
-    std::optional<qreal> next;
-    if (direction > 0) {
-        for (const qreal level : kZoomLevels) {
-            if (level > current) {
-                next = level;
-                break;
-            }
-        }
-        // Fit の倍率が最大の固定倍率を超えているときは、固定倍率だけでは
-        // ホイールで拡大できなくなるので、倍率を少しずつ上げる。
-        if (!next.has_value()) {
-            next = qMin(current * 1.25, kMaxZoomScale);
-        }
-    } else {
-        for (int i = static_cast<int>(std::size(kZoomLevels)) - 1; i >= 0; --i) {
-            if (kZoomLevels[i] < current) {
-                next = kZoomLevels[i];
-                break;
-            }
-        }
-        // 拡大時と対称に、Fit の倍率が最小の固定倍率を下回っているときは
-        // 倍率を少しずつ下げる。
-        if (!next.has_value()) {
-            next = qMax(current / 1.25, kMinZoomScale);
-        }
-    }
-    if (!next.has_value() || *next == current) {
+    const qreal next = qBound(kMinZoomScale, current * factor, kMaxZoomScale);
+    if (next == current) {
         return;
     }
     setZoomScale(next);
@@ -274,7 +247,9 @@ void GpuPreviewWidget::wheelEvent(QWheelEvent *event) {
         event->ignore();
         return;
     }
-    zoomStep(delta > 0 ? 1 : -1);
+    // 1 ノッチ (120) で 1.1 倍。トラックパッドの細かい delta にも比例する
+    // ので、固定倍率を一段ずつ跳ぶのではなく連続的にズームする。
+    zoomByFactor(std::pow(1.1, delta / 120.0));
     event->accept();
 }
 
