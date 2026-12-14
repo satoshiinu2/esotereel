@@ -1,11 +1,13 @@
+use std::collections::HashMap;
+
 use esotereel_lib::{
     plugin::{
         clip::component::{ComponentCapability, Scheduler},
-        property::PropertyKey,
+        property::{PropertyKey, PropertyPath, value::FieldValue},
         PluginLoader,
     },
     project::{
-        Project, Resolution, TimelineTick,
+        Clip, Project, Resolution, TimelineTick,
         clip::ClipBindingValue,
         command::{ClipMoveHistoryCtx, ClipResizeHistoryCtx, CommandHistory, CommandRequest},
         ids::{ClipId, TimelineId},
@@ -580,6 +582,304 @@ pub fn execute_command_undo(
         }
     }
     Ok(())
+}
+
+/// undo/redo の方向です。履歴エントリの照合で、現在値と比べる側
+/// （新値か旧値か）を決めます。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum HistoryDirection {
+    Undo,
+    Redo,
+}
+
+/// 履歴エントリが現在の状態に適用できるか照合します。
+///
+/// 接続別 undo の競合ポリシーです。自分の操作の後に他接続が対象を
+/// 変更していたら、相手の作業を上書きせず、呼び出し側がエントリを
+/// 捨てて次の候補へ進みます。照合は undo では「現在値 == エントリの
+/// 新値」、redo では「現在値 == エントリの旧値」です。移動・リサイズ
+/// では戻し先（進め先）に重なりが無いことも含めます。
+///
+/// 配置で判定できるものは配置（常駐）で判定し、実体が要るものだけ
+/// チャンクを読み込みます。対象が無い・読み込みに失敗した場合は
+/// 適用不可として扱います。
+pub fn history_entry_applicable(
+    project: &mut Project,
+    timeline_id: TimelineId,
+    command: &CommandHistory,
+    direction: HistoryDirection,
+    loader: &PluginLoader,
+) -> bool {
+    let undo = direction == HistoryDirection::Undo;
+    match command {
+        CommandHistory::ClipsMove { clips } => {
+            let Some(timeline) = project.timeline_ref(timeline_id) else {
+                return false;
+            };
+            let exclude_ids: Vec<ClipId> = clips.iter().map(|ctx| ctx.clip_id).collect();
+            clips.iter().all(|ctx| {
+                let (position, duration, layer_id, target_position, target_duration, target_layer_id) =
+                    if undo {
+                        (
+                            ctx.new_position,
+                            ctx.new_duration,
+                            ctx.new_layer_id,
+                            ctx.old_position,
+                            ctx.old_duration,
+                            ctx.old_layer_id,
+                        )
+                    } else {
+                        (
+                            ctx.old_position,
+                            ctx.old_duration,
+                            ctx.old_layer_id,
+                            ctx.new_position,
+                            ctx.new_duration,
+                            ctx.new_layer_id,
+                        )
+                    };
+                timeline.get_placement(ctx.clip_id).is_some_and(|placement| {
+                    placement.position == position
+                        && placement.duration == duration
+                        && placement.layer_id == layer_id
+                }) && timeline.can_place_clip_at(
+                    target_layer_id,
+                    target_position,
+                    target_duration,
+                    &exclude_ids,
+                )
+            })
+        }
+        CommandHistory::ClipsResize { clips } => {
+            let Some(timeline) = project.timeline_ref(timeline_id) else {
+                return false;
+            };
+            let exclude_ids: Vec<ClipId> = clips.iter().map(|ctx| ctx.clip_id).collect();
+            clips.iter().all(|ctx| {
+                let (position, duration, target_position, target_duration) = if undo {
+                    (
+                        ctx.new_position,
+                        ctx.new_duration,
+                        ctx.old_position,
+                        ctx.old_duration,
+                    )
+                } else {
+                    (
+                        ctx.old_position,
+                        ctx.old_duration,
+                        ctx.new_position,
+                        ctx.new_duration,
+                    )
+                };
+                timeline.get_placement(ctx.clip_id).is_some_and(|placement| {
+                    placement.position == position
+                        && placement.duration == duration
+                        && timeline.can_place_clip_at(
+                            placement.layer_id,
+                            target_position,
+                            target_duration,
+                            &exclude_ids,
+                        )
+                })
+            })
+        }
+        CommandHistory::AddClip {
+            clip_id,
+            layer_id,
+            position,
+            duration,
+            kind_id,
+            properties,
+            ..
+        } => {
+            let Some(clip_id) = clip_id else {
+                return false;
+            };
+            if !undo {
+                // redo は再追加。同じ ID が既に居る・置き場所が塞がって
+                // いる場合は触らない。
+                let Some(timeline) = project.timeline_ref(timeline_id) else {
+                    return false;
+                };
+                return timeline.get_placement(*clip_id).is_none()
+                    && timeline.can_place_clip_at(*layer_id, *position, *duration, &[]);
+            }
+            // undo は削除。他接続が配置・プロパティ・シェーダスタックを
+            // 変えていたら、その作業ごと消さないよう適用不可にする。
+            {
+                let Some(timeline) = project.timeline_ref(timeline_id) else {
+                    return false;
+                };
+                let Some(placement) = timeline.get_placement(*clip_id) else {
+                    return false;
+                };
+                if placement.layer_id != *layer_id
+                    || placement.position != *position
+                    || placement.duration != *duration
+                {
+                    return false;
+                }
+            }
+            let Some(clip) = load_clip_body(project, timeline_id, *clip_id) else {
+                return false;
+            };
+            if clip.kind_id != *kind_id || !clip.shader_stack.is_empty() {
+                return false;
+            }
+            // 追加時にメディア source が文字列から AssetRef へ書き換わる
+            // ため、その葉だけ比較から外す（execute_command と同じ
+            // 能力ベースの解決を使う）。
+            let source_path = loader
+                .resolve_component_definition(kind_id)
+                .ok()
+                .and_then(|definition| {
+                    definition.member_path(
+                        &ComponentCapability::FrameProvider,
+                        &ComponentCapability::MediaSource,
+                    )
+                });
+            properties_unchanged(&clip.properties, properties, source_path.as_ref())
+        }
+        CommandHistory::AddLayer { layer_id, name, .. } => {
+            let Some(layer_id) = layer_id else {
+                return false;
+            };
+            let Some(timeline) = project.timeline_ref(timeline_id) else {
+                return false;
+            };
+            if undo {
+                // 中身が増えていたら削除しない。remove_layer は配置を
+                // 孤立させるため、他接続のクリップを巻き込んでしまう。
+                timeline
+                    .get_layer(*layer_id)
+                    .is_some_and(|layer| layer.clips.is_empty() && layer.name == *name)
+            } else {
+                timeline.get_layer(*layer_id).is_none()
+            }
+        }
+        CommandHistory::AddFolder {
+            folder_id, name, ..
+        } => {
+            let Some(folder_id) = folder_id else {
+                return false;
+            };
+            let Some(timeline) = project.timeline_ref(timeline_id) else {
+                return false;
+            };
+            if undo {
+                // 中身が増えていたら再帰削除で巻き込まないよう適用不可。
+                timeline
+                    .get_folder(*folder_id)
+                    .is_some_and(|folder| folder.children.is_empty() && folder.name == *name)
+            } else {
+                timeline.get_folder(*folder_id).is_none()
+            }
+        }
+        CommandHistory::SetClipPropertyValue {
+            clip_id,
+            key,
+            old_value,
+            new_value,
+        } => {
+            let expected = if undo { new_value } else { old_value };
+            load_clip_body(project, timeline_id, *clip_id)
+                .is_some_and(|clip| clip.get_property_path(key) == expected.in_frame_of())
+        }
+        CommandHistory::SetShaderStackPropertyValue {
+            clip_id,
+            stack_index,
+            key,
+            old_value,
+            new_value,
+        } => {
+            let expected: Option<&FieldValue> =
+                if undo { Some(new_value) } else { old_value.as_ref() };
+            load_clip_body(project, timeline_id, *clip_id).is_some_and(|clip| {
+                clip.shader_stack
+                    .get(*stack_index as usize)
+                    .is_some_and(|entry| entry.properties.get(key) == expected)
+            })
+        }
+        CommandHistory::SetClipShaderStack {
+            clip_id,
+            old_stack,
+            new_stack,
+        } => {
+            let expected = if undo { new_stack } else { old_stack };
+            load_clip_body(project, timeline_id, *clip_id)
+                .is_some_and(|clip| clip.shader_stack() == expected.as_slice())
+        }
+        CommandHistory::SetTimelineResolution {
+            old_resolution,
+            new_resolution,
+        } => {
+            let expected = if undo { new_resolution } else { old_resolution };
+            // set_resolution は無効寸法を既定解像度に置き換えるため、
+            // 照合側も同じ正規化をして比べる。
+            project.timeline_ref(timeline_id).is_some_and(|timeline| {
+                timeline.resolution() == expected.valid_or(Resolution::default())
+            })
+        }
+    }
+}
+
+/// 照合のためにクリップ実体を読み込んで返します。配置が無い・読み込みに
+/// 失敗した場合は `None`（適用不可として扱われます）。
+fn load_clip_body<'a>(
+    project: &'a mut Project,
+    timeline_id: TimelineId,
+    clip_id: ClipId,
+) -> Option<&'a Clip> {
+    let timeline = project.timeline_mut(timeline_id)?;
+    if let Err(e) = timeline.ensure_clip_loaded(clip_id) {
+        log::warn!("history check: failed to load clip {clip_id}: {e:#}");
+        return None;
+    }
+    timeline.get_clip(clip_id)
+}
+
+/// クリップ追加時のプロパティと現在値が同じかどうかを返します。
+/// メディア source の葉だけは追加時の書き換え（文字列 → AssetRef）を
+/// 吸収するため、両側から取り除いて比べます。
+fn properties_unchanged(
+    current: &HashMap<PropertyKey, ClipBindingValue>,
+    entry: &HashMap<PropertyKey, ClipBindingValue>,
+    source_path: Option<&PropertyPath>,
+) -> bool {
+    let Some(source_path) = source_path else {
+        return current == entry;
+    };
+    let mut current = current.clone();
+    let mut entry = entry.clone();
+    remove_property_leaf(&mut current, source_path);
+    remove_property_leaf(&mut entry, source_path);
+    current == entry
+}
+
+fn remove_property_leaf(
+    properties: &mut HashMap<PropertyKey, ClipBindingValue>,
+    path: &PropertyPath,
+) {
+    let Some((last, parents)) = path.members().split_last() else {
+        properties.remove(path.root());
+        return;
+    };
+    let Some(ClipBindingValue::Static(value)) = properties.get_mut(path.root()) else {
+        return;
+    };
+    let mut current = value;
+    for member in parents {
+        let FieldValue::Map(values) = current else {
+            return;
+        };
+        let Some(next) = values.get_mut(member) else {
+            return;
+        };
+        current = next;
+    }
+    if let FieldValue::Map(values) = current {
+        values.remove(last);
+    }
 }
 
 /// クリップ移動（または左エッジ変更）をプラグインに通知し、返されたプロパティ

@@ -650,3 +650,251 @@ fn legacy_source_strings_convert_to_asset_ref_values() {
         FieldValue::AssetRef(registered_id)
     );
 }
+
+#[test]
+fn undo_only_reverts_own_connection_operations() {
+    use std::sync::Arc;
+
+    use esotereel_lib::dirs::Directories;
+    use esotereel_lib::project::command::ClipMoveCtx;
+    use esotereel_lib::requests::Request;
+
+    use crate::requests::on_request_receive;
+    use crate::state::ServerState;
+
+    // 接続別履歴の契約: undo は自分の接続の操作だけを戻し、
+    // 他接続の操作には触れない。
+    let mut project = Project::new();
+    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let layer_id = *project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .iter_layers()
+        .next()
+        .unwrap()
+        .0;
+    let kind_id = NamespacedID::new("test", "clip").unwrap();
+    let clip_a = project
+        .new_clip_in_timeline(
+            timeline_id,
+            layer_id,
+            10,
+            30,
+            kind_id.clone(),
+            HashMap::new(),
+        )
+        .unwrap();
+    let clip_b = project
+        .new_clip_in_timeline(timeline_id, layer_id, 100, 30, kind_id, HashMap::new())
+        .unwrap();
+
+    let working_dir = std::env::temp_dir().join(format!(
+        "esotereel-per-user-undo-test-{}",
+        std::process::id()
+    ));
+    let state = Arc::new(ServerState::new(
+        Directories::new(None, Some(working_dir)),
+        None,
+    ));
+    *state.project.write().unwrap() = Some(project);
+
+    let send = |client_id: u32, request: Request| {
+        let bytes = rkyv::to_bytes::<_, 1024>(&request).unwrap();
+        let archived = rkyv::check_archived_root::<Request>(&bytes).unwrap();
+        on_request_receive(archived, client_id, &state).unwrap();
+    };
+    let move_clip = |clip_id, base_position, new_position| Request::Command {
+        commands: std::collections::VecDeque::from([(
+            timeline_id,
+            CommandRequest::ClipsMove {
+                clips: vec![ClipMoveCtx {
+                    clip_id,
+                    base_position,
+                    base_duration: 30,
+                    new_position,
+                    new_duration: 30,
+                    new_layer_id: layer_id,
+                }],
+            },
+        )]),
+    };
+    let position_of = |clip_id| {
+        state
+            .project
+            .read()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .timeline_ref(timeline_id)
+            .unwrap()
+            .get_clip(clip_id)
+            .unwrap()
+            .position
+    };
+
+    // 接続1が clip_a を、接続2が clip_b を移動する。
+    send(1, move_clip(clip_a, 10, 200));
+    send(2, move_clip(clip_b, 100, 300));
+    assert_eq!(position_of(clip_a), 200);
+    assert_eq!(position_of(clip_b), 300);
+
+    // 接続1の undo は clip_a だけを戻す。
+    send(1, Request::Undo { timeline_id });
+    assert_eq!(position_of(clip_a), 10);
+    assert_eq!(position_of(clip_b), 300);
+
+    // 接続1の履歴は空なので、もう一度 undo しても何も起きない
+    // （接続2の操作を戻したりしない）。
+    send(1, Request::Undo { timeline_id });
+    assert_eq!(position_of(clip_a), 10);
+    assert_eq!(position_of(clip_b), 300);
+
+    // 接続2の undo は clip_b を戻す。
+    send(2, Request::Undo { timeline_id });
+    assert_eq!(position_of(clip_b), 100);
+}
+
+#[test]
+fn undo_skips_entry_changed_by_other_connection() {
+    use crate::project::history::execute_command_with_history;
+
+    // 競合ポリシー: 自分の操作の後に対象が変更されていたら、その
+    // エントリは捨てて次の候補へ進み、相手の変更は上書きしない。
+    let mut project = Project::new();
+    let loader = PluginLoader::new();
+    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let layer_id = *project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .iter_layers()
+        .next()
+        .unwrap()
+        .0;
+    let kind_id = NamespacedID::new("test", "clip").unwrap();
+    let clip_a = project
+        .new_clip_in_timeline(
+            timeline_id,
+            layer_id,
+            10,
+            30,
+            kind_id.clone(),
+            HashMap::new(),
+        )
+        .unwrap();
+    let clip_b = project
+        .new_clip_in_timeline(timeline_id, layer_id, 100, 30, kind_id, HashMap::new())
+        .unwrap();
+
+    let move_entry = |clip_id, old_position, new_position| CommandHistory::ClipsMove {
+        clips: vec![ClipMoveHistoryCtx {
+            clip_id,
+            old_position,
+            old_duration: 30,
+            old_layer_id: layer_id,
+            new_position,
+            new_duration: 30,
+            new_layer_id: layer_id,
+        }],
+    };
+
+    // 接続A: clip_b を移動し、次に clip_a を移動する。
+    let mut history_a = HistoryStack::default();
+    execute_command_with_history(
+        &mut project,
+        timeline_id,
+        move_entry(clip_b, 100, 300),
+        &mut history_a,
+        &loader,
+    )
+    .unwrap();
+    execute_command_with_history(
+        &mut project,
+        timeline_id,
+        move_entry(clip_a, 10, 200),
+        &mut history_a,
+        &loader,
+    )
+    .unwrap();
+
+    // 接続B: clip_a をさらに別の場所へ移動する。
+    let mut history_b = HistoryStack::default();
+    execute_command_with_history(
+        &mut project,
+        timeline_id,
+        move_entry(clip_a, 200, 500),
+        &mut history_b,
+        &loader,
+    )
+    .unwrap();
+
+    let position_of = |project: &Project, clip_id| {
+        project
+            .timeline_ref(timeline_id)
+            .unwrap()
+            .get_clip(clip_id)
+            .unwrap()
+            .position
+    };
+
+    // A の undo は clip_a のエントリ（B が変更済み）を捨て、
+    // その前の clip_b の移動を戻す。B の変更は残る。
+    undo_command(&mut project, timeline_id, &mut history_a, &loader).unwrap();
+    assert_eq!(position_of(&project, clip_a), 500);
+    assert_eq!(position_of(&project, clip_b), 100);
+
+    // 捨てたエントリは redo にも残らない。redo は clip_b の分だけ。
+    redo_command(&mut project, timeline_id, &mut history_a, &loader).unwrap();
+    assert_eq!(position_of(&project, clip_a), 500);
+    assert_eq!(position_of(&project, clip_b), 300);
+}
+
+#[test]
+fn add_layer_undo_skips_when_layer_gained_clips() {
+    use crate::project::history::execute_command_with_history;
+
+    // レイヤー追加の undo は、中身が増えていたら削除しない
+    // （他接続のクリップ配置が孤立するため）。
+    let mut project = Project::new();
+    let loader = PluginLoader::new();
+    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+
+    let mut history_a = HistoryStack::default();
+    execute_command_with_history(
+        &mut project,
+        timeline_id,
+        CommandHistory::AddLayer {
+            layer_id: None,
+            parent_layer_id: None,
+            insert_index: None,
+            name: "added".to_string(),
+        },
+        &mut history_a,
+        &loader,
+    )
+    .unwrap();
+    let layer_id = project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .iter_layers()
+        .find(|(_, layer)| layer.name == "added")
+        .map(|(id, _)| *id)
+        .unwrap();
+
+    // 他接続がそのレイヤーにクリップを置く。
+    let clip_id = project
+        .new_clip_in_timeline(
+            timeline_id,
+            layer_id,
+            10,
+            30,
+            NamespacedID::new("test", "clip").unwrap(),
+            HashMap::new(),
+        )
+        .unwrap();
+
+    undo_command(&mut project, timeline_id, &mut history_a, &loader).unwrap();
+    let timeline = project.timeline_ref(timeline_id).unwrap();
+    assert!(timeline.get_layer(layer_id).is_some());
+    assert!(timeline.get_clip(clip_id).is_some());
+    assert_eq!(timeline.layer_of_clip(clip_id), Some(layer_id));
+}
