@@ -164,6 +164,16 @@ pub fn on_request_receive(
         ArchivedRequest::ConvertAssetToManaged { asset_id } => {
             save::handle_convert_asset_to_managed(state, client_id, asset_id);
         }
+        ArchivedRequest::SearchMissingAssets { asset_id, folder } => {
+            let asset_id: Option<String> = deserialize_validated(asset_id);
+            let folder: Option<String> = deserialize_validated(folder);
+            save::asset_search::handle_search_missing_assets(
+                state,
+                client_id,
+                asset_id.as_deref(),
+                folder.as_deref(),
+            );
+        }
         ArchivedRequest::RegisterAssetReference {
             asset_id,
             path,
@@ -393,11 +403,18 @@ pub fn on_request_receive(
                 uploads.progress_for_path(Path::new(path))
             };
 
+            let growing = progress.is_some();
             let streamer = match progress {
                 Some(progress) => VideoStreamer::new_growing(path, progress),
                 None => VideoStreamer::new(path),
             }
             .map_err(|e| {
+                // アップロード中でなく、実ファイル自体が無い場合は
+                // アセットの欠落として記録する（セッション中に消えた
+                // ファイルを開く時の存在チェックでは拾えないため）。
+                if !growing && !Path::new(path).is_file() {
+                    save::mark_asset_missing_by_path(state, Path::new(path));
+                }
                 EsotereelError::IoError(format!("Failed to open video stream: {:?}", e))
             })?;
 

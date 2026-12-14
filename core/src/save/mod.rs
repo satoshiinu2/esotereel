@@ -23,7 +23,10 @@ use esotereel_lib::{
     },
     project::{
         Project,
-        asset::{AssetAvailability, AssetEntry, AssetLocation, hash_file_blake3},
+        asset::{
+            AssetAvailability, AssetEntry, AssetExistence, AssetLocation, check_asset_existence,
+            hash_file_blake3,
+        },
         autosave::{AutosaveGeneration, list_autosave_generations, restore_autosave_generation},
         clip::get_property_path_from_map,
         ids::{AssetRef, ClipId, TimelineId},
@@ -36,6 +39,7 @@ use esotereel_lib::{
 
 use crate::state::ServerState;
 
+pub mod asset_search;
 pub mod autosave;
 
 /// 失敗をクライアントへ `Response::Failed` で返します。
@@ -635,6 +639,7 @@ pub fn handle_open_project(state: &Arc<ServerState>, client_id: u32, path: &str,
                     status,
                 },
             );
+            spawn_asset_existence_check(state);
             spawn_fingerprint_backfill(state);
         }
         Err(error) => send_failed(state, client_id, "open project", &error),
@@ -819,9 +824,206 @@ pub fn handle_restore_autosave_generation(
                     generation_id: generation_id.to_string(),
                 },
             );
+            spawn_asset_existence_check(state);
             spawn_fingerprint_backfill(state);
         }
         Err(error) => send_failed(state, client_id, "restore autosave generation", &error),
+    }
+}
+
+/// 全アセットの実ファイル存在をバックグラウンドで確認し、導出
+/// Missing・サイズ不一致の状態を反映します。
+///
+/// Missing は導出状態で、プロジェクトを開いただけでは dirty にも
+/// 永続化もされません（保存されるのは元のパスだけです）。ファイルが
+/// 戻っていれば次回チェックで自動的に Available へ復帰します。
+/// 例外は所在そのものの訂正で、Managed の期待パス
+/// （`data_dir/assets/<ID>/<ファイル名>`）に実体があった場合と、
+/// 永続化された Missing の以前のパスに実体が戻っていた場合は、
+/// `source` を直して dirty にします。
+pub fn spawn_asset_existence_check(state: &Arc<ServerState>) {
+    let state = Arc::clone(state);
+    tokio::spawn(async move {
+        let (project_id, entries) = {
+            let Ok(project_guard) = state.project.read_or_err() else {
+                return;
+            };
+            let Some(project) = project_guard.as_ref() else {
+                return;
+            };
+            (
+                project.id(),
+                project.assets().iter().cloned().collect::<Vec<_>>(),
+            )
+        };
+        if entries.is_empty() {
+            return;
+        }
+        let data_dir = state.dir.data_dir().ok();
+        let checked = tokio::task::spawn_blocking(move || {
+            entries
+                .into_iter()
+                .map(|entry| {
+                    let existence = check_asset_existence(&entry);
+                    // Managed の保存先は決定的なので、data_dir ごと
+                    // 移動した場合は現在の data_dir で期待パスを
+                    // 再計算して確認する。
+                    let managed_correction = if existence == AssetExistence::Missing {
+                        match &entry.source {
+                            AssetAvailability::Available(AssetLocation::Managed { path }) => {
+                                data_dir.as_ref().and_then(|dir| {
+                                    let file_name = path.file_name()?;
+                                    let expected = dir
+                                        .join("assets")
+                                        .join(entry.id.to_string())
+                                        .join(file_name);
+                                    (expected != *path && expected.is_file()).then_some(expected)
+                                })
+                            }
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    };
+                    (entry, existence, managed_correction)
+                })
+                .collect::<Vec<_>>()
+        })
+        .await;
+        let Ok(checked) = checked else {
+            return;
+        };
+
+        let mut changed = false;
+        let mut corrected = false;
+        {
+            let Ok(mut project_guard) = state.project.write_or_err() else {
+                return;
+            };
+            let Some(project) = project_guard.as_mut() else {
+                return;
+            };
+            if project.id() != project_id {
+                // チェック中にプロジェクトが差し替わったら捨てる。
+                return;
+            }
+            for (snapshot, existence, managed_correction) in checked {
+                let Some(current) = project.assets().get(snapshot.id) else {
+                    continue;
+                };
+                if current.source != snapshot.source {
+                    // チェック中に付け替えられたものは触らない。
+                    continue;
+                }
+                if let Some(expected) = managed_correction {
+                    log::info!(
+                        "asset {} found at managed storage path {}",
+                        snapshot.id,
+                        expected.display()
+                    );
+                    if project
+                        .assets_mut()
+                        .relink(snapshot.id, AssetLocation::Managed { path: expected })
+                        .is_ok()
+                    {
+                        changed = true;
+                        corrected = true;
+                    }
+                    continue;
+                }
+                if matches!(snapshot.source, AssetAvailability::Missing { .. })
+                    && existence != AssetExistence::Missing
+                {
+                    // 永続化された Missing の以前のパスに実体が戻って
+                    // いたら、所在を復元する。Managed 配置配下なら
+                    // Managed、それ以外は External とみなす。
+                    let previous_path = snapshot.path().to_path_buf();
+                    let managed_root = state
+                        .dir
+                        .data_dir()
+                        .ok()
+                        .map(|dir| dir.join("assets").join(snapshot.id.to_string()));
+                    let location = match &managed_root {
+                        Some(root) if previous_path.starts_with(root) => {
+                            AssetLocation::Managed {
+                                path: previous_path,
+                            }
+                        }
+                        _ => AssetLocation::External {
+                            path: previous_path,
+                        },
+                    };
+                    log::info!("asset {} is available again at {}", snapshot.id, snapshot.path().display());
+                    if project.assets_mut().relink(snapshot.id, location).is_ok() {
+                        changed = true;
+                        corrected = true;
+                    }
+                    continue;
+                }
+                let derived_missing = existence == AssetExistence::Missing;
+                let size_mismatch =
+                    matches!(existence, AssetExistence::SizeMismatch { .. });
+                if project
+                    .assets_mut()
+                    .set_derived_state(snapshot.id, derived_missing, size_mismatch)
+                {
+                    changed = true;
+                    if derived_missing {
+                        log::warn!(
+                            "asset {} ({}) is missing: {}",
+                            snapshot.id,
+                            snapshot.name,
+                            snapshot.path().display()
+                        );
+                    } else if let AssetExistence::SizeMismatch { actual_size } = existence {
+                        log::warn!(
+                            "asset {} ({}) size changed: {} (fingerprint {} bytes, actual {} bytes)",
+                            snapshot.id,
+                            snapshot.name,
+                            snapshot.path().display(),
+                            snapshot
+                                .fingerprint
+                                .as_ref()
+                                .map(|fingerprint| fingerprint.size)
+                                .unwrap_or(0),
+                            actual_size
+                        );
+                    }
+                }
+            }
+        }
+        if corrected {
+            state.project_dirty.store(true, Ordering::SeqCst);
+        }
+        if changed {
+            broadcast_asset_updates(&state);
+        }
+    });
+}
+
+/// パスに対応するアセットを導出 Missing にします。
+///
+/// ストリーム初期化が死んだパスで失敗したときに呼び、開く時の
+/// 存在チェックをすり抜けた（セッション中に消えた）欠落を拾います。
+pub fn mark_asset_missing_by_path(state: &ServerState, path: &Path) {
+    let changed = {
+        let Ok(mut project_guard) = state.project.write_or_err() else {
+            return;
+        };
+        let Some(project) = project_guard.as_mut() else {
+            return;
+        };
+        let Some(id) = project.assets().resolve_by_path(path) else {
+            return;
+        };
+        let changed = project.assets_mut().set_derived_state(id, true, false);
+        if changed {
+            log::warn!("asset {id} is missing: {}", path.display());
+        }
+        changed
+    };
+    if changed {
+        broadcast_asset_updates(state);
     }
 }
 
