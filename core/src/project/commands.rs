@@ -16,6 +16,22 @@ use esotereel_lib::{
 
 use crate::project::{clip_add_core, clip_move_mul_core, clip_resize_core};
 
+/// クリップ実体が読み込まれていることを保証します。
+///
+/// 配置が無ければ `ClipNotFound`、チャンク読み込みに失敗すればその
+/// エラーをそのまま返します（未読みクリップを「存在しない」と
+/// 誤報しないため）。
+fn ensure_clip_body(
+    timeline: &mut esotereel_lib::project::Timeline,
+    clip_id: ClipId,
+) -> anyhow::Result<()> {
+    if timeline.get_placement(clip_id).is_none() {
+        return Err(EsotereelError::ClipNotFound(clip_id).into());
+    }
+    timeline.ensure_clip_loaded(clip_id)?;
+    Ok(())
+}
+
 pub fn command_to_history(
     project: &mut Project,
     timeline_id: TimelineId,
@@ -30,23 +46,27 @@ pub fn command_to_history(
             let entries: anyhow::Result<Vec<_>> = clips
                 .into_iter()
                 .map(|ctx| -> anyhow::Result<ClipMoveHistoryCtx> {
-                    let (clip, layer) = timeline
-                        .get_clip_and_layer(ctx.clip_id)
+                    // 位置・長さ・レイヤーは配置側にあるため、実体を
+                    // 読み込まなくても履歴が作れる（遅延読み込み対応）。
+                    let placement = timeline
+                        .get_placement(ctx.clip_id)
                         .ok_or(EsotereelError::ClipNotFound(ctx.clip_id))?;
 
                     // ステールネス検出：クライアントが認識しているベース値とサーバー現在値を比較
-                    if clip.position != ctx.base_position || clip.duration != ctx.base_duration {
+                    if placement.position != ctx.base_position
+                        || placement.duration != ctx.base_duration
+                    {
                         anyhow::bail!(
                             "stale move request for clip {}: client base ({}, {}) != server current ({}, {})",
-                            ctx.clip_id, ctx.base_position, ctx.base_duration, clip.position, clip.duration
+                            ctx.clip_id, ctx.base_position, ctx.base_duration, placement.position, placement.duration
                         );
                     }
 
                     Ok(ClipMoveHistoryCtx {
                         clip_id: ctx.clip_id,
-                        old_position: clip.position,
-                        old_duration: clip.duration,
-                        old_layer_id: layer,
+                        old_position: placement.position,
+                        old_duration: placement.duration,
+                        old_layer_id: placement.layer_id,
                         new_position: ctx.new_position,
                         new_duration: ctx.new_duration,
                         new_layer_id: ctx.new_layer_id,
@@ -63,26 +83,30 @@ pub fn command_to_history(
             let entries: anyhow::Result<Vec<_>> = clips
                 .into_iter()
                 .map(|ctx| -> anyhow::Result<ClipResizeHistoryCtx> {
-                    let clip = timeline
-                        .get_clip(ctx.clip_id)
+                    // 位置・長さは配置側にあるため、実体を読み込まなくても
+                    // 履歴が作れる（遅延読み込み対応）。
+                    let placement = timeline
+                        .get_placement(ctx.clip_id)
                         .ok_or(EsotereelError::ClipNotFound(ctx.clip_id))?;
 
                     // ステールネス検出：クライアントが認識しているベース値とサーバー現在値を比較
-                    if clip.position != ctx.base_position || clip.duration != ctx.base_duration {
+                    if placement.position != ctx.base_position
+                        || placement.duration != ctx.base_duration
+                    {
                         anyhow::bail!(
                             "stale resize request for clip {}: client base ({}, {}) != server current ({}, {})",
-                            ctx.clip_id, ctx.base_position, ctx.base_duration, clip.position, clip.duration
+                            ctx.clip_id, ctx.base_position, ctx.base_duration, placement.position, placement.duration
                         );
                     }
 
-                    let position_delta = ctx.new_position - clip.position;
-                    let duration_delta = ctx.new_duration - clip.duration;
+                    let position_delta = ctx.new_position - placement.position;
+                    let duration_delta = ctx.new_duration - placement.duration;
 
                     Ok(ClipResizeHistoryCtx {
                         clip_id: ctx.clip_id,
                         left_edge: ctx.left_edge,
-                        old_position: clip.position,
-                        old_duration: clip.duration,
+                        old_position: placement.position,
+                        old_duration: placement.duration,
                         new_position: ctx.new_position,
                         new_duration: ctx.new_duration,
                         position_delta,
@@ -150,8 +174,10 @@ pub fn command_to_history(
         }
         CommandRequest::SetClipShaderStack { clip_id, stack } => {
             let timeline = project
-                .timeline_ref(timeline_id)
+                .timeline_mut(timeline_id)
                 .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+            // 旧スタックは実体側にあるため、先に読み込む。
+            ensure_clip_body(timeline, clip_id)?;
 
             let clip = timeline
                 .get_clip(clip_id)
@@ -169,8 +195,10 @@ pub fn command_to_history(
             value,
         } => {
             let timeline = project
-                .timeline_ref(timeline_id)
+                .timeline_mut(timeline_id)
                 .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+            // 旧値は実体側にあるため、先に読み込む。
+            ensure_clip_body(timeline, clip_id)?;
 
             let clip = timeline
                 .get_clip(clip_id)
@@ -200,8 +228,10 @@ pub fn command_to_history(
                 anyhow::bail!("core parameter `{key}` is supplied by lib and cannot be edited");
             }
             let timeline = project
-                .timeline_ref(timeline_id)
+                .timeline_mut(timeline_id)
                 .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+            // 旧値は実体側にあるため、先に読み込む。
+            ensure_clip_body(timeline, clip_id)?;
 
             let clip = timeline
                 .get_clip(clip_id)
@@ -347,6 +377,7 @@ pub fn execute_command(
                 .timeline_mut(timeline_id)
                 .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
 
+            ensure_clip_body(timeline, *clip_id)?;
             let clip = timeline
                 .get_clip_mut(*clip_id)
                 .ok_or(EsotereelError::ClipNotFound(*clip_id))?;
@@ -364,6 +395,7 @@ pub fn execute_command(
                 .timeline_mut(timeline_id)
                 .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
 
+            ensure_clip_body(timeline, *clip_id)?;
             let clip = timeline
                 .get_clip_mut(*clip_id)
                 .ok_or(EsotereelError::ClipNotFound(*clip_id))?;
@@ -389,6 +421,7 @@ pub fn execute_command(
                 .timeline_mut(timeline_id)
                 .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
 
+            ensure_clip_body(timeline, *clip_id)?;
             let clip = timeline
                 .get_clip_mut(*clip_id)
                 .ok_or(EsotereelError::ClipNotFound(*clip_id))?;
@@ -511,6 +544,7 @@ pub fn execute_command_undo(
                 .timeline_mut(timeline_id)
                 .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
 
+            ensure_clip_body(timeline, clip_id)?;
             let clip = timeline
                 .get_clip_mut(clip_id)
                 .ok_or(EsotereelError::ClipNotFound(clip_id))?;
@@ -529,6 +563,7 @@ pub fn execute_command_undo(
                 .timeline_mut(timeline_id)
                 .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
 
+            ensure_clip_body(timeline, clip_id)?;
             let clip = timeline
                 .get_clip_mut(clip_id)
                 .ok_or(EsotereelError::ClipNotFound(clip_id))?;
@@ -555,6 +590,7 @@ pub fn execute_command_undo(
                 .timeline_mut(timeline_id)
                 .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
 
+            ensure_clip_body(timeline, clip_id)?;
             let clip = timeline
                 .get_clip_mut(clip_id)
                 .ok_or(EsotereelError::ClipNotFound(clip_id))?;

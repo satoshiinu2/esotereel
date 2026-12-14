@@ -52,6 +52,12 @@ pub(crate) fn clip_move_mul_core(
         // クリップの取り出し処理
         // remove_clip_by_id が所属レイヤーの検索・除去・Clip実体の取り出しを一括でやってくれる
         for ctx in moved_clips {
+            // 未読みクリップの取り出し失敗（読み込みエラー）を
+            // 「存在しない」として黙って飛ばさない。
+            if timeline.get_placement(ctx.clip_id).is_none() {
+                return Err(EsotereelError::ClipNotFound(ctx.clip_id).into());
+            }
+            timeline.ensure_clip_loaded(ctx.clip_id)?;
             if let Some((clip, src_layer_id)) = timeline.remove_clip_by_id(ctx.clip_id) {
                 let original_position = clip.position();
                 let original_duration = clip.duration;
@@ -140,8 +146,9 @@ pub(crate) fn clip_resize_core(
             .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
         let exclude_ids: Vec<_> = resized_clips.iter().map(|c| c.clip_id).collect();
         for ctx in resized_clips {
-            let (_, layer_id) = timeline
-                .get_clip_and_layer(ctx.clip_id)
+            // レイヤーは配置側で分かるため、実体読み込みは不要。
+            let layer_id = timeline
+                .layer_of_clip(ctx.clip_id)
                 .ok_or(EsotereelError::ClipNotFound(ctx.clip_id))?;
             if !timeline.can_place_clip_at(
                 layer_id,
@@ -161,6 +168,8 @@ pub(crate) fn clip_resize_core(
     // クリップの取り出し処理
     let mut extracted = Vec::new();
     for ctx in resized_clips {
+        // 読み込み失敗を ClipNotFound と誤報しない。
+        timeline.ensure_clip_loaded(ctx.clip_id)?;
         let (clip, layer_id) = timeline
             .remove_clip_by_id(ctx.clip_id)
             .ok_or(EsotereelError::ClipNotFound(ctx.clip_id))?;
