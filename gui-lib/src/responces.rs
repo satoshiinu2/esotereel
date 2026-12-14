@@ -18,7 +18,7 @@ use esotereel_lib::{
         layer_outline::{Meta, OutlineNode},
         timeline::TimelineMeta,
     },
-    responces::ArchivedResponse,
+    responces::{ArchivedResponse, AssetSearchOutcome},
     util::result::{EsotereelError, EsotereelResult, LockExt},
 };
 use log::info;
@@ -617,6 +617,15 @@ pub fn on_responce_recveve(
                     let _ = project.assets_mut().remove(*id);
                 }
             }
+            (state.gui_callbacks.on_assets_changed)();
+        }
+        ArchivedResponse::AssetSearchResult { outcomes } => {
+            let outcomes: Vec<AssetSearchOutcome> = deserialize_validated(outcomes);
+            info!("asset search result received: {} outcomes", outcomes.len());
+            if let Ok(mut slot) = state.asset_search_result.lock() {
+                *slot = Some(outcomes);
+            }
+            // 結果の取り出しはアセット一覧の再表示に相乗りする。
             (state.gui_callbacks.on_assets_changed)();
         }
     }

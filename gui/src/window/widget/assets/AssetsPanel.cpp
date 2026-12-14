@@ -93,15 +93,24 @@ class AssetTableWidget : public QTableWidget {
 };
 
 
-QString stateText(uint8_t availability) {
-    switch (availability) {
+QString stateText(const AssetEntry &entry) {
+    QString text;
+    switch (entry.availability) {
     case 1:
-        return QStringLiteral("Managed");
+        text = QStringLiteral("Managed");
+        break;
     case 2:
-        return QStringLiteral("Missing");
+        text = QStringLiteral("Missing");
+        break;
     default:
-        return QStringLiteral("External");
+        text = QStringLiteral("External");
+        break;
     }
+    if (entry.sizeMismatch) {
+        // その場で編集・差し替えされた可能性の警告。
+        text += QStringLiteral(" (modified)");
+    }
+    return text;
 }
 
 QString sizeText(const std::optional<uint64_t> &size) {
@@ -177,10 +186,12 @@ AssetsPanel::AssetsPanel(ClientState *state, QWidget *parent) : QWidget(parent),
     removeButton = new QPushButton(tr("Remove"));
     relinkButton = new QPushButton(tr("Relink..."));
     convertButton = new QPushButton(tr("Convert to Managed"));
+    findMissingButton = new QPushButton(tr("Find Missing..."));
     buttonLayout->addWidget(renameButton);
     buttonLayout->addWidget(removeButton);
     buttonLayout->addWidget(relinkButton);
     buttonLayout->addWidget(convertButton);
+    buttonLayout->addWidget(findMissingButton);
     mainLayout->addLayout(buttonLayout);
 
     connect(table, &QTableWidget::itemSelectionChanged, this, &AssetsPanel::updateButtonStates);
@@ -188,6 +199,7 @@ AssetsPanel::AssetsPanel(ClientState *state, QWidget *parent) : QWidget(parent),
     connect(removeButton, &QPushButton::clicked, this, &AssetsPanel::onRemoveClicked);
     connect(relinkButton, &QPushButton::clicked, this, &AssetsPanel::onRelinkClicked);
     connect(convertButton, &QPushButton::clicked, this, &AssetsPanel::onConvertClicked);
+    connect(findMissingButton, &QPushButton::clicked, this, &AssetsPanel::onFindMissingClicked);
 
     updateButtonStates();
     reload();
@@ -207,7 +219,7 @@ void AssetsPanel::reload() {
         auto *nameItem = new QTableWidgetItem(entry.name);
         nameItem->setToolTip(entry.path);
         table->setItem(row, 0, nameItem);
-        table->setItem(row, 1, new QTableWidgetItem(stateText(entry.availability)));
+        table->setItem(row, 1, new QTableWidgetItem(stateText(entry)));
         auto *sizeItem = new QTableWidgetItem(sizeText(entry.fingerprintSize));
         sizeItem->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
         table->setItem(row, 2, sizeItem);
@@ -215,6 +227,7 @@ void AssetsPanel::reload() {
                        new QTableWidgetItem(entry.inUse ? QString() : tr("Unused")));
     }
     updateButtonStates();
+    consumeSearchResult();
 }
 
 void AssetsPanel::dragEnterEvent(QDragEnterEvent *event) {
@@ -315,10 +328,18 @@ void AssetsPanel::updateButtonStates() {
     const AssetEntry *entry = selectedEntry();
     renameButton->setEnabled(entry != nullptr);
     removeButton->setEnabled(entry != nullptr);
-    relinkButton->setEnabled(entry != nullptr && entry->availability == 2);
+    // 差し替えは Missing でなくてもできる（ユーザー側の手動差し替え）。
+    relinkButton->setEnabled(entry != nullptr);
     // 変換できるのは実ファイルがある External だけ。Managed と
     // Missing はボタン自体を無効にし、サーバー側でも失敗として返す。
     convertButton->setEnabled(entry != nullptr && entry->availability == 0);
+    bool anyMissing = false;
+    for (const AssetEntry &candidate : entries) {
+        if (candidate.availability == 2) {
+            anyMissing = true;
+        }
+    }
+    findMissingButton->setEnabled(anyMissing);
 }
 
 void AssetsPanel::onRenameClicked() {
@@ -357,11 +378,13 @@ void AssetsPanel::onRemoveClicked() {
 
 void AssetsPanel::onRelinkClicked() {
     const AssetEntry *entry = selectedEntry();
-    if (!entry || entry->availability != 2) {
+    if (!entry) {
         return;
     }
     const QString startDir = QFileInfo(entry->path).absolutePath();
-    const QString path = QFileDialog::getOpenFileName(this, tr("Relink Asset"), startDir);
+    const QString title =
+        entry->availability == 2 ? tr("Relink Asset") : tr("Replace Asset File");
+    const QString path = QFileDialog::getOpenFileName(this, title, startDir);
     if (path.isEmpty()) {
         return;
     }
@@ -374,6 +397,81 @@ void AssetsPanel::onConvertClicked() {
         return;
     }
     state->requests().convertAssetToManaged(entry->id);
+}
+
+
+void AssetsPanel::onFindMissingClicked() {
+    QMessageBox box(this);
+    box.setWindowTitle(tr("Find Missing Assets"));
+    box.setText(tr("Search the server's filesystem for the missing asset files?\n"
+                   "The folders the files used to be in and the project folder are "
+                   "searched. Files whose size and hash match exactly are relinked "
+                   "automatically."));
+    QPushButton *searchButton = box.addButton(tr("Search"), QMessageBox::AcceptRole);
+    QPushButton *folderButton = box.addButton(tr("Choose Folder..."), QMessageBox::ActionRole);
+    box.addButton(QMessageBox::Cancel);
+    box.exec();
+    if (box.clickedButton() == searchButton) {
+        state->requests().searchMissingAssets(QString());
+    } else if (box.clickedButton() == folderButton) {
+        const QString folder = QFileDialog::getExistingDirectory(
+            this, tr("Folder to Search (on the Server)"));
+        if (!folder.isEmpty()) {
+            state->requests().searchMissingAssets(folder);
+        }
+    }
+}
+
+void AssetsPanel::consumeSearchResult() {
+    if (showingSearchResult) {
+        return;
+    }
+    auto result = Assets::takeSearchResult(state);
+    if (result.isError() || !result.unwrap().has_value()) {
+        return;
+    }
+    const QVector<AssetSearchOutcome> outcomes = result.unwrap().value();
+    showingSearchResult = true;
+
+    auto nameFor = [this](const std::array<uint8_t, 16> &id) {
+        for (const AssetEntry &entry : entries) {
+            if (entry.id == id) {
+                return entry.name;
+            }
+        }
+        return tr("(unknown asset)");
+    };
+
+    QStringList summary;
+    for (const AssetSearchOutcome &outcome : outcomes) {
+        if (outcome.status == 0) {
+            summary.append(tr("%1: relinked to %2").arg(nameFor(outcome.id), outcome.path));
+            for (const QString &also : outcome.alsoFound) {
+                summary.append(tr("    identical copy also found: %1").arg(also));
+            }
+        } else if (outcome.status == 2) {
+            summary.append(tr("%1: not found").arg(nameFor(outcome.id)));
+        }
+    }
+    if (!summary.isEmpty()) {
+        QMessageBox::information(this, tr("Find Missing Assets"), summary.join(QStringLiteral("\n")));
+    }
+
+    // 証明できなかった候補は、1アセットずつ選んでもらう。
+    for (const AssetSearchOutcome &outcome : outcomes) {
+        if (outcome.status != 1 || outcome.candidates.isEmpty()) {
+            continue;
+        }
+        bool ok = false;
+        const QString chosen = QInputDialog::getItem(
+            this, tr("Relink Asset"),
+            tr("Possible matches for %1 (not verified by hash):").arg(nameFor(outcome.id)),
+            outcome.candidates, 0, false, &ok);
+        if (ok && !chosen.isEmpty()) {
+            state->requests().relinkAsset(outcome.id, chosen);
+        }
+    }
+    showingSearchResult = false;
 }
 
 } // namespace esotereel::window

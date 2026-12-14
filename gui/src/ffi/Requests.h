@@ -35,6 +35,9 @@ class Requests {
     void removeAsset(const std::array<uint8_t, 16> &assetId);
     void relinkAsset(const std::array<uint8_t, 16> &assetId, const QString &path);
     void convertAssetToManaged(const std::array<uint8_t, 16> &assetId);
+    // 欠落アセットの再発見検索を要求する。folder が空なら既定
+    // ルートだけを検索する。フォルダはサーバー側のパス。
+    void searchMissingAssets(const QString &folder);
     void loadStream(QString path) noexcept;
     void fetchFrame(TimelineId timelineIdx, TimelineTick playhead,
                     std::pair<TimelineTick, TimelineTick> visible_range) noexcept;

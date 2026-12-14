@@ -89,6 +89,11 @@ pub struct ClientState {
     /// エントリ本体とは別に保持します。
     pub synced_assets_in_use: Arc<Mutex<HashSet<AssetRef>>>,
 
+    /// 欠落アセット再発見検索の直近の結果。GUI が取り出して
+    /// 候補確認ダイアログに使う（取り出すと空になる）。
+    pub asset_search_result:
+        Arc<Mutex<Option<Vec<esotereel_lib::responces::AssetSearchOutcome>>>>,
+
     /// サーバーが現在開いているプロジェクトフォルダ（開く／保存の
     /// 応答で更新される）。プロジェクト設定タブの編集先に使う。
     pub current_project_folder: Arc<RwLock<Option<String>>>,
@@ -185,6 +190,7 @@ impl ClientState {
             autosave_generations: Arc::new(Mutex::new(Vec::new())),
             synced_assets: Arc::new(Mutex::new(Vec::new())),
             synced_assets_in_use: Arc::new(Mutex::new(HashSet::new())),
+            asset_search_result: Arc::new(Mutex::new(None)),
             current_project_folder: Arc::new(RwLock::new(None)),
             previous_session_abnormal,
             session_marker,

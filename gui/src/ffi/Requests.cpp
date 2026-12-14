@@ -83,6 +83,12 @@ void Requests::convertAssetToManaged(const std::array<uint8_t, 16> &assetId) {
     esotereel_gui_helper::req_convert_asset_to_managed(ptr_network, toCAssetRef(assetId));
 }
 
+void Requests::searchMissingAssets(const QString &folder) {
+    QByteArray folderUtf8 = folder.toUtf8();
+    esotereel_gui_helper::req_search_missing_assets(ptr_network,
+                                                   StringView::fromQUtf8String(folderUtf8));
+}
+
 void Requests::loadStream(QString path) noexcept {
     QByteArray pathUtf8 = path.toUtf8();
     auto pathView = StringView::fromQUtf8String(pathUtf8);

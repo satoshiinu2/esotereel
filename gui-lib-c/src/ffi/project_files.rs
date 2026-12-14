@@ -506,8 +506,10 @@ pub extern "C" fn client_mark_clean_exit(ptr_state: *const ClientStateHandle) ->
 
 /// 同期済みアセット1件です。`id` は UUID を文字列化せずバイト列の
 /// まま渡します。`availability` は所在の種別で、0=External、
-/// 1=Managed、2=Missing。`path` は種別に応じたパス
-/// （Missing では以前のパス）です。
+/// 1=Managed、2=Missing（存在チェックで導出した欠落も含む）。
+/// `path` は種別に応じたパス（Missing では以前のパス）です。
+/// `size_mismatch` は実ファイルのサイズが fingerprint と食い違う
+/// 警告状態です。
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct CAssetEntry {
@@ -518,6 +520,7 @@ pub struct CAssetEntry {
     pub fingerprint_size: FfiOption<u64>,
     pub has_fingerprint_hash: bool,
     pub in_use: bool,
+    pub size_mismatch: bool,
 }
 
 pub type CAssetEntryArrayResult = FfiResult<FfiArray<CAssetEntry>>;
@@ -548,6 +551,12 @@ pub extern "C" fn client_synced_assets(
                     AssetAvailability::Available(AssetLocation::Managed { path }) => (1, path),
                     AssetAvailability::Missing { previous_path } => (2, previous_path),
                 };
+                // 存在チェックで導出した欠落も Missing として見せる。
+                let availability = if entry.derived_missing {
+                    2
+                } else {
+                    availability
+                };
                 CAssetEntry {
                     id: CAssetRef {
                         bytes: *entry.id.as_bytes(),
@@ -563,6 +572,7 @@ pub extern "C" fn client_synced_assets(
                         .as_ref()
                         .is_some_and(|fingerprint| fingerprint.hash.is_some()),
                     in_use: in_use.contains(&entry.id),
+                    size_mismatch: entry.size_mismatch,
                 }
             })
             .collect();
@@ -570,6 +580,108 @@ pub extern "C" fn client_synced_assets(
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state))) {
         Ok(Ok(v)) => FfiResult::ok(v),
+        Ok(Err(e)) => FfiResult::err(e),
+        Err(panic) => FfiResult::err_panic(panic),
+    }
+}
+
+/// 欠落アセットの再発見検索を要求します。`folder` が空文字列なら
+/// 既定ルート（以前のパスのディレクトリとプロジェクトフォルダ）
+/// だけを検索します。フォルダはサーバー側のパスです。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn req_search_missing_assets(
+    ptr_state: *const ClientStateHandle,
+    folder: FfiStringView,
+) -> FfiResultVoid {
+    fn inner(ptr_state: *const ClientStateHandle, folder: FfiStringView) -> anyhow::Result<()> {
+        check_ptr(ptr_state)?;
+        let folder = folder.as_str()?.to_string();
+        network_of(ptr_state).send(&Request::SearchMissingAssets {
+            asset_id: None,
+            folder: (!folder.is_empty()).then_some(folder),
+        });
+        Ok(())
+    }
+    match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, folder))) {
+        Ok(r) => FfiResultVoid::from_result(r),
+        Err(panic) => FfiResultVoid::err_panic(panic),
+    }
+}
+
+/// 再発見検索の1アセット分の結果です。`status` は 0=自動付け替え
+/// 済み（`path` が新しい所在、`also_found` は同じ内容の他の
+/// コピー）、1=候補あり（`candidates` からユーザーが選ぶ）、
+/// 2=見つからなかった、です。
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CAssetSearchOutcome {
+    pub id: CAssetRef,
+    pub status: u8,
+    pub path: FfiOwnedString,
+    pub candidates: FfiArray<FfiOwnedString>,
+    pub also_found: FfiArray<FfiOwnedString>,
+}
+
+pub type CAssetSearchResultResult = FfiResult<FfiOption<FfiArray<CAssetSearchOutcome>>>;
+
+/// 再発見検索の結果を取り出します（取り出すと空になります）。
+/// 結果がまだ無ければ空の Option を返します。
+#[unsafe(no_mangle)]
+pub extern "C" fn client_take_asset_search_result(
+    ptr_state: *const ClientStateHandle,
+) -> CAssetSearchResultResult {
+    fn inner(
+        ptr_state: *const ClientStateHandle,
+    ) -> anyhow::Result<Option<FfiArray<CAssetSearchOutcome>>> {
+        use esotereel_lib::responces::AssetSearchStatus;
+
+        check_ptr(ptr_state)?;
+        let state = state_of(ptr_state);
+        let outcomes = state
+            .asset_search_result
+            .lock()
+            .map_err(|_| anyhow::anyhow!("asset search result lock poisoned"))?
+            .take();
+        let Some(outcomes) = outcomes else {
+            return Ok(None);
+        };
+        let outcomes: Vec<CAssetSearchOutcome> = outcomes
+            .into_iter()
+            .map(|outcome| {
+                let (status, path, candidates, also_found) = match outcome.status {
+                    AssetSearchStatus::Relinked { path, also_found } => {
+                        (0, path, Vec::new(), also_found)
+                    }
+                    AssetSearchStatus::Candidates { paths } => {
+                        (1, String::new(), paths, Vec::new())
+                    }
+                    AssetSearchStatus::NotFound => (2, String::new(), Vec::new(), Vec::new()),
+                };
+                CAssetSearchOutcome {
+                    id: CAssetRef {
+                        bytes: *outcome.asset_id.as_bytes(),
+                    },
+                    status,
+                    path: FfiOwnedString::from_string(path),
+                    candidates: FfiArray::from_vec(
+                        candidates
+                            .into_iter()
+                            .map(FfiOwnedString::from_string)
+                            .collect(),
+                    ),
+                    also_found: FfiArray::from_vec(
+                        also_found
+                            .into_iter()
+                            .map(FfiOwnedString::from_string)
+                            .collect(),
+                    ),
+                }
+            })
+            .collect();
+        Ok(Some(FfiArray::from_vec(outcomes)))
+    }
+    match catch_unwind(AssertUnwindSafe(|| inner(ptr_state))) {
+        Ok(Ok(v)) => FfiResult::ok(FfiOption::from(v)),
         Ok(Err(e)) => FfiResult::err(e),
         Err(panic) => FfiResult::err_panic(panic),
     }
