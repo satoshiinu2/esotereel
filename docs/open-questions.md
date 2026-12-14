@@ -26,21 +26,19 @@
 ## 2. プロジェクト保存/読み込み
 
 ### 現状
-- 部品（`Timeline`、`Clip`、`IdGenerator`）は serde 対応済みだが、`Project` 本体と `AssetRegistry` は serde 未対応で、Project 全体をシリアライズできない
-- `lib/src/project/save.rs` は空（モジュール宣言のみ）で、master に保存/読み込みの実装は無い。GUI側の保存/読み込みUIも無い
-- 実装は未マージの `feat/project-save-load` ブランチにのみある。同ブランチで決まっていること: フォーマットはバージョン付きJSON（v1、エンベロープ `{version, project}`）、未対応バージョンはエラーで拒否、メディアパスは絶対パスのまま相対化しない、圧縮はしない
+- フォルダ形式で実装済み（`lib/src/project/save.rs`）。`project.json`（version、プロジェクト ID、timeline 一覧、assets レジストリ）、`timelines/<id>/timeline.json`（tps、outline、レイヤー定義、チャンクマニフェスト）、`timelines/<id>/overview.json`（全クリップの配置）、`timelines/<id>/chunks/<n>.json`（クリップ実体）からなる。フォーマット仕様の正は `save.rs` 冒頭コメントとバージョン履歴コメントにある
+- 現行フォーマットは 1.2.0。チャンクマニフェストの `deleted_clips` フラグにより、未ロードチャンクのファイルを保存時に引き継げる
+- オートセーブは Word 式で、プロジェクトフォルダを汚さず `data_dir/autosave/<project_id>/` に世代アーカイブを書く
+- 読み込みは現行、全チャンク実体を即時読み込みする。遅延読み込みは 2026-12-14 に設計決定済みで未実装（`docs/architecture/lazy-chunk-loading.md`）
 
 ### 不明点
-- **ブランチ実装の採否**: `feat/project-save-load` の実装を採るかどうか（マージ判断）
-- **保存対象**: Project全体か、メタデータのみか？（ブランチ実装は Project 全体）
-- **メディアファイルのパス管理**: 絶対パスのままか、相対化するか？
-- **外部ファイルの扱い**: メディアファイルのコピー/リンクは？
-- **GUI配線**: 保存/読み込みUIの形は？
+- **遅延読み込みの実装**: 設計は決定済み（上記メモ）。実装時期と切り分けが残る
+- **Save As 別フォルダ／オートセーブの force-load 廃止**: 引き継ぎチャンクファイルのコピー方式が候補で未実施
 
 ### 影響範囲
 - `lib/src/project/save.rs`
-- `lib/src/project/project.rs`
-- GUI側の保存/読み込みUI
+- `core/src/save/`
+- `docs/architecture/lazy-chunk-loading.md`
 
 ---
 
@@ -329,7 +327,7 @@
 ## 優先度分類
 
 ### 高優先度（実装ブロッカー）
-1. プロジェクト保存/読み込み（§2）
+1. チャンク実体の遅延読み込み（§2、設計決定済み・未実装）
 
 ### 中優先度（機能完全性）
 2. エクスポート機能（§3）
