@@ -654,7 +654,6 @@ pub fn handle_save_project(state: &ServerState, client_id: u32, overwrite: bool)
             .as_mut()
             .ok_or(EsotereelError::ProjectNotFound)?;
         guard_foreign_project(&folder, project.id(), overwrite)?;
-        project.ensure_all_chunks_loaded()?;
         save_project(project, &folder)?;
         Ok(folder)
     })();
@@ -671,7 +670,6 @@ pub fn handle_save_project_as(state: &ServerState, client_id: u32, path: &str, o
             .ok_or(EsotereelError::ProjectNotFound)?;
         let current = state.project_folder.read_or_err()?.clone();
         if current.as_deref() == Some(target.as_path()) {
-            project.ensure_all_chunks_loaded()?;
             save_project(project, &target)?;
             return Ok(target);
         }
@@ -804,7 +802,6 @@ pub fn handle_restore_autosave_generation(
             convert_legacy_media_sources(&mut project, &loader);
         }
         let folder = temp_project_folder(state, project.id())?;
-        project.ensure_all_chunks_loaded()?;
         save_project(&project, &folder)?;
         project.attach_folder_chunk_stores(&folder);
         Ok((project, folder))
