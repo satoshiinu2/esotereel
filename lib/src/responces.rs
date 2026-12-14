@@ -155,6 +155,34 @@ pub enum Response {
         in_use: Vec<AssetRef>,
         removed: Vec<AssetRef>,
     },
+    /// 欠落アセット再発見検索の結果（要求したクライアント宛て）。
+    AssetSearchResult {
+        outcomes: Vec<AssetSearchOutcome>,
+    },
+}
+
+/// 再発見検索の1アセット分の結果です。
+#[derive(Archive, Deserialize, Serialize)]
+#[archive_attr(derive(CheckBytes))]
+pub struct AssetSearchOutcome {
+    pub asset_id: AssetRef,
+    pub status: AssetSearchStatus,
+}
+
+#[derive(Archive, Deserialize, Serialize)]
+#[archive_attr(derive(CheckBytes))]
+pub enum AssetSearchStatus {
+    /// size と hash の完全一致で自動付け替え済みです。
+    /// `also_found` は同じ内容の他のコピー（複数一致した場合）。
+    Relinked {
+        path: String,
+        also_found: Vec<String>,
+    },
+    /// 同一ファイルとは証明できない候補です。ユーザーが選んで
+    /// 通常の Relink で付け替えます。
+    Candidates { paths: Vec<String> },
+    /// 候補が見つかりませんでした。
+    NotFound,
 }
 
 #[cfg(test)]

@@ -106,4 +106,13 @@ pub enum Request {
     /// 所在を Managed へ切り替える。既に Managed のものと
     /// Missing のものは失敗する。
     ConvertAssetToManaged { asset_id: String },
+    /// 欠落アセットをサーバーのファイルシステムから再発見検索する。
+    /// `asset_id` が無ければ欠落中の全アセットが対象。検索ルートは
+    /// 以前のパスのディレクトリとプロジェクトフォルダで、`folder`
+    /// があればその配下も含める（サーバー側のパス）。size と hash が
+    /// 完全一致したものは自動で付け替え、それ以外は候補として返す。
+    SearchMissingAssets {
+        asset_id: Option<String>,
+        folder: Option<String>,
+    },
 }
