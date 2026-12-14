@@ -99,6 +99,40 @@ pub struct AssetEntry {
 
     /// ファイルの同一性確認用
     pub fingerprint: Option<AssetFingerprint>,
+
+    /// 存在チェックで導出した欠落状態です。`source` が `Available`
+    /// でも実ファイルが無ければ真になります。
+    ///
+    /// 永続化しません（開くたびに存在チェックで導出し直します）。
+    /// 保存されるのは `source` のパスだけなので、導出 Missing のまま
+    /// 保存しても以前のパスは失われず、ファイルが戻れば次回チェックで
+    /// 自動的に Available へ復帰します。
+    #[serde(skip)]
+    pub derived_missing: bool,
+
+    /// 実ファイルはあるが、サイズが fingerprint と食い違っている
+    /// 状態です（その場で編集・差し替えされた可能性）。
+    ///
+    /// こちらも永続化しない導出状態で、警告表示にだけ使います。
+    #[serde(skip)]
+    pub size_mismatch: bool,
+}
+
+impl AssetEntry {
+    /// 実ファイルが使えない状態かどうかを返します。永続化された
+    /// `Missing` と、存在チェックで導出した欠落の両方を含みます。
+    pub fn is_missing(&self) -> bool {
+        matches!(self.source, AssetAvailability::Missing { .. }) || self.derived_missing
+    }
+
+    /// 参照先パスを返します。Missing の場合は以前のパスです。
+    pub fn path(&self) -> &Path {
+        match &self.source {
+            AssetAvailability::Available(AssetLocation::External { path })
+            | AssetAvailability::Available(AssetLocation::Managed { path }) => path,
+            AssetAvailability::Missing { previous_path } => previous_path,
+        }
+    }
 }
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -144,6 +178,8 @@ impl AssetRegistry {
                 path: path.to_path_buf(),
             }),
             fingerprint: fingerprint_for(path),
+            derived_missing: false,
+            size_mismatch: false,
         })
     }
 
@@ -160,6 +196,8 @@ impl AssetRegistry {
             name,
             source: AssetAvailability::Available(AssetLocation::Managed { path }),
             fingerprint,
+            derived_missing: false,
+            size_mismatch: false,
         })
     }
 
@@ -180,7 +218,44 @@ impl AssetRegistry {
             .get_mut(&id)
             .ok_or_else(|| EsotereelError::AssetNotFound(id))?;
         entry.source = AssetAvailability::Available(new_location);
+        entry.derived_missing = false;
+        entry.size_mismatch = false;
         Ok(())
+    }
+
+    /// 再発見で見つかった外部ファイルへ付け替えます。
+    ///
+    /// size と hash の完全一致で同一ファイルと証明済みのため、
+    /// fingerprint は保持します（証明を捨てて再計算し直しません）。
+    /// 表示名も変えません。
+    pub fn relink_found(&mut self, id: AssetRef, path: &Path) -> anyhow::Result<()> {
+        self.relink(
+            id,
+            AssetLocation::External {
+                path: path.to_path_buf(),
+            },
+        )
+    }
+
+    /// 存在チェックの結果を導出状態へ反映します。
+    ///
+    /// 状態が変わった場合だけ `true` を返します（配信の要否判定用）。
+    /// 永続化される `source` は触りません。
+    pub fn set_derived_state(
+        &mut self,
+        id: AssetRef,
+        derived_missing: bool,
+        size_mismatch: bool,
+    ) -> bool {
+        let Some(entry) = self.entries.get_mut(&id) else {
+            return false;
+        };
+        if entry.derived_missing == derived_missing && entry.size_mismatch == size_mismatch {
+            return false;
+        }
+        entry.derived_missing = derived_missing;
+        entry.size_mismatch = size_mismatch;
+        true
     }
 
     /// 表示名を変更します。
@@ -215,6 +290,8 @@ impl AssetRegistry {
             path: path.to_path_buf(),
         });
         entry.fingerprint = fingerprint_for(path);
+        entry.derived_missing = false;
+        entry.size_mismatch = false;
         Ok(())
     }
 
@@ -266,13 +343,13 @@ impl AssetRegistry {
         if entry.fingerprint.as_ref().and_then(|f| f.hash).is_some() {
             return Ok(false);
         }
-        let path = match &entry.source {
-            AssetAvailability::Available(AssetLocation::External { path })
-            | AssetAvailability::Available(AssetLocation::Managed { path }) => path.clone(),
-            AssetAvailability::Missing { previous_path } => {
-                anyhow::bail!("asset `{id}` is missing (previous path: {previous_path:?})")
-            }
-        };
+        if entry.is_missing() {
+            anyhow::bail!(
+                "asset `{id}` is missing (previous path: {:?})",
+                entry.path()
+            );
+        }
+        let path = entry.path().to_path_buf();
         let hash = hash_file_blake3(&path)?;
         self.set_fingerprint_hash(id, hash)?;
         Ok(true)
@@ -311,14 +388,13 @@ impl AssetRegistry {
             .entries
             .get(&id)
             .ok_or_else(|| EsotereelError::AssetNotFound(id))?;
-        match &entry.source {
-            AssetAvailability::Available(AssetLocation::External { path })
-            | AssetAvailability::Available(AssetLocation::Managed { path }) => Ok(path.as_path()),
-            AssetAvailability::Missing { previous_path } => Err(anyhow::anyhow!(
+        if entry.is_missing() {
+            return Err(anyhow::anyhow!(
                 "Asset is missing, previous path: {:?}",
-                previous_path
-            )),
+                entry.path()
+            ));
         }
+        Ok(entry.path())
     }
 
     /// 外部ファイル（プロジェクト外の実パス）をアセットとして登録し、その `AssetRef` を返す。
@@ -326,7 +402,7 @@ impl AssetRegistry {
     /// 同一パスが既に登録済みなら既存の ID を返す（重複登録を避ける）。
     /// 登録は `External` として行い、ファイルの移動は `relink` で付け替える。
     pub fn get_or_add_external(&mut self, path: &Path) -> anyhow::Result<AssetRef> {
-        if let Some(id) = self
+        let existing = self
             .iter()
             .find(|entry| {
                 matches!(
@@ -336,8 +412,12 @@ impl AssetRegistry {
                         if p == path
                 )
             })
-            .map(|entry| entry.id)
-        {
+            .map(|entry| entry.id);
+        if let Some(id) = existing {
+            // 欠落扱いだったファイルが戻っていたら、導出状態を解く。
+            if path.is_file() {
+                self.set_derived_state(id, false, false);
+            }
             return Ok(id);
         }
 
@@ -353,6 +433,8 @@ impl AssetRegistry {
                 path: path.to_path_buf(),
             }),
             fingerprint: fingerprint_for(path),
+            derived_missing: false,
+            size_mismatch: false,
         };
         self.add(entry)
     }
@@ -402,6 +484,37 @@ pub fn hash_file_blake3(path: &Path) -> std::io::Result<blake3::Hash> {
 /// （ファイルがまだ無い・移動済みの場合、fingerprint は後から埋める）。
 /// hash はここでは計算せず、アップロード経路の incremental 計算や
 /// バックグラウンドでの後埋めに任せます。
+/// 存在チェックの結果です。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssetExistence {
+    /// 実ファイルがあり、サイズも fingerprint と一致しています
+    /// （fingerprint が無い場合も含みます）。
+    Present,
+    /// 実ファイルがありません（ディレクトリ等も含みます）。
+    Missing,
+    /// 実ファイルはあるが、サイズが fingerprint と食い違っています。
+    SizeMismatch { actual_size: u64 },
+}
+
+/// アセットの実ファイルの存在を stat で確認します。
+///
+/// hash の比較はしません（開くたびの再ハッシュは重いため）。
+/// サイズの食い違いだけを、その場編集・差し替えの警告として拾います。
+pub fn check_asset_existence(entry: &AssetEntry) -> AssetExistence {
+    let metadata = match std::fs::metadata(entry.path()) {
+        Ok(metadata) if metadata.is_file() => metadata,
+        _ => return AssetExistence::Missing,
+    };
+    match &entry.fingerprint {
+        Some(fingerprint) if fingerprint.size != metadata.len() => {
+            AssetExistence::SizeMismatch {
+                actual_size: metadata.len(),
+            }
+        }
+        _ => AssetExistence::Present,
+    }
+}
+
 fn fingerprint_for(path: &Path) -> Option<AssetFingerprint> {
     let size = std::fs::metadata(path).ok()?.len();
     Some(AssetFingerprint { size, hash: None })
