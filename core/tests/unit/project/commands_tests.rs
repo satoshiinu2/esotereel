@@ -592,7 +592,7 @@ fn legacy_source_strings_convert_to_asset_ref_values() {
     // UUID 文字列（登録済み）→ その参照値になる。
     let mut properties = properties_with(FieldValue::String(registered_id.to_string()));
     assert!(crate::project::resolve_source_to_asset_ref(
-        project.assets_mut(),
+        &mut project.assets_mut(),
         &mut properties,
         &source_path
     ));
@@ -604,7 +604,7 @@ fn legacy_source_strings_convert_to_asset_ref_values() {
     // 生パス → 登録してから参照値になり、レジストリで実パスへ解決できる。
     let mut properties = properties_with(FieldValue::String("/tmp/legacy.mp4".to_string()));
     assert!(crate::project::resolve_source_to_asset_ref(
-        project.assets_mut(),
+        &mut project.assets_mut(),
         &mut properties,
         &source_path
     ));
@@ -619,7 +619,7 @@ fn legacy_source_strings_convert_to_asset_ref_values() {
     // 空文字列 → 未設定（nil UUID）になる。
     let mut properties = properties_with(FieldValue::String(String::new()));
     assert!(crate::project::resolve_source_to_asset_ref(
-        project.assets_mut(),
+        &mut project.assets_mut(),
         &mut properties,
         &source_path
     ));
@@ -632,7 +632,7 @@ fn legacy_source_strings_convert_to_asset_ref_values() {
     let unknown_id = uuid::Uuid::new_v4();
     let mut properties = properties_with(FieldValue::String(unknown_id.to_string()));
     assert!(crate::project::resolve_source_to_asset_ref(
-        project.assets_mut(),
+        &mut project.assets_mut(),
         &mut properties,
         &source_path
     ));
@@ -641,7 +641,7 @@ fn legacy_source_strings_convert_to_asset_ref_values() {
     // 既に AssetRef 値なら触らない。
     let mut properties = properties_with(FieldValue::AssetRef(registered_id));
     assert!(!crate::project::resolve_source_to_asset_ref(
-        project.assets_mut(),
+        &mut project.assets_mut(),
         &mut properties,
         &source_path
     ));

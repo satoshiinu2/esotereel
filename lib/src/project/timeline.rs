@@ -8,7 +8,8 @@ use crate::plugin::{NamespacedID, property::PropertyKey};
 use crate::project::TimelineTick;
 use crate::project::change::{ChangeSet, RemovedClipInfo};
 use crate::project::chunk::{
-    Chunk, ChunkId, ChunkPlacement, ChunkResidencyConfig, ChunkState, ChunkStore, chunk_of,
+    Chunk, ChunkBodyLoadHook, ChunkId, ChunkPlacement, ChunkResidencyConfig, ChunkState,
+    ChunkStore, chunk_of,
 };
 use crate::project::clip::Clip;
 use crate::project::clip::ClipBindingValue;
@@ -100,6 +101,12 @@ pub struct Timeline {
     #[serde(skip)]
     chunk_store: Option<Box<dyn ChunkStore>>,
 
+    /// チャンク実体を読み込んだ直後の変換フック（レガシー変換用）。
+    /// 実行時状態なので保存・転送の対象外です。
+    #[with(rkyv::with::Skip)]
+    #[serde(skip)]
+    chunk_body_load_hook: Option<ChunkBodyLoadHook>,
+
     /// チャンクごとのアクセス記録。アンロード判定用で、保存対象外です。
     #[with(rkyv::with::Skip)]
     #[serde(skip)]
@@ -128,6 +135,7 @@ impl Clone for Timeline {
             kind_table: std::sync::Arc::new(Mutex::new(self.kind_table_snapshot())),
             // 実行時状態は持ち越さない。ストアは複製先で付け直す前提。
             chunk_store: None,
+            chunk_body_load_hook: None,
             chunk_activity: Mutex::new(HashMap::new()),
             changes: ChangeSet::default(),
         }
@@ -164,6 +172,7 @@ impl Timeline {
             locator: HashMap::new(),
             kind_table: new_shared_kind_table(),
             chunk_store: None,
+            chunk_body_load_hook: None,
             chunk_activity: Mutex::new(HashMap::new()),
             changes: ChangeSet::default(),
             outline: LayerOutline::default(),
@@ -188,6 +197,7 @@ impl Timeline {
             locator: HashMap::new(),
             kind_table: new_shared_kind_table(),
             chunk_store: None,
+            chunk_body_load_hook: None,
             chunk_activity: Mutex::new(HashMap::new()),
             changes: ChangeSet::default(),
         }
@@ -885,6 +895,11 @@ impl Timeline {
         self.chunk_store = store;
     }
 
+    /// チャンク実体を読み込んだ直後の変換フックを付け替えます。
+    pub fn set_chunk_body_load_hook(&mut self, hook: Option<ChunkBodyLoadHook>) {
+        self.chunk_body_load_hook = hook;
+    }
+
     /// チャンクの読み込み状態を返します。チャンクが無ければ `None`。
     pub fn chunk_state(&self, chunk_id: ChunkId) -> Option<ChunkState> {
         self.chunks.get(&chunk_id).map(|chunk| chunk.state())
@@ -1085,6 +1100,12 @@ impl Timeline {
                     .filter(|(_, clip)| !deleted.contains(&clip.id))
                     .collect();
                 let filtered = clips.len() != before;
+                let mut clips = clips;
+                // レガシー変換フック: 読んだチャンク分だけ変換する。
+                let converted = match &self.chunk_body_load_hook {
+                    Some(hook) => hook.convert(&mut clips),
+                    None => 0,
+                };
                 if let Err(e) = self.validate_loaded_bodies(chunk_id, &clips) {
                     if let Some(chunk) = self.chunks.get_mut(&chunk_id) {
                         chunk.set_state(ChunkState::Unloaded);
@@ -1098,7 +1119,7 @@ impl Timeline {
                     // ここで消す（ファイル側の掃除は dirty 経由の
                     // 書き直し、またはアンロード時の書き出しで行う）。
                     chunk.clear_deleted_clips();
-                    if filtered {
+                    if filtered || converted > 0 {
                         chunk.mark_dirty();
                     } else {
                         chunk.mark_clean();
@@ -1380,6 +1401,7 @@ impl Timeline {
             locator: HashMap::new(),
             kind_table: new_shared_kind_table(),
             chunk_store: None,
+            chunk_body_load_hook: None,
             chunk_activity: Mutex::new(HashMap::new()),
             changes: ChangeSet::default(),
         }

@@ -12,7 +12,7 @@
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, atomic::Ordering},
+    sync::{Arc, Mutex, RwLock, atomic::Ordering},
 };
 
 use esotereel_lib::{
@@ -24,6 +24,7 @@ use esotereel_lib::{
     project::{
         Project,
         asset::{AssetAvailability, AssetEntry, AssetLocation, hash_file_blake3},
+        chunk::ChunkBodyLoadHook,
         autosave::{AutosaveGeneration, list_autosave_generations, restore_autosave_generation},
         clip::get_property_path_from_map,
         ids::{AssetRef, ClipId, TimelineId},
@@ -60,6 +61,11 @@ pub fn install_project(
     project: Project,
     folder: Option<PathBuf>,
 ) -> anyhow::Result<()> {
+    let mut project = project;
+    // 遅延読み込みしたチャンクの旧形式 source は、読み込んだ時点で
+    // その分だけ変換する（未読みチャンクは旧形式のまま残る）。
+    let hook = legacy_conversion_hook(state.common.plugin_loader.clone(), &project);
+    project.set_chunk_body_load_hook(Some(hook));
     let timelines = project.timelines_meta();
     let kind_entries: Vec<String> = project
         .kind_table()
@@ -168,17 +174,9 @@ pub fn used_asset_refs(project: &Project, loader: &PluginLoader) -> HashSet<Asse
     let mut source_paths: HashMap<NamespacedID, Option<PropertyPath>> = HashMap::new();
     for (_, timeline) in project.iter_timelines() {
         for (_, clip) in timeline.iter_clips() {
-            let source_path = source_paths.entry(clip.kind_id.clone()).or_insert_with(|| {
-                loader
-                    .resolve_component_definition(&clip.kind_id)
-                    .ok()
-                    .and_then(|definition| {
-                        definition.member_path(
-                            &ComponentCapability::FrameProvider,
-                            &ComponentCapability::MediaSource,
-                        )
-                    })
-            });
+            let source_path = source_paths
+                .entry(clip.kind_id.clone())
+                .or_insert_with(|| resolve_source_path(loader, &clip.kind_id));
             let Some(source_path) = source_path else {
                 continue;
             };
@@ -194,28 +192,101 @@ pub fn used_asset_refs(project: &Project, loader: &PluginLoader) -> HashSet<Asse
     used
 }
 
+/// チャンク実体を読み込んだ直後に旧形式 source を変換するフックを作ります。
+///
+/// 判定はバージョン番号ではなくデータの形（文字列かどうか）で行い、
+/// 読んだチャンク分だけ変換します。source パスは種別の能力宣言から
+/// 解決し、プロジェクト開始時点で既知の kind は事前に解決しておきます
+/// （読み込み経路で PluginLoader ロックを取り直さないため。未知の kind
+/// はその場で解決します）。ロック順序は Project → PluginLoader →
+/// AssetRegistry で、PluginLoader と AssetRegistry は同時には保持しません。
+fn legacy_conversion_hook(
+    loader: Arc<RwLock<PluginLoader>>,
+    project: &Project,
+) -> ChunkBodyLoadHook {
+    let assets = project.shared_asset_registry();
+    let mut cache: HashMap<NamespacedID, Option<PropertyPath>> = HashMap::new();
+    if let Ok(loader) = loader.read_or_err() {
+        for kind_id in project.kind_table().entries() {
+            cache.insert(kind_id.clone(), resolve_source_path(&loader, kind_id));
+        }
+    }
+    let cache = Mutex::new(cache);
+    ChunkBodyLoadHook::new(move |clips| {
+        // 先に source パスを解決する（PluginLoader ロックはここで手放す）。
+        let mut paths: Vec<Option<PropertyPath>> = Vec::with_capacity(clips.len());
+        {
+            let mut cache = cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            for (_, clip) in clips.iter() {
+                let path = match cache.get(&clip.kind_id) {
+                    Some(path) => path.clone(),
+                    None => {
+                        let resolved = loader
+                            .read_or_err()
+                            .ok()
+                            .and_then(|loader| resolve_source_path(&loader, &clip.kind_id));
+                        cache.insert(clip.kind_id.clone(), resolved.clone());
+                        resolved
+                    }
+                };
+                paths.push(path);
+            }
+        }
+        let mut converted = 0;
+        let mut assets = assets
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for ((_, clip), source_path) in clips.iter_mut().zip(paths.iter()) {
+            let Some(source_path) = source_path else {
+                continue;
+            };
+            if crate::project::resolve_source_to_asset_ref(
+                &mut assets,
+                &mut clip.properties,
+                source_path,
+            ) {
+                converted += 1;
+                log::info!(
+                    "converted legacy string media source of clip {} to an asset reference",
+                    clip.id
+                );
+            }
+        }
+        converted
+    })
+}
+
+/// クリップ種別の能力宣言からメディア source へのパスを解決します。
+fn resolve_source_path(loader: &PluginLoader, kind_id: &NamespacedID) -> Option<PropertyPath> {
+    loader
+        .resolve_component_definition(kind_id)
+        .ok()
+        .and_then(|definition| {
+            definition.member_path(
+                &ComponentCapability::FrameProvider,
+                &ComponentCapability::MediaSource,
+            )
+        })
+}
+
 /// 旧形式（文字列）のメディア source を `AssetRef` 値へ変換します。
 ///
 /// 形式 1.0.0 では source が文字列（UUID 文字列または生パス）で保存されて
 /// いました。変換にはプラグイン定義からのパス解決が要るため、lib の
-/// 読み込みではなく、プロジェクトを開くここで行います。変換は冪等で、
-/// 変換した件数を返します。個々の変換はログに残します。
+/// 読み込みではなく core で行います。対象は常駐しているクリップだけで、
+/// 遅延読み込みで未読みのチャンクは読み込んだ時点でフック
+/// （`legacy_conversion_hook`）が変換します。変換は冪等で、変換した
+/// 件数を返します。個々の変換はログに残します。
 pub fn convert_legacy_media_sources(project: &mut Project, loader: &PluginLoader) -> usize {
     let mut source_paths: HashMap<NamespacedID, Option<PropertyPath>> = HashMap::new();
     let mut targets: Vec<(TimelineId, ClipId, PropertyPath)> = Vec::new();
     for (timeline_id, timeline) in project.iter_timelines() {
         for (clip_id, clip) in timeline.iter_clips() {
-            let source_path = source_paths.entry(clip.kind_id.clone()).or_insert_with(|| {
-                loader
-                    .resolve_component_definition(&clip.kind_id)
-                    .ok()
-                    .and_then(|definition| {
-                        definition.member_path(
-                            &ComponentCapability::FrameProvider,
-                            &ComponentCapability::MediaSource,
-                        )
-                    })
-            });
+            let source_path = source_paths
+                .entry(clip.kind_id.clone())
+                .or_insert_with(|| resolve_source_path(loader, &clip.kind_id));
             let Some(source_path) = source_path else {
                 continue;
             };
@@ -242,7 +313,7 @@ pub fn convert_legacy_media_sources(project: &mut Project, loader: &PluginLoader
             std::mem::take(&mut clip.properties)
         };
         if crate::project::resolve_source_to_asset_ref(
-            project.assets_mut(),
+            &mut project.assets_mut(),
             &mut properties,
             &source_path,
         ) {
@@ -473,8 +544,8 @@ pub fn handle_convert_asset_to_managed(state: &ServerState, client_id: u32, asse
             let project = project_guard
                 .as_ref()
                 .ok_or(EsotereelError::ProjectNotFound)?;
-            let entry = project
-                .assets()
+            let assets = project.assets();
+            let entry = assets
                 .get(id)
                 .ok_or(EsotereelError::AssetNotFound(id))?;
             match &entry.source {
@@ -503,8 +574,8 @@ pub fn handle_convert_asset_to_managed(state: &ServerState, client_id: u32, asse
         let project = project_guard
             .as_mut()
             .ok_or(EsotereelError::ProjectNotFound)?;
-        let entry = project
-            .assets()
+        let assets = project.assets();
+        let entry = assets
             .get(id)
             .ok_or(EsotereelError::AssetNotFound(id))?;
         match &entry.source {
@@ -512,6 +583,7 @@ pub fn handle_convert_asset_to_managed(state: &ServerState, client_id: u32, asse
                 if *path == source_path => {}
             _ => anyhow::bail!("asset {id} changed while it was being converted"),
         }
+        drop(assets);
         project
             .assets_mut()
             .relink(id, AssetLocation::Managed { path: managed_path })?;

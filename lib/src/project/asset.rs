@@ -1,6 +1,7 @@
 use std::{
     collections::{HashMap, hash_map},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 
 use rkyv::{
@@ -99,6 +100,19 @@ pub struct AssetEntry {
 
     /// ファイルの同一性確認用
     pub fingerprint: Option<AssetFingerprint>,
+}
+
+/// プロジェクト全体で共有するアセットレジストリです。
+///
+/// チャンク実体の遅延読み込み時に、レガシー変換フック（core 側）が
+/// プロジェクトの借用を介さずに登録できるよう、kind 表と同じく
+/// 共有ハンドルで持ちます。ロック順序は Project → PluginLoader →
+/// AssetRegistry です（docs/architecture/lock-order.md）。
+pub type SharedAssetRegistry = Arc<Mutex<AssetRegistry>>;
+
+/// 空の共有レジストリを作ります。
+pub fn new_shared_asset_registry() -> SharedAssetRegistry {
+    Arc::new(Mutex::new(AssetRegistry::default()))
 }
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]

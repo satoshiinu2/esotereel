@@ -374,6 +374,37 @@ pub trait ChunkStore: std::fmt::Debug + Send + Sync {
     ) -> EsotereelResult<()>;
 }
 
+/// チャンク実体を読み込んだ直後に呼ばれる変換フックです。
+///
+/// ストレージから返った実体（削除済み実体はフィルタ済み）を受け取り、
+/// その場で書き換えて、変換した件数を返します。旧形式データの
+/// レガシー変換（core 側の文字列 source → `AssetRef`）を、実体を
+/// 読んだチャンク分だけ行うために使います。変換があったチャンクは
+/// dirty になり、次回保存で書き直されます。
+#[derive(Clone)]
+pub struct ChunkBodyLoadHook(
+    std::sync::Arc<dyn Fn(&mut Vec<(LayerId, Clip)>) -> usize + Send + Sync>,
+);
+
+impl ChunkBodyLoadHook {
+    pub fn new(
+        hook: impl Fn(&mut Vec<(LayerId, Clip)>) -> usize + Send + Sync + 'static,
+    ) -> Self {
+        Self(std::sync::Arc::new(hook))
+    }
+
+    /// フックを実行し、変換した件数を返します。
+    pub fn convert(&self, clips: &mut Vec<(LayerId, Clip)>) -> usize {
+        (self.0)(clips)
+    }
+}
+
+impl std::fmt::Debug for ChunkBodyLoadHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ChunkBodyLoadHook")
+    }
+}
+
 /// チャンクのアンロード方針です。設定システムへの接続は別途行い、
 /// ここでは差し替え可能な値として持ちます。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -264,7 +264,7 @@ pub(crate) fn clip_add_core(
     // 描画側がレジストリ経由で行う。ソースへのパスは呼び出し側が能力ベースで
     // 解決したものを使う（AGENTS.md 第9条）。
     if let Some(source_path) = source_path {
-        resolve_source_to_asset_ref(project.assets_mut(), &mut properties, source_path);
+        resolve_source_to_asset_ref(&mut project.assets_mut(), &mut properties, source_path);
     }
 
     if let Some(existing) = preferred_clip_id {

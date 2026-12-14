@@ -29,12 +29,15 @@ Esotereel は GUI スレッド・ネットワークスレッド・レンダー�
 
 1. Project RwLock（`Arc<RwLock<Option<Project>>>` の read / write）
 2. PluginLoader RwLock（`Arc<RwLock<PluginLoader>>`）
-3. histories Mutex（core の `Mutex<HashMap<TimelineId, HistoryStack>>`）
-4. ストア／補助ロック（esotereel_gui_lib の settings / toolbar RwLock、
+3. AssetRegistry Mutex（プロジェクト共有の `SharedAssetRegistry`。
+   チャンク読み込み時のレガシー変換フックが Project ロック保持中に
+   取得する。PluginLoader とは同時保持しない）
+4. histories Mutex（core の `Mutex<HashMap<TimelineId, HistoryStack>>`）
+5. ストア／補助ロック（esotereel_gui_lib の settings / toolbar RwLock、
    `async_error` Mutex、core の uploads Mutex）
-5. ネットワーク内部 RwLock（`tx`、`clients`、`client_views` 等）
+6. ネットワーク内部 RwLock（`tx`、`clients`、`client_views` 等）
 
-逆順の取得は禁止。4 のロックは原則として単独で短時間だけ取得し、
+逆順の取得は禁止。5 のロックは原則として単独で短時間だけ取得し、
 1〜3 を保持したまま取得しない。特に GUI 側は Project の read ガード
 （C++ `Project` RAII）を保持したまま、他のロックを取る FFI
 （設定取得、クリップの共通フィールド取得など）を呼んではならない。

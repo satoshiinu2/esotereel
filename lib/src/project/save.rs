@@ -306,7 +306,7 @@ pub fn save_project(project: &Project, dir: &Path) -> Result<(), SaveError> {
         version: CURRENT_PROJECT_VERSION,
         id: project.id(),
         timelines: project.iter_timelines().map(|(&id, _)| id).collect(),
-        assets: serde_json::to_value(project.assets())?,
+        assets: serde_json::to_value(&*project.assets())?,
     };
 
     fs::create_dir_all(dir)?;

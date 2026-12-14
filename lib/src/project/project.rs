@@ -1,10 +1,12 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::MutexGuard;
 
 use uuid::Uuid;
 
 use crate::plugin::{NamespacedID, property::PropertyKey};
-use crate::project::asset::AssetRegistry;
+use crate::project::asset::{AssetRegistry, SharedAssetRegistry, new_shared_asset_registry};
+use crate::project::chunk::ChunkBodyLoadHook;
 use crate::project::change::ChangeSet;
 use crate::project::clip::ClipBindingValue;
 use crate::project::ids::{AssetRef, ClipId, IdGenerator, LayerFolderId, LayerId, TimelineId};
@@ -29,7 +31,11 @@ pub struct Project {
     id: Uuid,
     timelines: BTreeMap<TimelineId, Timeline>,
     ids: IdGenerator,
-    assets: AssetRegistry,
+    /// アセットレジストリ。チャンク読み込み時のレガシー変換フックが
+    /// プロジェクトの借用を介さず登録できるよう共有ハンドルで持つ。
+    assets: SharedAssetRegistry,
+    /// チャンク実体読み込み時の変換フック。全タイムラインへ伝播する。
+    chunk_body_load_hook: Option<ChunkBodyLoadHook>,
     /// kind 連番の intern テーブル。全タイムラインで共有し、採番の
     /// 権威はプロジェクト（サーバー側では core）です。保存はしません。
     kind_table: SharedKindTable,
@@ -48,7 +54,8 @@ impl Project {
             id: Uuid::new_v4(),
             timelines: BTreeMap::new(),
             ids: IdGenerator::default(),
-            assets: AssetRegistry::default(),
+            assets: new_shared_asset_registry(),
+            chunk_body_load_hook: None,
             kind_table: new_shared_kind_table(),
         }
     }
@@ -109,7 +116,8 @@ impl Project {
             id,
             timelines,
             ids: IdGenerator::default(),
-            assets,
+            assets: std::sync::Arc::new(std::sync::Mutex::new(assets)),
+            chunk_body_load_hook: None,
             kind_table: shared,
         };
         for (&timeline_id, timeline) in &project.timelines {
@@ -138,6 +146,7 @@ impl Project {
         let id = self.ids.next_timeline_id();
         let mut timeline = Timeline::new_with_resolution(id, fps, resolution, &mut self.ids);
         timeline.set_shared_kind_table(self.kind_table.clone());
+        timeline.set_chunk_body_load_hook(self.chunk_body_load_hook.clone());
         self.timelines.insert(id, timeline);
         id
     }
@@ -162,14 +171,35 @@ impl Project {
         &mut self.ids
     }
 
-    /// 保持するアセットレジストリへの不変参照を返す。
-    pub fn assets(&self) -> &AssetRegistry {
-        &self.assets
+    /// 保持するアセットレジストリへのガードを返す。
+    pub fn assets(&self) -> MutexGuard<'_, AssetRegistry> {
+        self.assets
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// 保持するアセットレジストリへの可変参照を返す。
-    pub fn assets_mut(&mut self) -> &mut AssetRegistry {
-        &mut self.assets
+    /// 保持するアセットレジストリへのガードを返す。
+    pub fn assets_mut(&mut self) -> MutexGuard<'_, AssetRegistry> {
+        self.assets
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// アセットレジストリの共有ハンドルを返します。
+    ///
+    /// チャンク読み込み時のレガシー変換フックが、プロジェクトの
+    /// 借用を介さずに登録するために使います。
+    pub fn shared_asset_registry(&self) -> SharedAssetRegistry {
+        self.assets.clone()
+    }
+
+    /// チャンク実体読み込み時の変換フックを付け替え、全タイムラインへ
+    /// 伝播します（レガシー変換用。core がプロジェクト開始時に付けます）。
+    pub fn set_chunk_body_load_hook(&mut self, hook: Option<ChunkBodyLoadHook>) {
+        for timeline in self.timelines.values_mut() {
+            timeline.set_chunk_body_load_hook(hook.clone());
+        }
+        self.chunk_body_load_hook = hook;
     }
 
     /// 外部ファイルをプロジェクトのアセットとして登録し、その `AssetRef` を返す。
@@ -177,7 +207,7 @@ impl Project {
     /// 同一パスが既に登録済みなら既存の ID を返す。クリップが参照する動画リソース
     /// は、クリップ追加時にここで登録され、`Project.assets` がそのカタログとなる。
     pub fn register_asset(&mut self, path: &Path) -> anyhow::Result<AssetRef> {
-        self.assets.get_or_add_external(path)
+        self.assets().get_or_add_external(path)
     }
 
     /// ID を指定して外部ファイル参照を登録します。
@@ -186,15 +216,16 @@ impl Project {
         id: AssetRef,
         path: &Path,
     ) -> anyhow::Result<AssetRef> {
-        if self.assets.get(id).is_some() {
-            if let Ok(existing_path) = self.assets.resolve(id) {
+        let mut assets = self.assets();
+        if assets.get(id).is_some() {
+            if let Ok(existing_path) = assets.resolve(id) {
                 if existing_path == path {
                     return Ok(id);
                 }
             }
             anyhow::bail!("asset ID `{id}` is already registered to another file");
         }
-        self.assets.add_external(id, path)
+        assets.add_external(id, path)
     }
 
     /// ID を指定して管理対象ファイルを登録します。
@@ -204,15 +235,16 @@ impl Project {
         name: String,
         path: PathBuf,
     ) -> anyhow::Result<AssetRef> {
-        if self.assets.get(id).is_some() {
-            if let Ok(existing_path) = self.assets.resolve(id) {
+        let mut assets = self.assets();
+        if assets.get(id).is_some() {
+            if let Ok(existing_path) = assets.resolve(id) {
                 if existing_path == path.as_path() {
                     return Ok(id);
                 }
             }
             anyhow::bail!("asset ID `{id}` is already registered to another file");
         }
-        self.assets.add_managed(id, name, path)
+        assets.add_managed(id, name, path)
     }
 
     /// 指定タイムラインにレイヤー（またはフォルダー）を新規挿入します。
@@ -281,6 +313,8 @@ impl Project {
             .get_mut(&source)
             .ok_or(EsotereelError::TimelineNotFound(source))?
             .deep_clone(&mut self.ids, new_id)?;
+        let mut cloned = cloned;
+        cloned.set_chunk_body_load_hook(self.chunk_body_load_hook.clone());
         self.timelines.insert(new_id, cloned);
         Ok(new_id)
     }

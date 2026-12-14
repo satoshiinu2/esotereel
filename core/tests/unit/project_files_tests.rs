@@ -69,3 +69,91 @@ fn convert_legacy_media_sources_rewrites_string_sources_via_plugin_definitions()
     // 冪等: 変換済みのプロジェクトでは変換対象が無い。
     assert_eq!(convert_legacy_media_sources(&mut project, &loader), 0);
 }
+
+/// 遅延読み込みで未読みだったチャンクの旧形式 source が、そのチャンクを
+/// 読み込んだ時点で変換されること（開く時点では変換されない）。
+#[test]
+fn legacy_sources_convert_when_chunk_loads_lazily() {
+    use esotereel_lib::project::save::{load_project, save_project};
+    use std::sync::{Arc, RwLock};
+
+    let mut loader = PluginLoader::new();
+    loader
+        .load_additional_plugin(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../plugins/std"
+        )))
+        .unwrap();
+
+    let kind_id = NamespacedID::new("std", "video").unwrap();
+    let media_key = PropertyKey::new(NamespacedID::new("std", "media").unwrap(), "media").unwrap();
+    let properties = HashMap::from([(
+        media_key,
+        ClipBindingValue::Static(FieldValue::Map(BTreeMap::from([(
+            "source".to_string(),
+            FieldValue::String("/tmp/legacy-lazy.mp4".to_string()),
+        )]))),
+    )]);
+
+    let mut project = Project::new();
+    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let layer_id = *project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .iter_layers()
+        .next()
+        .unwrap()
+        .0;
+    let mut ids = IdGenerator::default();
+    let clip_id = project
+        .timeline_mut(timeline_id)
+        .unwrap()
+        .new_clip_in(layer_id, &mut ids, 0, 50, kind_id, properties)
+        .unwrap();
+
+    let dir = std::env::temp_dir().join(format!(
+        "esotereel-legacy-lazy-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    save_project(&project, &dir).unwrap();
+
+    // 遅延読み込み直後は実体が無く、変換も登録もされていない。
+    let mut loaded = load_project(&dir).unwrap().project;
+    assert_eq!(
+        loaded
+            .timeline_ref(timeline_id)
+            .unwrap()
+            .iter_clips()
+            .count(),
+        0
+    );
+    assert_eq!(loaded.assets().iter().count(), 0);
+
+    let hook = legacy_conversion_hook(Arc::new(RwLock::new(loader)), &loaded);
+    loaded.set_chunk_body_load_hook(Some(hook));
+    loaded
+        .timeline_mut(timeline_id)
+        .unwrap()
+        .ensure_clip_loaded(clip_id)
+        .unwrap();
+
+    let clip = loaded
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .get_clip(clip_id)
+        .unwrap();
+    let source_path = PropertyPath::parse("std:media#media/source").unwrap();
+    let FieldValue::AssetRef(asset_ref) = clip.get_property_path(&source_path).unwrap() else {
+        panic!("legacy string source must be converted when the chunk loads");
+    };
+    assert_eq!(
+        loaded.assets().resolve(*asset_ref).unwrap(),
+        std::path::Path::new("/tmp/legacy-lazy.mp4")
+    );
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
