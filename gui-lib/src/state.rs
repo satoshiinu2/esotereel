@@ -30,7 +30,7 @@ use crate::network::ClientNetworkHandler;
 
 /// GUI 側への通知コールバック（純 Rust）。
 ///
-/// C ABI の `GuiCallbacks` からは `gui-lib-c` がこの形へ変換して渡す。
+/// C ABI の `GuiCallbacks` からは `esotereel_gui_lib_c` がこの形へ変換して渡す。
 pub struct ClientCallbacks {
     pub on_test: Arc<dyn Fn() + Send + Sync>,
     pub mark_dirty_timeline: Arc<dyn Fn(TimelineId) + Send + Sync>,

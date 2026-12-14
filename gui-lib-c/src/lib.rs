@@ -1,13 +1,13 @@
 //! C ABI の薄いラッパー（cdylib）。
 //!
-//! 処理は `gui-lib`（純 Rust）に置き、ここはポインター変換と
+//! 処理は `esotereel_gui_lib`（純 Rust）に置き、ここはポインター変換と
 //! `extern "C"` 関数だけを持つ。`unsafe` はこのクレート内に閉じる。
 //! 生成ヘッダは従来どおり `build/include/esotereel_gui_helper.h`、
 //! namespace も `esotereel_gui_helper` のまま。
 
 use std::sync::Arc;
 
-use gui_lib::state::ClientCallbacks;
+use esotereel_gui_lib::state::ClientCallbacks;
 
 pub use esotereel_lib::decode::streamplayer::StreamPlayer;
 pub use esotereel_lib::project::Layer;

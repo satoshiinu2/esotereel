@@ -18,7 +18,7 @@ use esotereel_lib::{
     util::result::{EsotereelError, LockExt},
 };
 
-use gui_lib::commands::CommandQueue;
+use esotereel_gui_lib::commands::CommandQueue;
 
 use crate::ffi::{
     array::FfiArray,

@@ -1,5 +1,5 @@
 [package]
-name = "gui-lib-c"
+name = "esotereel_gui_lib_c"
 version = "0.1.0"
 edition = "2024"
 
@@ -10,7 +10,7 @@ crate-type = ["cdylib"]
 anyhow = "1.0"
 esotereel_lib = { package = "esotereel_lib", path = "../lib" }
 esotereel_core = { package = "esotereel_core", path = "../core" }
-gui-lib = { path = "../gui-lib" }
+esotereel_gui_lib = { path = "../gui-lib" }
 log = "0.4"
 tokio = { version = "1", features = ["full"] }
 toml = "1.1.5"

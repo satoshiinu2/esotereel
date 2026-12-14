@@ -270,8 +270,8 @@
 ## 13. テスト
 
 ### 現状
-- 単体テストは各クレートの `tests/unit/` に分離されている（`src` 側は `#[cfg(test)]` ＋ `#[path]` の宣言のみ）。件数は lib 203件 / core 16件 / gui-lib 4件 / gui-lib-c 4件の計227件（`feat/gui-lib-split` 時点）
-- うち6件は wgpu アダプタや実メディアを要するため `#[ignore]` で通常実行から外されている（通常実行は lib 197件 / core 16件 / gui-lib 4件 / gui-lib-c 4件）。実メディア依存のテストは `ESOTEREEL_TEST_VIDEO` 環境変数で渡す運用
+- 単体テストは各クレートの `tests/unit/` に分離されている（`src` 側は `#[cfg(test)]` ＋ `#[path]` の宣言のみ）。件数は lib 203件 / core 16件 / esotereel_gui_lib 4件 / esotereel_gui_lib_c 4件の計227件（`feat/gui-lib-split` 時点）
+- うち6件は wgpu アダプタや実メディアを要するため `#[ignore]` で通常実行から外されている（通常実行は lib 197件 / core 16件 / esotereel_gui_lib 4件 / esotereel_gui_lib_c 4件）。実メディア依存のテストは `ESOTEREEL_TEST_VIDEO` 環境変数で渡す運用
 - CI で `cargo test --workspace --release` が実行されている
 - 統合寄りの確認として `scripts/smoke-test.sh` ＋ `core/examples/smoke_client.rs` のサーバー疎通スモークがある。GUI を通す自動 E2E テストは無い（CI の起動スモークが最も近い）
 - ベンチマークは無い（§10参照）

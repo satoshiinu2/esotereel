@@ -24,7 +24,7 @@ use esotereel_lib::{
     },
     responces::Response,
 };
-use gui_lib::{
+use esotereel_gui_lib::{
     responces::on_responce_recveve,
     state::{ClientCallbacks, ClientState},
 };

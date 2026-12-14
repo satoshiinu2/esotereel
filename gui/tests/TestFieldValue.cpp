@@ -4,7 +4,7 @@
 // - 文字列系 (String/Enum/Path/Map キー) は Rust 側ヒープの所有文字列として
 //   境界を越え、fromC はそれを消費・解放して C++ 側の値に移す。
 // - 色は Rust 側 RgbaColor の定義どおり各チャネル 0.0..=1.0 の f32 で、
-//   両方向とも無変換で渡る (gui-lib-c の wrap_ffi / unwrap_ffi も無変換)。
+//   両方向とも無変換で渡る (esotereel_gui_lib_c の wrap_ffi / unwrap_ffi も無変換)。
 // - AssetRef は UUID の 16 バイトを文字列化せずそのまま保持し、全ゼロが未設定。
 // - 型が合わないアクセサは nullopt を返し、未知のタグは例外で可視化される。
 

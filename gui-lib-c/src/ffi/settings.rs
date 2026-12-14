@@ -25,8 +25,8 @@ use esotereel_lib::{
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use gui_lib::settings::NumericRange;
-use gui_lib::state::ClientState;
+use esotereel_gui_lib::settings::NumericRange;
+use esotereel_gui_lib::state::ClientState;
 
 use crate::ffi::{
     array::FfiArray,

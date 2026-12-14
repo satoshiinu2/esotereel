@@ -100,7 +100,7 @@ endif()
 
 # ライブラリとコア
 set(RUST_TARGET_DIR "${CMAKE_SOURCE_DIR}/build/target/${RUST_PROFILE}")
-set(GUI_HLP_LIB "${RUST_TARGET_DIR}/${RLIB_PREFIX}gui_lib_c.${DLIB_EXT}")
+set(GUI_HLP_LIB "${RUST_TARGET_DIR}/${RLIB_PREFIX}esotereel_gui_lib_c.${DLIB_EXT}")
 # MSVCはDLL本体を直接リンクできないため、リンク時は対応するインポートライブラリ(.dll.lib)を使う
 if(WIN32)
     set(GUI_HLP_LINK_LIB "${GUI_HLP_LIB}.lib")
@@ -128,7 +128,7 @@ endif()
 
 add_custom_command(
     OUTPUT ${GUI_HLP_OUTPUTS}
-    COMMAND ${CMAKE_COMMAND} -E env ${RUST_BUILD_ENV} cargo build ${RUST_FLAG} -p gui-lib-c
+    COMMAND ${CMAKE_COMMAND} -E env ${RUST_BUILD_ENV} cargo build ${RUST_FLAG} -p esotereel_gui_lib_c
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     DEPENDS ${RUST_SRC_FILES}
     USES_TERMINAL
@@ -353,7 +353,7 @@ if(LINUX)
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/esotereel" COMPONENT esotereel)
     # install(PROGRAMS) で入れた共有ライブラリは CPack の strip 対象に
     # ならないため、ここで明示的に strip する。
-    install(CODE "execute_process(COMMAND \"${CMAKE_STRIP}\" \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}/esotereel/libgui_lib_c.so\")" COMPONENT esotereel)
+    install(CODE "execute_process(COMMAND \"${CMAKE_STRIP}\" \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}/esotereel/libesotereel_gui_lib_c.so\")" COMPONENT esotereel)
     # ADS は FetchContent でビルドされる共有ライブラリで、システムには無い。
     # 実行時に必要なのでパッケージ内に同梱する (AppImage は
     # linuxdeployqt がビルドツリーから束ねるため、この install 規則は使わない)。

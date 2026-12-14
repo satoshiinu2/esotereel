@@ -6,7 +6,7 @@ use std::{
 };
 
 /// ログ出力先への通知（純 Rust）。引数はレベル（`log::Level` の判別値）、
-/// target、メッセージ。C ABI の関数ポインタからは `gui-lib-c` が変換する。
+/// target、メッセージ。C ABI の関数ポインタからは `esotereel_gui_lib_c` が変換する。
 pub type LogCallback = Arc<dyn Fn(usize, &str, &str) + Send + Sync>;
 
 static LOG_CALLBACK: OnceLock<LogCallback> = OnceLock::new();

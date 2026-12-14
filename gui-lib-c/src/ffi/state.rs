@@ -5,7 +5,7 @@ use esotereel_lib::{
     util::result::{EsotereelError, LockExt, MutexExt},
 };
 
-use gui_lib::state::ClientState;
+use esotereel_gui_lib::state::ClientState;
 
 use crate::{
     ffi::{

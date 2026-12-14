@@ -35,7 +35,7 @@ impl From<CLogLevel> for LevelFilter {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn init_rust_logger(callback: LogOutCStrFn) {
-    gui_lib::logger::init_rust_logger(Arc::new(move |level, target, msg| {
+    esotereel_gui_lib::logger::init_rust_logger(Arc::new(move |level, target, msg| {
         callback(level, target.into(), msg.into());
     }));
 }
@@ -43,6 +43,6 @@ pub extern "C" fn init_rust_logger(callback: LogOutCStrFn) {
 #[unsafe(no_mangle)]
 pub extern "C" fn set_log_level(target: FfiStringView, level: CLogLevel) {
     if let Ok(target_str) = target.as_str() {
-        gui_lib::logger::set_log_level(target_str, level.into());
+        esotereel_gui_lib::logger::set_log_level(target_str, level.into());
     }
 }

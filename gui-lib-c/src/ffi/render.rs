@@ -9,8 +9,8 @@ use esotereel_lib::{
     util::result::EsotereelError,
 };
 
-use gui_lib::render::render_frame;
-use gui_lib::state::ClientState;
+use esotereel_gui_lib::render::render_frame;
+use esotereel_gui_lib::state::ClientState;
 
 use crate::ffi::{array::FfiArray, result::FfiResult, state::ClientStateHandle};
 

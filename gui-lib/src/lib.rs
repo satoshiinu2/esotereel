@@ -1,6 +1,6 @@
 //! GUI クライアント側の処理（純 Rust）。
 //!
-//! C ABI への変換は `gui-lib-c` が担い、このクレートはポインターや
+//! C ABI への変換は `esotereel_gui_lib_c` が担い、このクレートはポインターや
 //! `extern "C"` 型を持たない。`unsafe` はここでは使わない。
 
 #![forbid(unsafe_code)]

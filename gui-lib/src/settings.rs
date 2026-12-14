@@ -3,7 +3,7 @@ use esotereel_lib::plugin::property::value::FieldTypeKind;
 /// Int/Float kind が宣言する min/max。
 ///
 /// kind が Int/Float でない場合や bound が未宣言の場合は `None` になる。
-/// C ABI 構造体への展開は `gui-lib-c` 側で行う。
+/// C ABI 構造体への展開は `esotereel_gui_lib_c` 側で行う。
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct NumericRange {
     pub min_int: Option<i64>,
