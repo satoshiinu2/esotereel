@@ -10,7 +10,7 @@ use esotereel_lib::{
 };
 
 use crate::ffi::{result::FfiResultVoid, state::ClientStateHandle, stringview::FfiStringView};
-use crate::network::ClientNetworkHandler;
+use esotereel_gui_lib::network::ClientNetworkHandler;
 
 /// network の `Arc` を取り出す。ClientState 自体にロックは無い。
 fn network_of(ptr_state: *const ClientStateHandle) -> Arc<ClientNetworkHandler> {

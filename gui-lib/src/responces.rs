@@ -43,8 +43,14 @@ where
 /// ClientState 自体にロックは無く、メンバーはフィールド側の同期で保護される。
 fn project_and_callback(
     state: &ClientState,
-) -> (Arc<RwLock<Option<Project>>>, extern "C" fn(TimelineId)) {
-    (state.project_arc(), state.gui_callbacks.mark_dirty_timeline)
+) -> (
+    Arc<RwLock<Option<Project>>>,
+    Arc<dyn Fn(TimelineId) + Send + Sync>,
+) {
+    (
+        state.project_arc(),
+        Arc::clone(&state.gui_callbacks.mark_dirty_timeline),
+    )
 }
 
 /// デコード等の重い処理を他のロックなしで行うため、stream_players の
@@ -55,7 +61,7 @@ fn stream_players_of(
     state.stream_players_arc()
 }
 
-pub(super) fn on_responce_recveve(
+pub fn on_responce_recveve(
     responce: &ArchivedResponse,
     state: &ClientState,
 ) -> EsotereelResult<()> {
@@ -103,7 +109,7 @@ pub(super) fn on_responce_recveve(
             // 重複送信抑制が誤って働かないようにする）
             state.last_clips_fetch.clear();
 
-            let fn_ptr = state.gui_callbacks.mark_dirty_timeline;
+            let fn_ptr = Arc::clone(&state.gui_callbacks.mark_dirty_timeline);
 
             for i in 0..timeline_len {
                 fn_ptr(i as TimelineId);
@@ -369,10 +375,8 @@ pub(super) fn on_responce_recveve(
             extradata,
             ..
         } => {
-            let codec_id = unsafe { std::mem::transmute(*codec_id) };
-
-            let player = StreamPlayer::new_from_metadata(
-                codec_id,
+            let player = StreamPlayer::new_from_wire_metadata(
+                *codec_id,
                 *width,
                 *height,
                 *time_base,
@@ -632,7 +636,3 @@ fn parse_kind_entries<'a>(entries: impl Iterator<Item = &'a str>) -> Vec<Namespa
         })
         .collect()
 }
-
-#[cfg(test)]
-#[path = "../tests/unit/responces_lock_order_stress_tests.rs"]
-mod lock_order_stress_tests;

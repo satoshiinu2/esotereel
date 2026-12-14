@@ -1,3 +1,3 @@
 [workspace]
-members = ["lib", "guihlp", "core"]
+members = ["lib", "core", "gui-lib", "gui-lib-c"]
 resolver = "2"

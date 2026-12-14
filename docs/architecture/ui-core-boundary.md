@@ -37,6 +37,24 @@ GUI が保持してよい。具体的な切り分けは「責務の分離」と�
 └─────────────────────────────────────────────────────────────┘
 ```
 
+## Bridge の内部境界（esotereel_gui_lib / esotereel_gui_lib_c）
+
+Bridge Layer は2クレートに分かれる。
+
+- `esotereel_gui_lib`（rlib、純 Rust）: クライアント状態・コマンド・ネットワーク・
+  レスポンス処理・レンダリング・ロガー・設定の処理を置く。
+  ポインターや `extern "C"` 型は持たず、`unsafe` は使わない
+  （`#![forbid(unsafe_code)]`）。GUI への通知は純 Rust の
+  `ClientCallbacks`（`Arc<dyn Fn ...>`）で受ける。
+- `esotereel_gui_lib_c`（cdylib、C ABI）: `ffi/` の `extern "C"` 関数と
+  ポインター変換だけを持つ薄いラッパー。`unsafe` はこのクレート内に
+  閉じる。生成ヘッダは `build/include/esotereel_gui_helper.h`、
+  namespace は `esotereel_gui_helper` のままなので、C++ 側は
+  この境界を意識しない。
+
+新しい処理はまず `esotereel_gui_lib` に置き、`esotereel_gui_lib_c` には C ABI への
+変換だけを足す。
+
 ## 各操作の境界詳細
 
 ### NewProject

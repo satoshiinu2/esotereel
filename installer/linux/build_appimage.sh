@@ -23,7 +23,7 @@ mkdir -p "$APP_DIR/usr/share/esotereel"
 cp -r plugins "$APP_DIR/usr/share/esotereel/std_plugins"
 
 # GUI Helper 共有ライブラリ (esotereel_guiの実行に必須。AppRunのLD_LIBRARY_PATHがusr/libを見る)
-cp build/target/release/libesotereel_gui_helper.so "$APP_DIR/usr/lib/"
+cp build/target/release/libesotereel_gui_lib_c.so "$APP_DIR/usr/lib/"
 
 # Desktop ファイルの作成
 cat > "$APP_DIR/usr/share/applications/esotereel.desktop" << 'DESKTOP'

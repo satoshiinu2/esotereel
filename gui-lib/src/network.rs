@@ -11,7 +11,7 @@ use tokio::io::{split, AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 
-use crate::on_responce_recveve;
+use crate::responces::on_responce_recveve;
 use crate::state::ClientState;
 
 type ClientSender = mpsc::UnboundedSender<AlignedVec>;
@@ -143,10 +143,7 @@ impl ClientNetworkHandler {
     }
 
     fn on_connected(&self, state: &Arc<ClientState>) {
-        // gui_callbacks は生成後に変更されない関数ポインタなので、
-        // ロックなしで取り出してそのまま呼べる。
-        let fn_ptr = state.gui_callbacks.on_connected;
-
-        (fn_ptr)()
+        // gui_callbacks は生成後に変更されないので、ロックなしで呼べる。
+        (state.gui_callbacks.on_connected)()
     }
 }

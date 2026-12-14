@@ -26,7 +26,17 @@ use esotereel_lib::{
     HostRole,
 };
 
-use crate::{network::ClientNetworkHandler, GuiCallbacks};
+use crate::network::ClientNetworkHandler;
+
+/// GUI 側への通知コールバック（純 Rust）。
+///
+/// C ABI の `GuiCallbacks` からは `esotereel_gui_lib_c` がこの形へ変換して渡す。
+pub struct ClientCallbacks {
+    pub on_test: Arc<dyn Fn() + Send + Sync>,
+    pub mark_dirty_timeline: Arc<dyn Fn(TimelineId) + Send + Sync>,
+    pub on_connected: Arc<dyn Fn() + Send + Sync>,
+    pub on_assets_changed: Arc<dyn Fn() + Send + Sync>,
+}
 
 pub struct ClientState {
     pub common: CommonState,
@@ -51,7 +61,7 @@ pub struct ClientState {
     /// ツールバーストア。settings と同じくストア単位の `RwLock` で保護する。
     pub toolbar: Arc<RwLock<ToolbarStore>>,
 
-    pub gui_callbacks: GuiCallbacks,
+    pub gui_callbacks: ClientCallbacks,
 
     /// バックグラウンドスレッド（bootstrap / network_run）で発生した非同期エラーを格納。
     /// C++ 側は `client_state_take_error` で取得・クリアできる。
@@ -112,7 +122,7 @@ pub struct ProjectOpenedInfo {
 }
 
 impl ClientState {
-    pub fn new(gui_callbacks: GuiCallbacks, dirs_def: Directories) -> Self {
+    pub fn new(gui_callbacks: ClientCallbacks, dirs_def: Directories) -> Self {
         let prebootstrap_settings = dirs_def
             .prebootstrap_settings_path()
             .and_then(|path| PreBootstrapSettings::load(&path))

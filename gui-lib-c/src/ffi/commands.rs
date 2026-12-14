@@ -5,8 +5,9 @@ use esotereel_lib::{
     util::result::EsotereelError,
 };
 
+use esotereel_gui_lib::commands::CommandQueue;
+
 use crate::{
-    commands::CommandQueue,
     ffi::{
         project_files::CAssetRef,
         result::FfiResultVoid,

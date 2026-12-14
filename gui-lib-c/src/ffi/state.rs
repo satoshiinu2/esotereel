@@ -5,13 +5,14 @@ use esotereel_lib::{
     util::result::{EsotereelError, LockExt, MutexExt},
 };
 
+use esotereel_gui_lib::state::ClientState;
+
 use crate::{
     ffi::{
         log_if_panicked,
         result::{FfiResult, FfiResultVoid},
         stringview::FfiStringView,
     },
-    state::ClientState,
     GuiCallbacks,
 };
 use std::{
@@ -68,7 +69,7 @@ pub extern "C" fn client_state_new(
             .map(PathBuf::from);
 
         let dirs_def = Directories::new(std_plugin_dir, working_dir);
-        let state = Arc::new(ClientState::new(callbacks, dirs_def));
+        let state = Arc::new(ClientState::new(callbacks.into(), dirs_def));
 
         Ok(Arc::into_raw(state) as *const ClientStateHandle)
     }

@@ -21,17 +21,16 @@ use esotereel_lib::{
     util::result::{EsotereelError, LockExt},
 };
 
-use crate::{
-    commands::CommandQueue,
-    ffi::{
-        array::FfiArray,
-        field_value::CFieldValue,
-        option::FfiOption,
-        result::{FfiResult, FfiResultVoid},
-        state::ClientStateHandle,
-        stringview::{FfiOwnedString, FfiStringView},
-    },
+use esotereel_gui_lib::commands::CommandQueue;
+
+use crate::ffi::{
+    array::FfiArray,
+    field_value::CFieldValue,
+    option::FfiOption,
+    result::{FfiResult, FfiResultVoid},
     settings::FfiPropertySchema,
+    state::ClientStateHandle,
+    stringview::{FfiOwnedString, FfiStringView},
 };
 
 use super::shader_stack::{CComputeShaderInfo, CShaderStackEntry, compute_shader_infos};
