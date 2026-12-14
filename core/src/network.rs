@@ -142,6 +142,12 @@ impl ServerNetworkHandler {
                     if let Ok(mut uploads) = state.uploads.lock_or_err() {
                         uploads.abort_client_sessions(client_id);
                     }
+                    // 接続単位の undo 履歴も残さない。client_id は再利用
+                    // されないため誤爆はしないが、死んだ接続のスタックを
+                    // 溜め続ける理由もない。
+                    if let Ok(mut histories) = state.histories.lock_or_err() {
+                        histories.retain(|(owner, _), _| *owner != client_id);
+                    }
                 });
             });
         }

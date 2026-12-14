@@ -334,7 +334,7 @@ pub fn on_request_receive(
                     Ok(command_history) => {
                         let mut histories = histories_arc.lock_or_err()?;
                         let history = histories
-                            .entry(*timeline_id)
+                            .entry((client_id, *timeline_id))
                             .or_insert_with(|| HistoryStack::default());
                         if let Err(e) = execute_command_with_history(
                             project,
@@ -529,7 +529,7 @@ pub fn on_request_receive(
 
             let mut histories = histories_arc.lock_or_err()?;
             let history = histories
-                .entry(*timeline_id)
+                .entry((client_id, *timeline_id))
                 .or_insert_with(|| HistoryStack::default());
 
             undo_command(project, *timeline_id, history, &loader)?;
@@ -554,7 +554,7 @@ pub fn on_request_receive(
 
             let mut histories = histories_arc.lock_or_err()?;
             let history = histories
-                .entry(*timeline_id)
+                .entry((client_id, *timeline_id))
                 .or_insert_with(|| HistoryStack::default());
 
             redo_command(project, *timeline_id, history, &loader)?;
