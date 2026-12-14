@@ -164,11 +164,11 @@ pub fn broadcast_kind_appends(state: &ServerState) {
 /// source はクリップ種別の能力宣言（`FrameProvider` の `media-source`
 /// メンバー）から解決し、プロパティ ID をハードコードしません
 /// （AGENTS.md 第9条）。`AssetRef` 型の値だけを参照として数え、未設定
-/// （nil UUID）は対象外です。旧形式の文字列 source は、プロジェクトを
-/// 開くときの変換で型付き値になるため、ここでは扱いません。実体が
-/// アンロードされているチャンクのクリップは走査に含まれないため、
-/// 正確な判定が要る呼び出し側は事前に `ensure_all_chunks_loaded` で
-/// 読み込んでおくこと。
+/// （nil UUID）は対象外です。旧形式の文字列 source は、チャンクを
+/// 読み込んだ時点の変換で型付き値になるため、ここでは扱いません。
+/// 実体が未読みのチャンクのクリップは走査に含まれないため、正確な
+/// 判定が要る呼び出し側は事前に `ensure_all_chunks_loaded` で
+/// 読み込んでおくこと（表示用の近似は `asset_entries_with_in_use`）。
 pub fn used_asset_refs(project: &Project, loader: &PluginLoader) -> HashSet<AssetRef> {
     let mut used = HashSet::new();
     let mut source_paths: HashMap<NamespacedID, Option<PropertyPath>> = HashMap::new();
@@ -332,63 +332,54 @@ pub fn convert_legacy_media_sources(project: &mut Project, loader: &PluginLoader
     converted
 }
 
-/// 現在のアセット表を、エントリと使用中フラグの組で組み立てます。
+/// アセット表を、エントリと使用中フラグの組で組み立てます。
 ///
-/// 使用中フラグは読み込み済みチャンクの走査で判定し、配信済みスナップ
-/// ショットで使用中だったものは維持します（未読み込みチャンクの
-/// クリップを取りこぼして「未使用」に倒れないようにするため。
-/// 正確な判定は全量配信と削除時の再確認で行います）。
-fn current_asset_entries(state: &ServerState) -> Vec<(AssetEntry, bool)> {
-    let entries = {
-        let Ok(project_guard) = state.project.read_or_err() else {
-            return Vec::new();
-        };
-        let Some(project) = project_guard.as_ref() else {
-            return Vec::new();
-        };
-        let Ok(loader) = state.common.plugin_loader.read_or_err() else {
-            return Vec::new();
-        };
-        let used = used_asset_refs(project, &loader);
-        project
-            .assets()
-            .iter()
-            .map(|entry| (entry.clone(), used.contains(&entry.id)))
-            .collect::<Vec<_>>()
-    };
-    let Ok(snapshot) = state.asset_sync_snapshot.lock_or_err() else {
-        return entries;
-    };
-    entries
-        .into_iter()
-        .map(|(entry, in_use)| {
-            let in_use = in_use
-                || snapshot
-                    .get(&entry.id)
-                    .is_some_and(|(_, previous_in_use)| *previous_in_use);
-            (entry, in_use)
-        })
+/// 使用中フラグは近似です。未読みのチャンクがある間は、その中の
+/// クリップが何を参照しているか分からないため、全アセットを
+/// 「使用中」として扱います。チャンクが読み込まれるにつれて精緻化し、
+/// 全チャンク読み込み済みになれば正確な値になります。アセット削除の
+/// チェックは全チャンクを読み込んで正確に行うため、この近似で
+/// 使用中アセットを消してしまうことはありません。
+fn asset_entries_with_in_use(
+    project: &Project,
+    loader: &PluginLoader,
+) -> Vec<(AssetEntry, bool)> {
+    let used = used_asset_refs(project, loader);
+    let has_unloaded = project.has_unloaded_chunks();
+    project
+        .assets()
+        .iter()
+        .map(|entry| (entry.clone(), has_unloaded || used.contains(&entry.id)))
         .collect()
+}
+
+/// 現在のアセット表を、エントリと使用中フラグの組で組み立てます。
+fn current_asset_entries(state: &ServerState) -> Vec<(AssetEntry, bool)> {
+    let Ok(project_guard) = state.project.read_or_err() else {
+        return Vec::new();
+    };
+    let Some(project) = project_guard.as_ref() else {
+        return Vec::new();
+    };
+    let Ok(loader) = state.common.plugin_loader.read_or_err() else {
+        return Vec::new();
+    };
+    asset_entries_with_in_use(project, &loader)
 }
 
 /// アセット表の全量をクライアントへ送り、配信済みスナップショットを
 /// 作り直します（プロジェクト開始バンドル用）。
 ///
-/// `in_use` は全チャンクを読み込んでから判定する正確な値です。
+/// `in_use` は近似です（`asset_entries_with_in_use` を参照）。
+/// 全チャンクを読み込んで正確化はしません。
 pub fn send_asset_table_sync(state: &ServerState, client_id: u32) -> anyhow::Result<()> {
     let entries: Vec<(AssetEntry, bool)> = {
-        let mut project_guard = state.project.write_or_err()?;
+        let project_guard = state.project.read_or_err()?;
         let project = project_guard
-            .as_mut()
+            .as_ref()
             .ok_or(EsotereelError::ProjectNotFound)?;
-        project.ensure_all_chunks_loaded()?;
         let loader = state.common.plugin_loader.read_or_err()?;
-        let used = used_asset_refs(project, &loader);
-        project
-            .assets()
-            .iter()
-            .map(|entry| (entry.clone(), used.contains(&entry.id)))
-            .collect()
+        asset_entries_with_in_use(project, &loader)
     };
     *state.asset_sync_snapshot.lock_or_err()? = entries
         .iter()

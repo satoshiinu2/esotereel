@@ -329,6 +329,13 @@ impl Project {
         Ok(())
     }
 
+    /// 未読みのチャンクがあるかどうかを返します。
+    pub fn has_unloaded_chunks(&self) -> bool {
+        self.timelines
+            .values()
+            .any(|timeline| timeline.has_unloaded_chunks())
+    }
+
     /// プロジェクトフォルダのチャンクファイルを読み書きするストアを、
     /// 全タイムラインへ付けます。
     ///
