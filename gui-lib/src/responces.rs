@@ -448,6 +448,12 @@ pub fn on_responce_recveve(
             if let Ok(mut slot) = state.async_error.lock() {
                 *slot = Some(error.to_string());
             }
+            // FetchClipsInRange の失敗なら、同じ表示範囲でも後で再試行
+            // できるよう送信記録に失敗時刻を付ける（記録を消すだけだと
+            // 描画のたびに再送してしまうため、再試行間隔は送信側で空ける）。
+            for mut record in state.last_clips_fetch.iter_mut() {
+                record.2 = Some(std::time::Instant::now());
+            }
             return Err(error.into());
         }
         ArchivedResponse::DebugProjectStruct(server_str) => {

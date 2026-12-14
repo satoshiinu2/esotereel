@@ -470,7 +470,7 @@ pub fn on_request_receive(
             // クライアントの表示範囲をサーバーに記憶させる
             network.update_client_view(client_id, *timeline_key, range.clone());
 
-            let clips = {
+            let clips = (|| -> anyhow::Result<Vec<_>> {
                 let mut project_guard = project_arc.write_or_err()?;
                 let project = project_guard
                     .as_mut()
@@ -482,20 +482,32 @@ pub fn on_request_receive(
 
                 timeline.ensure_range_loaded(range.clone())?;
 
-                timeline
+                Ok(timeline
                     .query_range(range)
                     .into_iter()
                     .map(|(layer, clip)| (layer.id, clip.clone()))
-                    .collect::<Vec<_>>()
-            };
+                    .collect::<Vec<_>>())
+            })();
 
-            network.send(
-                client_id,
-                &Response::UpdateClip {
-                    timeline_id: *timeline_key,
-                    clips,
-                },
-            );
+            match clips {
+                Ok(clips) => {
+                    network.send(
+                        client_id,
+                        &Response::UpdateClip {
+                            timeline_id: *timeline_key,
+                            clips,
+                        },
+                    );
+                    // チャンクが読み込まれたことでアセット in_use の近似が
+                    // 精緻化しうるため、差分があれば配信する。
+                    save::broadcast_asset_updates(state);
+                }
+                Err(error) => {
+                    // チャンク読み込み失敗をログだけに留めず、クライアントへ
+                    // 返してステータスバー表示と再試行を可能にする。
+                    save::send_failed(state, client_id, "fetch clips in range", &error);
+                }
+            }
         }
         ArchivedRequest::DebugFetchProjectStruct => {
             // 読み取り専用なので read ロックでよい。送信は解放後に行う。
