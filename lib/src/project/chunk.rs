@@ -114,6 +114,14 @@ pub struct Chunk {
     max_end: i64,
     /// 最後に読み込まれてから実体が変更されたかどうかです。
     dirty: bool,
+    /// 外部ストレージ側のファイルに実体が残っている削除済みクリップの
+    /// ID 一覧です。遅延読み込みで実体を読まずに開いたチャンクでは、
+    /// 保存時にマニフェストへ再出力し、読み込み時に実体をフィルタする
+    /// ために常駐させます。実体を読み込んでフィルタした時点と、
+    /// 実体を書き出した時点で空になります（ファイル側が掃除済みに
+    /// なるため）。
+    #[serde(default)]
+    deleted_clips: Vec<ClipId>,
 }
 
 impl Chunk {
@@ -125,7 +133,34 @@ impl Chunk {
             clips: HashMap::new(),
             max_end: i64::MIN,
             dirty: false,
+            deleted_clips: Vec::new(),
         }
+    }
+
+    /// 実体未読み（`Unloaded`）のチャンクを作成します（遅延読み込み用）。
+    ///
+    /// 配置は後から `insert_placement_clean` で登録します。
+    /// `deleted_clips` は外部ファイルに残る削除済み実体の ID 一覧です。
+    pub(crate) fn new_unloaded(deleted_clips: Vec<ClipId>) -> Self {
+        Self {
+            state: ChunkState::Unloaded,
+            placements: BTreeMap::new(),
+            clips: HashMap::new(),
+            max_end: i64::MIN,
+            dirty: false,
+            deleted_clips,
+        }
+    }
+
+    /// 外部ファイルに残る削除済み実体の ID 一覧を返します。
+    pub fn deleted_clips(&self) -> &[ClipId] {
+        &self.deleted_clips
+    }
+
+    /// 削除済み実体の記録を消します（実体のフィルタ／書き出しで
+    /// ファイル側が掃除済みになった時点で呼びます）。
+    pub(crate) fn clear_deleted_clips(&mut self) {
+        self.deleted_clips.clear();
     }
 
     /// 読み込み状態を返します。
@@ -229,6 +264,16 @@ impl Chunk {
         self.placements
             .insert((position, placement.clip_id), placement);
         self.dirty = true;
+    }
+
+    /// 配置だけを登録します（遅延読み込みの構築用）。
+    ///
+    /// ファイル側の内容をそのまま写す構築なので、dirty は立てません。
+    /// これにより、無編集の初回保存で全チャンクを書き直さなくなります。
+    pub(crate) fn insert_placement_clean(&mut self, placement: ChunkPlacement, position: i64) {
+        self.max_end = self.max_end.max(placement.end(position));
+        self.placements
+            .insert((position, placement.clip_id), placement);
     }
 
     /// 配置だけを差し替えます（位置・duration・所属レイヤーの変更用）。

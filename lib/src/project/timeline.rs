@@ -906,6 +906,73 @@ impl Timeline {
         }
     }
 
+    /// チャンクの変更ありマークを下ろします（ロード構築用）。
+    pub(crate) fn mark_chunk_clean(&mut self, chunk_id: ChunkId) {
+        if let Some(chunk) = self.chunks.get_mut(&chunk_id) {
+            chunk.mark_clean();
+        }
+    }
+
+    /// 実体未読みのチャンクを登録します（遅延読み込み用）。
+    ///
+    /// 配置は `insert_placement_only` で後から登録します。
+    /// `deleted_clips` はチャンクファイルに残る削除済み実体の ID 一覧で、
+    /// 読み込み時のフィルタと保存時の再出力のために常駐させます。
+    pub(crate) fn add_unloaded_chunk(&mut self, chunk_id: ChunkId, deleted_clips: Vec<ClipId>) {
+        self.chunks
+            .insert(chunk_id, Chunk::new_unloaded(deleted_clips));
+    }
+
+    /// 配置だけを登録します（遅延読み込み用。実体は読み込みません）。
+    ///
+    /// レイヤーの順序索引とロケータも合わせて登録し、kind は
+    /// overview の文字列から intern します。dirty も変更マークも
+    /// 立てません。対象チャンクは `add_unloaded_chunk` で登録済みの
+    /// 前提です。
+    pub(crate) fn insert_placement_only(
+        &mut self,
+        layer_id: LayerId,
+        clip_id: ClipId,
+        position: i64,
+        duration: i64,
+        kind_id: &NamespacedID,
+    ) {
+        let kind = self
+            .kind_table
+            .lock_or_err()
+            .expect("kind table lock poisoned")
+            .intern(kind_id);
+        let placement = ChunkPlacement {
+            clip_id,
+            layer_id,
+            duration,
+            kind,
+        };
+        let chunk_id = chunk_of(position);
+        if let Some(chunk) = self.chunks.get_mut(&chunk_id) {
+            chunk.insert_placement_clean(placement, position);
+        }
+        self.locator.insert(clip_id, chunk_id);
+        if let Some(layer) = self.layers.get_mut(&layer_id) {
+            layer.clips.insert(position, clip_id);
+        }
+    }
+
+    /// チャンクファイルに残る削除済み実体の ID 一覧を返します。
+    pub(crate) fn deleted_clips_in_chunk(&self, chunk_id: ChunkId) -> &[ClipId] {
+        self.chunks
+            .get(&chunk_id)
+            .map(|chunk| chunk.deleted_clips())
+            .unwrap_or(&[])
+    }
+
+    /// 全チャンクの削除済み実体 ID を反復します（ID 採番の衝突回避用）。
+    pub(crate) fn iter_deleted_clip_ids(&self) -> impl Iterator<Item = ClipId> + '_ {
+        self.chunks
+            .values()
+            .flat_map(|chunk| chunk.deleted_clips().iter().copied())
+    }
+
     /// クリップ実体が読み込まれているかどうかを返します。
     pub fn is_clip_loaded(&self, clip_id: ClipId) -> bool {
         self.locator
@@ -1003,6 +1070,21 @@ impl Timeline {
         };
         match result {
             Ok(clips) => {
+                // ファイルに残る削除済み実体は、配置解決より前に除く。
+                // 残すと配置に無い実体として検証に失敗するか、削除した
+                // クリップが復活してしまう。除いた場合は次回保存で
+                // ファイルを書き直して掃除させるため dirty にする。
+                let deleted: std::collections::HashSet<ClipId> = self
+                    .chunks
+                    .get(&chunk_id)
+                    .map(|chunk| chunk.deleted_clips().iter().copied().collect())
+                    .unwrap_or_default();
+                let before = clips.len();
+                let clips: Vec<(LayerId, Clip)> = clips
+                    .into_iter()
+                    .filter(|(_, clip)| !deleted.contains(&clip.id))
+                    .collect();
+                let filtered = clips.len() != before;
                 if let Err(e) = self.validate_loaded_bodies(chunk_id, &clips) {
                     if let Some(chunk) = self.chunks.get_mut(&chunk_id) {
                         chunk.set_state(ChunkState::Unloaded);
@@ -1012,7 +1094,15 @@ impl Timeline {
                 if let Some(chunk) = self.chunks.get_mut(&chunk_id) {
                     chunk.set_clips(clips.into_iter().map(|(_, clip)| clip).collect());
                     chunk.set_state(ChunkState::Loaded);
-                    chunk.mark_clean();
+                    // 実体はメモリ側が正になったので、削除済み記録は
+                    // ここで消す（ファイル側の掃除は dirty 経由の
+                    // 書き直し、またはアンロード時の書き出しで行う）。
+                    chunk.clear_deleted_clips();
+                    if filtered {
+                        chunk.mark_dirty();
+                    } else {
+                        chunk.mark_clean();
+                    }
                 }
                 self.touch_chunk(chunk_id);
                 Ok(())
@@ -1045,7 +1135,14 @@ impl Timeline {
                 chunk.clip_count()
             );
         }
+        let mut seen = std::collections::HashSet::new();
         for (layer_id, clip) in clips {
+            if !seen.insert(clip.id) {
+                anyhow::bail!(
+                    "chunk store returned duplicate clip {} for chunk {chunk_id}",
+                    clip.id
+                );
+            }
             let Some((position, placement)) = chunk.placement_of(clip.id) else {
                 anyhow::bail!(
                     "chunk store returned clip {} which has no placement in chunk {chunk_id}",
@@ -1135,6 +1232,9 @@ impl Timeline {
                 if let Some(chunk) = self.chunks.get_mut(&chunk_id) {
                     chunk.set_state(ChunkState::Unloaded);
                     chunk.mark_clean();
+                    // 書き出したファイルは常駐実体そのものなので、
+                    // 削除済み実体の記録は不要になる。
+                    chunk.clear_deleted_clips();
                 }
                 Ok(())
             }

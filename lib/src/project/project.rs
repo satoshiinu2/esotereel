@@ -120,7 +120,13 @@ impl Project {
             for folder_id in timeline.outline.folder_ids() {
                 project.ids.observe_folder(folder_id);
             }
-            for (&clip_id, _) in timeline.iter_clips() {
+            // 実体は遅延読み込みで未読みのことがあるため、配置から
+            // observe する。ファイルに残る削除済み実体の ID も、
+            // 再利用すると削除フラグと衝突するため合わせて引き上げる。
+            for (clip_id, _) in timeline.iter_placements() {
+                project.ids.observe_clip(clip_id);
+            }
+            for clip_id in timeline.iter_deleted_clip_ids() {
                 project.ids.observe_clip(clip_id);
             }
         }
