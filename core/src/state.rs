@@ -32,7 +32,9 @@ pub struct ServerState {
 
     pub streams: DashMap<ResourceId, VideoStreamer>,
 
-    pub histories: Arc<Mutex<HashMap<TimelineId, HistoryStack>>>,
+    /// undo/redo 履歴です。接続（client_id）とタイムラインの組ごとに持ち、
+    /// undo は自分の接続の操作だけを戻します。
+    pub histories: Arc<Mutex<HashMap<(u32, TimelineId), HistoryStack>>>,
 
     pub next_resource_id: AtomicU32,
 

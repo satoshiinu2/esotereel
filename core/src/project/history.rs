@@ -3,7 +3,9 @@ use esotereel_lib::project::Project;
 use esotereel_lib::project::command::CommandHistory;
 use esotereel_lib::project::ids::TimelineId;
 
-use crate::project::commands::{execute_command, execute_command_undo};
+use crate::project::commands::{
+    HistoryDirection, execute_command, execute_command_undo, history_entry_applicable,
+};
 
 #[derive(Debug)]
 pub struct HistoryStack {
@@ -105,36 +107,70 @@ pub fn execute_command_with_history(
     Ok(())
 }
 
+/// 自分の接続の直近の操作を1件戻します。
+///
+/// 他接続が対象を変更済みのエントリは、相手の作業を上書きしないよう
+/// 捨てて次の候補へ進みます（`history_entry_applicable`）。照合を
+/// 通っても適用に失敗したエントリも捨てます。残すと以後の undo が
+/// 永久に塞がるためです。適用できた時点で1件だけ戻して終わります。
 pub fn undo_command(
     project: &mut Project,
     timeline_id: TimelineId,
     history: &mut HistoryStack,
     loader: &PluginLoader,
 ) -> anyhow::Result<()> {
-    if let Some(command) = history.undo_stack.pop() {
-        // undo用の逆コマンドを実行（失敗時はスタックを元に戻す）
-        if let Err(e) = execute_command_undo(project, timeline_id, command.clone(), loader) {
-            history.undo_stack.push(command);
-            return Err(e);
+    while let Some(command) = history.undo_stack.pop() {
+        if !history_entry_applicable(
+            project,
+            timeline_id,
+            &command,
+            HistoryDirection::Undo,
+            loader,
+        ) {
+            log::info!("undo: skipping stale history entry: {command:?}");
+            continue;
         }
-        history.redo_stack.push(command);
+        match execute_command_undo(project, timeline_id, command.clone(), loader) {
+            Ok(()) => {
+                history.redo_stack.push(command);
+                return Ok(());
+            }
+            Err(e) => {
+                log::warn!("undo: dropping inapplicable history entry {command:?}: {e:#}");
+            }
+        }
     }
     Ok(())
 }
 
+/// 自分の接続の直近の undo を1件やり直します。競合時の扱いは
+/// `undo_command` と同じです。
 pub fn redo_command(
     project: &mut Project,
     timeline_id: TimelineId,
     history: &mut HistoryStack,
     loader: &PluginLoader,
 ) -> anyhow::Result<()> {
-    if let Some(mut command) = history.redo_stack.pop() {
-        // redo用のコマンドを実行（失敗時はスタックを元に戻す）
-        if let Err(e) = execute_command(project, timeline_id, &mut command, loader) {
-            history.redo_stack.push(command);
-            return Err(e);
+    while let Some(mut command) = history.redo_stack.pop() {
+        if !history_entry_applicable(
+            project,
+            timeline_id,
+            &command,
+            HistoryDirection::Redo,
+            loader,
+        ) {
+            log::info!("redo: skipping stale history entry: {command:?}");
+            continue;
         }
-        history.undo_stack.push(command);
+        match execute_command(project, timeline_id, &mut command, loader) {
+            Ok(()) => {
+                history.undo_stack.push(command);
+                return Ok(());
+            }
+            Err(e) => {
+                log::warn!("redo: dropping inapplicable history entry {command:?}: {e:#}");
+            }
+        }
     }
     Ok(())
 }
