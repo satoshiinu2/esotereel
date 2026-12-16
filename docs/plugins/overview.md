@@ -71,7 +71,7 @@ permissions = ["media", "history"]
 | 権限 | 許可される API |
 |------|----------------|
 | `media` | `ctx.get_texture` / `ctx.get_video_texture`（メディアファイルの読み取り） |
-| `edit` | `ctx.project.request_clips_move` / `request_clips_resize` / `request_add_clip` / `request_add_layer` / `request_add_folder` / `request_set_timeline_resolution`（プロジェクトの構造変更） |
+| `edit` | `ctx.project.request_clips_move` / `request_clips_resize` / `request_clips_split` / `request_add_clip` / `request_add_layer` / `request_add_folder` / `request_set_timeline_resolution`（プロジェクトの構造変更） |
 | `property_write` | `ctx.project.request_set_clip_property_value` / `request_set_shader_stack_property_value` / `request_set_clip_shader_stack`（対象は自プラグインのコンポーネントが所有するプロパティのみ） |
 | `history` | `ctx.project.request_undo` / `ctx.project.request_redo` |
 | `cross_plugin` | `property_write` の対象を他プラグインのプロパティまで広げます |
