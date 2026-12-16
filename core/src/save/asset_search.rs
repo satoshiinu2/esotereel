@@ -71,13 +71,13 @@ async fn run_search(
         let project = project_guard
             .as_ref()
             .ok_or(EsotereelError::ProjectNotFound)?;
+        let assets = project.assets();
         let targets: Vec<AssetEntry> = match asset_id {
             Some(asset_id) => {
                 let id = asset_id
                     .parse::<AssetRef>()
                     .map_err(|error| anyhow::anyhow!("invalid asset id `{asset_id}`: {error}"))?;
-                let entry = project
-                    .assets()
+                let entry = assets
                     .get(id)
                     .ok_or(EsotereelError::AssetNotFound(id))?;
                 if !entry.is_missing() {
@@ -85,8 +85,7 @@ async fn run_search(
                 }
                 vec![entry.clone()]
             }
-            None => project
-                .assets()
+            None => assets
                 .iter()
                 .filter(|entry| entry.is_missing())
                 .cloned()

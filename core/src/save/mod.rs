@@ -900,10 +900,12 @@ pub fn spawn_asset_existence_check(state: &Arc<ServerState>) {
                 return;
             }
             for (snapshot, existence, managed_correction) in checked {
-                let Some(current) = project.assets().get(snapshot.id) else {
+                let Some(current_source) =
+                    project.assets().get(snapshot.id).map(|entry| entry.source.clone())
+                else {
                     continue;
                 };
-                if current.source != snapshot.source {
+                if current_source != snapshot.source {
                     // チェック中に付け替えられたものは触らない。
                     continue;
                 }
