@@ -30,6 +30,7 @@ use crate::{
     },
     save, settings,
     state::ServerState,
+    sync,
 };
 
 pub fn on_request_receive(
@@ -129,7 +130,7 @@ pub fn on_request_receive(
 
             let cmd = Response::ProjectMeta { timelines };
             network.send(client_id, &cmd);
-            save::send_kind_table_sync(state, client_id)?;
+            sync::send_kind_table_sync(state, client_id)?;
             save::send_asset_table_sync(state, client_id)?;
         }
         ArchivedRequest::InspectProject { path } => {

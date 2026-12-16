@@ -95,64 +95,6 @@ pub fn install_project(
     Ok(())
 }
 
-/// 現在の kind 表の全量をクライアントへ送り、配信済み長さを記録します。
-pub fn send_kind_table_sync(state: &ServerState, client_id: ClientId) -> anyhow::Result<()> {
-    let entries: Vec<String> = {
-        let project_guard = state.project.read_or_err()?;
-        let Some(project) = project_guard.as_ref() else {
-            return Ok(());
-        };
-        project
-            .kind_table()
-            .entries()
-            .iter()
-            .map(|kind| kind.full().to_string())
-            .collect()
-    };
-    *state.kind_sync_len.lock_or_err()? = entries.len();
-    state
-        .network
-        .send(client_id, &Response::KindTableSync { entries });
-    Ok(())
-}
-
-/// kind 表が伸びていたら、増分だけを全クライアントへ配信します。
-///
-/// 変更イベントのたびに呼ばれます。プロジェクトが差し替わって表が
-/// 縮んでいたら、配信済み長さを戻すだけにします（全量配信は開始
-/// バンドル側の役目）。
-pub fn broadcast_kind_appends(state: &ServerState) {
-    let entries: Vec<String> = {
-        let Ok(project_guard) = state.project.read_or_err() else {
-            return;
-        };
-        let Some(project) = project_guard.as_ref() else {
-            return;
-        };
-        project
-            .kind_table()
-            .entries()
-            .iter()
-            .map(|kind| kind.full().to_string())
-            .collect()
-    };
-    let Ok(mut synced) = state.kind_sync_len.lock_or_err() else {
-        return;
-    };
-    if entries.len() > *synced {
-        let start = *synced as u32;
-        let appended = entries[*synced..].to_vec();
-        *synced = entries.len();
-        drop(synced);
-        state.network.send_all(&Response::KindTableAppended {
-            start,
-            entries: appended,
-        });
-    } else if entries.len() < *synced {
-        *synced = entries.len();
-    }
-}
-
 /// 全タイムラインの全クリップがメディア source として参照している
 /// アセットの集合を返します。
 ///
