@@ -11,7 +11,7 @@ use crate::{
     project::{
         Clip,
         clip::{ClipBindingValue, ShaderStackEntry},
-        ids::AssetRef,
+        ids::{AssetRef, ResourceId},
     },
     render::{RenderContext, snapshot::RenderSnapshot, vertex::Vertex},
     util::result::LockExt,
@@ -23,7 +23,7 @@ use glam::Mat4;
 /// `texture_id` でどのビデオテクスチャを使用するかを識別します。
 pub struct VertexBatch {
     pub vertices: Vec<Vertex>,
-    pub texture_id: u32,
+    pub texture_id: ResourceId,
     pub transform: Mat4,
 }
 

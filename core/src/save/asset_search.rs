@@ -18,7 +18,7 @@ use esotereel_lib::{
             AssetSearchMatches, CandidateKind, FoundCandidate, SearchLimits,
             prefix_remap_candidate, search_missing_assets, verify_candidate,
         },
-        ids::AssetRef,
+        ids::{AssetRef, ClientId},
     },
     responces::{AssetSearchOutcome, AssetSearchStatus, Response},
     util::result::{EsotereelError, LockExt},
@@ -31,7 +31,7 @@ use crate::state::ServerState;
 /// 結果として返します。
 pub fn handle_search_missing_assets(
     state: &Arc<ServerState>,
-    client_id: u32,
+    client_id: ClientId,
     asset_id: Option<&str>,
     folder: Option<&str>,
 ) {

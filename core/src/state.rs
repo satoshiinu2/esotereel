@@ -14,7 +14,7 @@ use esotereel_lib::{
     dirs::Directories,
     plugin::PluginLoader,
     project::asset::AssetEntry,
-    project::ids::AssetRef,
+    project::ids::{AssetRef, ClientId},
     project::ids::ResourceId,
     project::ids::TimelineId,
     state::{CommonState, HostState},
@@ -34,7 +34,7 @@ pub struct ServerState {
 
     /// undo/redo 履歴です。接続（client_id）とタイムラインの組ごとに持ち、
     /// undo は自分の接続の操作だけを戻します。
-    pub histories: Arc<Mutex<HashMap<(u32, TimelineId), HistoryStack>>>,
+    pub histories: Arc<Mutex<HashMap<(ClientId, TimelineId), HistoryStack>>>,
 
     pub next_resource_id: AtomicU32,
 

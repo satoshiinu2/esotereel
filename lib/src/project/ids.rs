@@ -22,6 +22,8 @@ pub type ClipId = u64;
 pub type ScriptId = u64;
 /// リソース識別子（`u32`）。
 pub type ResourceId = u32;
+/// クライアント接続識別子（`u32`）。接続ごとにサーバーが採番します。
+pub type ClientId = u32;
 /// アセット識別子（`Uuid`）。
 pub type AssetRef = Uuid;
 

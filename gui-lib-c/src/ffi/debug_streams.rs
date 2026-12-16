@@ -1,5 +1,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use esotereel_lib::project::ids::ResourceId;
+
 use crate::ffi::{log_if_panicked, state::ClientStateHandle};
 
 #[unsafe(no_mangle)]
@@ -62,7 +64,7 @@ pub extern "C" fn debug_streams_write_resources_arr(
 #[unsafe(no_mangle)]
 pub extern "C" fn debug_streams_get_loaded_streams_sec_arr_size(
     ptr_state: *const ClientStateHandle,
-    resource_id: u32,
+    resource_id: ResourceId,
 ) -> usize {
     match catch_unwind(AssertUnwindSafe(|| {
         if ptr_state.is_null() {
@@ -91,7 +93,7 @@ pub extern "C" fn debug_streams_get_loaded_streams_sec_arr_size(
 #[unsafe(no_mangle)]
 pub extern "C" fn debug_streams_write_loaded_streams_sec_arr(
     ptr_state: *const ClientStateHandle,
-    resource_id: u32,
+    resource_id: ResourceId,
     ptr_out_arr: *mut f64,
     safety_size: usize,
 ) -> bool {

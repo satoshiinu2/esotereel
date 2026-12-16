@@ -1,6 +1,6 @@
 use crate::ffi::{option::FfiOption, result::FfiResult};
 use esotereel_lib::project::{
-    Clip, Layer, Timeline,
+    Clip, Layer, Timeline, TimelineTick,
     ids::{ClipId, LayerFolderId, LayerId},
     layer_outline::LayerFolder,
 };
@@ -47,9 +47,9 @@ pub unsafe extern "C" fn timeline_find_clip_by_id(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn timeline_can_place_clip_at(
     ptr: *const Timeline,
-    layer_id: u64,
-    position: i64,
-    duration: i64,
+    layer_id: LayerId,
+    position: TimelineTick,
+    duration: TimelineTick,
     exclude_ids_ptr: *const u64,
     exclude_ids_len: usize,
 ) -> bool {

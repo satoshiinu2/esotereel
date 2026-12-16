@@ -2,8 +2,8 @@ use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use esotereel_lib::project::{
-    Project, Timeline,
-    ids::{LayerFolderId, LayerId, TimelineId},
+    Project, Timeline, TimelineTick,
+    ids::{ClipId, LayerFolderId, LayerId, TimelineId},
     layer_outline::OutlineNode,
 };
 
@@ -14,9 +14,9 @@ use crate::{
 
 #[repr(C)]
 pub struct ClipRenderInfo {
-    pub clip_id: u64,
-    pub abs_frame: i64,
-    pub duration: i64,
+    pub clip_id: ClipId,
+    pub abs_frame: TimelineTick,
+    pub duration: TimelineTick,
     pub is_composite: bool,
     pub is_open: bool,
 }
@@ -223,7 +223,7 @@ fn build_layer_rows(
     nodes: &[OutlineNode],
     open_ids: &HashSet<u64>,
     open_folder_ids: &HashSet<u64>,
-    parent_abs_frame: i64,
+    parent_abs_frame: TimelineTick,
     depth: u32,
     result: &mut Vec<LayerRow>,
 ) {
@@ -247,7 +247,7 @@ fn build_layer_row_recursive<'a>(
     node: &OutlineNode,
     open_ids: &HashSet<u64>,
     open_folder_ids: &HashSet<u64>,
-    parent_abs_frame: i64,
+    parent_abs_frame: TimelineTick,
     depth: u32,
     result: &mut Vec<LayerRow>,
 ) {

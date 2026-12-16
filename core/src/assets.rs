@@ -9,7 +9,7 @@ use std::{
 use esotereel_lib::{
     decode::growing::UploadProgress,
     dirs::Directories,
-    project::{asset::hash_file_blake3, ids::AssetRef},
+    project::{asset::hash_file_blake3, ids::{AssetRef, ClientId}},
 };
 
 /// 進行中のアップロード1件分の転送状態。
@@ -18,7 +18,7 @@ struct UploadSession {
     path: PathBuf,
     total_size: u64,
     /// アップロードを開始したクライアント。切断時の後片付けに使う。
-    client_id: u32,
+    client_id: ClientId,
     /// 到着済み接頭辞と完了/中断を読み側と共有する進捗。
     progress: Arc<UploadProgress>,
     /// 受信しながら回す BLAKE3 ハッシュ。先頭から連続して届いた
@@ -70,7 +70,7 @@ impl UploadManager {
         asset_id: AssetRef,
         file_name: &str,
         total_size: u64,
-        client_id: u32,
+        client_id: ClientId,
     ) -> anyhow::Result<()> {
         let file_name = validate_file_name(file_name)?;
         let dir = self.root_dir.join(asset_id.to_string());
@@ -127,7 +127,7 @@ impl UploadManager {
     ///
     /// セッションの破棄で読み側は中断として目覚め、部分ファイルも消します。
     /// クライアント切断時に呼び、セッションとファイルが残留しないようにします。
-    pub fn abort_client_sessions(&mut self, client_id: u32) {
+    pub fn abort_client_sessions(&mut self, client_id: ClientId) {
         let aborted: Vec<UploadSession> = self
             .sessions
             .extract_if(|_, session| session.client_id == client_id)

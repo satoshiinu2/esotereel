@@ -789,6 +789,7 @@ fn undo_only_reverts_own_connection_operations() {
 
     use esotereel_lib::dirs::Directories;
     use esotereel_lib::project::command::ClipMoveCtx;
+    use esotereel_lib::project::ids::ClientId;
     use esotereel_lib::requests::Request;
 
     use crate::requests::on_request_receive;
@@ -830,7 +831,7 @@ fn undo_only_reverts_own_connection_operations() {
     ));
     *state.project.write().unwrap() = Some(project);
 
-    let send = |client_id: u32, request: Request| {
+    let send = |client_id: ClientId, request: Request| {
         let bytes = rkyv::to_bytes::<_, 1024>(&request).unwrap();
         let archived = rkyv::check_archived_root::<Request>(&bytes).unwrap();
         on_request_receive(archived, client_id, &state).unwrap();

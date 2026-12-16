@@ -31,7 +31,7 @@ use esotereel_lib::{
         autosave::{AutosaveGeneration, list_autosave_generations, restore_autosave_generation},
         chunk::ChunkBodyLoadHook,
         clip::get_property_path_from_map,
-        ids::{AssetRef, ClipId, TimelineId},
+        ids::{AssetRef, ClientId, ClipId, TimelineId},
         save::{backup_project_folder, inspect_project, load_project, save_project},
     },
     responces::Response,
@@ -45,7 +45,7 @@ pub mod autosave;
 mod legacy;
 
 /// 失敗をクライアントへ `Response::Failed` で返します。
-pub fn send_failed(state: &ServerState, client_id: u32, context: &str, error: &anyhow::Error) {
+pub fn send_failed(state: &ServerState, client_id: ClientId, context: &str, error: &anyhow::Error) {
     log::error!("{context} failed: {error:#}");
     state.network.send(
         client_id,
@@ -62,7 +62,7 @@ pub fn send_failed(state: &ServerState, client_id: u32, context: &str, error: &a
 /// 送信します（lock-order.md）。
 pub fn install_project(
     state: &ServerState,
-    client_id: u32,
+    client_id: ClientId,
     project: Project,
     folder: Option<PathBuf>,
 ) -> anyhow::Result<()> {
@@ -106,7 +106,7 @@ pub fn install_project(
 }
 
 /// 現在の kind 表の全量をクライアントへ送り、配信済み長さを記録します。
-pub fn send_kind_table_sync(state: &ServerState, client_id: u32) -> anyhow::Result<()> {
+pub fn send_kind_table_sync(state: &ServerState, client_id: ClientId) -> anyhow::Result<()> {
     let entries: Vec<String> = {
         let project_guard = state.project.read_or_err()?;
         let Some(project) = project_guard.as_ref() else {
@@ -308,7 +308,7 @@ fn current_asset_entries(state: &ServerState) -> Vec<(AssetEntry, bool)> {
 ///
 /// `in_use` は近似です（`asset_entries_with_in_use` を参照）。
 /// 全チャンクを読み込んで正確化はしません。
-pub fn send_asset_table_sync(state: &ServerState, client_id: u32) -> anyhow::Result<()> {
+pub fn send_asset_table_sync(state: &ServerState, client_id: ClientId) -> anyhow::Result<()> {
     let entries: Vec<(AssetEntry, bool)> = {
         let project_guard = state.project.read_or_err()?;
         let project = project_guard
@@ -381,7 +381,7 @@ pub fn broadcast_asset_updates(state: &ServerState) {
 }
 
 /// アセットの表示名を変更します。
-pub fn handle_rename_asset(state: &ServerState, client_id: u32, asset_id: &str, name: &str) {
+pub fn handle_rename_asset(state: &ServerState, client_id: ClientId, asset_id: &str, name: &str) {
     let result = (|| -> anyhow::Result<()> {
         let id = parse_asset_id(asset_id)?;
         let mut project_guard = state.project.write_or_err()?;
@@ -404,7 +404,7 @@ pub fn handle_rename_asset(state: &ServerState, client_id: u32, asset_id: &str, 
 ///
 /// クリップが参照しているアセットは黙って消さず、失敗として返します
 /// （参照の判定は全チャンクを読み込んでから正確に行います）。
-pub fn handle_remove_asset(state: &ServerState, client_id: u32, asset_id: &str) {
+pub fn handle_remove_asset(state: &ServerState, client_id: ClientId, asset_id: &str) {
     let result = (|| -> anyhow::Result<()> {
         let id = parse_asset_id(asset_id)?;
         let mut project_guard = state.project.write_or_err()?;
@@ -433,7 +433,7 @@ pub fn handle_remove_asset(state: &ServerState, client_id: u32, asset_id: &str) 
 ///
 /// fingerprint はサイズを取り直して hash は未計算に戻り、登録時と
 /// 同じ後埋め（`spawn_fingerprint_backfill`）で再計算されます。
-pub fn handle_relink_asset(state: &Arc<ServerState>, client_id: u32, asset_id: &str, path: &str) {
+pub fn handle_relink_asset(state: &Arc<ServerState>, client_id: ClientId, asset_id: &str, path: &str) {
     let result = (|| -> anyhow::Result<()> {
         let id = parse_asset_id(asset_id)?;
         let new_path = Path::new(path);
@@ -463,7 +463,7 @@ pub fn handle_relink_asset(state: &Arc<ServerState>, client_id: u32, asset_id: &
 /// クリップは `AssetRef` で参照するため付け替えは不要で、内容が
 /// 同じなので fingerprint もそのまま有効です。既に Managed の
 /// ものと Missing のものは黙って成功扱いにせず失敗として返します。
-pub fn handle_convert_asset_to_managed(state: &ServerState, client_id: u32, asset_id: &str) {
+pub fn handle_convert_asset_to_managed(state: &ServerState, client_id: ClientId, asset_id: &str) {
     let result = (|| -> anyhow::Result<()> {
         let id = parse_asset_id(asset_id)?;
         let source_path = {
@@ -572,7 +572,7 @@ pub fn load_settings_store(state: &ServerState) -> SettingsStore {
 }
 
 /// プロジェクトフォルダを開かずにバージョンだけ確認します。
-pub fn handle_inspect_project(state: &ServerState, client_id: u32, path: &str) {
+pub fn handle_inspect_project(state: &ServerState, client_id: ClientId, path: &str) {
     let dir = PathBuf::from(path);
     match inspect_project(&dir) {
         Ok((version, status, project_id)) => {
@@ -591,7 +591,7 @@ pub fn handle_inspect_project(state: &ServerState, client_id: u32, path: &str) {
 }
 
 /// プロジェクトフォルダを開きます。
-pub fn handle_open_project(state: &Arc<ServerState>, client_id: u32, path: &str, backup: bool) {
+pub fn handle_open_project(state: &Arc<ServerState>, client_id: ClientId, path: &str, backup: bool) {
     let dir = PathBuf::from(path);
     let result = (|| {
         if backup {
@@ -639,7 +639,7 @@ pub fn handle_open_project(state: &Arc<ServerState>, client_id: u32, path: &str,
 }
 
 /// 現在のプロジェクトフォルダへ保存します。
-pub fn handle_save_project(state: &ServerState, client_id: u32, overwrite: bool) {
+pub fn handle_save_project(state: &ServerState, client_id: ClientId, overwrite: bool) {
     let result = (|| -> anyhow::Result<PathBuf> {
         let folder = state
             .project_folder
@@ -658,7 +658,7 @@ pub fn handle_save_project(state: &ServerState, client_id: u32, overwrite: bool)
 }
 
 /// 指定フォルダへ名前を付けて保存し、そのフォルダへ移ります。
-pub fn handle_save_project_as(state: &ServerState, client_id: u32, path: &str, overwrite: bool) {
+pub fn handle_save_project_as(state: &ServerState, client_id: ClientId, path: &str, overwrite: bool) {
     let target = PathBuf::from(path);
     let result = (|| -> anyhow::Result<PathBuf> {
         let mut project_guard = state.project.write_or_err()?;
@@ -694,7 +694,7 @@ pub fn handle_save_project_as(state: &ServerState, client_id: u32, path: &str, o
     finish_save(state, client_id, result);
 }
 
-fn finish_save(state: &ServerState, client_id: u32, result: anyhow::Result<PathBuf>) {
+fn finish_save(state: &ServerState, client_id: ClientId, result: anyhow::Result<PathBuf>) {
     match result {
         Ok(folder) => {
             state.project_dirty.store(false, Ordering::SeqCst);
@@ -763,7 +763,7 @@ fn prepare_save_target(
 }
 
 /// オートセーブ世代の一覧を返します。
-pub fn handle_list_autosave_generations(state: &ServerState, client_id: u32) {
+pub fn handle_list_autosave_generations(state: &ServerState, client_id: ClientId) {
     let result = (|| -> anyhow::Result<Vec<AutosaveGeneration>> {
         let data_dir = state.dir.data_dir()?;
         let generations = list_autosave_generations(&data_dir, None)?;
@@ -785,7 +785,7 @@ pub fn handle_list_autosave_generations(state: &ServerState, client_id: u32) {
 /// （保存済み・未保存の区別なく同じ扱いにするため）。
 pub fn handle_restore_autosave_generation(
     state: &Arc<ServerState>,
-    client_id: u32,
+    client_id: ClientId,
     generation_id: &str,
 ) {
     let result = (|| -> anyhow::Result<(Project, PathBuf)> {

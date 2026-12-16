@@ -1,7 +1,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use esotereel_lib::{
-    project::{Clip, Layer, Timeline, layer_outline::LayerFolder},
+    project::{Clip, Layer, Timeline, TimelineTick, layer_outline::LayerFolder},
     util::result::EsotereelError,
 };
 
@@ -11,12 +11,12 @@ use crate::ffi::{result::FfiResult, stringview::FfiStringView};
 pub extern "C" fn layer_find_clip_at_frame(
     layer_ptr: *const Layer,
     timeline_ptr: *const Timeline,
-    frame: i64,
+    frame: TimelineTick,
 ) -> FfiResult<*const Clip> {
     fn inner(
         layer_ptr: *const Layer,
         timeline_ptr: *const Timeline,
-        frame: i64,
+        frame: TimelineTick,
     ) -> anyhow::Result<*const Clip> {
         if layer_ptr.is_null() || timeline_ptr.is_null() {
             anyhow::bail!(EsotereelError::NullPointer("layer_ptr".to_string()));
@@ -120,12 +120,12 @@ pub extern "C" fn layer_get_clip_at_index(
 pub extern "C" fn layer_get_clip_at_position(
     layer_ptr: *const Layer,
     timeline_ptr: *const Timeline,
-    position: i64,
+    position: TimelineTick,
 ) -> FfiResult<*const Clip> {
     fn inner(
         layer_ptr: *const Layer,
         timeline_ptr: *const Timeline,
-        position: i64,
+        position: TimelineTick,
     ) -> anyhow::Result<*const Clip> {
         if layer_ptr.is_null() || timeline_ptr.is_null() {
             anyhow::bail!(EsotereelError::NullPointer(

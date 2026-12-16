@@ -14,7 +14,7 @@ use esotereel_lib::{
     project::{
         Project, Resolution, TimelineTick,
         command::{CommandHistory, CommandRequest},
-        ids::TimelineId,
+        ids::{ClientId, TimelineId},
     },
     requests::{AddClipFromAsset, ArchivedAddClipFromAsset, ArchivedRequest, Request},
     responces::Response,
@@ -35,7 +35,7 @@ use crate::{
 
 pub fn on_request_receive(
     request: &ArchivedRequest,
-    client_id: u32,
+    client_id: ClientId,
     state: &Arc<ServerState>,
 ) -> EsotereelResult<()> {
     match request {
@@ -612,7 +612,7 @@ pub fn on_request_receive(
 pub(crate) fn build_command_rejected_responses(
     project: &Project,
     timeline_id: TimelineId,
-    client_id: u32,
+    client_id: ClientId,
     command: &CommandRequest,
 ) -> Vec<Response> {
     let Some(timeline) = project.timeline_ref(timeline_id) else {
@@ -744,7 +744,7 @@ fn add_clip_from_asset(
 
 fn send_asset_import_failed(
     network: &ServerNetworkHandler,
-    client_id: u32,
+    client_id: ClientId,
     asset_id: &str,
     error: &anyhow::Error,
 ) {
