@@ -107,6 +107,9 @@ pub struct Chunk {
     /// 別レイヤーなら同じ開始位置に複数のクリップが存在できるため、
     /// キーは位置だけでは足りません。
     placements: BTreeMap<(i64, ClipId), ChunkPlacement>,
+    /// `ClipId` → 開始位置の副索引。`placement_of` を配置数に依らず
+    /// 引けるようにするためのもので、`placements` と常に同期させます。
+    placement_positions: HashMap<ClipId, i64>,
     /// クリップ実体。`Loaded` のときだけ中身があります。
     clips: HashMap<ClipId, Clip>,
     /// このチャンク内のクリップの終了 tick の最大値です。
@@ -130,6 +133,7 @@ impl Chunk {
         Self {
             state: ChunkState::Loaded,
             placements: BTreeMap::new(),
+            placement_positions: HashMap::new(),
             clips: HashMap::new(),
             max_end: i64::MIN,
             dirty: false,
@@ -145,6 +149,7 @@ impl Chunk {
         Self {
             state: ChunkState::Unloaded,
             placements: BTreeMap::new(),
+            placement_positions: HashMap::new(),
             clips: HashMap::new(),
             max_end: i64::MIN,
             dirty: false,
@@ -195,10 +200,25 @@ impl Chunk {
 
     /// クリップ ID から配置と開始位置を引きます。
     pub fn placement_of(&self, clip_id: ClipId) -> Option<(i64, &ChunkPlacement)> {
+        let position = *self.placement_positions.get(&clip_id)?;
         self.placements
-            .iter()
-            .find(|(_, p)| p.clip_id == clip_id)
-            .map(|(&(pos, _), p)| (pos, p))
+            .get(&(position, clip_id))
+            .map(|placement| (position, placement))
+    }
+
+    /// 配置を登録し、副索引も同期させます。同 ID の旧配置が別の位置に
+    /// あれば取り除きます。
+    fn insert_placement_at(&mut self, placement: ChunkPlacement, position: i64) {
+        if let Some(old_position) = self
+            .placement_positions
+            .insert(placement.clip_id, position)
+        {
+            if old_position != position {
+                self.placements.remove(&(old_position, placement.clip_id));
+            }
+        }
+        self.placements
+            .insert((position, placement.clip_id), placement);
     }
 
     /// クリップ実体を引きます。アンロード中は `None` です。
@@ -234,7 +254,7 @@ impl Chunk {
         debug_assert_eq!(placement.clip_id, clip.id);
         debug_assert_eq!(placement.duration, clip.duration);
         self.max_end = self.max_end.max(placement.end(position));
-        self.placements.insert((position, placement.clip_id), placement);
+        self.insert_placement_at(placement, position);
         self.clips.insert(clip.id, clip);
         self.dirty = true;
     }
@@ -246,6 +266,7 @@ impl Chunk {
         let (position, placement) = self.placement_of(clip_id)?;
         let placement = *placement;
         self.placements.remove(&(position, clip_id));
+        self.placement_positions.remove(&clip_id);
         if placement.end(position) >= self.max_end {
             self.recompute_max_end();
         }
@@ -261,8 +282,7 @@ impl Chunk {
     /// 実体は外部にある前提で、配置と `max_end` だけを更新します。
     pub fn insert_placement(&mut self, placement: ChunkPlacement, position: i64) {
         self.max_end = self.max_end.max(placement.end(position));
-        self.placements
-            .insert((position, placement.clip_id), placement);
+        self.insert_placement_at(placement, position);
         self.dirty = true;
     }
 
@@ -272,8 +292,7 @@ impl Chunk {
     /// これにより、無編集の初回保存で全チャンクを書き直さなくなります。
     pub(crate) fn insert_placement_clean(&mut self, placement: ChunkPlacement, position: i64) {
         self.max_end = self.max_end.max(placement.end(position));
-        self.placements
-            .insert((position, placement.clip_id), placement);
+        self.insert_placement_at(placement, position);
     }
 
     /// 配置だけを差し替えます（位置・duration・所属レイヤーの変更用）。
@@ -288,8 +307,7 @@ impl Chunk {
         let (old_position, old) = self.placement_of(clip_id)?;
         let was_max = old.end(old_position) >= self.max_end;
         self.placements.remove(&(old_position, clip_id));
-        self.placements
-            .insert((new_position, clip_id), new_placement);
+        self.insert_placement_at(new_placement, new_position);
         if was_max {
             self.recompute_max_end();
         } else {
