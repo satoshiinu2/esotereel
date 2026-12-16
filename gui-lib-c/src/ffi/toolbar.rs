@@ -1,16 +1,6 @@
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use esotereel_lib::{
-    plugin::{
-        script::action::PluginActionContext,
-        toolbar::ToolbarButtonSpec,
-        NamespacedID, PluginPermission,
-    },
-    project::ids::TimelineId,
-    util::result::{EsotereelError, LockExt},
-};
-
-use esotereel_gui_lib::state::ClientState;
+use esotereel_gui_lib::{EsotereelError, TimelineId, toolbar::ToolbarButtonSpec};
 
 use crate::ffi::{
     array::FfiArray,
@@ -32,7 +22,6 @@ pub struct FfiToolbarButton {
 
 impl FfiToolbarButton {
     fn from_spec(spec: &ToolbarButtonSpec) -> Self {
-
         Self {
             id: FfiOwnedString::from_string(spec.id.to_string()),
             label: FfiOwnedString::from_string(spec.label.clone()),
@@ -59,22 +48,10 @@ pub unsafe extern "C" fn toolbar_get_buttons(
         if ptr_state.is_null() {
             return Err(EsotereelError::NullPointer("ptr_state".to_string()).into());
         }
-
-        // Arc::into_raw 由来のポインタから、参照カウントを増やして
-        // 独立した Arc クローンを作る（元のポインタは消費しない）
-        let state = ClientStateHandle::from_ptr(ptr_state);
-        let target_str = target.as_str()?;
-        let toolbar = state.toolbar_arc();
-        let toolbar = toolbar.read_or_err()?;
-
-        let ids = toolbar.get_layout(target_str);
-        let buttons: Vec<FfiToolbarButton> = ids
-            .iter()
-            .filter_map(|id| toolbar.registry.buttons().find(|b| &b.id == id))
-            .map(FfiToolbarButton::from_spec)
-            .collect();
-
-        Ok(FfiArray::from_vec(buttons))
+        let buttons = ClientStateHandle::from_ptr(ptr_state).toolbar_buttons(target.as_str()?)?;
+        Ok(FfiArray::from_vec(
+            buttons.iter().map(FfiToolbarButton::from_spec).collect(),
+        ))
     }
 
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, target))) {
@@ -98,29 +75,8 @@ pub unsafe extern "C" fn toolbar_set_layout(
         if ptr_state.is_null() {
             return Err(EsotereelError::NullPointer("ptr_state".to_string()).into());
         }
-
-        let state = ClientStateHandle::from_ptr(ptr_state);
-        let target_str = target.as_str()?;
-        let ids_str = ids_toml_array.as_str()?;
-
-        let parsed_value: toml::Value =
-            toml::from_str(ids_str).map_err(|e| anyhow::anyhow!("Failed to parse ids: {}", e))?;
-        let ids: Vec<String> = parsed_value
-            .try_into()
-            .map_err(|e| anyhow::anyhow!("ids must be an array of strings: {}", e))?;
-
-        let ids = ids
-            .into_iter()
-            .map(|s| NamespacedID::parse(&s))
-            .collect::<Result<Vec<NamespacedID>, _>>()
-            .map_err(|e| anyhow::anyhow!("Failed to parse NamespacedID: {}", e))?;
-
-        let toolbar = state.toolbar_arc();
-        let mut toolbar = toolbar.write_or_err()?;
-
-        toolbar.set_layout(target_str.to_string(), ids);
-
-        Ok(())
+        ClientStateHandle::from_ptr(ptr_state)
+            .toolbar_set_layout_toml(target.as_str()?, ids_toml_array.as_str()?)
     }
 
     match catch_unwind(AssertUnwindSafe(|| {
@@ -145,73 +101,8 @@ pub unsafe extern "C" fn toolbar_handle_action(
         if ptr_state.is_null() {
             return Err(EsotereelError::NullPointer("ptr_state".to_string()).into());
         }
-
-        // Arc::into_raw 由来のポインタから、参照カウントを増やして
-        // 独立した Arc クローンを作る（元のポインタは消費しない）
-        let state = ClientStateHandle::from_ptr(ptr_state);
-        let button_id = NamespacedID::parse(button_id.as_str()?)?;
-
-        // ボタンの関数名だけを toolbar の read ロックで取り出し、
-        // ガードは実行前に解放する。ツールバーアクションは常に
-        // クライアント側で実行する（サーバー側実行は廃止）。
-        let func_name = {
-            let toolbar = state.toolbar_arc();
-            let toolbar = toolbar.read_or_err()?;
-            let button = toolbar
-                .registry
-                .get_button_by(&button_id)
-                .ok_or_else(|| anyhow::anyhow!("ToolbarButton not found"))?;
-            button.action.func_name.clone()
-        };
-
-        let network = state.network_arc();
-
-        // ローカルで実行し、スクリプトが積んだリクエストをサーバーへ送る
-        // PluginActionContextを作成
-        let project = state.project_arc();
-        let plugin_id = button_id.plugin_id();
-        let (allow_cross_plugin, allow_property_read) = {
-            let loader = state.common.plugin_loader.read_or_err()?;
-            (
-                loader.plugin_allows(plugin_id, PluginPermission::CrossPlugin),
-                loader.plugin_allows(plugin_id, PluginPermission::PropertyRead),
-            )
-        };
-        let context = PluginActionContext::new(
-            project,
-            timeline_id,
-            plugin_id.to_owned(),
-            allow_cross_plugin,
-            allow_property_read,
-        );
-
-        // スクリプトはクローンして所有し、PluginLoader の read ガードは
-        // 実行前に必ず drop する。スクリプトは request_* 経由でパケットを
-        // 積むだけで、Project の write ロックは直接取らない
-        // （docs/architecture/lock-order.md）。
-        let script = {
-            let loader = state.common.plugin_loader.read_or_err()?;
-            loader
-                .get_toolbar_button_script(&button_id)
-                .cloned()
-                .ok_or_else(|| {
-                    anyhow::anyhow!("script for toolbar button `{}` not found", button_id.full())
-                })?
-        }; // loader ガードはここで drop される
-
-        // script_engine は Arc なので、クローンを取り出しておけば
-        // 他のロックを保持せずにスクリプトを実行できる。
-        let script_engine = state.common.script_engine_for::<ClientState>(plugin_id)?;
-        script
-            .call::<()>(&script_engine, &func_name, (context.clone(),))
-            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
-
-        let packets = context.take_packets();
-        for req in &packets {
-            network.send(req);
-        }
-
-        Ok(())
+        ClientStateHandle::from_ptr(ptr_state)
+            .toolbar_handle_action(button_id.as_str()?, timeline_id)
     }
 
     match catch_unwind(AssertUnwindSafe(|| {

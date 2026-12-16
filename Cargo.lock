@@ -987,6 +987,7 @@ dependencies = [
  "log",
  "rkyv",
  "tokio",
+ "toml",
 ]
 
 [[package]]
@@ -999,7 +1000,6 @@ dependencies = [
  "log",
  "rkyv",
  "tokio",
- "toml",
 ]
 
 [[package]]

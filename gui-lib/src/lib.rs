@@ -17,6 +17,7 @@ pub mod requests;
 pub mod responces;
 pub mod settings;
 pub mod state;
+pub mod toolbar;
 
 /// C ABI 側が変換に使う `esotereel_lib` の型の再エクスポートです。
 ///
