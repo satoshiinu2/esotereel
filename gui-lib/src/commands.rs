@@ -194,7 +194,7 @@ impl CommandQueue {
         drop(project_guard);
 
         self.enqueue_request(Request::RegisterAssetReference {
-            asset_id: asset_ref.to_string(),
+            asset_id: asset_ref,
             path: source_path.to_string(),
             add_clip: Some(AddClipFromAsset {
                 timeline_id,
@@ -237,7 +237,7 @@ impl CommandQueue {
         drop(project_guard);
 
         self.enqueue_request(Request::RegisterAssetReference {
-            asset_id: asset_id.to_string(),
+            asset_id,
             path: path.to_string_lossy().into_owned(),
             add_clip: Some(AddClipFromAsset {
                 timeline_id,

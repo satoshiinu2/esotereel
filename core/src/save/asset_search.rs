@@ -32,7 +32,7 @@ use crate::state::ServerState;
 pub fn handle_search_missing_assets(
     state: &Arc<ServerState>,
     client_id: ClientId,
-    asset_id: Option<&str>,
+    asset_id: Option<AssetRef>,
     folder: Option<&str>,
 ) {
     if state.asset_search_running.swap(true, Ordering::SeqCst) {
@@ -45,10 +45,9 @@ pub fn handle_search_missing_assets(
         return;
     }
     let state = Arc::clone(state);
-    let asset_id = asset_id.map(str::to_string);
     let folder = folder.map(PathBuf::from);
     tokio::spawn(async move {
-        let result = run_search(&state, asset_id.as_deref(), folder).await;
+        let result = run_search(&state, asset_id, folder).await;
         state.asset_search_running.store(false, Ordering::SeqCst);
         match result {
             Ok(outcomes) => {
@@ -63,7 +62,7 @@ pub fn handle_search_missing_assets(
 
 async fn run_search(
     state: &Arc<ServerState>,
-    asset_id: Option<&str>,
+    asset_id: Option<AssetRef>,
     folder: Option<PathBuf>,
 ) -> anyhow::Result<Vec<AssetSearchOutcome>> {
     let (project_id, targets) = {
@@ -73,10 +72,7 @@ async fn run_search(
             .ok_or(EsotereelError::ProjectNotFound)?;
         let assets = project.assets();
         let targets: Vec<AssetEntry> = match asset_id {
-            Some(asset_id) => {
-                let id = asset_id
-                    .parse::<AssetRef>()
-                    .map_err(|error| anyhow::anyhow!("invalid asset id `{asset_id}`: {error}"))?;
+            Some(id) => {
                 let entry = assets
                     .get(id)
                     .ok_or(EsotereelError::AssetNotFound(id))?;

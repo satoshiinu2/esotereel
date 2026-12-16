@@ -381,9 +381,8 @@ pub fn broadcast_asset_updates(state: &ServerState) {
 }
 
 /// アセットの表示名を変更します。
-pub fn handle_rename_asset(state: &ServerState, client_id: ClientId, asset_id: &str, name: &str) {
+pub fn handle_rename_asset(state: &ServerState, client_id: ClientId, id: AssetRef, name: &str) {
     let result = (|| -> anyhow::Result<()> {
-        let id = parse_asset_id(asset_id)?;
         let mut project_guard = state.project.write_or_err()?;
         let project = project_guard
             .as_mut()
@@ -404,9 +403,8 @@ pub fn handle_rename_asset(state: &ServerState, client_id: ClientId, asset_id: &
 ///
 /// クリップが参照しているアセットは黙って消さず、失敗として返します
 /// （参照の判定は全チャンクを読み込んでから正確に行います）。
-pub fn handle_remove_asset(state: &ServerState, client_id: ClientId, asset_id: &str) {
+pub fn handle_remove_asset(state: &ServerState, client_id: ClientId, id: AssetRef) {
     let result = (|| -> anyhow::Result<()> {
-        let id = parse_asset_id(asset_id)?;
         let mut project_guard = state.project.write_or_err()?;
         let project = project_guard
             .as_mut()
@@ -433,9 +431,8 @@ pub fn handle_remove_asset(state: &ServerState, client_id: ClientId, asset_id: &
 ///
 /// fingerprint はサイズを取り直して hash は未計算に戻り、登録時と
 /// 同じ後埋め（`spawn_fingerprint_backfill`）で再計算されます。
-pub fn handle_relink_asset(state: &Arc<ServerState>, client_id: ClientId, asset_id: &str, path: &str) {
+pub fn handle_relink_asset(state: &Arc<ServerState>, client_id: ClientId, id: AssetRef, path: &str) {
     let result = (|| -> anyhow::Result<()> {
-        let id = parse_asset_id(asset_id)?;
         let new_path = Path::new(path);
         if !new_path.is_file() {
             anyhow::bail!("asset source `{path}` is not an existing file");
@@ -463,9 +460,8 @@ pub fn handle_relink_asset(state: &Arc<ServerState>, client_id: ClientId, asset_
 /// クリップは `AssetRef` で参照するため付け替えは不要で、内容が
 /// 同じなので fingerprint もそのまま有効です。既に Managed の
 /// ものと Missing のものは黙って成功扱いにせず失敗として返します。
-pub fn handle_convert_asset_to_managed(state: &ServerState, client_id: ClientId, asset_id: &str) {
+pub fn handle_convert_asset_to_managed(state: &ServerState, client_id: ClientId, id: AssetRef) {
     let result = (|| -> anyhow::Result<()> {
-        let id = parse_asset_id(asset_id)?;
         let source_path = {
             let project_guard = state.project.read_or_err()?;
             let project = project_guard
@@ -517,12 +513,6 @@ pub fn handle_convert_asset_to_managed(state: &ServerState, client_id: ClientId,
         }
         Err(error) => send_failed(state, client_id, "convert asset to managed", &error),
     }
-}
-
-fn parse_asset_id(asset_id: &str) -> anyhow::Result<AssetRef> {
-    asset_id
-        .parse::<AssetRef>()
-        .map_err(|error| anyhow::anyhow!("invalid asset id `{asset_id}`: {error}"))
 }
 
 /// 新規・復元プロジェクト用の仮フォルダ（`data_dir/temp/<ID>`）を作ります。

@@ -233,7 +233,7 @@ pub unsafe extern "C" fn req_rename_asset(
         name: FfiStringView,
     ) -> anyhow::Result<()> {
         check_ptr(ptr_state)?;
-        let asset_id = AssetRef::from_bytes(asset_id.bytes).to_string();
+        let asset_id = AssetRef::from_bytes(asset_id.bytes);
         let name = name.as_str()?.to_string();
         network_of(ptr_state).send(&Request::RenameAsset { asset_id, name });
         Ok(())
@@ -254,7 +254,7 @@ pub unsafe extern "C" fn req_remove_asset(
         asset_id: CAssetRef,
     ) -> anyhow::Result<()> {
         check_ptr(ptr_state)?;
-        let asset_id = AssetRef::from_bytes(asset_id.bytes).to_string();
+        let asset_id = AssetRef::from_bytes(asset_id.bytes);
         network_of(ptr_state).send(&Request::RemoveAsset { asset_id });
         Ok(())
     }
@@ -276,7 +276,7 @@ pub unsafe extern "C" fn req_relink_asset(
         path: FfiStringView,
     ) -> anyhow::Result<()> {
         check_ptr(ptr_state)?;
-        let asset_id = AssetRef::from_bytes(asset_id.bytes).to_string();
+        let asset_id = AssetRef::from_bytes(asset_id.bytes);
         let path = path.as_str()?.to_string();
         network_of(ptr_state).send(&Request::RelinkAsset { asset_id, path });
         Ok(())
@@ -297,7 +297,7 @@ pub unsafe extern "C" fn req_convert_asset_to_managed(
         asset_id: CAssetRef,
     ) -> anyhow::Result<()> {
         check_ptr(ptr_state)?;
-        let asset_id = AssetRef::from_bytes(asset_id.bytes).to_string();
+        let asset_id = AssetRef::from_bytes(asset_id.bytes);
         network_of(ptr_state).send(&Request::ConvertAssetToManaged { asset_id });
         Ok(())
     }
@@ -329,7 +329,7 @@ pub unsafe extern "C" fn req_register_asset_reference(
         let asset_ref = project.register_asset(std::path::Path::new(&path))?;
         drop(project_guard);
         network_of(ptr_state).send(&Request::RegisterAssetReference {
-            asset_id: asset_ref.to_string(),
+            asset_id: asset_ref,
             path,
             add_clip: None,
         });

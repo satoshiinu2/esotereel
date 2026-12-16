@@ -439,7 +439,10 @@ pub fn on_responce_recveve(
             }
         }
         ArchivedResponse::AssetImported { asset_id } => {
-            info!("asset import succeeded: {asset_id}");
+            info!(
+                "asset import succeeded: {}",
+                AssetRef::from_bytes(*asset_id)
+            );
         }
         ArchivedResponse::Failed { error } => {
             let error: EsotereelError = deserialize_validated(error);

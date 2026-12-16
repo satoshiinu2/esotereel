@@ -14,13 +14,12 @@ use esotereel_lib::{
     project::{
         Project, Resolution, TimelineTick,
         command::{CommandHistory, CommandRequest},
-        ids::{ClientId, TimelineId},
+        ids::{AssetRef, ClientId, TimelineId},
     },
     requests::{AddClipFromAsset, ArchivedAddClipFromAsset, ArchivedRequest, Request},
     responces::Response,
     util::result::{EsotereelError, EsotereelResult, LockExt, MutexExt},
 };
-use uuid::Uuid;
 
 use crate::{
     network::ServerNetworkHandler,
@@ -152,24 +151,28 @@ pub fn on_request_receive(
             save::handle_restore_autosave_generation(state, client_id, generation_id);
         }
         ArchivedRequest::RenameAsset { asset_id, name } => {
-            save::handle_rename_asset(state, client_id, asset_id, name);
+            save::handle_rename_asset(state, client_id, AssetRef::from_bytes(*asset_id), name);
         }
         ArchivedRequest::RemoveAsset { asset_id } => {
-            save::handle_remove_asset(state, client_id, asset_id);
+            save::handle_remove_asset(state, client_id, AssetRef::from_bytes(*asset_id));
         }
         ArchivedRequest::RelinkAsset { asset_id, path } => {
-            save::handle_relink_asset(state, client_id, asset_id, path);
+            save::handle_relink_asset(state, client_id, AssetRef::from_bytes(*asset_id), path);
         }
         ArchivedRequest::ConvertAssetToManaged { asset_id } => {
-            save::handle_convert_asset_to_managed(state, client_id, asset_id);
+            save::handle_convert_asset_to_managed(
+                state,
+                client_id,
+                AssetRef::from_bytes(*asset_id),
+            );
         }
         ArchivedRequest::SearchMissingAssets { asset_id, folder } => {
-            let asset_id: Option<String> = deserialize_validated(asset_id);
+            let asset_id = asset_id.as_ref().map(|bytes| AssetRef::from_bytes(*bytes));
             let folder: Option<String> = deserialize_validated(folder);
             save::asset_search::handle_search_missing_assets(
                 state,
                 client_id,
-                asset_id.as_deref(),
+                asset_id,
                 folder.as_deref(),
             );
         }
@@ -184,12 +187,11 @@ pub fn on_request_receive(
                 Arc::clone(&state.network),
                 Arc::clone(&state.common.plugin_loader),
             );
-            let asset_id_raw: &str = asset_id;
+            let asset_uuid = AssetRef::from_bytes(*asset_id);
             let path_str: &str = path;
             // ファイルドロップ時の配置設定。プロジェクトのロックを取る前に読む。
             let store = save::load_settings_store(state);
             let result = (|| -> anyhow::Result<bool> {
-                let asset_uuid = parse_asset_ref(asset_id_raw)?;
                 let source_path = std::path::Path::new(path_str);
                 if !source_path.is_file() {
                     anyhow::bail!("asset source `{path_str}` is not an existing file");
@@ -215,11 +217,11 @@ pub fn on_request_receive(
             })();
             match result {
                 Ok(clip_added) => {
-                    log::info!("asset reference registered: {asset_id_raw} -> {path_str}");
+                    log::info!("asset reference registered: {asset_uuid} -> {path_str}");
                     network.send(
                         client_id,
                         &Response::AssetImported {
-                            asset_id: asset_id_raw.to_string(),
+                            asset_id: asset_uuid,
                         },
                     );
                     // External 登録時は fingerprint の hash を後埋めする。
@@ -230,7 +232,7 @@ pub fn on_request_receive(
                         network.notify_dirty();
                     }
                 }
-                Err(error) => send_asset_import_failed(&network, client_id, asset_id_raw, &error),
+                Err(error) => send_asset_import_failed(&network, client_id, asset_uuid, &error),
             }
         }
         ArchivedRequest::BeginAssetUpload {
@@ -239,15 +241,14 @@ pub fn on_request_receive(
             total_size,
         } => {
             let (network, uploads) = (Arc::clone(&state.network), Arc::clone(&state.uploads));
-            let asset_id_raw: &str = asset_id;
+            let asset_uuid = AssetRef::from_bytes(*asset_id);
             let file_name_str: &str = file_name;
             let result = (|| -> anyhow::Result<()> {
-                let asset_uuid = parse_asset_ref(asset_id_raw)?;
                 let mut uploads = uploads.lock_or_err()?;
                 uploads.begin(asset_uuid, file_name_str, *total_size, client_id)
             })();
             if let Err(error) = result {
-                send_asset_import_failed(&network, client_id, asset_id_raw, &error);
+                send_asset_import_failed(&network, client_id, asset_uuid, &error);
             }
         }
         ArchivedRequest::AssetUploadChunk {
@@ -256,14 +257,13 @@ pub fn on_request_receive(
             data,
         } => {
             let (network, uploads) = (Arc::clone(&state.network), Arc::clone(&state.uploads));
-            let asset_id_raw: &str = asset_id;
+            let asset_uuid = AssetRef::from_bytes(*asset_id);
             let result = (|| -> anyhow::Result<()> {
-                let asset_uuid = parse_asset_ref(asset_id_raw)?;
                 let mut uploads = uploads.lock_or_err()?;
                 uploads.write_chunk(asset_uuid, *offset, data)
             })();
             if let Err(error) = result {
-                send_asset_import_failed(&network, client_id, asset_id_raw, &error);
+                send_asset_import_failed(&network, client_id, asset_uuid, &error);
             }
         }
         ArchivedRequest::FinishAssetUpload { asset_id, add_clip } => {
@@ -274,11 +274,10 @@ pub fn on_request_receive(
                 Arc::clone(&state.uploads),
                 Arc::clone(&state.common.plugin_loader),
             );
-            let asset_id_raw: &str = asset_id;
+            let asset_uuid = AssetRef::from_bytes(*asset_id);
             // ファイルドロップ時の配置設定。プロジェクトのロックを取る前に読む。
             let store = save::load_settings_store(state);
             let result = (|| -> anyhow::Result<bool> {
-                let asset_uuid = parse_asset_ref(asset_id_raw)?;
                 let add_clip = deserialize_add_clip(add_clip)?;
                 // 先にアップロード側で完了を検証してセッションを閉じ、
                 // その後でプロジェクトの台帳へ登録する（ロックの保持範囲を分ける）。
@@ -315,7 +314,7 @@ pub fn on_request_receive(
                     network.send(
                         client_id,
                         &Response::AssetImported {
-                            asset_id: asset_id_raw.to_string(),
+                            asset_id: asset_uuid,
                         },
                     );
                     // 登録を他のクライアントへも増分配信する。
@@ -324,7 +323,7 @@ pub fn on_request_receive(
                         network.notify_dirty();
                     }
                 }
-                Err(error) => send_asset_import_failed(&network, client_id, asset_id_raw, &error),
+                Err(error) => send_asset_import_failed(&network, client_id, asset_uuid, &error),
             }
         }
         ArchivedRequest::Command { commands } => {
@@ -654,11 +653,6 @@ pub(crate) fn build_command_rejected_responses(
     }
 }
 
-/// ワイヤ形式のアセット ID を `AssetRef`（UUID）として解釈する。
-fn parse_asset_ref(asset_id: &str) -> anyhow::Result<Uuid> {
-    Uuid::parse_str(asset_id).map_err(|_| anyhow::anyhow!("invalid asset id `{asset_id}`"))
-}
-
 /// `check_archived_root` で検証済みのペイロードをデシリアライズする。
 ///
 /// エラー型が `Infallible` なので失敗し得ないが、検証の前提が崩れた場合に
@@ -745,7 +739,7 @@ fn add_clip_from_asset(
 fn send_asset_import_failed(
     network: &ServerNetworkHandler,
     client_id: ClientId,
-    asset_id: &str,
+    asset_id: AssetRef,
     error: &anyhow::Error,
 ) {
     log::error!("asset import failed for `{asset_id}`: {error:#}");

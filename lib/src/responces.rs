@@ -15,6 +15,7 @@ use crate::project::{
     timeline::TimelineMeta,
 };
 use crate::util::result::EsotereelError;
+use crate::util::rkyv_with::UuidAsBytes;
 
 /// サーバーからクライアントへ送信されるレスポンスの種類です。
 ///
@@ -53,7 +54,10 @@ pub enum Response {
         current_layer_id: LayerId,
     },
     /// Asset の参照登録またはアップロードが完了しました。
-    AssetImported { asset_id: String },
+    AssetImported {
+        #[with(UuidAsBytes)]
+        asset_id: AssetRef,
+    },
     /// 処理が失敗しました。
     Failed { error: EsotereelError },
     /// レイヤーの更新。
