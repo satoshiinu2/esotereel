@@ -22,6 +22,7 @@ use esotereel_lib::{
 };
 
 use crate::{
+    assets,
     network::ServerNetworkHandler,
     project::{
         clip_add_core,
@@ -131,7 +132,7 @@ pub fn on_request_receive(
             let cmd = Response::ProjectMeta { timelines };
             network.send(client_id, &cmd);
             sync::send_kind_table_sync(state, client_id)?;
-            save::send_asset_table_sync(state, client_id)?;
+            assets::send_asset_table_sync(state, client_id)?;
         }
         ArchivedRequest::InspectProject { path } => {
             save::handle_inspect_project(state, client_id, path);
@@ -152,16 +153,16 @@ pub fn on_request_receive(
             save::handle_restore_autosave_generation(state, client_id, generation_id);
         }
         ArchivedRequest::RenameAsset { asset_id, name } => {
-            save::handle_rename_asset(state, client_id, AssetRef::from_bytes(*asset_id), name);
+            assets::handle_rename_asset(state, client_id, AssetRef::from_bytes(*asset_id), name);
         }
         ArchivedRequest::RemoveAsset { asset_id } => {
-            save::handle_remove_asset(state, client_id, AssetRef::from_bytes(*asset_id));
+            assets::handle_remove_asset(state, client_id, AssetRef::from_bytes(*asset_id));
         }
         ArchivedRequest::RelinkAsset { asset_id, path } => {
-            save::handle_relink_asset(state, client_id, AssetRef::from_bytes(*asset_id), path);
+            assets::handle_relink_asset(state, client_id, AssetRef::from_bytes(*asset_id), path);
         }
         ArchivedRequest::ConvertAssetToManaged { asset_id } => {
-            save::handle_convert_asset_to_managed(
+            assets::handle_convert_asset_to_managed(
                 state,
                 client_id,
                 AssetRef::from_bytes(*asset_id),
@@ -226,9 +227,9 @@ pub fn on_request_receive(
                         },
                     );
                     // External 登録時は fingerprint の hash を後埋めする。
-                    save::spawn_fingerprint_backfill(state);
+                    assets::spawn_fingerprint_backfill(state);
                     // 登録を他のクライアントへも増分配信する。
-                    save::broadcast_asset_updates(state);
+                    assets::broadcast_asset_updates(state);
                     if clip_added {
                         network.notify_dirty();
                     }
@@ -319,7 +320,7 @@ pub fn on_request_receive(
                         },
                     );
                     // 登録を他のクライアントへも増分配信する。
-                    save::broadcast_asset_updates(state);
+                    assets::broadcast_asset_updates(state);
                     if clip_added {
                         network.notify_dirty();
                     }
@@ -424,7 +425,7 @@ pub fn on_request_receive(
                 // アセットの欠落として記録する（セッション中に消えた
                 // ファイルを開く時の存在チェックでは拾えないため）。
                 if !growing && !Path::new(path).is_file() {
-                    save::mark_asset_missing_by_path(state, Path::new(path));
+                    assets::mark_asset_missing_by_path(state, Path::new(path));
                 }
                 EsotereelError::IoError(format!("Failed to open video stream: {:?}", e))
             })?;
@@ -528,7 +529,7 @@ pub fn on_request_receive(
                     );
                     // チャンクが読み込まれたことでアセット in_use の近似が
                     // 精緻化しうるため、差分があれば配信する。
-                    save::broadcast_asset_updates(state);
+                    assets::broadcast_asset_updates(state);
                 }
                 Err(error) => {
                     // チャンク読み込み失敗をログだけに留めず、クライアントへ

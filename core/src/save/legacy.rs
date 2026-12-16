@@ -21,10 +21,10 @@ use esotereel_lib::{
     util::result::LockExt,
 };
 
-use crate::save::resolve_source_path;
+use crate::assets::resolve_source_path;
 
 #[cfg(test)]
-use crate::save::asset_entries_with_in_use;
+use crate::assets::asset_entries_with_in_use;
 
 /// チャンク実体を読み込んだ直後に旧形式 source を変換するフックを作ります。
 ///

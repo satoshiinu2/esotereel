@@ -17,7 +17,7 @@ use esotereel_lib::{
     util::result::{EsotereelError, LockExt, MutexExt},
 };
 
-use crate::{save::broadcast_asset_updates, state::ServerState};
+use crate::{assets::broadcast_asset_updates, state::ServerState};
 
 pub async fn on_project_event(state: &Arc<ServerState>) -> anyhow::Result<()> {
     // Dirtyシグナルの中身は見ない。原因(自分のCommand/他ユーザー/スクリプト)を

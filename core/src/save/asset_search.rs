@@ -24,7 +24,7 @@ use esotereel_lib::{
     util::result::{EsotereelError, LockExt},
 };
 
-use super::broadcast_asset_updates;
+use crate::assets::broadcast_asset_updates;
 use crate::{requests::send_failed, state::ServerState};
 
 /// 欠落アセットを検索し、完全一致は自動 relink、弱い候補は
