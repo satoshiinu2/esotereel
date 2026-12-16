@@ -2,7 +2,7 @@ use std::{
     collections::HashSet,
     ops::Range,
     path::PathBuf,
-    sync::{Arc, Mutex, RwLock},
+    sync::{Arc, Mutex, RwLock, RwLockReadGuard},
 };
 
 use dashmap::DashMap;
@@ -22,7 +22,7 @@ use esotereel_lib::{
     },
     render::video::MediaFetchCache,
     state::{CommonState, HostState},
-    util::result::LockExt,
+    util::result::{LockExt, MutexExt},
     HostRole,
 };
 
@@ -204,6 +204,141 @@ impl ClientState {
 
     /// 正常終了を記録します（マーカーを消す）。次回起動時にマーカーが
     /// 残っていなければ異常終了とは判定されません。
+    /// ディレクトリ指定（未指定は `None`）から生成します。
+    pub fn create(
+        gui_callbacks: ClientCallbacks,
+        std_plugin_dir: Option<PathBuf>,
+        working_dir: Option<PathBuf>,
+    ) -> Arc<Self> {
+        Arc::new(Self::new(
+            gui_callbacks,
+            Directories::new(std_plugin_dir, working_dir),
+        ))
+    }
+
+    /// プラグイン読み込みと設定・ツールバー適用をバックグラウンド
+    /// スレッドで行います。失敗は `async_error` へ格納されます。
+    pub fn bootstrap(self: &Arc<Self>) {
+        let state = Arc::clone(self);
+        let async_error = self.async_error_arc();
+
+        std::thread::spawn(move || {
+            let async_error_inner = Arc::clone(&async_error);
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                let runtime = match tokio::runtime::Runtime::new() {
+                    Ok(rt) => rt,
+                    Err(e) => {
+                        let _ = async_error_inner
+                            .lock_or_err()
+                            .map(|mut g| *g = Some(format!("Failed to create tokio runtime: {e}")));
+                        return;
+                    }
+                };
+                let state_arc = Arc::clone(&state);
+
+                // Phase 1: プラグインローダーとディレクトリを取得する
+                // （ClientState 自体にロックは無く、メンバーは Arc で取り出す）
+                let (plugin_loader, dir) = (
+                    state_arc.plugin_loader_arc(),
+                    Directories::new(
+                        state_arc.common.dir.std_plugin_dir.clone(),
+                        state_arc.common.dir.working_dir.clone(),
+                    ),
+                );
+
+                runtime.block_on(async {
+                    // Phase 2: プラグイン読み込みを非同期で実行
+                    match plugin_loader.write_or_err() {
+                        Ok(mut loader) => match loader.load_from_disk(&dir).await {
+                            Ok(_) => log::info!("Plugins loaded successfully"),
+                            Err(e) => log::error!("Failed to load plugins: {:?}", e),
+                        },
+                        Err(e) => log::error!("Failed to load plugins: {:?}", e),
+                    }
+
+                    // Phase 3: プラグインフィールド適用（settings / toolbar の
+                    // ストア単位ロックだけで行う）
+                    if let Err(e) = state_arc.apply_extra_plugin_fields() {
+                        log::error!("Failed to apply settings: {:?}", e);
+                    } else {
+                        log::info!("Settings applied successfully");
+                    }
+                });
+            }));
+
+            if let Err(ref panic) = result {
+                let _ = async_error
+                    .lock_or_err()
+                    .map(|mut g| *g = Some(format!("bootstrap thread panicked: {:?}", panic)));
+            }
+            crate::logger::log_if_panicked(result, "Client bootstrap thread");
+        });
+    }
+
+    /// サーバーへの接続と送受信をバックグラウンドスレッドで開始します。
+    /// 失敗は `async_error` へ格納されます。
+    pub fn network_run(self: &Arc<Self>, addr: String) {
+        let state_clone = Arc::clone(self);
+        let network = self.network_arc();
+        let async_error = self.async_error_arc();
+
+        std::thread::spawn(move || {
+            let async_error_inner = Arc::clone(&async_error);
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                let runtime = match tokio::runtime::Runtime::new() {
+                    Ok(rt) => rt,
+                    Err(e) => {
+                        let _ = async_error_inner
+                            .lock_or_err()
+                            .map(|mut g| *g = Some(format!("Failed to create tokio runtime: {e}")));
+                        return;
+                    }
+                };
+                runtime.block_on(async {
+                    log::info!("Client worker thread started for: {}", addr);
+                    if let Err(e) = network.run(state_clone, &addr).await {
+                        let _ = async_error_inner
+                            .lock_or_err()
+                            .map(|mut g| *g = Some(format!("network run error: {e}")));
+                    }
+                });
+            }));
+
+            if let Err(ref panic) = result {
+                let _ = async_error
+                    .lock_or_err()
+                    .map(|mut g| *g = Some(format!("network thread panicked: {:?}", panic)));
+            }
+            crate::logger::log_if_panicked(result, "Client worker thread");
+
+            log::info!("Client worker thread exited");
+        });
+    }
+
+    /// バックグラウンドスレッドで発生した非同期エラーを取得・クリアします。
+    pub fn take_async_error(&self) -> anyhow::Result<()> {
+        let mut error = self.async_error.lock_or_err()?;
+        if let Some(msg) = error.take() {
+            return Err(anyhow::Error::msg(msg));
+        }
+        Ok(())
+    }
+
+    /// Project の read ロックを取得します。返り値の `Arc` は、ガードが
+    /// 指す `RwLock` 本体を生かし続けるための所有権です（C ABI 側が
+    /// ガードの寿命を延ばす場合に一緒に保持します）。
+    pub fn project_read_lock(
+        &self,
+    ) -> anyhow::Result<(Arc<RwLock<Option<Project>>>, RwLockReadGuard<'_, Option<Project>>)> {
+        let project_arc = self.project_arc();
+        let guard = self.common.project.read_or_err()?;
+        Ok((project_arc, guard))
+    }
+
+    pub fn log_directories_info(&self) {
+        self.dir.log_info();
+    }
+
     pub fn mark_clean_exit(&self) {
         if let Some(marker) = &self.session_marker {
             if let Err(error) = std::fs::remove_file(marker) {
