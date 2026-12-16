@@ -60,6 +60,10 @@ pub struct ServerState {
     /// `AssetTableUpdated` で配るために使います。プロジェクトが
     /// 差し替わったら全量配信側で作り直します。
     pub asset_sync_snapshot: Arc<Mutex<HashMap<AssetRef, (AssetEntry, bool)>>>,
+
+    /// 欠落アセットの再発見検索が実行中かどうかです。同時実行を
+    /// 1件に制限します（走査とハッシュは重いため）。
+    pub asset_search_running: AtomicBool,
 }
 
 impl ServerState {
@@ -81,6 +85,7 @@ impl ServerState {
             project_dirty: Arc::new(AtomicBool::new(false)),
             kind_sync_len: Arc::new(Mutex::new(0)),
             asset_sync_snapshot: Arc::new(Mutex::new(HashMap::new())),
+            asset_search_running: AtomicBool::new(false),
         }
     }
 

@@ -23,6 +23,7 @@
 //! - `value` - プロジェクト固有の値型。
 
 pub mod asset;
+pub mod asset_search;
 pub mod autosave;
 pub mod camera;
 pub mod change;

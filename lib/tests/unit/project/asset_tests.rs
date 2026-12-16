@@ -133,3 +133,77 @@ fn rename_rejects_empty_and_whitespace_only_names() {
     registry.rename(id, "renamed".to_string()).unwrap();
     assert_eq!(registry.get(id).unwrap().name, "renamed");
 }
+
+/// 導出 Missing は永続化されず、保存されるのは元のパスだけであること。
+/// 導出 Missing のまま保存しても以前のパスが失われない保証。
+#[test]
+fn derived_missing_is_not_persisted() {
+    let mut registry = AssetRegistry::default();
+    let path = Path::new("/media/gone.mp4");
+    let id = registry.get_or_add_external(path).unwrap();
+    assert!(registry.set_derived_state(id, true, false));
+    assert!(registry.get(id).unwrap().is_missing());
+    assert!(registry.resolve(id).is_err(), "導出 Missing は解決できない");
+
+    let json = serde_json::to_string(&registry).unwrap();
+    assert!(
+        !json.contains("derived_missing"),
+        "導出状態は project.json に書かれない"
+    );
+    let restored: AssetRegistry = serde_json::from_str(&json).unwrap();
+    let entry = restored.get(id).unwrap();
+    assert!(!entry.derived_missing, "読み直しでは導出状態は初期化される");
+    assert_eq!(entry.path(), path, "以前のパスは保持される");
+}
+
+/// 存在チェックが欠落・サイズ不一致・正常を区別すること。
+#[test]
+fn check_asset_existence_distinguishes_missing_and_size_mismatch() {
+    let dir = std::env::temp_dir().join(format!(
+        "esotereel-existence-test-{}",
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("clip.mp4");
+    std::fs::write(&path, vec![0u8; 100]).unwrap();
+
+    let mut registry = AssetRegistry::default();
+    let id = registry.get_or_add_external(&path).unwrap();
+    let entry = registry.get(id).unwrap().clone();
+    assert_eq!(check_asset_existence(&entry), AssetExistence::Present);
+
+    std::fs::write(&path, vec![0u8; 50]).unwrap();
+    assert_eq!(
+        check_asset_existence(&entry),
+        AssetExistence::SizeMismatch { actual_size: 50 },
+        "その場編集はサイズ不一致として拾う"
+    );
+
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(check_asset_existence(&entry), AssetExistence::Missing);
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 再発見の relink は fingerprint と表示名を保持し、導出状態を解くこと。
+#[test]
+fn relink_found_preserves_fingerprint_and_clears_derived_state() {
+    let mut registry = AssetRegistry::default();
+    let id = registry
+        .get_or_add_external(Path::new("/old/clip.mp4"))
+        .unwrap();
+    registry
+        .set_fingerprint_hash(id, blake3::hash(b"content"))
+        .unwrap();
+    let fingerprint = registry.get(id).unwrap().fingerprint.clone();
+    registry.set_derived_state(id, true, false);
+
+    registry
+        .relink_found(id, Path::new("/new/clip.mp4"))
+        .unwrap();
+    let entry = registry.get(id).unwrap();
+    assert_eq!(entry.path(), Path::new("/new/clip.mp4"));
+    assert_eq!(entry.fingerprint, fingerprint, "証明済み fingerprint は保持");
+    assert!(!entry.is_missing());
+    assert_eq!(entry.name, "clip.mp4");
+}
