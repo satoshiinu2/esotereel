@@ -87,7 +87,7 @@ pub fn on_request_receive(
 
             // 新規プロジェクトは仮フォルダ（data_dir/temp/<ID>）で開始し、
             // 標準形式で書き出してからチャンクストアを付けます。
-            let folder = match save::make_temp_project_folder(state, new_project.id()) {
+            let folder = match save::project::make_temp_project_folder(state, new_project.id()) {
                 Ok(folder) => {
                     new_project.attach_folder_chunk_stores(&folder);
                     if let Err(error) =
@@ -106,7 +106,7 @@ pub fn on_request_receive(
                 }
             };
 
-            save::install_project(state, client_id, new_project, folder)?;
+            save::project::install_project(state, client_id, new_project, folder)?;
             state
                 .project_dirty
                 .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -135,16 +135,16 @@ pub fn on_request_receive(
             assets::send_asset_table_sync(state, client_id)?;
         }
         ArchivedRequest::InspectProject { path } => {
-            save::handle_inspect_project(state, client_id, path);
+            save::project::handle_inspect_project(state, client_id, path);
         }
         ArchivedRequest::OpenProject { path, backup } => {
-            save::handle_open_project(state, client_id, path, *backup);
+            save::project::handle_open_project(state, client_id, path, *backup);
         }
         ArchivedRequest::SaveProject { overwrite } => {
-            save::handle_save_project(state, client_id, *overwrite);
+            save::project::handle_save_project(state, client_id, *overwrite);
         }
         ArchivedRequest::SaveProjectAs { path, overwrite } => {
-            save::handle_save_project_as(state, client_id, path, *overwrite);
+            save::project::handle_save_project_as(state, client_id, path, *overwrite);
         }
         ArchivedRequest::ListAutosaveGenerations => {
             save::autosave::handle_list_autosave_generations(state, client_id);

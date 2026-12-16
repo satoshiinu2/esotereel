@@ -32,7 +32,10 @@ use esotereel_lib::{
     util::result::LockExt,
 };
 
-use super::{install_project, legacy, make_temp_project_folder};
+use super::{
+    legacy,
+    project::{install_project, make_temp_project_folder},
+};
 use crate::{
     assets::{spawn_asset_existence_check, spawn_fingerprint_backfill},
     requests::send_failed,
