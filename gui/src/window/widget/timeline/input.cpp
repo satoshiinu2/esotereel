@@ -280,6 +280,12 @@ void TimelineCanvasWidget::keyPressEvent(QKeyEvent *e) {
     if (e->key() == Qt::Key_Space) {
         this->togglePlayback();
         e->accept();
+    } else if (e->key() == Qt::Key_S &&
+               !(e->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier))) {
+        // S: 選択中クリップを再生位置で分割する。
+        std::vector<ClipId> clipIds(this->selectedClipIds.begin(), this->selectedClipIds.end());
+        this->splitClipsAtPlayhead(clipIds);
+        e->accept();
     } else {
         QWidget::keyPressEvent(e);
     }

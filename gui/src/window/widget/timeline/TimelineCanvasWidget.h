@@ -242,6 +242,8 @@ class TimelineCanvasWidget : public QWidget {
     void addLayer(std::optional<uint64_t> parentLayerId, std::optional<uint32_t> insertIndex);
     void addFolder(std::optional<uint64_t> parentLayerId, std::optional<uint32_t> insertIndex);
     void addClipAt(const QPoint &local);
+    // 指定クリップ（選択中クリップ等）のうち再生位置を内側に含むものを分割する。
+    void splitClipsAtPlayhead(const std::vector<ClipId> &clipIds);
     void setTimelineResolution();
     void debugProjectLog();
     bool handleFolderLabelClick(const Project &project, const QPoint &local);

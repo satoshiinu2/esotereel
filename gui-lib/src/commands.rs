@@ -5,7 +5,7 @@ use esotereel_lib::{
     project::{
         Project,
         clip::ClipBindingValue,
-        command::{ClipMoveCtx, ClipResizeCtx, CommandRequest},
+        command::{ClipMoveCtx, ClipResizeCtx, ClipSplitCtx, CommandRequest},
         ids::{AssetRef, LayerFolderId, LayerId, TimelineId},
     },
     requests::{AddClipFromAsset, Request},
@@ -141,6 +141,48 @@ impl CommandQueue {
         let command = CommandRequest::ClipsResize { clips: clip_data };
         self.enqueue(timeline_id, command);
 
+        Ok(())
+    }
+
+    /// 選択中クリップのうち、分割位置を内側に含むものを分割します。
+    ///
+    /// 対象が1つも無い場合は、黙って何もしないのではなくエラーに
+    /// します（再生位置が選択クリップの外にあることに気付けるため）。
+    pub fn req_cmd_clips_split(
+        &mut self,
+        project: Option<&Project>,
+        timeline_id: TimelineId,
+        clip_ids: &[u64],
+        split_position: i64,
+    ) -> anyhow::Result<()> {
+        let project = project.ok_or(EsotereelError::ProjectNotFound)?;
+        let timeline = project
+            .timeline_ref(timeline_id)
+            .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+
+        let clip_data: Vec<ClipSplitCtx> = clip_ids
+            .iter()
+            .filter_map(|clip_id| {
+                let placement = timeline.get_placement(*clip_id)?;
+                if split_position <= placement.position
+                    || split_position >= placement.position + placement.duration
+                {
+                    return None;
+                }
+                Some(ClipSplitCtx {
+                    clip_id: *clip_id,
+                    base_position: placement.position,
+                    base_duration: placement.duration,
+                    split_position,
+                })
+            })
+            .collect();
+
+        if clip_data.is_empty() {
+            anyhow::bail!("no selected clip contains split position {split_position}");
+        }
+
+        self.enqueue(timeline_id, CommandRequest::ClipsSplit { clips: clip_data });
         Ok(())
     }
 

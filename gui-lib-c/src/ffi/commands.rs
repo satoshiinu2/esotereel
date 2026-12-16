@@ -169,6 +169,51 @@ pub unsafe extern "C" fn req_cmd_clip_resize_mul(
     })))
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn req_cmd_clips_split(
+    ptr_queue: *mut CommandQueue,
+    ptr_opt_project: *const OptionProject,
+    timeline_id: TimelineId,
+    ptr: *const u64,
+    len: usize,
+    split_position: TimelineTick,
+) -> FfiResultVoid {
+    fn inner(
+        ptr_queue: *mut CommandQueue,
+        ptr_opt_project: *const OptionProject,
+        timeline_id: TimelineId,
+        ptr: *const u64,
+        len: usize,
+        split_position: TimelineTick,
+    ) -> anyhow::Result<()> {
+        if ptr_queue.is_null() {
+            anyhow::bail!(EsotereelError::NullPointer("ptr_queue".to_owned()));
+        }
+        if ptr_opt_project.is_null() {
+            anyhow::bail!(EsotereelError::NullPointer("ptr_opt_project".to_owned()));
+        }
+
+        let project = unsafe { &*ptr_opt_project }.as_ref();
+        let clip_ids = unsafe { slice_from_ptr_or_empty(ptr, len) };
+
+        let queue = unsafe { &mut *ptr_queue };
+        queue.req_cmd_clips_split(project, timeline_id, clip_ids, split_position)?;
+
+        Ok(())
+    }
+
+    FfiResultVoid::from_panic_result_result(catch_unwind(AssertUnwindSafe(|| {
+        inner(
+            ptr_queue,
+            ptr_opt_project,
+            timeline_id,
+            ptr,
+            len,
+            split_position,
+        )
+    })))
+}
+
 /// be careful of deadlock
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn req_cmd_add_clip_dummy(

@@ -83,6 +83,19 @@ void TimelineCanvasWidget::contextMenuEvent(QContextMenuEvent *e) {
         } else {
             auto [clip, layerId] = this->findClipAt(project, pos);
             if (clip.isValid()) {
+                const ClipId clickedClipId = clip.id();
+                QAction *clipSplitAction = menu.addAction("Split at playhead (S)");
+                QObject::connect(clipSplitAction, &QAction::triggered, this, [this, clickedClipId]() {
+                    // 右クリックしたクリップが選択中なら選択全体、そうでなければ
+                    // そのクリップだけを対象にする。
+                    if (this->selectedClipIds.contains(clickedClipId)) {
+                        std::vector<ClipId> clipIds(this->selectedClipIds.begin(), this->selectedClipIds.end());
+                        this->splitClipsAtPlayhead(clipIds);
+                    } else {
+                        this->splitClipsAtPlayhead({clickedClipId});
+                    }
+                });
+
                 QAction *clipCopyAction = menu.addAction("Copy");
                 QObject::connect(clipCopyAction, &QAction::triggered, this, []() {});
 
@@ -241,6 +254,29 @@ void TimelineCanvasWidget::addClipAt(const QPoint &local) {
         this->markRowsDirty();
         update();
     }
+}
+
+void TimelineCanvasWidget::splitClipsAtPlayhead(const std::vector<ClipId> &clipIds) {
+    auto projectResult = windowState.state->getProject();
+    if (projectResult.isError()) {
+        auto err = projectResult.getError();
+        qWarning() << "TimelineCanvasWidget: getProject failed in splitClipsAtPlayhead:"
+                   << QString::fromStdString(*err);
+        return;
+    }
+    auto project = std::move(projectResult.unwrap());
+    if (!project.isValid()) {
+        return;
+    }
+
+    auto result = commandQueue.splitClips(project, this->timelineId, clipIds, this->playhead);
+    if (result.isError()) {
+        auto err = result.getError();
+        qWarning() << "TimelineCanvasWidget: splitClips failed:" << QString::fromStdString(*err);
+        return;
+    }
+    this->markRowsDirty();
+    update();
 }
 
 void TimelineCanvasWidget::debugProjectLog() {
