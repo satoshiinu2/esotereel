@@ -1,29 +1,13 @@
 use std::{
     collections::HashMap,
-    sync::{Arc, RwLock},
+    sync::{Arc, Mutex, RwLock},
 };
 
 use esotereel_lib::{
-    plugin::{
-        NamespacedID, PluginLoader,
-        clip::component::ComponentCapability,
-        property::{PropertyPath, value::FieldValue},
-        settings::SettingsStore,
-    },
-    project::{
-        Project,
-        asset::{AssetAvailability, AssetEntry, AssetLocation, hash_file_blake3},
-        autosave::{AutosaveGeneration, list_autosave_generations, restore_autosave_generation},
-        chunk::ChunkBodyLoadHook,
-        clip::get_property_path_from_map,
-        ids::{AssetRef, ClipId, TimelineId},
-        save::{backup_project_folder, inspect_project, load_project, save_project},
-    },
-    responces::Response,
-    util::result::{EsotereelError, LockExt, MutexExt},
+    plugin::{NamespacedID, PluginLoader, property::PropertyPath},
+    project::{Project, chunk::ChunkBodyLoadHook},
+    util::result::LockExt,
 };
-
-use tokio::sync::Mutex;
 
 use crate::save::resolve_source_path;
 
@@ -71,9 +55,7 @@ pub(super) fn legacy_conversion_hook(
             }
         }
         let mut converted = 0;
-        let mut assets = assets
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut assets = assets.lock();
         for ((_, clip), source_path) in clips.iter_mut().zip(paths.iter()) {
             let Some(source_path) = source_path else {
                 continue;
