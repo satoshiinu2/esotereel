@@ -1129,3 +1129,390 @@ fn stale_command_on_unloaded_clip_returns_current_placement() {
 
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+// 分割は新しいコマンド契約で既存テストにカバーが無いため、左右の
+// 配置・source_offset 追随・undo/redo 1回・ChangeSet 配送を検証する。
+#[test]
+fn split_media_clip_follows_source_offset_and_undo_redo_restores() {
+    use std::collections::BTreeMap;
+
+    use crate::project::history::execute_command_with_history;
+    use esotereel_lib::project::{
+        clip::ShaderStackEntry,
+        command::{ClipSplitCtx, CommandRequest},
+        ids::AssetRef,
+    };
+
+    let mut loader = PluginLoader::new();
+    loader
+        .load_additional_plugin(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../plugins/std"
+        )))
+        .unwrap();
+
+    let mut project = Project::new();
+    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let layer_id = *project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .iter_layers()
+        .next()
+        .unwrap()
+        .0;
+    let media_key = PropertyKey::parse("std:media#media").unwrap();
+    let properties = HashMap::from([(
+        media_key,
+        ClipBindingValue::Static(FieldValue::Map(BTreeMap::from([
+            ("source".to_string(), FieldValue::AssetRef(AssetRef::nil())),
+            ("source_offset".to_string(), FieldValue::Int(5)),
+        ]))),
+    )]);
+    let kind_id = NamespacedID::new("std", "video").unwrap();
+    let clip_id = project
+        .new_clip_in_timeline(timeline_id, layer_id, 10, 60, kind_id.clone(), properties)
+        .unwrap();
+    let shader_stack = vec![ShaderStackEntry {
+        shader_id: NamespacedID::new("std", "wave_compute").unwrap(),
+        properties: HashMap::new(),
+    }];
+    project
+        .timeline_mut(timeline_id)
+        .unwrap()
+        .get_clip_mut(clip_id)
+        .unwrap()
+        .set_shader_stack(shader_stack.clone());
+    project.drain_changes();
+
+    let history_entry = command_to_history(
+        &mut project,
+        timeline_id,
+        CommandRequest::ClipsSplit {
+            clips: vec![ClipSplitCtx {
+                clip_id,
+                base_position: 10,
+                base_duration: 60,
+                split_position: 40,
+            }],
+        },
+    )
+    .unwrap();
+    let mut history = HistoryStack::default();
+    execute_command_with_history(
+        &mut project,
+        timeline_id,
+        history_entry,
+        &mut history,
+        &loader,
+    )
+    .unwrap();
+    assert_eq!(history.undo_count(), 1);
+
+    let offset_path = PropertyPath::parse("std:media#media/source_offset").unwrap();
+    let (left, right_id, right) = {
+        let timeline = project.timeline_ref(timeline_id).unwrap();
+        let left = timeline.get_clip(clip_id).unwrap().clone();
+        let right_id = *timeline
+            .get_layer(layer_id)
+            .unwrap()
+            .clips
+            .get(&40)
+            .expect("right half must start at the split position");
+        let right = timeline.get_clip(right_id).unwrap().clone();
+        (left, right_id, right)
+    };
+    assert_ne!(right_id, clip_id);
+    assert_eq!((left.position, left.duration), (10, 30));
+    assert_eq!(
+        left.get_property_path(&offset_path),
+        Some(&FieldValue::Int(5))
+    );
+    assert_eq!((right.position, right.duration), (40, 30));
+    assert_eq!(right.kind_id, kind_id);
+    assert_eq!(
+        right.get_property_path(&offset_path),
+        Some(&FieldValue::Int(35)),
+        "right half must continue from the original source position"
+    );
+    assert_eq!(right.shader_stack(), shader_stack.as_slice());
+
+    // 他クライアントへは左の更新と右の追加が upsert として配送される。
+    let changes = project.timeline_mut(timeline_id).unwrap().drain_changes();
+    assert!(changes.clips_upserted.contains(&clip_id));
+    assert!(changes.clips_upserted.contains(&right_id));
+    assert!(changes.clips_removed.is_empty());
+
+    undo_command(&mut project, timeline_id, &mut history, &loader).unwrap();
+    {
+        let timeline = project.timeline_ref(timeline_id).unwrap();
+        assert!(timeline.get_placement(right_id).is_none());
+        let left = timeline.get_clip(clip_id).unwrap();
+        assert_eq!((left.position, left.duration), (10, 60));
+        assert_eq!(
+            left.get_property_path(&offset_path),
+            Some(&FieldValue::Int(5))
+        );
+    }
+
+    redo_command(&mut project, timeline_id, &mut history, &loader).unwrap();
+    {
+        let timeline = project.timeline_ref(timeline_id).unwrap();
+        let left = timeline.get_clip(clip_id).unwrap();
+        assert_eq!((left.position, left.duration), (10, 30));
+        let right = timeline
+            .get_clip(right_id)
+            .expect("redo must restore the right half with the same id");
+        assert_eq!((right.position, right.duration), (40, 30));
+        assert_eq!(
+            right.get_property_path(&offset_path),
+            Some(&FieldValue::Int(35)),
+            "redo must not apply the source offset follow twice"
+        );
+    }
+}
+
+#[test]
+fn split_rejects_boundary_stale_and_duplicate_requests() {
+    use esotereel_lib::project::command::{ClipSplitCtx, CommandRequest};
+
+    let mut project = Project::new();
+    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let layer_id = *project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .iter_layers()
+        .next()
+        .unwrap()
+        .0;
+    let clip_id = project
+        .new_clip_in_timeline(
+            timeline_id,
+            layer_id,
+            10,
+            60,
+            NamespacedID::new("test", "clip").unwrap(),
+            HashMap::new(),
+        )
+        .unwrap();
+    let split = |base_position, base_duration, split_position| CommandRequest::ClipsSplit {
+        clips: vec![ClipSplitCtx {
+            clip_id,
+            base_position,
+            base_duration,
+            split_position,
+        }],
+    };
+
+    // 境界ちょうどと範囲外は、長さ0のクリップを作らないよう拒否する。
+    for split_position in [9, 10, 70, 71] {
+        assert!(
+            command_to_history(&mut project, timeline_id, split(10, 60, split_position)).is_err(),
+            "split at {split_position} must be rejected"
+        );
+    }
+    // ステールなベース値も拒否する。
+    assert!(command_to_history(&mut project, timeline_id, split(0, 60, 40)).is_err());
+    assert!(command_to_history(&mut project, timeline_id, split(10, 30, 40)).is_err());
+    // 空と重複対象も拒否する。
+    assert!(
+        command_to_history(
+            &mut project,
+            timeline_id,
+            CommandRequest::ClipsSplit { clips: vec![] }
+        )
+        .is_err()
+    );
+    let duplicate = ClipSplitCtx {
+        clip_id,
+        base_position: 10,
+        base_duration: 60,
+        split_position: 40,
+    };
+    assert!(
+        command_to_history(
+            &mut project,
+            timeline_id,
+            CommandRequest::ClipsSplit {
+                clips: vec![duplicate.clone(), duplicate]
+            }
+        )
+        .is_err()
+    );
+
+    let placement = project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .get_placement(clip_id)
+        .unwrap();
+    assert_eq!((placement.position, placement.duration), (10, 60));
+}
+
+#[test]
+fn split_unloaded_clip_survives_save_and_reload() {
+    use std::collections::BTreeMap;
+
+    use esotereel_lib::project::{
+        command::{ClipSplitCtx, CommandRequest},
+        save::{load_project, save_project},
+    };
+
+    let mut project = Project::new();
+    let loader = PluginLoader::new();
+    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let layer_id = *project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .iter_layers()
+        .next()
+        .unwrap()
+        .0;
+    let key = PropertyKey::new(NamespacedID::new("test", "props").unwrap(), "props").unwrap();
+    let properties = HashMap::from([(
+        key,
+        ClipBindingValue::Static(FieldValue::Map(BTreeMap::from([(
+            "opacity".to_string(),
+            FieldValue::Float(0.5),
+        )]))),
+    )]);
+    let clip_id = project
+        .new_clip_in_timeline(
+            timeline_id,
+            layer_id,
+            10,
+            60,
+            NamespacedID::new("test", "clip").unwrap(),
+            properties.clone(),
+        )
+        .unwrap();
+
+    let dir = std::env::temp_dir().join(format!(
+        "esotereel-split-save-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    save_project(&project, &dir).unwrap();
+    let mut project = load_project(&dir).unwrap().project;
+    assert_eq!(
+        project
+            .timeline_ref(timeline_id)
+            .unwrap()
+            .iter_clips()
+            .count(),
+        0,
+        "clip body must start unloaded"
+    );
+
+    // 未読みクリップでも実体を読み込んで分割できる。
+    let mut history_entry = command_to_history(
+        &mut project,
+        timeline_id,
+        CommandRequest::ClipsSplit {
+            clips: vec![ClipSplitCtx {
+                clip_id,
+                base_position: 10,
+                base_duration: 60,
+                split_position: 25,
+            }],
+        },
+    )
+    .unwrap();
+    execute_command(&mut project, timeline_id, &mut history_entry, &loader).unwrap();
+    let right_id = match &history_entry {
+        CommandHistory::ClipsSplit { clips } => clips[0].right_clip_id.unwrap(),
+        other => panic!("unexpected history: {other:?}"),
+    };
+
+    save_project(&project, &dir).unwrap();
+    let mut project = load_project(&dir).unwrap().project;
+    let timeline = project.timeline_mut(timeline_id).unwrap();
+    let left = timeline.get_placement(clip_id).unwrap();
+    let right = timeline.get_placement(right_id).unwrap();
+    assert_eq!(
+        (left.position, left.duration, left.layer_id),
+        (10, 15, layer_id)
+    );
+    assert_eq!(
+        (right.position, right.duration, right.layer_id),
+        (25, 45, layer_id)
+    );
+    timeline.ensure_clip_loaded(right_id).unwrap();
+    assert_eq!(timeline.get_clip(right_id).unwrap().properties, properties);
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn split_undo_skips_when_right_half_changed_by_other_connection() {
+    use crate::project::history::execute_command_with_history;
+    use esotereel_lib::project::command::{ClipSplitCtx, CommandRequest};
+
+    let mut project = Project::new();
+    let loader = PluginLoader::new();
+    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let layer_id = *project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .iter_layers()
+        .next()
+        .unwrap()
+        .0;
+    let clip_id = project
+        .new_clip_in_timeline(
+            timeline_id,
+            layer_id,
+            10,
+            60,
+            NamespacedID::new("test", "clip").unwrap(),
+            HashMap::new(),
+        )
+        .unwrap();
+
+    let history_entry = command_to_history(
+        &mut project,
+        timeline_id,
+        CommandRequest::ClipsSplit {
+            clips: vec![ClipSplitCtx {
+                clip_id,
+                base_position: 10,
+                base_duration: 60,
+                split_position: 40,
+            }],
+        },
+    )
+    .unwrap();
+    let mut history = HistoryStack::default();
+    execute_command_with_history(
+        &mut project,
+        timeline_id,
+        history_entry,
+        &mut history,
+        &loader,
+    )
+    .unwrap();
+    let right_id = *project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .get_layer(layer_id)
+        .unwrap()
+        .clips
+        .get(&40)
+        .unwrap();
+
+    // 他接続が右半分を編集した後は、undo でその作業ごと消さない。
+    let key = PropertyKey::parse("test:props#props").unwrap();
+    project
+        .timeline_mut(timeline_id)
+        .unwrap()
+        .get_clip_mut(right_id)
+        .unwrap()
+        .properties
+        .insert(key, ClipBindingValue::Static(FieldValue::Float(0.5)));
+    undo_command(&mut project, timeline_id, &mut history, &loader).unwrap();
+
+    let timeline = project.timeline_ref(timeline_id).unwrap();
+    assert_eq!(timeline.get_placement(clip_id).unwrap().duration, 30);
+    assert!(timeline.get_placement(right_id).is_some());
+}

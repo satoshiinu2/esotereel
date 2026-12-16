@@ -223,6 +223,30 @@ fn request_clips_resize_enqueues_command() {
 }
 
 #[test]
+fn request_clips_split_enqueues_command() {
+    let context = context();
+    let mut map = rhai::Map::new();
+    map.insert("clip_id".into(), Dynamic::from(1_i64));
+    map.insert("base_position".into(), Dynamic::from(0_i64));
+    map.insert("base_duration".into(), Dynamic::from(60_i64));
+    map.insert("split_position".into(), Dynamic::from(25_i64));
+    context
+        .project()
+        .request_clips_split(vec![Dynamic::from_map(map)])
+        .unwrap();
+    match command_of(&context.take_packets()) {
+        CommandRequest::ClipsSplit { clips } => {
+            assert_eq!(clips.len(), 1);
+            assert_eq!(clips[0].clip_id, 1);
+            assert_eq!(clips[0].base_position, 0);
+            assert_eq!(clips[0].base_duration, 60);
+            assert_eq!(clips[0].split_position, 25);
+        }
+        other => panic!("unexpected command: {other:?}"),
+    }
+}
+
+#[test]
 fn request_clips_move_rejects_negative_clip_id() {
     let context = context();
     let mut map = move_map();
