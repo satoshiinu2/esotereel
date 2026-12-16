@@ -13,10 +13,12 @@
 //! - 書き込みは実ファイル（chunks / overview / timeline）を先に書き、
 //!   最後に project.json を差し替えるのがコミットポイントです。
 //!   各ファイルは一時ファイル＋リネームの原子書き込みです。
-//! - ロードは全チャンクを組み立てて `Project` を復元します。
-//!   overview は配置のキャッシュで、正はチャンク実体です。overview が
-//!   欠落・破損・不整合の場合は、チャンク実体（所属レイヤーはチャンク
-//!   ファイル側にも持つ）から配置を再生成して復旧します。
+//! - ロードは遅延読み込みです。配置は overview から復元し、クリップ
+//!   実体はチャンクストア経由でオンデマンドに読み込みます。overview は
+//!   配置のキャッシュで、正はチャンク実体です。overview が欠落・破損・
+//!   古い（指紋／チャンクサイズの不一致）場合は、全実体を読んで
+//!   overview を作り直すフォールバックで復旧します。設計は
+//!   `docs/architecture/lazy-chunk-loading.md` を参照。
 //! - `IdGenerator` は保存せず、ロード時にリセットして読み込んだ全 ID を
 //!   `observe_*` で引き上げます。
 
@@ -52,6 +54,10 @@ use crate::project::timeline::Timeline;
 /// ファイルに残る削除済みクリップの ID 一覧）を追加。旧リーダーは
 /// このフィールドを無視すると削除済み実体を孤立として拒否してしまう
 /// ため minor を上げています。
+/// 1.2.1: 遅延読み込みの古い overview 検出用に、`timeline.json` へ
+/// overview の指紋（`overview_fingerprint`）とチャンクごとのファイル
+/// サイズ（`file_size`）を追加。旧リーダーは無視して全実体を読むため
+/// 誤動作せず、revision の上げに留めています。
 ///
 /// バージョンを上げるかの判断基準:
 /// 1. 旧リーダーが変更を無視しても安全か。安全なら revision、
@@ -65,7 +71,7 @@ use crate::project::timeline::Timeline;
 pub const CURRENT_PROJECT_VERSION: ProjectVersion = ProjectVersion {
     major: 1,
     minor: 2,
-    revision: 0,
+    revision: 1,
 };
 
 const PROJECT_FILE: &str = "project.json";
@@ -197,6 +203,12 @@ struct TimelineFile {
     outline: LayerOutline,
     chunk_ticks: i64,
     chunks: Vec<ChunkManifestEntry>,
+    /// overview の配置の指紋（BLAKE3 hex）。遅延読み込みで、overview が
+    /// この timeline.json と同じ保存世代のものか照合するために使います。
+    /// 1.2.1 で追加。旧ファイルには無いため、無い場合は全実体を読む
+    /// フォールバックになります。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    overview_fingerprint: Option<String>,
 }
 
 /// チャンクマニフェストの1件です。`max_end` はそのチャンク内のクリップの
@@ -211,6 +223,30 @@ struct ChunkManifestEntry {
     /// スキップします。1.2.0 で追加。旧ファイルには無いため空で補完します。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     deleted_clips: Vec<ClipId>,
+    /// チャンクファイルのバイト数。遅延読み込みで、チャンクファイルが
+    /// このマニフェストと同じ保存世代のものか照合するために使います
+    /// （mtime はフォルダコピーで変わるため使いません）。1.2.1 で追加。
+    /// 旧ファイルには無いため、無い場合は全実体を読むフォールバックに
+    /// なります。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    file_size: Option<u64>,
+}
+
+/// overview の配置の指紋を計算します（配置順に依存しないよう、
+/// レイヤー・位置・ID 順に並べてからハッシュします）。
+fn overview_fingerprint(placements: &[Placement]) -> String {
+    let mut sorted: Vec<&Placement> = placements.iter().collect();
+    sorted.sort_by_key(|p| (p.layer, p.position, p.clip));
+    let mut hasher = blake3::Hasher::new();
+    for placement in sorted {
+        hasher.update(&placement.clip.to_le_bytes());
+        hasher.update(&placement.layer.to_le_bytes());
+        hasher.update(&placement.position.to_le_bytes());
+        hasher.update(&placement.duration.to_le_bytes());
+        hasher.update(placement.kind_id.as_bytes());
+        hasher.update(&[0]);
+    }
+    hasher.finalize().to_hex().to_string()
 }
 
 /// `timelines/<id>/overview.json` の内容です。
@@ -262,32 +298,35 @@ pub fn save_project(project: &Project, dir: &Path) -> Result<(), SaveError> {
                 .join(TIMELINES_DIR)
                 .join(id.to_string())
                 .join(TIMELINE_CHUNKS_DIR);
-            let existing = existing_chunk_indices(&chunks_dir);
+            let existing = existing_chunk_sizes(&chunks_dir);
             build_timeline_files(id, timeline, &existing)
         })
-        .collect::<Result<
-            Vec<(TimelineFile, OverviewFile, Vec<ChunkFile>, Vec<ChunkId>)>,
-            SaveError,
-        >>()?;
+        .collect::<Result<Vec<BuiltTimelineFiles>, SaveError>>()?;
     let project_file = ProjectFile {
         version: CURRENT_PROJECT_VERSION,
         id: project.id(),
         timelines: project.iter_timelines().map(|(&id, _)| id).collect(),
-        assets: serde_json::to_value(project.assets())?,
+        assets: serde_json::to_value(&*project.assets())?,
     };
 
     fs::create_dir_all(dir)?;
-    for (timeline_file, overview, chunks, preserved) in &timeline_files {
+    for built in &timeline_files {
+        let (timeline_file, overview, chunks, preserved) = (
+            &built.timeline_file,
+            &built.overview,
+            &built.chunks,
+            &built.preserved,
+        );
         let timeline_dir = dir.join(TIMELINES_DIR).join(timeline_file.id.to_string());
         let chunks_dir = timeline_dir.join(TIMELINE_CHUNKS_DIR);
         fs::create_dir_all(&chunks_dir)?;
 
-        for chunk in chunks {
-            let path = chunks_dir.join(format_chunk_save_file(chunk.index));
-            write_atomic(&path, &serde_json::to_string_pretty(chunk)?)?;
+        for (index, text) in chunks {
+            let path = chunks_dir.join(format_chunk_save_file(*index));
+            write_atomic(&path, text)?;
         }
         // 書き換えたチャンクと、ファイルを引き継ぐチャンクは残す。
-        let mut live: HashSet<ChunkId> = chunks.iter().map(|c| c.index).collect();
+        let mut live: HashSet<ChunkId> = chunks.iter().map(|(index, _)| *index).collect();
         live.extend(preserved.iter().copied());
         remove_stale_chunks(&chunks_dir, live);
         write_atomic(
@@ -310,10 +349,21 @@ pub fn save_project(project: &Project, dir: &Path) -> Result<(), SaveError> {
 
 // TODO: refactor: should be separated for each role
 
+/// 1タイムライン分の保存ファイル内容です。
+struct BuiltTimelineFiles {
+    timeline_file: TimelineFile,
+    overview: OverviewFile,
+    /// 書き直すチャンクの（連番、直列化済み JSON）。
+    /// マニフェストの `file_size` と一致させるため、直列化はここで
+    /// 1回だけ行います。
+    chunks: Vec<(ChunkId, String)>,
+    /// 保存先に既にあるファイルを引き継ぐチャンクの一覧。
+    preserved: Vec<ChunkId>,
+}
+
 /// 1タイムライン分の保存ファイル内容を組み立てます。
 ///
-/// 戻り値の4要素目は、保存先に既にあるファイルを引き継ぐチャンクの
-/// 一覧です。チャンクファイルを書き直すのは、読み込み済みで変更が
+/// チャンクファイルを書き直すのは、読み込み済みで変更が
 /// あるチャンクと、保存先にファイルがまだ無いチャンクだけです。
 /// アンロード中のチャンクは実体が保存先のファイルにしかないため、
 /// ファイルが無い保存先へは書けず、見える失敗にします。配置は
@@ -326,8 +376,8 @@ pub fn save_project(project: &Project, dir: &Path) -> Result<(), SaveError> {
 fn build_timeline_files(
     id: TimelineId,
     timeline: &Timeline,
-    existing_chunks: &HashSet<ChunkId>,
-) -> Result<(TimelineFile, OverviewFile, Vec<ChunkFile>, Vec<ChunkId>), SaveError> {
+    existing_chunks: &HashMap<ChunkId, u64>,
+) -> Result<BuiltTimelineFiles, SaveError> {
     let mut placements: Vec<Placement> = Vec::new();
     let mut chunks: BTreeMap<ChunkId, Vec<ChunkClip>> = BTreeMap::new();
     // ファイルを引き継ぐチャンクと、そのマニフェスト用の max_end。
@@ -358,7 +408,7 @@ fn build_timeline_files(
                         "clip {clip_id} placement references missing chunk {owner}"
                     )));
                 };
-                let exists = existing_chunks.contains(&owner);
+                let exists = existing_chunks.contains_key(&owner);
                 if info.state != ChunkState::Loaded && !exists {
                     // 実体は保存先のファイルにしかなく、そのファイルも無い。
                     return Err(SaveError::Invalid(format!(
@@ -434,6 +484,11 @@ fn build_timeline_files(
             .map(|c| c.clip.position + c.clip.duration)
             .max()
             .unwrap_or(index * CHUNK_TICKS);
+        let text = serde_json::to_string_pretty(&ChunkFile {
+            index,
+            start: index * CHUNK_TICKS,
+            clips,
+        })?;
         manifest.insert(
             index,
             ChunkManifestEntry {
@@ -442,26 +497,29 @@ fn build_timeline_files(
                 max_end,
                 // 書き直したファイルに削除済み実体は含まれない。
                 deleted_clips: Vec::new(),
+                file_size: Some(text.len() as u64),
             },
         );
-        chunk_files.push(ChunkFile {
-            index,
-            start: index * CHUNK_TICKS,
-            clips,
-        });
+        chunk_files.push((index, text));
     }
     // 引き継ぐチャンクは、常駐情報から導いた max_end でマニフェストへ残す。
     // ファイルに残る削除済み実体は deleted_clips に記録し、読み込み側で
-    // スキップさせる。実体が書き込まれたチャンク（配置と実体のチャンクが
-    // 食い違う場合）があれば、そちらのエントリが優先される。
+    // スキップさせる。記録は、今回の保存で削除済みレイヤーから控えた分と、
+    // 遅延読み込みで常駐させている分（未読みのまま保存してもフラグが
+    // 消えて削除済みクリップが復活しないよう再出力する）の和集合。
+    // 実体が書き込まれたチャンク（配置と実体のチャンクが食い違う場合）が
+    // あれば、そちらのエントリが優先される。
     for (index, max_end) in &preserved {
         let mut deleted = deleted_clips.get(index).cloned().unwrap_or_default();
+        deleted.extend(timeline.deleted_clips_in_chunk(*index).iter().copied());
         deleted.sort_unstable();
+        deleted.dedup();
         manifest.entry(*index).or_insert(ChunkManifestEntry {
             index: *index,
             start: index * CHUNK_TICKS,
             max_end: *max_end,
             deleted_clips: deleted,
+            file_size: existing_chunks.get(index).copied(),
         });
     }
 
@@ -469,6 +527,7 @@ fn build_timeline_files(
     let mut layers = timeline.layers_meta();
     layers.sort_by_key(|layer| layer.id);
 
+    let fingerprint = overview_fingerprint(&placements);
     let timeline_file = TimelineFile {
         id,
         tps: timeline.tps,
@@ -477,17 +536,25 @@ fn build_timeline_files(
         outline: timeline.outline.clone(),
         chunk_ticks: CHUNK_TICKS,
         chunks: manifest.into_values().collect(),
+        overview_fingerprint: Some(fingerprint),
     };
     let overview = OverviewFile { placements };
     let preserved_ids: Vec<ChunkId> = preserved.keys().copied().collect();
-    Ok((timeline_file, overview, chunk_files, preserved_ids))
+    Ok(BuiltTimelineFiles {
+        timeline_file,
+        overview,
+        chunks: chunk_files,
+        preserved: preserved_ids,
+    })
 }
 
 /// `dir` からプロジェクトを読み込みます。
 ///
-/// 全チャンクを組み立てて `Project` を復元します。`IdGenerator` は
-/// 保存されないためリセットし、読み込んだ全 ID を `observe_*` で
-/// 引き上げます（`Project::from_loaded` を参照）。
+/// 配置は overview から復元し、クリップ実体は遅延読み込みします
+/// （実体はチャンクストア経由でオンデマンドに読み込まれます）。
+/// overview が欠落・破損・古い場合は、全実体を読むフォールバックに
+/// なります。`IdGenerator` は保存されないためリセットし、読み込んだ
+/// 全 ID を `observe_*` で引き上げます（`Project::from_loaded` を参照）。
 pub fn load_project(dir: &Path) -> Result<LoadedProject, SaveError> {
     let text = fs::read_to_string(dir.join(PROJECT_FILE))?;
     let file: ProjectFile = serde_json::from_str(&text)?;
@@ -517,21 +584,25 @@ pub fn load_project(dir: &Path) -> Result<LoadedProject, SaveError> {
         timelines.insert(*timeline_id, timeline);
     }
 
+    let mut project = Project::from_loaded(file.id, timelines, assets);
+    // 遅延読み込みした実体の取得元として、開いたフォルダの
+    // チャンクストアを付けておく（保存先が変わったら付け直す）。
+    project.attach_folder_chunk_stores(dir);
     Ok(LoadedProject {
-        project: Project::from_loaded(file.id, timelines, assets),
+        project,
         version: file.version,
         status,
     })
 }
 
 /// 1タイムライン分のファイルを読み込み、`Timeline` を組み立てます。
+///
+/// まず遅延読み込み（配置だけ復元し、実体は未読み）を試み、overview が
+/// 欠落・破損・古い場合は全実体を読むフォールバックで組み立てます。
 fn load_timeline(dir: &Path, timeline_id: TimelineId) -> Result<Timeline, SaveError> {
     let timeline_dir = dir.join(TIMELINES_DIR).join(timeline_id.to_string());
-    let read = |name: &str| -> Result<String, SaveError> {
-        Ok(fs::read_to_string(timeline_dir.join(name))?)
-    };
-
-    let timeline_file: TimelineFile = serde_json::from_str(&read("timeline.json")?)?;
+    let timeline_file: TimelineFile =
+        serde_json::from_str(&fs::read_to_string(timeline_dir.join(TIMELINE_FILE))?)?;
     if timeline_file.id != timeline_id {
         return Err(SaveError::Invalid(format!(
             "timeline file id {} does not match manifest id {timeline_id}",
@@ -539,9 +610,190 @@ fn load_timeline(dir: &Path, timeline_id: TimelineId) -> Result<Timeline, SaveEr
         )));
     }
 
+    let mut timeline = Timeline::new_empty(timeline_id, timeline_file.tps);
+    timeline.resolution = timeline_file
+        .resolution
+        .valid_or(Timeline::DEFAULT_RESOLUTION);
+    timeline.outline = timeline_file.outline.clone();
+
+    let mut seen_layers = HashSet::new();
+    for layer_meta in &timeline_file.layers {
+        if !seen_layers.insert(layer_meta.id) {
+            return Err(SaveError::Invalid(format!(
+                "duplicate layer {} in timeline {timeline_id}",
+                layer_meta.id
+            )));
+        }
+        timeline.apply_layer_meta(layer_meta.clone());
+    }
+    for layer_id in timeline.outline.iter_execution_order() {
+        if timeline.get_layer(layer_id).is_none() {
+            return Err(SaveError::Invalid(format!(
+                "outline references missing layer {layer_id}"
+            )));
+        }
+    }
+
+    if try_lazy_load(&timeline_dir, &timeline_file, &mut timeline) {
+        return Ok(timeline);
+    }
+    load_timeline_bodies(&timeline_dir, &timeline_file, &mut timeline)?;
+    Ok(timeline)
+}
+
+/// 遅延読み込みを試みます。配置だけを overview から復元し、実体は
+/// 未読みのままにします。
+///
+/// 実体なしで検証できる範囲（指紋・チャンクサイズの照合、配置の
+/// 重複、レイヤー存在、マニフェスト整合）を通った場合だけ `true` を
+/// 返します。通らなければ警告ログを残して `false` を返し、呼び出し側が
+/// 全実体を読むフォールバックで組み立て直します（overview は再生成
+/// 可能なキャッシュで、正はチャンク実体という関係のため）。配置と
+/// 実体の最終照合は、チャンク読み込み時の検証で行われます。
+fn try_lazy_load(
+    timeline_dir: &Path,
+    timeline_file: &TimelineFile,
+    timeline: &mut Timeline,
+) -> bool {
+    let overview_path = timeline_dir.join(TIMELINE_OVERVIEW_FILE);
+    let reject = |reason: String| -> bool {
+        log::warn!(
+            "save: lazy load rejected for {} ({reason}); reading all chunk bodies",
+            overview_path.display()
+        );
+        false
+    };
+
+    if timeline_file.chunk_ticks != CHUNK_TICKS {
+        return reject(format!(
+            "chunk_ticks {} differs from runtime {CHUNK_TICKS}",
+            timeline_file.chunk_ticks
+        ));
+    }
+    let Some(fingerprint) = &timeline_file.overview_fingerprint else {
+        return reject("no overview fingerprint recorded".to_string());
+    };
+    let overview = match fs::read_to_string(&overview_path)
+        .map_err(SaveError::from)
+        .and_then(|text| serde_json::from_str::<OverviewFile>(&text).map_err(SaveError::from))
+    {
+        Ok(overview) => overview,
+        Err(error) => return reject(format!("overview is unreadable: {error}")),
+    };
+    if overview_fingerprint(&overview.placements) != *fingerprint {
+        return reject("overview fingerprint mismatch".to_string());
+    }
+
+    // マニフェストの整合と、チャンクファイルが同じ保存世代かを確認する。
+    let mut manifest: HashMap<ChunkId, &ChunkManifestEntry> = HashMap::new();
+    for entry in &timeline_file.chunks {
+        if entry.start != entry.index * CHUNK_TICKS {
+            return reject(format!(
+                "chunk {} start {} does not match chunk_ticks {CHUNK_TICKS}",
+                entry.index, entry.start
+            ));
+        }
+        let Some(file_size) = entry.file_size else {
+            return reject(format!("chunk {} has no file size recorded", entry.index));
+        };
+        let chunk_path = timeline_dir
+            .join(TIMELINE_CHUNKS_DIR)
+            .join(format_chunk_save_file(entry.index));
+        match fs::metadata(&chunk_path) {
+            Ok(metadata) if metadata.len() == file_size => {}
+            Ok(metadata) => {
+                return reject(format!(
+                    "chunk {} file size {} differs from manifest {file_size}",
+                    entry.index,
+                    metadata.len()
+                ));
+            }
+            Err(error) => {
+                return reject(format!(
+                    "chunk {} file is unreadable: {error}",
+                    entry.index
+                ));
+            }
+        }
+        if manifest.insert(entry.index, entry).is_some() {
+            return reject(format!("duplicate chunk {} in manifest", entry.index));
+        }
+    }
+
+    // 配置の整合を確認し、kind をパースしておく。
+    let mut seen_clips = HashSet::new();
+    let mut occupied = HashSet::new();
+    let mut chunk_max_end: HashMap<ChunkId, i64> = HashMap::new();
+    let mut placements: Vec<(&Placement, crate::plugin::NamespacedID)> = Vec::new();
+    for placement in &overview.placements {
+        if !seen_clips.insert(placement.clip)
+            || !occupied.insert((placement.layer, placement.position))
+        {
+            return reject(format!("duplicate placement for clip {}", placement.clip));
+        }
+        if timeline.get_layer(placement.layer).is_none() {
+            return reject(format!(
+                "placement references missing layer {}",
+                placement.layer
+            ));
+        }
+        let owner = chunk_of(placement.position);
+        if !manifest.contains_key(&owner) {
+            return reject(format!(
+                "placement of clip {} references chunk {owner} absent from manifest",
+                placement.clip
+            ));
+        }
+        let kind_id = match crate::plugin::NamespacedID::parse(&placement.kind_id) {
+            Ok(kind_id) => kind_id,
+            Err(error) => {
+                return reject(format!(
+                    "placement of clip {} has invalid kind_id: {error:#}",
+                    placement.clip
+                ));
+            }
+        };
+        let end = placement.position + placement.duration;
+        let max_end = chunk_max_end.entry(owner).or_insert(i64::MIN);
+        *max_end = (*max_end).max(end);
+        placements.push((placement, kind_id));
+    }
+    for (chunk_id, max_end) in &chunk_max_end {
+        if manifest[chunk_id].max_end < *max_end {
+            return reject(format!(
+                "chunk {chunk_id} manifest max_end {} is before placement end {max_end}",
+                manifest[chunk_id].max_end
+            ));
+        }
+    }
+
+    // 検証を通ったので、未読みチャンクと配置だけを構築する。
+    for entry in &timeline_file.chunks {
+        timeline.add_unloaded_chunk(entry.index, entry.deleted_clips.clone());
+    }
+    for (placement, kind_id) in &placements {
+        timeline.insert_placement_only(
+            placement.layer,
+            placement.clip,
+            placement.position,
+            placement.duration,
+            kind_id,
+        );
+    }
+    true
+}
+
+/// 全チャンク実体を読んで `Timeline` を組み立てます（遅延読み込みの
+/// フォールバック）。overview が実体と一致すれば配置は overview から、
+/// 欠落・破損・不整合なら実体から再生成します。
+fn load_timeline_bodies(
+    timeline_dir: &Path,
+    timeline_file: &TimelineFile,
+    timeline: &mut Timeline,
+) -> Result<(), SaveError> {
     let mut bodies: HashMap<ClipId, (LayerId, Clip)> = HashMap::new();
-    // 削除済み実体をスキップしたチャンク。次回保存でファイルを書き直して
-    // 掃除させるため、後で dirty を立てる。
+    // 削除済み実体をスキップしたチャンク（実行時チャンク番号）。
+    // 次回保存でファイルを書き直して掃除させるため、後で dirty を立てる。
     let mut skipped_chunks: Vec<ChunkId> = Vec::new();
     for entry in &timeline_file.chunks {
         let chunk_path = timeline_dir
@@ -579,8 +831,9 @@ fn load_timeline(dir: &Path, timeline_id: TimelineId) -> Result<Timeline, SaveEr
             // 除く。残すと overview の整合チェックが不整合と判定して
             // 実体から配置を再生成し、削除したクリップが復活してしまう。
             if entry.deleted_clips.contains(&clip.id) {
-                if !skipped_chunks.contains(&entry.index) {
-                    skipped_chunks.push(entry.index);
+                let owner = chunk_of(clip.position);
+                if !skipped_chunks.contains(&owner) {
+                    skipped_chunks.push(owner);
                 }
                 continue;
             }
@@ -593,33 +846,9 @@ fn load_timeline(dir: &Path, timeline_id: TimelineId) -> Result<Timeline, SaveEr
         }
     }
 
-    let mut timeline = Timeline::new_empty(timeline_id, timeline_file.tps);
-    timeline.resolution = timeline_file
-        .resolution
-        .valid_or(Timeline::DEFAULT_RESOLUTION);
-    timeline.outline = timeline_file.outline;
-
-    let mut seen_layers = HashSet::new();
-    for layer_meta in &timeline_file.layers {
-        if !seen_layers.insert(layer_meta.id) {
-            return Err(SaveError::Invalid(format!(
-                "duplicate layer {} in timeline {timeline_id}",
-                layer_meta.id
-            )));
-        }
-        timeline.apply_layer_meta(layer_meta.clone());
-    }
-    for layer_id in timeline.outline.iter_execution_order() {
-        if timeline.get_layer(layer_id).is_none() {
-            return Err(SaveError::Invalid(format!(
-                "outline references missing layer {layer_id}"
-            )));
-        }
-    }
-
     // 配置は overview（キャッシュ）から取るのが基本ですが、正はチャンク
     // 実体なので、overview が欠落・破損・不整合なら実体から再生成します。
-    let placements = resolve_placements(&timeline_dir, &bodies, &timeline);
+    let placements = resolve_placements(timeline_dir, &bodies, timeline);
     for placement in &placements {
         let Some((_, clip)) = bodies.remove(&placement.clip) else {
             return Err(SaveError::Invalid(format!(
@@ -643,15 +872,26 @@ fn load_timeline(dir: &Path, timeline_id: TimelineId) -> Result<Timeline, SaveEr
         )));
     }
 
+    // 読み込んだ実体はファイル側と一致しているので clean で始める
+    // （無編集の初回保存で全チャンクを書き直さないため）。ただし
     // 削除済み実体をスキップしたチャンクは、ファイルに実体が残ったまま
     // 引き継がれてフラグだけ消えることがないよう、次回保存で書き直す。
+    let chunk_ids: Vec<ChunkId> = timeline
+        .iter_placements()
+        .map(|(_, placement)| chunk_of(placement.position))
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    for chunk_id in chunk_ids {
+        timeline.mark_chunk_clean(chunk_id);
+    }
     for chunk_id in skipped_chunks {
         timeline.mark_chunk_dirty(chunk_id);
     }
 
     // 読み込み時の place_clip が付けた変更マークを捨てる。
     timeline.drain_changes();
-    Ok(timeline)
+    Ok(())
 }
 
 /// 配置を決めます。`overview.json` がチャンク実体と完全に一致すれば
@@ -798,16 +1038,18 @@ fn parse_chunk_file_index(name: &OsStr) -> Option<ChunkId> {
         .and_then(|stem| stem.parse::<ChunkId>().ok())
 }
 
-/// 保存先のチャンクフォルダに既にあるチャンクファイルの連番を集めます。
-/// フォルダが無い場合は空です。
-fn existing_chunk_indices(chunks_dir: &Path) -> HashSet<ChunkId> {
-    let mut out = HashSet::new();
+/// 保存先のチャンクフォルダに既にあるチャンクファイルの連番と
+/// バイト数を集めます。フォルダが無い場合は空です。
+fn existing_chunk_sizes(chunks_dir: &Path) -> HashMap<ChunkId, u64> {
+    let mut out = HashMap::new();
     let Ok(entries) = fs::read_dir(chunks_dir) else {
         return out;
     };
     for entry in entries.flatten() {
         if let Some(index) = parse_chunk_file_index(&entry.file_name()) {
-            out.insert(index);
+            if let Ok(metadata) = entry.metadata() {
+                out.insert(index, metadata.len());
+            }
         }
     }
     out

@@ -151,12 +151,23 @@ pub unsafe extern "C" fn req_fetch_frame(
                 .last_clips_fetch
                 .get(&timeline_id)
                 .map_or(true, |last| {
-                    *last != (visible_range_start, visible_range_end)
+                    let (start, end, failed_at) = *last;
+                    if (start, end) != (visible_range_start, visible_range_end) {
+                        return true;
+                    }
+                    // 同じ範囲でも、失敗から間隔が空いていれば再試行する。
+                    match failed_at {
+                        Some(failed_at) => {
+                            failed_at.elapsed() >= std::time::Duration::from_secs(5)
+                        }
+                        None => false,
+                    }
                 });
             if send_clips {
-                state_guard
-                    .last_clips_fetch
-                    .insert(timeline_id, (visible_range_start, visible_range_end));
+                state_guard.last_clips_fetch.insert(
+                    timeline_id,
+                    (visible_range_start, visible_range_end, None),
+                );
             }
 
             (requests_to_send, send_clips, clips_range)

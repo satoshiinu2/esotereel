@@ -592,7 +592,7 @@ fn legacy_source_strings_convert_to_asset_ref_values() {
     // UUID 文字列（登録済み）→ その参照値になる。
     let mut properties = properties_with(FieldValue::String(registered_id.to_string()));
     assert!(crate::project::resolve_source_to_asset_ref(
-        project.assets_mut(),
+        &mut project.assets_mut(),
         &mut properties,
         &source_path
     ));
@@ -604,7 +604,7 @@ fn legacy_source_strings_convert_to_asset_ref_values() {
     // 生パス → 登録してから参照値になり、レジストリで実パスへ解決できる。
     let mut properties = properties_with(FieldValue::String("/tmp/legacy.mp4".to_string()));
     assert!(crate::project::resolve_source_to_asset_ref(
-        project.assets_mut(),
+        &mut project.assets_mut(),
         &mut properties,
         &source_path
     ));
@@ -619,7 +619,7 @@ fn legacy_source_strings_convert_to_asset_ref_values() {
     // 空文字列 → 未設定（nil UUID）になる。
     let mut properties = properties_with(FieldValue::String(String::new()));
     assert!(crate::project::resolve_source_to_asset_ref(
-        project.assets_mut(),
+        &mut project.assets_mut(),
         &mut properties,
         &source_path
     ));
@@ -632,7 +632,7 @@ fn legacy_source_strings_convert_to_asset_ref_values() {
     let unknown_id = uuid::Uuid::new_v4();
     let mut properties = properties_with(FieldValue::String(unknown_id.to_string()));
     assert!(crate::project::resolve_source_to_asset_ref(
-        project.assets_mut(),
+        &mut project.assets_mut(),
         &mut properties,
         &source_path
     ));
@@ -641,7 +641,7 @@ fn legacy_source_strings_convert_to_asset_ref_values() {
     // 既に AssetRef 値なら触らない。
     let mut properties = properties_with(FieldValue::AssetRef(registered_id));
     assert!(!crate::project::resolve_source_to_asset_ref(
-        project.assets_mut(),
+        &mut project.assets_mut(),
         &mut properties,
         &source_path
     ));
@@ -649,4 +649,136 @@ fn legacy_source_strings_convert_to_asset_ref_values() {
         source_of(&properties),
         FieldValue::AssetRef(registered_id)
     );
+}
+
+/// 遅延読み込み直後（実体未読み）のクリップでも、移動・リサイズ・
+/// プロパティ設定の履歴構築と実行が ClipNotFound にならないこと。
+#[test]
+fn commands_work_on_unloaded_clips_after_lazy_load() {
+    use esotereel_lib::project::{
+        command::{ClipMoveCtx, ClipResizeCtx, CommandRequest},
+        save::{load_project, save_project},
+    };
+    use std::collections::BTreeMap;
+
+    let mut project = Project::new();
+    let loader = PluginLoader::new();
+    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let layer_id = *project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .iter_layers()
+        .next()
+        .unwrap()
+        .0;
+    let key = PropertyKey::new(NamespacedID::new("test", "props").unwrap(), "props").unwrap();
+    let properties = HashMap::from([(
+        key,
+        ClipBindingValue::Static(FieldValue::Map(BTreeMap::from([(
+            "opacity".to_string(),
+            FieldValue::Float(0.5),
+        )]))),
+    )]);
+    let clip_id = project
+        .new_clip_in_timeline(
+            timeline_id,
+            layer_id,
+            10,
+            30,
+            NamespacedID::new("test", "clip").unwrap(),
+            properties,
+        )
+        .unwrap();
+
+    let dir = std::env::temp_dir().join(format!(
+        "esotereel-unloaded-commands-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    save_project(&project, &dir).unwrap();
+    let mut project = load_project(&dir).unwrap().project;
+    assert_eq!(
+        project
+            .timeline_ref(timeline_id)
+            .unwrap()
+            .iter_clips()
+            .count(),
+        0
+    );
+
+    // 移動: 配置だけで履歴が作れ、実行で実体が読み込まれる。
+    let mut history = command_to_history(
+        &mut project,
+        timeline_id,
+        CommandRequest::ClipsMove {
+            clips: vec![ClipMoveCtx {
+                clip_id,
+                base_position: 10,
+                base_duration: 30,
+                new_position: 100,
+                new_duration: 30,
+                new_layer_id: layer_id,
+            }],
+        },
+    )
+    .unwrap();
+    execute_command(&mut project, timeline_id, &mut history, &loader).unwrap();
+    let placement = project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .get_placement(clip_id)
+        .unwrap();
+    assert_eq!(placement.position, 100);
+
+    // プロパティ設定: 旧値は実体を読み込んで捕捉する。
+    let opacity = PropertyPath::parse("test:props#props/opacity").unwrap();
+    let mut history = command_to_history(
+        &mut project,
+        timeline_id,
+        CommandRequest::SetClipPropertyValue {
+            clip_id,
+            key: opacity.clone(),
+            value: ClipBindingValue::Static(FieldValue::Float(0.9)),
+        },
+    )
+    .unwrap();
+    execute_command(&mut project, timeline_id, &mut history, &loader).unwrap();
+    let clip = project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .get_clip(clip_id)
+        .unwrap();
+    assert_eq!(
+        clip.get_property_path(&opacity),
+        Some(&FieldValue::Float(0.9))
+    );
+
+    // リサイズも配置ベースで履歴が作れる。
+    let mut history = command_to_history(
+        &mut project,
+        timeline_id,
+        CommandRequest::ClipsResize {
+            clips: vec![ClipResizeCtx {
+                clip_id,
+                left_edge: false,
+                base_position: 100,
+                base_duration: 30,
+                new_position: 100,
+                new_duration: 60,
+            }],
+        },
+    )
+    .unwrap();
+    execute_command(&mut project, timeline_id, &mut history, &loader).unwrap();
+    let placement = project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .get_placement(clip_id)
+        .unwrap();
+    assert_eq!(placement.duration, 60);
+
+    std::fs::remove_dir_all(&dir).unwrap();
 }

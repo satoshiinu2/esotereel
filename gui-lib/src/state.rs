@@ -45,9 +45,12 @@ pub struct ClientState {
 
     pub stream_players: Arc<DashMap<ResourceId, StreamPlayer>>,
 
-    /// 直前の FetchClipsInRange 要求: timeline_id => (start, end)。
+    /// 直前の FetchClipsInRange 要求: timeline_id => (start, end, 失敗時刻)。
     /// 同一タイムラインへの同一レンジの重複送信を抑制するために使用する。
-    pub last_clips_fetch: DashMap<TimelineId, (TimelineTick, TimelineTick)>,
+    /// 失敗時刻が入っている場合は、一定時間後に同じレンジでも再試行する
+    /// （失敗のたびに描画ごとに再送して洪水にならないよう間隔を空ける）。
+    pub last_clips_fetch:
+        DashMap<TimelineId, (TimelineTick, TimelineTick, Option<std::time::Instant>)>,
 
     /// 直前の FetchStreamData 要求: resource_id => 要求済みレンジのリスト。
     /// 同一リソースへの同一レンジの重複送信を抑制するために使用する。

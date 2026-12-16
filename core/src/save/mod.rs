@@ -16,6 +16,7 @@ use std::{
 };
 
 use esotereel_lib::{
+    plugin::settings::SettingsStore,
     plugin::{
         NamespacedID, PluginLoader,
         clip::component::ComponentCapability,
@@ -25,18 +26,19 @@ use esotereel_lib::{
         Project,
         asset::{AssetAvailability, AssetEntry, AssetLocation, hash_file_blake3},
         autosave::{AutosaveGeneration, list_autosave_generations, restore_autosave_generation},
+        chunk::ChunkBodyLoadHook,
         clip::get_property_path_from_map,
         ids::{AssetRef, ClipId, TimelineId},
         save::{backup_project_folder, inspect_project, load_project, save_project},
     },
     responces::Response,
-    plugin::settings::SettingsStore,
     util::result::{EsotereelError, LockExt, MutexExt},
 };
 
-use crate::state::ServerState;
+use crate::{save::legacy::legacy_conversion_hook, state::ServerState};
 
 pub mod autosave;
+mod legacy;
 
 /// 失敗をクライアントへ `Response::Failed` で返します。
 pub fn send_failed(state: &ServerState, client_id: u32, context: &str, error: &anyhow::Error) {
@@ -60,6 +62,11 @@ pub fn install_project(
     project: Project,
     folder: Option<PathBuf>,
 ) -> anyhow::Result<()> {
+    let mut project = project;
+    // 遅延読み込みしたチャンクの旧形式 source は、読み込んだ時点で
+    // その分だけ変換する（未読みチャンクは旧形式のまま残る）。
+    let hook = legacy_conversion_hook(state.common.plugin_loader.clone(), &project);
+    project.set_chunk_body_load_hook(Some(hook));
     let timelines = project.timelines_meta();
     let kind_entries: Vec<String> = project
         .kind_table()
@@ -158,27 +165,19 @@ pub fn broadcast_kind_appends(state: &ServerState) {
 /// source はクリップ種別の能力宣言（`FrameProvider` の `media-source`
 /// メンバー）から解決し、プロパティ ID をハードコードしません
 /// （AGENTS.md 第9条）。`AssetRef` 型の値だけを参照として数え、未設定
-/// （nil UUID）は対象外です。旧形式の文字列 source は、プロジェクトを
-/// 開くときの変換で型付き値になるため、ここでは扱いません。実体が
-/// アンロードされているチャンクのクリップは走査に含まれないため、
-/// 正確な判定が要る呼び出し側は事前に `ensure_all_chunks_loaded` で
-/// 読み込んでおくこと。
+/// （nil UUID）は対象外です。旧形式の文字列 source は、チャンクを
+/// 読み込んだ時点の変換で型付き値になるため、ここでは扱いません。
+/// 実体が未読みのチャンクのクリップは走査に含まれないため、正確な
+/// 判定が要る呼び出し側は事前に `ensure_all_chunks_loaded` で
+/// 読み込んでおくこと（表示用の近似は `asset_entries_with_in_use`）。
 pub fn used_asset_refs(project: &Project, loader: &PluginLoader) -> HashSet<AssetRef> {
     let mut used = HashSet::new();
     let mut source_paths: HashMap<NamespacedID, Option<PropertyPath>> = HashMap::new();
     for (_, timeline) in project.iter_timelines() {
         for (_, clip) in timeline.iter_clips() {
-            let source_path = source_paths.entry(clip.kind_id.clone()).or_insert_with(|| {
-                loader
-                    .resolve_component_definition(&clip.kind_id)
-                    .ok()
-                    .and_then(|definition| {
-                        definition.member_path(
-                            &ComponentCapability::FrameProvider,
-                            &ComponentCapability::MediaSource,
-                        )
-                    })
-            });
+            let source_path = source_paths
+                .entry(clip.kind_id.clone())
+                .or_insert_with(|| resolve_source_path(loader, &clip.kind_id));
             let Some(source_path) = source_path else {
                 continue;
             };
@@ -194,28 +193,35 @@ pub fn used_asset_refs(project: &Project, loader: &PluginLoader) -> HashSet<Asse
     used
 }
 
+/// クリップ種別の能力宣言からメディア source へのパスを解決します。
+fn resolve_source_path(loader: &PluginLoader, kind_id: &NamespacedID) -> Option<PropertyPath> {
+    loader
+        .resolve_component_definition(kind_id)
+        .ok()
+        .and_then(|definition| {
+            definition.member_path(
+                &ComponentCapability::FrameProvider,
+                &ComponentCapability::MediaSource,
+            )
+        })
+}
+
 /// 旧形式（文字列）のメディア source を `AssetRef` 値へ変換します。
 ///
 /// 形式 1.0.0 では source が文字列（UUID 文字列または生パス）で保存されて
 /// いました。変換にはプラグイン定義からのパス解決が要るため、lib の
-/// 読み込みではなく、プロジェクトを開くここで行います。変換は冪等で、
-/// 変換した件数を返します。個々の変換はログに残します。
+/// 読み込みではなく core で行います。対象は常駐しているクリップだけで、
+/// 遅延読み込みで未読みのチャンクは読み込んだ時点でフック
+/// （`legacy_conversion_hook`）が変換します。変換は冪等で、変換した
+/// 件数を返します。個々の変換はログに残します。
 pub fn convert_legacy_media_sources(project: &mut Project, loader: &PluginLoader) -> usize {
     let mut source_paths: HashMap<NamespacedID, Option<PropertyPath>> = HashMap::new();
     let mut targets: Vec<(TimelineId, ClipId, PropertyPath)> = Vec::new();
     for (timeline_id, timeline) in project.iter_timelines() {
         for (clip_id, clip) in timeline.iter_clips() {
-            let source_path = source_paths.entry(clip.kind_id.clone()).or_insert_with(|| {
-                loader
-                    .resolve_component_definition(&clip.kind_id)
-                    .ok()
-                    .and_then(|definition| {
-                        definition.member_path(
-                            &ComponentCapability::FrameProvider,
-                            &ComponentCapability::MediaSource,
-                        )
-                    })
-            });
+            let source_path = source_paths
+                .entry(clip.kind_id.clone())
+                .or_insert_with(|| resolve_source_path(loader, &clip.kind_id));
             let Some(source_path) = source_path else {
                 continue;
             };
@@ -242,7 +248,7 @@ pub fn convert_legacy_media_sources(project: &mut Project, loader: &PluginLoader
             std::mem::take(&mut clip.properties)
         };
         if crate::project::resolve_source_to_asset_ref(
-            project.assets_mut(),
+            &mut project.assets_mut(),
             &mut properties,
             &source_path,
         ) {
@@ -261,63 +267,51 @@ pub fn convert_legacy_media_sources(project: &mut Project, loader: &PluginLoader
     converted
 }
 
-/// 現在のアセット表を、エントリと使用中フラグの組で組み立てます。
+/// アセット表を、エントリと使用中フラグの組で組み立てます。
 ///
-/// 使用中フラグは読み込み済みチャンクの走査で判定し、配信済みスナップ
-/// ショットで使用中だったものは維持します（未読み込みチャンクの
-/// クリップを取りこぼして「未使用」に倒れないようにするため。
-/// 正確な判定は全量配信と削除時の再確認で行います）。
-fn current_asset_entries(state: &ServerState) -> Vec<(AssetEntry, bool)> {
-    let entries = {
-        let Ok(project_guard) = state.project.read_or_err() else {
-            return Vec::new();
-        };
-        let Some(project) = project_guard.as_ref() else {
-            return Vec::new();
-        };
-        let Ok(loader) = state.common.plugin_loader.read_or_err() else {
-            return Vec::new();
-        };
-        let used = used_asset_refs(project, &loader);
-        project
-            .assets()
-            .iter()
-            .map(|entry| (entry.clone(), used.contains(&entry.id)))
-            .collect::<Vec<_>>()
-    };
-    let Ok(snapshot) = state.asset_sync_snapshot.lock_or_err() else {
-        return entries;
-    };
-    entries
-        .into_iter()
-        .map(|(entry, in_use)| {
-            let in_use = in_use
-                || snapshot
-                    .get(&entry.id)
-                    .is_some_and(|(_, previous_in_use)| *previous_in_use);
-            (entry, in_use)
-        })
+/// 使用中フラグは近似です。未読みのチャンクがある間は、その中の
+/// クリップが何を参照しているか分からないため、全アセットを
+/// 「使用中」として扱います。チャンクが読み込まれるにつれて精緻化し、
+/// 全チャンク読み込み済みになれば正確な値になります。アセット削除の
+/// チェックは全チャンクを読み込んで正確に行うため、この近似で
+/// 使用中アセットを消してしまうことはありません。
+fn asset_entries_with_in_use(project: &Project, loader: &PluginLoader) -> Vec<(AssetEntry, bool)> {
+    let used = used_asset_refs(project, loader);
+    let has_unloaded = project.has_unloaded_chunks();
+    project
+        .assets()
+        .iter()
+        .map(|entry| (entry.clone(), has_unloaded || used.contains(&entry.id)))
         .collect()
+}
+
+/// 現在のアセット表を、エントリと使用中フラグの組で組み立てます。
+fn current_asset_entries(state: &ServerState) -> Vec<(AssetEntry, bool)> {
+    let Ok(project_guard) = state.project.read_or_err() else {
+        return Vec::new();
+    };
+    let Some(project) = project_guard.as_ref() else {
+        return Vec::new();
+    };
+    let Ok(loader) = state.common.plugin_loader.read_or_err() else {
+        return Vec::new();
+    };
+    asset_entries_with_in_use(project, &loader)
 }
 
 /// アセット表の全量をクライアントへ送り、配信済みスナップショットを
 /// 作り直します（プロジェクト開始バンドル用）。
 ///
-/// `in_use` は全チャンクを読み込んでから判定する正確な値です。
+/// `in_use` は近似です（`asset_entries_with_in_use` を参照）。
+/// 全チャンクを読み込んで正確化はしません。
 pub fn send_asset_table_sync(state: &ServerState, client_id: u32) -> anyhow::Result<()> {
     let entries: Vec<(AssetEntry, bool)> = {
-        let mut project_guard = state.project.write_or_err()?;
+        let project_guard = state.project.read_or_err()?;
         let project = project_guard
-            .as_mut()
+            .as_ref()
             .ok_or(EsotereelError::ProjectNotFound)?;
-        project.ensure_all_chunks_loaded()?;
         let loader = state.common.plugin_loader.read_or_err()?;
-        let used = used_asset_refs(project, &loader);
-        project
-            .assets()
-            .iter()
-            .map(|entry| (entry.clone(), used.contains(&entry.id)))
-            .collect()
+        asset_entries_with_in_use(project, &loader)
     };
     *state.asset_sync_snapshot.lock_or_err()? = entries
         .iter()
@@ -473,19 +467,15 @@ pub fn handle_convert_asset_to_managed(state: &ServerState, client_id: u32, asse
             let project = project_guard
                 .as_ref()
                 .ok_or(EsotereelError::ProjectNotFound)?;
-            let entry = project
-                .assets()
-                .get(id)
-                .ok_or(EsotereelError::AssetNotFound(id))?;
+            let assets = project.assets();
+            let entry = assets.get(id).ok_or(EsotereelError::AssetNotFound(id))?;
             match &entry.source {
                 AssetAvailability::Available(AssetLocation::External { path }) => path.clone(),
                 AssetAvailability::Available(AssetLocation::Managed { .. }) => {
                     anyhow::bail!("asset {id} is already managed")
                 }
                 AssetAvailability::Missing { previous_path } => {
-                    anyhow::bail!(
-                        "asset {id} is missing (previous path: {previous_path:?})"
-                    )
+                    anyhow::bail!("asset {id} is missing (previous path: {previous_path:?})")
                 }
             }
         };
@@ -503,15 +493,14 @@ pub fn handle_convert_asset_to_managed(state: &ServerState, client_id: u32, asse
         let project = project_guard
             .as_mut()
             .ok_or(EsotereelError::ProjectNotFound)?;
-        let entry = project
-            .assets()
-            .get(id)
-            .ok_or(EsotereelError::AssetNotFound(id))?;
+        let assets = project.assets();
+        let entry = assets.get(id).ok_or(EsotereelError::AssetNotFound(id))?;
         match &entry.source {
             AssetAvailability::Available(AssetLocation::External { path })
                 if *path == source_path => {}
             _ => anyhow::bail!("asset {id} changed while it was being converted"),
         }
+        drop(assets);
         project
             .assets_mut()
             .relink(id, AssetLocation::Managed { path: managed_path })?;
@@ -533,7 +522,10 @@ fn parse_asset_id(asset_id: &str) -> anyhow::Result<AssetRef> {
 }
 
 /// 新規・復元プロジェクト用の仮フォルダ（`data_dir/temp/<ID>`）を作ります。
-pub fn temp_project_folder(state: &ServerState, project_id: uuid::Uuid) -> anyhow::Result<PathBuf> {
+pub fn make_temp_project_folder(
+    state: &ServerState,
+    project_id: uuid::Uuid,
+) -> anyhow::Result<PathBuf> {
     let dir = state
         .dir
         .data_dir()?
@@ -801,7 +793,7 @@ pub fn handle_restore_autosave_generation(
             let loader = state.common.plugin_loader.read_or_err()?;
             convert_legacy_media_sources(&mut project, &loader);
         }
-        let folder = temp_project_folder(state, project.id())?;
+        let folder = make_temp_project_folder(state, project.id())?;
         save_project(&project, &folder)?;
         project.attach_folder_chunk_stores(&folder);
         Ok((project, folder))

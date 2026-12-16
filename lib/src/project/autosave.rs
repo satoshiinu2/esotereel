@@ -240,7 +240,14 @@ pub fn restore_autosave_generation(
         archive
             .unpack(&staging)
             .map_err(|e| SaveError::Io(std::io::Error::other(e)))?;
-        load_project(&staging)
+        let mut loaded = load_project(&staging)?;
+        // 遅延読み込みした実体の取得元は staging フォルダなので、
+        // 削除する前に全実体を読み切る（復元先へ書き出す前提のため）。
+        loaded
+            .project
+            .ensure_all_chunks_loaded()
+            .map_err(|e| SaveError::Invalid(format!("failed to load restored chunks: {e:#}")))?;
+        Ok(loaded)
     })();
     let _ = fs::remove_dir_all(&staging);
     result
