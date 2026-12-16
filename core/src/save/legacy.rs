@@ -1,15 +1,30 @@
+//! 旧形式プロジェクトのレガシー変換です。
+//!
+//! 旧形式（文字列）のメディア source を `AssetRef` 値へ変換します。
+//! 開くときの常駐クリップ一括変換と、遅延読み込みチャンクの
+//! 読み込み時変換フックの両方をここに置きます。
+
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, RwLock},
 };
 
 use esotereel_lib::{
-    plugin::{NamespacedID, PluginLoader, property::PropertyPath},
-    project::{Project, chunk::ChunkBodyLoadHook},
+    plugin::{
+        NamespacedID, PluginLoader,
+        property::{PropertyPath, value::FieldValue},
+    },
+    project::{
+        Project, chunk::ChunkBodyLoadHook, clip::get_property_path_from_map,
+        ids::{ClipId, TimelineId},
+    },
     util::result::LockExt,
 };
 
 use crate::save::resolve_source_path;
+
+#[cfg(test)]
+use crate::save::asset_entries_with_in_use;
 
 /// チャンク実体を読み込んだ直後に旧形式 source を変換するフックを作ります。
 ///
@@ -75,3 +90,68 @@ pub(super) fn legacy_conversion_hook(
         converted
     })
 }
+
+/// 旧形式（文字列）のメディア source を `AssetRef` 値へ変換します。
+///
+/// 形式 1.0.0 では source が文字列（UUID 文字列または生パス）で保存されて
+/// いました。変換にはプラグイン定義からのパス解決が要るため、lib の
+/// 読み込みではなく core で行います。対象は常駐しているクリップだけで、
+/// 遅延読み込みで未読みのチャンクは読み込んだ時点でフック
+/// （`legacy_conversion_hook`）が変換します。変換は冪等で、変換した
+/// 件数を返します。個々の変換はログに残します。
+pub fn convert_legacy_media_sources(project: &mut Project, loader: &PluginLoader) -> usize {
+    let mut source_paths: HashMap<NamespacedID, Option<PropertyPath>> = HashMap::new();
+    let mut targets: Vec<(TimelineId, ClipId, PropertyPath)> = Vec::new();
+    for (timeline_id, timeline) in project.iter_timelines() {
+        for (clip_id, clip) in timeline.iter_clips() {
+            let source_path = source_paths
+                .entry(clip.kind_id.clone())
+                .or_insert_with(|| resolve_source_path(loader, &clip.kind_id));
+            let Some(source_path) = source_path else {
+                continue;
+            };
+            if matches!(
+                get_property_path_from_map(&clip.properties, source_path),
+                Some(FieldValue::String(_))
+            ) {
+                targets.push((*timeline_id, *clip_id, source_path.clone()));
+            }
+        }
+    }
+
+    let mut converted = 0;
+    for (timeline_id, clip_id, source_path) in targets {
+        // 変換ではレジストリへの登録で project を借用するため、タイムラインの
+        // 借用と重ねないようプロパティを取り出してから書き戻す。
+        let mut properties = {
+            let Some(timeline) = project.timeline_mut(timeline_id) else {
+                continue;
+            };
+            let Some(clip) = timeline.get_clip_mut(clip_id) else {
+                continue;
+            };
+            std::mem::take(&mut clip.properties)
+        };
+        if crate::project::resolve_source_to_asset_ref(
+            &mut project.assets_mut(),
+            &mut properties,
+            &source_path,
+        ) {
+            converted += 1;
+            log::info!(
+                "converted legacy string media source of clip {clip_id} to an asset reference"
+            );
+        }
+        let Some(timeline) = project.timeline_mut(timeline_id) else {
+            continue;
+        };
+        if let Some(clip) = timeline.get_clip_mut(clip_id) {
+            clip.properties = properties;
+        }
+    }
+    converted
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/project_files_tests.rs"]
+mod tests;
