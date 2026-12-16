@@ -38,22 +38,13 @@ use esotereel_lib::{
     util::result::{EsotereelError, LockExt, MutexExt},
 };
 
-use crate::{save::legacy::legacy_conversion_hook, state::ServerState};
+use crate::{
+    requests::send_failed, save::legacy::legacy_conversion_hook, state::ServerState,
+};
 
 pub mod asset_search;
 pub mod autosave;
 mod legacy;
-
-/// 失敗をクライアントへ `Response::Failed` で返します。
-pub fn send_failed(state: &ServerState, client_id: ClientId, context: &str, error: &anyhow::Error) {
-    log::error!("{context} failed: {error:#}");
-    state.network.send(
-        client_id,
-        &Response::Failed {
-            error: EsotereelError::CommandFailed(format!("{context}: {error:#}")),
-        },
-    );
-}
 
 /// プロジェクトを差し替え、開始バンドル（`ProjectMeta` ＋ kind 表の
 /// 全量配信）をクライアントへ送ります。

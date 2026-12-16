@@ -532,7 +532,7 @@ pub fn on_request_receive(
                 Err(error) => {
                     // チャンク読み込み失敗をログだけに留めず、クライアントへ
                     // 返してステータスバー表示と再試行を可能にする。
-                    save::send_failed(state, client_id, "fetch clips in range", &error);
+                    send_failed(state, client_id, "fetch clips in range", &error);
                 }
             }
         }
@@ -747,6 +747,17 @@ fn send_asset_import_failed(
         client_id,
         &Response::Failed {
             error: EsotereelError::UploadFailed(format!("asset import `{asset_id}`: {error:#}")),
+        },
+    );
+}
+
+/// 失敗をクライアントへ `Response::Failed` で返します。
+pub fn send_failed(state: &ServerState, client_id: ClientId, context: &str, error: &anyhow::Error) {
+    log::error!("{context} failed: {error:#}");
+    state.network.send(
+        client_id,
+        &Response::Failed {
+            error: EsotereelError::CommandFailed(format!("{context}: {error:#}")),
         },
     );
 }
