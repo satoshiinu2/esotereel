@@ -18,7 +18,7 @@ use std::{
 };
 
 use esotereel_gui_lib::{
-    EsotereelError, FieldTypeKind, FieldValue, PropertyPath, PropertySchema,
+    EsotereelError, FieldTypeKind, FieldValue, PropertySchema,
     settings::{Layer, NumericRange, SettingScope},
     state::ClientState,
 };
@@ -100,21 +100,15 @@ pub struct FfiPropertySchema {
 }
 
 impl FfiPropertySchema {
-    pub fn from_clip_fields(fields: &[PropertySchema]) -> anyhow::Result<Vec<Self>> {
-        Ok(PropertySchema::leaf_fields(fields)?
-            .into_iter()
-            .map(|(path, field)| Self::from_clip_leaf(&path, &field))
-            .collect())
-    }
-
-    pub fn from_clip_leaf(path: &PropertyPath, field: &PropertySchema) -> Self {
-        let mut schema = Self::from_schema(field);
+    /// キー文字列だけを差し替えて詰めます（リーフパスやローカルキー表示用）。
+    pub fn from_schema_with_key(schema: &PropertySchema, key: &str) -> Self {
+        let mut ffi_schema = Self::from_schema(schema);
         // Transfer ownership of the replacement key; all other ABI fields are unchanged.
         unsafe {
-            schema.key.free();
+            ffi_schema.key.free();
         }
-        schema.key = FfiOwnedString::from_string(path.to_string());
-        schema
+        ffi_schema.key = FfiOwnedString::from_string(key.to_string());
+        ffi_schema
     }
 
     pub fn from_schema(schema: &PropertySchema) -> Self {

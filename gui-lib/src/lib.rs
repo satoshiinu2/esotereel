@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod clip_property;
 pub mod commands;
 #[cfg(feature = "internal-server")]
 pub mod internal_server;
