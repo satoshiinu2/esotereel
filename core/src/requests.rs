@@ -22,7 +22,7 @@ use esotereel_lib::{
 };
 
 use crate::{
-    assets,
+    asset_search, assets,
     network::ServerNetworkHandler,
     project::{
         clip_add_core,
@@ -171,7 +171,7 @@ pub fn on_request_receive(
         ArchivedRequest::SearchMissingAssets { asset_id, folder } => {
             let asset_id = asset_id.as_ref().map(|bytes| AssetRef::from_bytes(*bytes));
             let folder: Option<String> = deserialize_validated(folder);
-            save::asset_search::handle_search_missing_assets(
+            asset_search::handle_search_missing_assets(
                 state,
                 client_id,
                 asset_id,

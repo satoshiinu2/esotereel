@@ -4,10 +4,10 @@
 //! - `autosave`: オートセーブの定期実行と世代の一覧・復元
 //! - `legacy`: 旧形式プロジェクトのレガシー変換
 //!
-//! アセット表の同期やアセット操作は `crate::assets`、kind 表の同期は
-//! `crate::sync`、設定の読み込みは `crate::settings` 側です。
+//! アセット表の同期やアセット操作は `crate::assets`、欠落アセットの
+//! 再発見検索は `crate::asset_search`、kind 表の同期は `crate::sync`、
+//! 設定の読み込みは `crate::settings` 側です。
 
-pub mod asset_search;
 pub mod autosave;
 mod legacy;
 pub mod project;
