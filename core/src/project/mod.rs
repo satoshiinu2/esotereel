@@ -11,7 +11,7 @@ use esotereel_lib::{
         asset::AssetRegistry,
         clip::{ClipBindingValue, get_property_path_from_map, set_property_path_in_map},
         command::{ClipMoveHistoryCtx, ClipResizeHistoryCtx},
-        ids::{AssetRef, ClipId, LayerId, TimelineId},
+        ids::{AssetRef, ClipId, LayerId, TimelineId, parse_asset_ref},
     },
     util::result::EsotereelError,
 };
@@ -210,7 +210,7 @@ fn legacy_source_string_to_asset_ref(
     if source.is_empty() {
         return Some(FieldValue::AssetRef(AssetRef::nil()));
     }
-    if let Ok(id) = source.parse::<AssetRef>() {
+    if let Ok(id) = parse_asset_ref(source) {
         if assets.get(id).is_none() {
             log::warn!("media source `{source}` is not registered in the project asset registry");
         }

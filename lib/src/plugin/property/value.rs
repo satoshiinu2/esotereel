@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use rkyv::{Archive, CheckBytes, bytecheck, with::Map};
 
-use crate::project::ids::AssetRef;
+use crate::project::ids::{AssetRef, parse_asset_ref};
 use crate::util::color::RgbaColor;
 use crate::util::rkyv_with::{PathAsString, UuidAsBytes};
 
@@ -235,7 +235,7 @@ impl FieldTypeKind {
                 if s.is_empty() {
                     Ok(FieldValue::AssetRef(AssetRef::nil()))
                 } else {
-                    s.parse::<AssetRef>()
+                    parse_asset_ref(s)
                         .map(FieldValue::AssetRef)
                         .map_err(|_| ConvertError::TypeMismatch {
                             expected: "AssetRef (UUID string)",

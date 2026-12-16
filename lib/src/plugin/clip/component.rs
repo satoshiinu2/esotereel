@@ -16,6 +16,7 @@ use crate::plugin::script::props::ComponentProps;
 use crate::plugin::script::render::PluginRenderContext;
 use crate::plugin::{NamespacedID, PluginLoader, PluginPermission};
 use crate::project::clip::ClipBindingValue;
+use crate::project::ids::parse_asset_ref;
 use crate::project::{Resolution, TimelineTick};
 use crate::util::rhai_type::dynamic_to_field_value;
 
@@ -855,7 +856,7 @@ fn merge_field_value_with_depth(
     // 登録して AssetRef へ確定させる前提で、文字列のままスロットへ残す。
     if matches!(default, FieldValue::AssetRef(_)) {
         if let FieldValue::String(text) = &returned {
-            let parsed = text.parse::<crate::project::ids::AssetRef>().ok();
+            let parsed = parse_asset_ref(text).ok();
             *default = match parsed {
                 Some(id) => FieldValue::AssetRef(id),
                 None => returned,

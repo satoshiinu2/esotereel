@@ -52,6 +52,7 @@ pub enum EsotereelError {
     FileDropFailed(String),
     LayerFolderNotFound(LayerFolderId),
     CommandFailed(String),
+    InvalidAssetId(String),
 }
 
 impl fmt::Display for EsotereelError {
@@ -84,11 +85,13 @@ impl fmt::Display for EsotereelError {
                 write!(f, "Layer folder '{}' not found", id)
             }
             EsotereelError::CommandFailed(message) => write!(f, "Command failed: {message}"),
+            EsotereelError::InvalidAssetId(id) => write!(f, "Invalid asset id '{}'", id),
         }
     }
 }
 
-/// Esotereel の結果型の省略形です。エラーは `EsotereelError` に統一されます。
+/// Esotereel の結果型の省略形です。現状は `anyhow::Result` の別名で、
+/// `EsotereelError` への型付けは未実施です。
 pub type EsotereelResult<T> = Result<T>;
 
 /// スパン／スレッド境界で回収されたパニックペイロードを文字列に変換します。
