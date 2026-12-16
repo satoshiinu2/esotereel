@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, hash_map},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard},
 };
 
 use rkyv::{
@@ -108,11 +108,23 @@ pub struct AssetEntry {
 /// プロジェクトの借用を介さずに登録できるよう、kind 表と同じく
 /// 共有ハンドルで持ちます。ロック順序は Project → PluginLoader →
 /// AssetRegistry です（docs/architecture/lock-order.md）。
-pub type SharedAssetRegistry = Arc<Mutex<AssetRegistry>>;
+#[derive(Debug, Default, Clone)]
+pub struct SharedAssetRegistry(Arc<Mutex<AssetRegistry>>);
 
-/// 空の共有レジストリを作ります。
-pub fn new_shared_asset_registry() -> SharedAssetRegistry {
-    Arc::new(Mutex::new(AssetRegistry::default()))
+impl SharedAssetRegistry {
+    pub fn new(reg: AssetRegistry) -> Self {
+        Self(Arc::new(Mutex::new(reg)))
+    }
+
+    pub fn with<R>(&self, f: impl FnOnce(&mut AssetRegistry) -> R) -> R {
+        let mut guard = self.0.lock().unwrap();
+        f(&mut guard)
+    }
+
+    /// ポイズンされていても中身を取り出してロックする。
+    pub fn lock(&self) -> MutexGuard<'_, AssetRegistry> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner())
+    }
 }
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -202,10 +214,9 @@ impl AssetRegistry {
     /// 空の名前と空白のみの名前はエラーとして拒否します。
     pub fn rename(&mut self, id: AssetRef, name: String) -> anyhow::Result<()> {
         if name.trim().is_empty() {
-            return Err(EsotereelError::InvalidString(
-                "asset name must not be empty".to_string(),
-            )
-            .into());
+            return Err(
+                EsotereelError::InvalidString("asset name must not be empty".to_string()).into(),
+            );
         }
         let entry = self
             .entries

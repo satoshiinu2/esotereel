@@ -5,9 +5,9 @@ use std::sync::MutexGuard;
 use uuid::Uuid;
 
 use crate::plugin::{NamespacedID, property::PropertyKey};
-use crate::project::asset::{AssetRegistry, SharedAssetRegistry, new_shared_asset_registry};
-use crate::project::chunk::ChunkBodyLoadHook;
+use crate::project::asset::{AssetRegistry, SharedAssetRegistry};
 use crate::project::change::ChangeSet;
+use crate::project::chunk::ChunkBodyLoadHook;
 use crate::project::clip::ClipBindingValue;
 use crate::project::ids::{AssetRef, ClipId, IdGenerator, LayerFolderId, LayerId, TimelineId};
 use crate::project::kind_table::{KindTable, SharedKindTable, new_shared_kind_table};
@@ -54,7 +54,7 @@ impl Project {
             id: Uuid::new_v4(),
             timelines: BTreeMap::new(),
             ids: IdGenerator::default(),
-            assets: new_shared_asset_registry(),
+            assets: SharedAssetRegistry::default(),
             chunk_body_load_hook: None,
             kind_table: new_shared_kind_table(),
         }
@@ -116,7 +116,7 @@ impl Project {
             id,
             timelines,
             ids: IdGenerator::default(),
-            assets: std::sync::Arc::new(std::sync::Mutex::new(assets)),
+            assets: SharedAssetRegistry::new(assets),
             chunk_body_load_hook: None,
             kind_table: shared,
         };
@@ -173,16 +173,12 @@ impl Project {
 
     /// 保持するアセットレジストリへのガードを返す。
     pub fn assets(&self) -> MutexGuard<'_, AssetRegistry> {
-        self.assets
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.assets.lock()
     }
 
     /// 保持するアセットレジストリへのガードを返す。
     pub fn assets_mut(&mut self) -> MutexGuard<'_, AssetRegistry> {
-        self.assets
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.assets.lock()
     }
 
     /// アセットレジストリの共有ハンドルを返します。
