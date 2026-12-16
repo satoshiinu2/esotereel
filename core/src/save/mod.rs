@@ -12,10 +12,11 @@
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, RwLock, atomic::Ordering},
+    sync::{Arc, atomic::Ordering},
 };
 
 use esotereel_lib::{
+    plugin::settings::SettingsStore,
     plugin::{
         NamespacedID, PluginLoader,
         clip::component::ComponentCapability,
@@ -24,20 +25,20 @@ use esotereel_lib::{
     project::{
         Project,
         asset::{AssetAvailability, AssetEntry, AssetLocation, hash_file_blake3},
-        chunk::ChunkBodyLoadHook,
         autosave::{AutosaveGeneration, list_autosave_generations, restore_autosave_generation},
+        chunk::ChunkBodyLoadHook,
         clip::get_property_path_from_map,
         ids::{AssetRef, ClipId, TimelineId},
         save::{backup_project_folder, inspect_project, load_project, save_project},
     },
     responces::Response,
-    plugin::settings::SettingsStore,
     util::result::{EsotereelError, LockExt, MutexExt},
 };
 
-use crate::state::ServerState;
+use crate::{save::legacy::legacy_conversion_hook, state::ServerState};
 
 pub mod autosave;
+mod legacy;
 
 /// 失敗をクライアントへ `Response::Failed` で返します。
 pub fn send_failed(state: &ServerState, client_id: u32, context: &str, error: &anyhow::Error) {
@@ -192,72 +193,6 @@ pub fn used_asset_refs(project: &Project, loader: &PluginLoader) -> HashSet<Asse
     used
 }
 
-/// チャンク実体を読み込んだ直後に旧形式 source を変換するフックを作ります。
-///
-/// 判定はバージョン番号ではなくデータの形（文字列かどうか）で行い、
-/// 読んだチャンク分だけ変換します。source パスは種別の能力宣言から
-/// 解決し、プロジェクト開始時点で既知の kind は事前に解決しておきます
-/// （読み込み経路で PluginLoader ロックを取り直さないため。未知の kind
-/// はその場で解決します）。ロック順序は Project → PluginLoader →
-/// AssetRegistry で、PluginLoader と AssetRegistry は同時には保持しません。
-fn legacy_conversion_hook(
-    loader: Arc<RwLock<PluginLoader>>,
-    project: &Project,
-) -> ChunkBodyLoadHook {
-    let assets = project.shared_asset_registry();
-    let mut cache: HashMap<NamespacedID, Option<PropertyPath>> = HashMap::new();
-    if let Ok(loader) = loader.read_or_err() {
-        for kind_id in project.kind_table().entries() {
-            cache.insert(kind_id.clone(), resolve_source_path(&loader, kind_id));
-        }
-    }
-    let cache = Mutex::new(cache);
-    ChunkBodyLoadHook::new(move |clips| {
-        // 先に source パスを解決する（PluginLoader ロックはここで手放す）。
-        let mut paths: Vec<Option<PropertyPath>> = Vec::with_capacity(clips.len());
-        {
-            let mut cache = cache
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            for (_, clip) in clips.iter() {
-                let path = match cache.get(&clip.kind_id) {
-                    Some(path) => path.clone(),
-                    None => {
-                        let resolved = loader
-                            .read_or_err()
-                            .ok()
-                            .and_then(|loader| resolve_source_path(&loader, &clip.kind_id));
-                        cache.insert(clip.kind_id.clone(), resolved.clone());
-                        resolved
-                    }
-                };
-                paths.push(path);
-            }
-        }
-        let mut converted = 0;
-        let mut assets = assets
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        for ((_, clip), source_path) in clips.iter_mut().zip(paths.iter()) {
-            let Some(source_path) = source_path else {
-                continue;
-            };
-            if crate::project::resolve_source_to_asset_ref(
-                &mut assets,
-                &mut clip.properties,
-                source_path,
-            ) {
-                converted += 1;
-                log::info!(
-                    "converted legacy string media source of clip {} to an asset reference",
-                    clip.id
-                );
-            }
-        }
-        converted
-    })
-}
-
 /// クリップ種別の能力宣言からメディア source へのパスを解決します。
 fn resolve_source_path(loader: &PluginLoader, kind_id: &NamespacedID) -> Option<PropertyPath> {
     loader
@@ -340,10 +275,7 @@ pub fn convert_legacy_media_sources(project: &mut Project, loader: &PluginLoader
 /// 全チャンク読み込み済みになれば正確な値になります。アセット削除の
 /// チェックは全チャンクを読み込んで正確に行うため、この近似で
 /// 使用中アセットを消してしまうことはありません。
-fn asset_entries_with_in_use(
-    project: &Project,
-    loader: &PluginLoader,
-) -> Vec<(AssetEntry, bool)> {
+fn asset_entries_with_in_use(project: &Project, loader: &PluginLoader) -> Vec<(AssetEntry, bool)> {
     let used = used_asset_refs(project, loader);
     let has_unloaded = project.has_unloaded_chunks();
     project
@@ -536,18 +468,14 @@ pub fn handle_convert_asset_to_managed(state: &ServerState, client_id: u32, asse
                 .as_ref()
                 .ok_or(EsotereelError::ProjectNotFound)?;
             let assets = project.assets();
-            let entry = assets
-                .get(id)
-                .ok_or(EsotereelError::AssetNotFound(id))?;
+            let entry = assets.get(id).ok_or(EsotereelError::AssetNotFound(id))?;
             match &entry.source {
                 AssetAvailability::Available(AssetLocation::External { path }) => path.clone(),
                 AssetAvailability::Available(AssetLocation::Managed { .. }) => {
                     anyhow::bail!("asset {id} is already managed")
                 }
                 AssetAvailability::Missing { previous_path } => {
-                    anyhow::bail!(
-                        "asset {id} is missing (previous path: {previous_path:?})"
-                    )
+                    anyhow::bail!("asset {id} is missing (previous path: {previous_path:?})")
                 }
             }
         };
@@ -566,9 +494,7 @@ pub fn handle_convert_asset_to_managed(state: &ServerState, client_id: u32, asse
             .as_mut()
             .ok_or(EsotereelError::ProjectNotFound)?;
         let assets = project.assets();
-        let entry = assets
-            .get(id)
-            .ok_or(EsotereelError::AssetNotFound(id))?;
+        let entry = assets.get(id).ok_or(EsotereelError::AssetNotFound(id))?;
         match &entry.source {
             AssetAvailability::Available(AssetLocation::External { path })
                 if *path == source_path => {}
@@ -596,7 +522,10 @@ fn parse_asset_id(asset_id: &str) -> anyhow::Result<AssetRef> {
 }
 
 /// 新規・復元プロジェクト用の仮フォルダ（`data_dir/temp/<ID>`）を作ります。
-pub fn temp_project_folder(state: &ServerState, project_id: uuid::Uuid) -> anyhow::Result<PathBuf> {
+pub fn make_temp_project_folder(
+    state: &ServerState,
+    project_id: uuid::Uuid,
+) -> anyhow::Result<PathBuf> {
     let dir = state
         .dir
         .data_dir()?
@@ -864,7 +793,7 @@ pub fn handle_restore_autosave_generation(
             let loader = state.common.plugin_loader.read_or_err()?;
             convert_legacy_media_sources(&mut project, &loader);
         }
-        let folder = temp_project_folder(state, project.id())?;
+        let folder = make_temp_project_folder(state, project.id())?;
         save_project(&project, &folder)?;
         project.attach_folder_chunk_stores(&folder);
         Ok((project, folder))

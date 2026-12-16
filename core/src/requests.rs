@@ -57,8 +57,7 @@ pub fn on_request_receive(
                 u32::try_from(store.effective_int("core:clip.canvas_height", 1080)).unwrap_or(0),
             )
             .valid_or(Resolution::default());
-            let timeline_key =
-                new_project.insert_timeline(placeholder_fps, initial_resolution);
+            let timeline_key = new_project.insert_timeline(placeholder_fps, initial_resolution);
 
             if timeline_key != 0 {
                 anyhow::bail!("main timeline should be first, got key {timeline_key}");
@@ -87,7 +86,7 @@ pub fn on_request_receive(
 
             // 新規プロジェクトは仮フォルダ（data_dir/temp/<ID>）で開始し、
             // 標準形式で書き出してからチャンクストアを付けます。
-            let folder = match save::temp_project_folder(state, new_project.id()) {
+            let folder = match save::make_temp_project_folder(state, new_project.id()) {
                 Ok(folder) => {
                     new_project.attach_folder_chunk_stores(&folder);
                     if let Err(error) =
@@ -193,7 +192,13 @@ pub fn on_request_receive(
                 project.register_external_asset(asset_uuid, source_path)?;
                 let mut clip_added = false;
                 if let Some(add_clip) = add_clip {
-                    add_clip_from_asset(project, &loader_arc, &add_clip, path_str, store.effective_bool("clip.drop_fit_to_screen", false))?;
+                    add_clip_from_asset(
+                        project,
+                        &loader_arc,
+                        &add_clip,
+                        path_str,
+                        store.effective_bool("clip.drop_fit_to_screen", false),
+                    )?;
                     clip_added = true;
                 }
                 Ok(clip_added)
@@ -284,7 +289,13 @@ pub fn on_request_receive(
                     let source = path
                         .to_str()
                         .ok_or_else(|| anyhow::anyhow!("asset path is not valid UTF-8"))?;
-                    add_clip_from_asset(project, &loader_arc, &add_clip, source, store.effective_bool("clip.drop_fit_to_screen", false))?;
+                    add_clip_from_asset(
+                        project,
+                        &loader_arc,
+                        &add_clip,
+                        source,
+                        store.effective_bool("clip.drop_fit_to_screen", false),
+                    )?;
                     clip_added = true;
                 }
                 Ok(clip_added)
