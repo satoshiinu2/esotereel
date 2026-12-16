@@ -28,7 +28,7 @@ use crate::{
         commands::command_to_history,
         history::{HistoryStack, execute_command_with_history, redo_command, undo_command},
     },
-    save,
+    save, settings,
     state::ServerState,
 };
 
@@ -50,7 +50,7 @@ pub fn on_request_receive(
             // 新規タイムラインの初期解像度は設定のキャンバス寸法
             // （`core:clip.canvas_width` / `core:clip.canvas_height`）から取ります。
             // 無効な値なら既定解像度になります。
-            let store = save::load_settings_store(state);
+            let store = settings::load_settings_store(state);
             let initial_resolution = Resolution::new(
                 u32::try_from(store.effective_int("core:clip.canvas_width", 1920)).unwrap_or(0),
                 u32::try_from(store.effective_int("core:clip.canvas_height", 1080)).unwrap_or(0),
@@ -190,7 +190,7 @@ pub fn on_request_receive(
             let asset_uuid = AssetRef::from_bytes(*asset_id);
             let path_str: &str = path;
             // ファイルドロップ時の配置設定。プロジェクトのロックを取る前に読む。
-            let store = save::load_settings_store(state);
+            let store = settings::load_settings_store(state);
             let result = (|| -> anyhow::Result<bool> {
                 let source_path = std::path::Path::new(path_str);
                 if !source_path.is_file() {
@@ -276,7 +276,7 @@ pub fn on_request_receive(
             );
             let asset_uuid = AssetRef::from_bytes(*asset_id);
             // ファイルドロップ時の配置設定。プロジェクトのロックを取る前に読む。
-            let store = save::load_settings_store(state);
+            let store = settings::load_settings_store(state);
             let result = (|| -> anyhow::Result<bool> {
                 let add_clip = deserialize_add_clip(add_clip)?;
                 // 先にアップロード側で完了を検証してセッションを閉じ、

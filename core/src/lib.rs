@@ -7,6 +7,7 @@ pub mod network;
 pub mod project;
 pub mod requests;
 pub mod save;
+pub mod settings;
 pub mod state;
 pub mod sync;
 
