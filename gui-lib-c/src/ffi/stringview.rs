@@ -1,4 +1,4 @@
-use esotereel_lib::util::result::EsotereelError;
+use esotereel_gui_lib::EsotereelError;
 
 use crate::slice_from_ptr_or_empty;
 use std::borrow::Cow;

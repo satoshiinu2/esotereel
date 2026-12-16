@@ -1,11 +1,7 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use esotereel_lib::{
-    project::{
-        TimelineTick,
-        ids::{AssetRef, LayerFolderId, LayerId, TimelineId},
-    },
-    util::result::EsotereelError,
+use esotereel_gui_lib::{
+    AssetRef, EsotereelError, LayerFolderId, LayerId, TimelineId, TimelineTick,
 };
 
 use esotereel_gui_lib::commands::CommandQueue;
@@ -55,11 +51,10 @@ pub unsafe extern "C" fn command_queue_send_all(
         }
 
         let state = ClientStateHandle::from_ptr(ptr_state);
-        let network = state.network_arc();
 
         catch_unwind(AssertUnwindSafe(|| {
             let queue = unsafe { &mut *ptr_queue };
-            queue.send_all(&network);
+            queue.send_all_to(&state);
         }))
         .map_err(|_| anyhow::anyhow!("panic while sending command queue"))
     }
@@ -94,10 +89,7 @@ pub unsafe extern "C" fn req_cmd_clip_move_mul(
             anyhow::bail!(EsotereelError::NullPointer("ptr_opt_project".to_owned()));
         }
 
-        let project = match unsafe { &*ptr_opt_project } {
-            Some(arc) => arc,
-            None => anyhow::bail!(EsotereelError::ProjectNotFound),
-        };
+        let project = unsafe { &*ptr_opt_project }.as_ref();
 
         let clip_ids = unsafe { slice_from_ptr_or_empty(ptr, len) };
 
@@ -154,10 +146,7 @@ pub unsafe extern "C" fn req_cmd_clip_resize_mul(
             anyhow::bail!(EsotereelError::NullPointer("ptr_opt_project".to_owned()));
         }
 
-        let project = match unsafe { &*ptr_opt_project } {
-            Some(arc) => arc,
-            None => anyhow::bail!(EsotereelError::ProjectNotFound),
-        };
+        let project = unsafe { &*ptr_opt_project }.as_ref();
 
         let clip_ids = unsafe { slice_from_ptr_or_empty(ptr, len) };
 

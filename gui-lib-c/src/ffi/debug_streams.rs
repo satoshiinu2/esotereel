@@ -1,6 +1,6 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use esotereel_lib::project::ids::ResourceId;
+use esotereel_gui_lib::ResourceId;
 
 use crate::ffi::{log_if_panicked, state::ClientStateHandle};
 
@@ -12,10 +12,9 @@ pub extern "C" fn debug_streams_get_resources_arr_size(
         if ptr_state.is_null() {
             return 0;
         }
-
-        let state = ClientStateHandle::from_ptr(ptr_state);
-
-        state.stream_players.len()
+        ClientStateHandle::from_ptr(ptr_state)
+            .debug_stream_resource_ids()
+            .len()
     })) {
         Ok(size) => size,
         Err(panic) => {
@@ -35,22 +34,18 @@ pub extern "C" fn debug_streams_write_resources_arr(
         if ptr_state.is_null() {
             return false;
         }
-
-        let state = ClientStateHandle::from_ptr(ptr_state);
-
+        let ids = ClientStateHandle::from_ptr(ptr_state).debug_stream_resource_ids();
         if ptr_out_arr.is_null() && safety_size != 0 {
             return false;
         }
-        if safety_size < state.stream_players.len() {
+        if safety_size < ids.len() {
             return false;
         }
-
-        for (i, key) in state.stream_players.iter().map(|e| *e.key()).enumerate() {
+        for (i, key) in ids.into_iter().enumerate() {
             unsafe {
                 *ptr_out_arr.add(i) = key;
             }
         }
-
         true
     })) {
         Ok(written) => written,
@@ -70,14 +65,9 @@ pub extern "C" fn debug_streams_get_loaded_streams_sec_arr_size(
         if ptr_state.is_null() {
             return 0;
         }
-
-        let state = ClientStateHandle::from_ptr(ptr_state);
-
-        let Some(stream) = state.stream_players.get(&resource_id) else {
-            return 0;
-        };
-
-        stream.frames.len()
+        ClientStateHandle::from_ptr(ptr_state)
+            .debug_loaded_stream_secs(resource_id)
+            .map_or(0, |secs| secs.len())
     })) {
         Ok(size) => size,
         Err(panic) => {
@@ -101,26 +91,22 @@ pub extern "C" fn debug_streams_write_loaded_streams_sec_arr(
         if ptr_state.is_null() {
             return false;
         }
-
-        let state = ClientStateHandle::from_ptr(ptr_state);
-
-        let Some(stream) = state.stream_players.get(&resource_id) else {
+        let Some(secs) =
+            ClientStateHandle::from_ptr(ptr_state).debug_loaded_stream_secs(resource_id)
+        else {
             return false;
         };
-
         if ptr_out_arr.is_null() && safety_size != 0 {
             return false;
         }
-        if safety_size < stream.frames.len() {
+        if safety_size < secs.len() {
             return false;
         }
-
-        for (i, key) in stream.frames.keys().enumerate() {
+        for (i, sec) in secs.into_iter().enumerate() {
             unsafe {
-                *ptr_out_arr.add(i) = key.0;
+                *ptr_out_arr.add(i) = sec;
             }
         }
-
         true
     })) {
         Ok(written) => written,

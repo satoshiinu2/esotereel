@@ -1,4 +1,7 @@
-use esotereel_lib::project::{Project, Timeline, ids::TimelineId};
+use esotereel_gui_lib::{
+    Project, Timeline, TimelineId,
+    project_query::{project_timeline, project_timeline_count},
+};
 
 pub mod clip;
 pub mod clip_property;
@@ -16,11 +19,8 @@ pub extern "C" fn project_get_timeline(
         return std::ptr::null();
     }
     let project = unsafe { &(*ptr) };
-
-    project
-        .as_ref()
-        .map(|p| p.timeline_ref(id).map(|t| t as *const _))
-        .flatten()
+    project_timeline(project, id)
+        .map(|t| t as *const _)
         .unwrap_or(std::ptr::null())
 }
 
@@ -30,8 +30,5 @@ pub extern "C" fn project_get_timeline_count(ptr: *const Option<Project>) -> usi
         return 0;
     }
     let project = unsafe { &(*ptr) };
-
-    project
-        .as_ref()
-        .map_or(0, |arg0: &Project| Project::timeline_count(&arg0))
+    project_timeline_count(project)
 }

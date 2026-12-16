@@ -1,7 +1,10 @@
 use std::any::Any;
 
 use esotereel_lib::util::result::{LockExt, format_any_error};
-use log::{LevelFilter, Log, Metadata, Record};
+use log::{Log, Metadata, Record};
+
+/// C ABI 側が変換に使う型の再エクスポートです。
+pub use log::LevelFilter;
 use std::{
     collections::HashMap,
     sync::{Arc, LazyLock, OnceLock, RwLock},

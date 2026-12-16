@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use log::LevelFilter;
+use esotereel_gui_lib::logger::LevelFilter;
 
 use crate::ffi::stringview::FfiStringView;
 

@@ -1,10 +1,11 @@
-use std::collections::HashSet;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::{
+    collections::HashSet,
+    panic::{AssertUnwindSafe, catch_unwind},
+};
 
-use esotereel_lib::project::{
-    Project, Timeline, TimelineTick,
-    ids::{ClipId, LayerFolderId, LayerId, TimelineId},
-    layer_outline::OutlineNode,
+use esotereel_gui_lib::{
+    ClipId, LayerId, Project, Timeline, TimelineId, TimelineTick,
+    render_rows::{LayerRowKind, build_render_rows},
 };
 
 use crate::{
@@ -19,19 +20,6 @@ pub struct ClipRenderInfo {
     pub duration: TimelineTick,
     pub is_composite: bool,
     pub is_open: bool,
-}
-
-pub enum LayerRowKind {
-    Layer(LayerId),
-    Folder(LayerFolderId),
-}
-
-pub struct LayerRow {
-    pub kind: LayerRowKind,
-    pub timeline_id: TimelineId, // どのTimelineに属する行か(Composite展開行対応)
-    pub depth: u32,
-    pub is_folder_open: bool,
-    pub clips: Vec<ClipRenderInfo>,
 }
 
 #[repr(C)]
@@ -93,26 +81,11 @@ pub unsafe extern "C" fn render_rows_build(
                 .collect()
         };
 
-        let Some(project) = project else {
-            unsafe {
-                *out = Box::into_raw(Box::new(RenderRowsResult {
-                    rows: Vec::new(),
-                    clips: Vec::new(),
-                }))
-            };
-            return Ok(());
-        };
-
-        let mut layer_rows = Vec::new();
-        build_layer_rows(
-            project,
+        let layer_rows = build_render_rows(
+            project.as_ref(),
             timeline,
-            &timeline.outline.roots,
             &open_ids,
             &open_folder_ids,
-            0,
-            0,
-            &mut layer_rows,
         );
 
         // フラット化: rows + clips の2本の配列に変換
@@ -121,7 +94,13 @@ pub unsafe extern "C" fn render_rows_build(
         for row in layer_rows {
             let clip_start = clips.len() as u32;
             let clip_count = row.clips.len() as u32;
-            clips.extend(row.clips);
+            clips.extend(row.clips.into_iter().map(|clip| ClipRenderInfo {
+                clip_id: clip.clip_id,
+                abs_frame: clip.abs_frame,
+                duration: clip.duration,
+                is_composite: clip.is_composite,
+                is_open: clip.is_open,
+            }));
             let (node_kind, node_id) = match row.kind {
                 LayerRowKind::Layer(id) => (FfiLayerRowKind::Layer, id),
                 LayerRowKind::Folder(id) => (FfiLayerRowKind::Folder, id),
@@ -216,100 +195,3 @@ pub unsafe extern "C" fn render_rows_get_clips(
         inner(ptr, out_ptr, out_len)
     })))
 }
-
-fn build_layer_rows(
-    project: &Project,
-    timeline: &Timeline,
-    nodes: &[OutlineNode],
-    open_ids: &HashSet<u64>,
-    open_folder_ids: &HashSet<u64>,
-    parent_abs_frame: TimelineTick,
-    depth: u32,
-    result: &mut Vec<LayerRow>,
-) {
-    for node in nodes {
-        build_layer_row_recursive(
-            project,
-            timeline,
-            node,
-            open_ids,
-            open_folder_ids,
-            parent_abs_frame,
-            depth,
-            result,
-        );
-    }
-}
-
-fn build_layer_row_recursive<'a>(
-    project: &'a Project,
-    timeline: &'a Timeline,
-    node: &OutlineNode,
-    open_ids: &HashSet<u64>,
-    open_folder_ids: &HashSet<u64>,
-    parent_abs_frame: TimelineTick,
-    depth: u32,
-    result: &mut Vec<LayerRow>,
-) {
-    match *node {
-        OutlineNode::Layer(layer_id) => {
-            let Some(layer) = timeline.get_layer(layer_id) else {
-                return;
-            };
-            let mut clips = Vec::new();
-
-            for (&pos, &clip_id) in &layer.clips {
-                let Some(clip) = timeline.get_clip(clip_id) else {
-                    continue;
-                };
-                let abs_frame = parent_abs_frame + pos;
-                clips.push(ClipRenderInfo {
-                    clip_id: clip.id,
-                    abs_frame,
-                    duration: clip.duration,
-                    is_composite: false,
-                    is_open: false,
-                });
-            }
-
-            result.push(LayerRow {
-                kind: LayerRowKind::Layer(layer_id),
-                timeline_id: timeline.id,
-                depth,
-                is_folder_open: false,
-                clips,
-            });
-        }
-        OutlineNode::Folder(folder_id) => {
-            let Some(folder) = timeline.outline.get_folder(folder_id) else {
-                return;
-            };
-            let is_open = open_folder_ids.contains(&folder_id);
-
-            result.push(LayerRow {
-                kind: LayerRowKind::Folder(folder_id),
-                timeline_id: timeline.id,
-                depth,
-                is_folder_open: is_open,
-                clips: Vec::new(),
-            });
-
-            if is_open {
-                build_layer_rows(
-                    project,
-                    timeline,
-                    &folder.children,
-                    open_ids,
-                    open_folder_ids,
-                    parent_abs_frame,
-                    depth + 1,
-                    result,
-                );
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-#[path = "../../../tests/unit/ffi/project/clip_render_info_tests.rs"]
-mod tests;

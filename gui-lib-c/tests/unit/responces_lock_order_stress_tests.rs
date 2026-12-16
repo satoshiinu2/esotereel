@@ -15,16 +15,8 @@ use crate::ffi::{
     state::{ClientStateHandle, client_state_project_lock_read, client_state_project_unlock_read},
     stringview::FfiStringView,
 };
-use esotereel_lib::{
-    dirs::Directories,
-    project::{
-        Project, Resolution,
-        ids::{LayerId, TimelineId},
-        layer::LayerMeta,
-    },
-    responces::Response,
-};
 use esotereel_gui_lib::{
+    Directories, LayerId, LayerMeta, Project, Resolution, Response, TimelineId,
     responces::on_responce_recveve,
     state::{ClientCallbacks, ClientState},
 };

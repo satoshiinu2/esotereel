@@ -7,12 +7,15 @@
 
 pub mod clip_property;
 pub mod commands;
+pub mod debug_streams;
 #[cfg(feature = "internal-server")]
 pub mod internal_server;
 pub mod logger;
 pub mod network;
 pub mod project_files;
+pub mod project_query;
 pub mod render;
+pub mod render_rows;
 pub mod requests;
 pub mod responces;
 pub mod settings;

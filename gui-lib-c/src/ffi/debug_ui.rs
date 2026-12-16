@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use esotereel_lib::util::result::{EsotereelError, MutexExt};
+use esotereel_gui_lib::{EsotereelError, MutexExt};
 
 use crate::ffi::{result::FfiResultVoid, state::ClientStateHandle};
 
