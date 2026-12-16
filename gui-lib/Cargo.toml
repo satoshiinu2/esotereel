@@ -6,9 +6,14 @@ edition = "2024"
 [lib]
 crate-type = ["rlib"]
 
+[features]
+# 内蔵サーバー起動（esotereel_core 依存）。gui-lib-c だけが有効化する。
+internal-server = ["dep:esotereel_core"]
+
 [dependencies]
 anyhow = "1.0"
 esotereel_lib = { package = "esotereel_lib", path = "../lib" }
+esotereel_core = { package = "esotereel_core", path = "../core", optional = true }
 rkyv = { version = "0.7", features = ["validation"] }
 log = "0.4"
 colored = "3.0"

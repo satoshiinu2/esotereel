@@ -9,8 +9,7 @@ crate-type = ["cdylib"]
 [dependencies]
 anyhow = "1.0"
 esotereel_lib = { package = "esotereel_lib", path = "../lib" }
-esotereel_core = { package = "esotereel_core", path = "../core" }
-esotereel_gui_lib = { path = "../gui-lib" }
+esotereel_gui_lib = { path = "../gui-lib", features = ["internal-server"] }
 log = "0.4"
 tokio = { version = "1", features = ["full"] }
 toml = "1.1.5"

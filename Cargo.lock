@@ -982,6 +982,7 @@ dependencies = [
  "anyhow",
  "colored",
  "dashmap",
+ "esotereel_core",
  "esotereel_lib",
  "log",
  "rkyv",
@@ -993,7 +994,6 @@ name = "esotereel_gui_lib_c"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "esotereel_core",
  "esotereel_gui_lib",
  "esotereel_lib",
  "log",
