@@ -8,10 +8,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 anyhow = "1.0"
-esotereel_lib = { package = "esotereel_lib", path = "../lib" }
 esotereel_gui_lib = { path = "../gui-lib", features = ["internal-server"] }
-log = "0.4"
-tokio = { version = "1", features = ["full"] }
 
 [dev-dependencies]
 rkyv = { version = "0.7", features = ["validation"] }

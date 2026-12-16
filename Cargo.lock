@@ -996,10 +996,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "esotereel_gui_lib",
- "esotereel_lib",
- "log",
  "rkyv",
- "tokio",
 ]
 
 [[package]]
