@@ -147,10 +147,10 @@ pub fn on_request_receive(
             save::handle_save_project_as(state, client_id, path, *overwrite);
         }
         ArchivedRequest::ListAutosaveGenerations => {
-            save::handle_list_autosave_generations(state, client_id);
+            save::autosave::handle_list_autosave_generations(state, client_id);
         }
         ArchivedRequest::RestoreAutosaveGeneration { generation_id } => {
-            save::handle_restore_autosave_generation(state, client_id, generation_id);
+            save::autosave::handle_restore_autosave_generation(state, client_id, generation_id);
         }
         ArchivedRequest::RenameAsset { asset_id, name } => {
             assets::handle_rename_asset(state, client_id, AssetRef::from_bytes(*asset_id), name);
