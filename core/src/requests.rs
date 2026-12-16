@@ -608,7 +608,8 @@ pub fn on_request_receive(
 
 /// コマンドが拒否された場合にクライアントへ送信する `CommandRejected` レスポンスを構築する。
 /// クライアントはこれを受け取り、サーバー側の正しいクリップ状態に同期し直す。
-fn build_command_rejected_responses(
+/// 現在値は配置から取るため、実体未読みのクリップでも構築できる。
+pub(crate) fn build_command_rejected_responses(
     project: &Project,
     timeline_id: TimelineId,
     client_id: u32,
@@ -618,55 +619,36 @@ fn build_command_rejected_responses(
         return vec![];
     };
 
+    let rejected = |kind: &str, clip_id, base_position, base_duration| {
+        let placement = timeline.get_placement(clip_id)?;
+        if placement.position == base_position && placement.duration == base_duration {
+            return None;
+        }
+        log::warn!(
+            "stale {kind} request: client ({}) base ({}, {}) != server current ({}, {})",
+            client_id,
+            base_position,
+            base_duration,
+            placement.position,
+            placement.duration
+        );
+        Some(Response::CommandRejected {
+            timeline_id,
+            clip_id,
+            current_position: placement.position,
+            current_duration: placement.duration,
+            current_layer_id: placement.layer_id,
+        })
+    };
+
     match command {
         CommandRequest::ClipsMove { clips } => clips
             .iter()
-            .filter_map(|ctx| {
-                let (clip, layer) = timeline.get_clip_and_layer(ctx.clip_id)?;
-                if clip.position != ctx.base_position || clip.duration != ctx.base_duration {
-log::warn!(
-                            "stale move request: client ({}) base ({}, {}) != server current ({}, {})",
-                            client_id,
-                            ctx.base_position, ctx.base_duration, clip.position, clip.duration
-                        );
-
-                    Some(Response::CommandRejected {
-                        timeline_id,
-                        clip_id: ctx.clip_id,
-                        current_position: clip.position,
-                        current_duration: clip.duration,
-                        current_layer_id: layer,
-                    })
-                } else {
-                    None
-                }
-            })
+            .filter_map(|ctx| rejected("move", ctx.clip_id, ctx.base_position, ctx.base_duration))
             .collect(),
         CommandRequest::ClipsResize { clips } => clips
             .iter()
-            .filter_map(|ctx| {
-                let clip = timeline.get_clip(ctx.clip_id)?;
-                if clip.position != ctx.base_position || clip.duration != ctx.base_duration {
-                    log::warn!(
-                        "stale resize request: client ({}) base ({}, {}) != server current ({}, {})",
-                        client_id,
-                        ctx.base_position,
-                        ctx.base_duration,
-                        clip.position,
-                        clip.duration
-                    );
-
-                    Some(Response::CommandRejected {
-                        timeline_id,
-                        clip_id: ctx.clip_id,
-                        current_position: clip.position,
-                        current_duration: clip.duration,
-                        current_layer_id: 0,
-                    })
-                } else {
-                    None
-                }
-            })
+            .filter_map(|ctx| rejected("resize", ctx.clip_id, ctx.base_position, ctx.base_duration))
             .collect(),
         _ => vec![],
     }

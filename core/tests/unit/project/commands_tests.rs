@@ -1030,3 +1030,101 @@ fn add_layer_undo_skips_when_layer_gained_clips() {
     assert!(timeline.get_clip(clip_id).is_some());
     assert_eq!(timeline.layer_of_clip(clip_id), Some(layer_id));
 }
+
+/// 実体未読みのクリップに対する陳腐な移動・リサイズでも、拒否レスポンスが
+/// 現在の配置（位置・長さ・レイヤー）を持って返ること。実体前提だと空になり、
+/// クライアントが正しい状態へ再同期できない。
+#[test]
+fn stale_command_on_unloaded_clip_returns_current_placement() {
+    use esotereel_lib::project::{
+        command::{ClipMoveCtx, ClipResizeCtx, CommandRequest},
+        save::{load_project, save_project},
+    };
+    use esotereel_lib::responces::Response;
+
+    use crate::requests::build_command_rejected_responses;
+
+    let mut project = Project::new();
+    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let layer_id = *project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .iter_layers()
+        .next()
+        .unwrap()
+        .0;
+    let clip_id = project
+        .new_clip_in_timeline(
+            timeline_id,
+            layer_id,
+            10,
+            30,
+            NamespacedID::new("test", "clip").unwrap(),
+            HashMap::new(),
+        )
+        .unwrap();
+
+    let dir = std::env::temp_dir().join(format!(
+        "esotereel-stale-rejected-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    save_project(&project, &dir).unwrap();
+    let project = load_project(&dir).unwrap().project;
+    assert_eq!(
+        project
+            .timeline_ref(timeline_id)
+            .unwrap()
+            .iter_clips()
+            .count(),
+        0
+    );
+
+    let commands = [
+        CommandRequest::ClipsMove {
+            clips: vec![ClipMoveCtx {
+                clip_id,
+                base_position: 999,
+                base_duration: 30,
+                new_position: 100,
+                new_duration: 30,
+                new_layer_id: layer_id,
+            }],
+        },
+        CommandRequest::ClipsResize {
+            clips: vec![ClipResizeCtx {
+                clip_id,
+                left_edge: false,
+                base_position: 10,
+                base_duration: 999,
+                new_position: 10,
+                new_duration: 60,
+            }],
+        },
+    ];
+    for command in &commands {
+        let responses = build_command_rejected_responses(&project, timeline_id, 1, command);
+        assert_eq!(responses.len(), 1);
+        match &responses[0] {
+            Response::CommandRejected {
+                timeline_id: rejected_timeline,
+                clip_id: rejected_clip,
+                current_position,
+                current_duration,
+                current_layer_id,
+            } => {
+                assert_eq!(*rejected_timeline, timeline_id);
+                assert_eq!(*rejected_clip, clip_id);
+                assert_eq!(*current_position, 10);
+                assert_eq!(*current_duration, 30);
+                assert_eq!(*current_layer_id, layer_id);
+            }
+            _ => panic!("expected CommandRejected"),
+        }
+    }
+
+    std::fs::remove_dir_all(&dir).unwrap();
+}
