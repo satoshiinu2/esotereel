@@ -15,7 +15,7 @@ Esotereel の機能拡張はプラグインで行います。このドキュメ�
 
 - **描画 API は lib が定義する**: テクスチャ取得や描画コマンドなどの API は lib 側（`lib/src/plugin/`）が定義し、ホスト（core / GUI）が実行環境を提供します
 - **描画そのものはプラグイン側が行う**: 「何を描くか」はプラグインの Rhai スクリプトが決め、ホストはその結果（頂点バッチ）を受け取って表示します
-- **参照は ID のハードコードではなく能力（capability）経由で行う**: 本体はプロパティ ID やメンバー名を直接知らず、コンポーネントが宣言した capability から参照を逆引きします。プラグイン側もこの規約に従ってください（詳細は [コンポーネント定義リファレンス](components.md)）
+- **参照は ID のハードコードではなく能力（capability）経由で行う**: 本体はプロパティ ID やメンバー名を直接知らず、コンポーネントが宣言した capability から対象を解決します。ただし素材ソースや素材時刻への写像はコンポーネント自身の責務で、本体は `asset-ref` 型プロパティの走査によるアセット解決と `ctx.get_texture` プリミティブの提供にとどまります（詳細は [コンポーネント定義リファレンス](components.md)）
 
 ## 2. プラグインのディレクトリ構成
 
@@ -70,7 +70,7 @@ permissions = ["media", "history"]
 
 | 権限 | 許可される API |
 |------|----------------|
-| `media` | `ctx.get_texture` / `ctx.get_video_texture`（メディアファイルの読み取り） |
+| `media` | `ctx.get_texture`（メディアファイルの読み取り） |
 | `edit` | `ctx.project.request_clips_move` / `request_clips_resize` / `request_clips_split` / `request_add_clip` / `request_add_layer` / `request_add_folder` / `request_set_timeline_resolution`（プロジェクトの構造変更） |
 | `property_write` | `ctx.project.request_set_clip_property_value` / `request_set_shader_stack_property_value` / `request_set_clip_shader_stack`（対象は自プラグインのコンポーネントが所有するプロパティのみ） |
 | `history` | `ctx.project.request_undo` / `ctx.project.request_redo` |
@@ -162,7 +162,7 @@ default = 10.0
 
 WGSL は wesl でモジュール解決されます。`shaders/` 配下の `.wgsl` / `.wesl` ファイルは `package::` モジュールとして登録され、自プラグイン内のモジュールを `import package::...` や相対 import で参照できます。また、lib が提供する共通モジュールを取り込めます。`core::common` は頂点定義（`ClipVertex`、`ClipVertexInput`、`ClipVertexOutput` と `CLIP_VERTEX_FLOATS`）、`core::uniforms` はユニフォーム定義（`ScreenUniform`、`TransformUniform`）を提供し、`import core::common::CLIP_VERTEX_FLOATS;` のように使います。これらの定義は lib 側の単一の定義元（`lib/shaders/core/`）にあり、読み込み時にホスト側の型レイアウト（`Vertex`、`ScreenUniform` 等）と一致するかも検証されます（不一致は読み込みエラーになります）。読み込み時に wesl 解決と naga 検証を行い、失敗した場合はそのプラグイン全体の読み込みがエラーになります（他プラグインには影響しません）。
 
-compute シェーダはクリップの「シェーダスタック」に載せて使います。スタックはクリップが保持する順序付きリストで、各エントリはシェーダ参照（名前空間付き ID）と、そのシェーダ固有プロパティの値の組です。描画時にはスタック先頭から順に compute パスが適用され、変形済みの頂点が通常のパイプラインで描画されます（変換行列は変形後に 1 回だけ適用されます）。`core:` パラメータには、`core:time` としてクリップのメディア時刻、`core:transform` としてバッチの変換行列、`core:view_projection` と `core:screen_size` としてフレーム共通の値が lib から供給されます。
+compute シェーダはクリップの「シェーダスタック」に載せて使います。スタックはクリップが保持する順序付きリストで、各エントリはシェーダ参照（名前空間付き ID）と、そのシェーダ固有プロパティの値の組です。描画時にはスタック先頭から順に compute パスが適用され、変形済みの頂点が通常のパイプラインで描画されます（変換行列は変形後に 1 回だけ適用されます）。`core:` パラメータには、`core:time` としてクリップ内時刻（秒）、`core:transform` としてバッチの変換行列、`core:view_projection` と `core:screen_size` としてフレーム共通の値が lib から供給されます。
 
 ### 変換スクリプトとコンポーネント依存（`[[requires]]`）
 

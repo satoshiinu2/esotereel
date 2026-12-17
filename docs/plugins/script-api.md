@@ -34,8 +34,16 @@
 標準プラグインの `components/media.rhai`（`std:media` コンポーネント、`render_frame`）:
 
 ```rhai
+fn source_time(ctx, props) {
+    ctx.clip_time() + props[":#media"].source_offset.to_float() / ctx.tps()
+}
+
+fn prefetch(ctx, props) {
+    ctx.get_texture(props[":#media"].source, source_time(ctx, props));
+}
+
 fn render_frame(ctx, props) {
-    let tex = ctx.get_video_texture();
+    let tex = ctx.get_texture(props[":#media"].source, source_time(ctx, props));
     let transform = props["transform"];
     ctx.render_video(tex, transform.as_mat4());
 }
@@ -66,29 +74,29 @@ fn render_frame(ctx, props) {
 | `float` | 小数（f64） |
 | `string` / `enum` | 文字列 |
 | `filepath` | 文字列の配列 |
-| `asset-ref` | 文字列（UUID。参照の解決はホスト側が行います） |
+| `asset-ref` | 不透明な `AssetRef` 値（文字列ではありません。そのまま `ctx.get_texture` へ渡します。未設定は nil UUID） |
 | `color` | `r`, `g`, `b`, `a` をキーに持つマップ |
 | `array` | 配列 |
 | `map` / `group` | マップ（キーはメンバー名） |
 
 ## 3. 描画コンテキスト（RenderContext）
 
-コンポーネントスクリプトの `ctx` は描画専用コンテキストです。次のメソッドが使えます。`get_texture` / `get_video_texture` はマニフェストの `media` 権限を宣言したプラグインでのみ使えます（[概要](overview.md) 第 3 節）。
+コンポーネントスクリプトの `ctx` は描画専用コンテキストです。次のメソッドが使えます。`get_texture` はマニフェストの `media` 権限を宣言したプラグインでのみ使えます（[概要](overview.md) 第 3 節）。
 
 | メソッド | 戻り値 | 説明 |
 |----------|--------|------|
-| `ctx.get_video_texture()` | 整数 | ホストが解決した映像ソースについて、現在のメディア時刻のテクスチャ ID を返します。未読み込み・フレーム未到着の場合は `-1` |
-| `ctx.get_texture(path, start)` | 整数 | パスと開始秒を指定してテクスチャ ID を取得します。先読み幅は既定の 1 秒です |
-| `ctx.get_texture(path, start, lookahead)` | 整数 | 先読み幅（秒）を明示する形式 |
+| `ctx.get_texture(asset_ref, start_seconds)` | 整数 | アセット参照（`AssetRef` 値）と素材時刻（秒）を指定してテクスチャ ID を取得します。先読み幅は既定の 1 秒です。参照が未設定・未解決の場合や、未読み込み・フレーム未到着の場合は `-1` |
+| `ctx.get_texture(asset_ref, start_seconds, lookahead_seconds)` | 整数 | 先読み幅（秒）を明示する形式 |
 | `ctx.render_video(tex, mat4)` | ― | テクスチャを変換行列つきで描画します |
 | `ctx.render_video(tex, x, y, width, height)` | ― | テクスチャを指定位置・サイズで描画します |
 | `ctx.set_transform(mat4)` | ― | ベース変換を置き換えます |
 | `ctx.apply_transform(mat4)` | ― | ベース変換に行列を乗算します |
-| `ctx.media_time()` | 小数 | このクリップの現在のメディア時刻（秒） |
+| `ctx.clip_time()` | 小数 | このクリップのクリップ内時刻（秒） |
+| `ctx.tps()` | 小数 | タイムラインの ticks per second |
 
-テクスチャ ID が `-1` の場合や、対象の映像の寸法が未確定の場合、`render_video` は何も描画しません。未読み込みのパスを `get_texture` に渡すと読み込みが要求され、その場では `-1` が返ります。
+テクスチャ ID が `-1` の場合や、対象の映像の寸法が未確定の場合、`render_video` は何も描画しません。未読み込みのアセットを `get_texture` に渡すと読み込みが要求され、その場では `-1` が返ります。
 
-映像ソース（どのファイルを読むか）は、ホストが `frame-provider` 能力を持つプロパティとそのメンバー（`media-source` 能力）から解決して `ctx` に設定します。スクリプトは `get_video_texture()` を使うことで、ソースの解決方法を意識せずに済みます。
+どのアセットを素材時刻何秒で読むかは、コンポーネント側の責務です。ホストはクリップ内時刻（`ctx.clip_time()`）と `ctx.tps()` を渡し、`asset-ref` 型プロパティの走査で解決した実パスを `get_texture` で引けるようにします。`source_offset` のような素材時刻への写像はスクリプトが自プロパティから計算します（上の `source_time` の例）。
 
 ### 3.1 変換行列（Mat4）
 

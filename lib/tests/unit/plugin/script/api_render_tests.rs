@@ -92,6 +92,32 @@ fn standard_video_script_uses_pixel_dimensions_from_transform_scale() {
     // Scheduler と同じ経路で props を構築する: render_frame を担う media
     // コンポーネントは、自プロパティと [[requires]] で宣言した transform
     // 依存がローカル名で解決できる。
+    // media の source にアセット参照を入れる。スクリプトはこの参照と
+    // 素材時刻でテクスチャを取り、実パス解決はホスト側の表で行う。
+    let asset_ref = uuid::Uuid::new_v4();
+    let media_value = props
+        .get_mut(
+            &crate::plugin::property::PropertyKey::new(
+                crate::plugin::NamespacedID::new("std", "media").unwrap(),
+                "media",
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let ClipBindingValue::Static(crate::plugin::property::value::FieldValue::Map(media_map)) =
+        media_value
+    else {
+        panic!("media property must be a map")
+    };
+    media_map.insert(
+        "source".into(),
+        crate::plugin::property::value::FieldValue::AssetRef(asset_ref),
+    );
+    let asset_paths = Arc::new(std::collections::HashMap::from([(
+        asset_ref,
+        "test.mp4".to_string(),
+    )]));
+
     let definition = RuntimeDefinition::new(
         crate::plugin::NamespacedID::new("std", "video").unwrap(),
         vec![
@@ -109,15 +135,16 @@ fn standard_video_script_uses_pixel_dimensions_from_transform_scale() {
     let cache = Arc::new(MediaFetchCache::default());
     let path_to_stream = Arc::new(DashMap::new());
     let streams = Arc::new(DashMap::new());
-    let mut context = PluginRenderContext::new(
+    let context = PluginRenderContext::new(
         1,
         2.0,
+        60.0,
         Mat4::IDENTITY,
+        Arc::clone(&asset_paths),
         Arc::clone(&path_to_stream),
         Arc::clone(&streams),
         Arc::clone(&cache),
     );
-    context.set_video_source("test.mp4".into());
     let engine = &plugin.engine;
     let script = plugin
         .component_scripts
@@ -171,15 +198,16 @@ fn standard_video_script_uses_pixel_dimensions_from_transform_scale() {
                     .collect(),
             ),
         );
-        let mut context = PluginRenderContext::new(
+        let context = PluginRenderContext::new(
             1,
             2.0,
+            60.0,
             Mat4::IDENTITY,
+            Arc::clone(&asset_paths),
             Arc::clone(&path_to_stream),
             Arc::clone(&streams),
             Arc::clone(&cache),
         );
-        context.set_video_source("test.mp4".into());
         script
             .call::<()>(
                 &engine,
@@ -202,6 +230,51 @@ fn standard_video_script_uses_pixel_dimensions_from_transform_scale() {
             Vec3::new(16.0 * factor as f32, 12.0 * factor as f32, 0.0)
         );
     }
+
+    // source_offset はスクリプト側で素材時刻へ写像される。
+    // クリップ内時刻 1.0 秒 + offset 60 tick（60 tps で 1 秒）で
+    // 素材時刻 2.0 秒のフレームが引けること（従来の core 計算と等価）。
+    let media_value = instance
+        .properties
+        .get_mut(
+            &crate::plugin::property::PropertyKey::new(
+                crate::plugin::NamespacedID::new("std", "media").unwrap(),
+                "media",
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let ClipBindingValue::Static(crate::plugin::property::value::FieldValue::Map(media_map)) =
+        media_value
+    else {
+        panic!("media property must be a map")
+    };
+    media_map.insert(
+        "source_offset".into(),
+        crate::plugin::property::value::FieldValue::Int(60),
+    );
+    let context = PluginRenderContext::new(
+        1,
+        1.0,
+        60.0,
+        Mat4::IDENTITY,
+        Arc::clone(&asset_paths),
+        Arc::clone(&path_to_stream),
+        Arc::clone(&streams),
+        Arc::clone(&cache),
+    );
+    script
+        .call::<()>(
+            &engine,
+            "render_frame",
+            (
+                context.clone(),
+                ComponentProps::build(&definition, &instance, media_component).unwrap(),
+            ),
+        )
+        .unwrap();
+    let (batches, _) = context.into_parts();
+    assert_eq!(batches.len(), 1);
 }
 
 #[test]
@@ -210,7 +283,9 @@ fn media_api_is_registered_only_with_media_permission() {
         PluginRenderContext::new(
             1,
             0.0,
+            60.0,
             Mat4::IDENTITY,
+            Arc::new(std::collections::HashMap::new()),
             Arc::new(DashMap::new()),
             Arc::new(DashMap::new()),
             Arc::new(MediaFetchCache::default()),
@@ -218,7 +293,7 @@ fn media_api_is_registered_only_with_media_permission() {
     };
     let compile_probe = |engine: &rhai::Engine| {
         let ast = engine
-            .compile("fn probe(ctx) { ctx.get_texture(\"some.mp4\", 0.0) }")
+            .compile("fn probe(ctx, asset) { ctx.get_texture(asset, 0.0) }")
             .unwrap();
         crate::plugin::script::CompiledScript {
             ast,
@@ -236,13 +311,13 @@ fn media_api_is_registered_only_with_media_permission() {
     };
     register_render_api(&mut denied_engine, &denied_manifest);
     let script = compile_probe(&denied_engine);
-    let denied = script.call::<i64>(&denied_engine, "probe", (make_context(),));
+    let denied = script.call::<i64>(&denied_engine, "probe", (make_context(), uuid::Uuid::nil()));
     assert!(
         denied.is_err(),
         "get_texture must not be callable without the media permission: {denied:?}"
     );
 
-    // media 権限があれば呼び出せる（未ロードのパスは -1）
+    // media 権限があれば呼び出せる（未解決の参照は -1）
     let mut allowed_engine = rhai::Engine::new();
     let allowed_manifest = PluginManifest {
         id: "test".to_string(),
@@ -252,7 +327,7 @@ fn media_api_is_registered_only_with_media_permission() {
     };
     register_render_api(&mut allowed_engine, &allowed_manifest);
     let script = compile_probe(&allowed_engine);
-    let allowed = script.call::<i64>(&allowed_engine, "probe", (make_context(),));
+    let allowed = script.call::<i64>(&allowed_engine, "probe", (make_context(), uuid::Uuid::nil()));
     assert_eq!(allowed.unwrap(), -1);
 }
 

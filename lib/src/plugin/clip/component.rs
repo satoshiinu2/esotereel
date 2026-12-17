@@ -81,20 +81,6 @@ pub struct ComponentRequire {
     pub required: bool,
 }
 
-impl ComponentDefinition {
-    /// `FrameProvider` 能力を持つプロパティのメンバーのうち、指定能力を
-    /// 宣言するメンバーのキーを逆引きする。
-    ///
-    /// ハードコードされたメンバキー（`"source_offset"` 等）に依存せず、
-    /// メンバー自身が宣言する能力から参照する（AGENTS.md 第9条）。
-    pub fn member_key_by_capability(&self, capability: &ComponentCapability) -> Option<&str> {
-        self.properties
-            .iter()
-            .find(|p| p.capability == Some(ComponentCapability::FrameProvider))
-            .and_then(|p| p.member_key_by_capability(capability))
-    }
-}
-
 /// 読み込み時に解決済みの実行時定義。
 ///
 /// `resolve_definition` により、クリップ種別が宣言するコンポーネント列が
@@ -103,114 +89,52 @@ impl ComponentDefinition {
 pub struct RuntimeDefinition {
     pub kind_id: NamespacedID,
     pub components: Vec<ComponentDefinition>,
-    capability_index: CapabilityIndex,
-}
-
-/// 能力から構成内への逆引き索引。
-///
-/// `RuntimeDefinition` の構築時に一度だけ作り、ホットパスでの線形探索を
-/// 避ける。宣言順の「最初の一致」を保持するため、各能力につき最初に現れた
-/// 位置だけを記録する。線形探索版と同じ結果を返す。
-#[derive(Debug, Clone, Default)]
-struct CapabilityIndex {
-    /// 能力を宣言するプロパティの最初の出現位置 (component, property)。
-    property: HashMap<ComponentCapability, (usize, usize)>,
-    /// `FrameProvider` プロパティのメンバーが宣言する能力の最初の出現位置
-    /// (component, property, member)。
-    member: HashMap<ComponentCapability, (usize, usize, usize)>,
     /// コンポーネント ID から構成内の位置への逆引き。
-    component: HashMap<NamespacedID, usize>,
-}
-
-impl CapabilityIndex {
-    fn build(components: &[ComponentDefinition]) -> Self {
-        let mut index = Self::default();
-        for (component_idx, component) in components.iter().enumerate() {
-            index
-                .component
-                .entry(component.id.clone())
-                .or_insert(component_idx);
-            for (property_idx, property) in component.properties.iter().enumerate() {
-                if let Some(capability) = &property.capability {
-                    index
-                        .property
-                        .entry(capability.clone())
-                        .or_insert((component_idx, property_idx));
-                }
-            }
-            // `ComponentDefinition::member_key_by_capability` と同じく、
-            // 最初の `FrameProvider` プロパティのメンバーだけを見る。
-            if let Some((property_idx, property)) =
-                component
-                    .properties
-                    .iter()
-                    .enumerate()
-                    .find(|(_, property)| {
-                        property.capability.as_ref() == Some(&ComponentCapability::FrameProvider)
-                    })
-            {
-                if let FieldTypeKind::Group { fields } = &property.kind {
-                    for (member_idx, member) in fields.iter().enumerate() {
-                        if let Some(capability) = &member.capability {
-                            index.member.entry(capability.clone()).or_insert((
-                                component_idx,
-                                property_idx,
-                                member_idx,
-                            ));
-                        }
-                    }
-                }
-            }
-        }
-        index
-    }
+    component_index: HashMap<NamespacedID, usize>,
 }
 
 impl RuntimeDefinition {
-    /// 実行時定義を作る。能力索引もここで一度だけ構築する。
+    /// 実行時定義を作る。コンポーネント索引もここで一度だけ構築する。
     pub fn new(kind_id: NamespacedID, components: Vec<ComponentDefinition>) -> Self {
-        let capability_index = CapabilityIndex::build(&components);
+        let mut component_index = HashMap::new();
+        for (index, component) in components.iter().enumerate() {
+            component_index.entry(component.id.clone()).or_insert(index);
+        }
         Self {
             kind_id,
             components,
-            capability_index,
+            component_index,
         }
     }
 
-    /// 指定された能力を持つプロパティのスキーマを、構成コンポーネント全体から
-    /// 逆引きする。プロパティ ID のハードコードを避けるための解決経路（AGENTS.md §9）。
-    pub fn property_by_capability(
-        &self,
-        capability: &ComponentCapability,
-    ) -> Option<&PropertySchema> {
-        let (component_idx, property_idx) = self.capability_index.property.get(capability)?;
-        Some(&self.components[*component_idx].properties[*property_idx])
-    }
-
-    /// 構成全体から、指定メンバー能力を持つメンバーキーを逆引きする。
-    pub fn member_key_by_capability(&self, capability: &ComponentCapability) -> Option<&str> {
-        let (component_idx, property_idx, member_idx) =
-            self.capability_index.member.get(capability)?;
-        let property = &self.components[*component_idx].properties[*property_idx];
-        let FieldTypeKind::Group { fields } = &property.kind else {
-            return None;
-        };
-        Some(fields[*member_idx].key.local_name())
-    }
-
-    /// プロパティ能力とメンバー能力からプロパティパスを能力ベースで解決する。
+    /// 構成全体で `asset-ref` 型として宣言された葉プロパティのパス一覧。
     ///
-    /// ルートは `property_capability` を持つプロパティのキー、メンバーはその
-    /// プロパティのメンバーのうち `member_capability` を宣言するメンバー。
-    /// どちらかの宣言が無ければ `None`。
-    pub fn member_path(
-        &self,
-        property_capability: &ComponentCapability,
-        member_capability: &ComponentCapability,
-    ) -> Option<PropertyPath> {
-        let property = self.property_by_capability(property_capability)?;
-        let member = property.member_key_by_capability(member_capability)?;
-        PropertyPath::from(property.key.clone()).child(member).ok()
+    /// 文字列で渡されたアセット参照（ドロップハンドラの戻り値・旧形式）を
+    /// 型付き値へ確定させる場所の特定に使う。どの葉がアセット参照かは
+    /// スキーマの型が語るので、capability の目印は要らない。
+    /// array / map の要素はパスで指せないため対象外（値の走査は
+    /// `FieldValue::collect_asset_refs` が担う）。
+    pub fn asset_ref_paths(&self) -> Vec<PropertyPath> {
+        fn visit(schema: &PropertySchema, path: PropertyPath, out: &mut Vec<PropertyPath>) {
+            match &schema.kind {
+                FieldTypeKind::AssetRef => out.push(path),
+                FieldTypeKind::Group { fields } => {
+                    for field in fields {
+                        if let Ok(child) = path.child(field.key.local_name()) {
+                            visit(field, child, out);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut paths = Vec::new();
+        for component in &self.components {
+            for schema in &component.properties {
+                visit(schema, PropertyPath::from(schema.key.clone()), &mut paths);
+            }
+        }
+        paths
     }
 
     /// `[[requires]]` の依存先をコンポーネント ID で解決する単一の規則。
@@ -223,7 +147,7 @@ impl RuntimeDefinition {
         owner: &ComponentDefinition,
         require: &ComponentRequire,
     ) -> Option<RequirementResolution<'a>> {
-        let component_idx = self.capability_index.component.get(&require.component)?;
+        let component_idx = self.component_index.get(&require.component)?;
         let component = &self.components[*component_idx];
         if component.id == owner.id {
             return None;

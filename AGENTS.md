@@ -106,7 +106,7 @@
 プロパティ関連のID（コンポーネント種別ID、プロパティキー、NamespacedIDなど）をコード中にリテラルでハードコードしてはならない。参照はコンポーネントが宣言する能力（`ComponentCapability`）から解決すること。ただしコンポーネント間の依存宣言（`[[requires]]`）はこの限りではなく、依存先をコンポーネントIDで直接指定する（宣言自体が結び付けの明示であるため）。
 
 - 違反例: `builder.rs` で `known_id("std:video:media")` のように特定プラグインのプロパティIDを直接指定する
-- 正しい例: コンポーネント定義から `capability == FrameProvider` を持つプロパティを逆引きし、そのキーで値を参照する
+- 正しい例: コンポーネント定義から `frame-provider` を宣言するコンポーネントを解決し、Scheduler がその標準関数 `render_frame` を呼ぶ。素材ソース・`source_offset` のようなコンポーネント内部のプロパティは本体が逆引きせず、コンポーネントのスクリプトが自プロパティを読んで素材時刻を計算し、`ctx.get_texture(asset_ref, start_seconds)` を呼ぶ
 - 発見したハードコードは `lib/src/plugin/property/well_known.rs` に定数を追加して置き換え、issueとして報告すること
 
 ### パニックの使用制限
@@ -119,7 +119,7 @@
 
 ### 能力ベースプロパティ参照
 
-`ComponentCapability`（`frame-provider` 等）は `lib/src/plugin/property/mod.rs` に定義され、`PropertySchema.capability` でプロパティと紐付けられる。レンダラー等は能力からプロパティキーを解決し、ハードコードされたIDに依存しない。
+`ComponentCapability`（`frame-provider` 等）は `lib/src/plugin/property/mod.rs` に定義され、コンポーネントの `capabilities` で宣言される。本体は能力から対象コンポーネントと標準関数を解決し、ハードコードされたIDに依存しない。ただし素材時刻への写像（`source_offset` 等）と、どのアセットをいつ読むかの決定はコンポーネント側の責務であり、本体（core / builder）は offset やメンバー名を知らない。本体が渡すのはクリップ内時刻・tps と、`asset-ref` 型プロパティの走査で解決した実パス表であり、スクリプトは `ctx.get_texture(asset_ref, start_seconds)` でテクスチャを取る。
 
 ## 10. Rustのimportとalias
 

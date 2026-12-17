@@ -1,9 +1,15 @@
+// 素材時刻への写像はこのコンポーネントの仕事。クリップ内時刻に
+// source_offset（tick）を加えて秒へ変換する。
+fn source_time(ctx, props) {
+    ctx.clip_time() + props[":#media"].source_offset.to_float() / ctx.tps()
+}
+
 fn prefetch(ctx, props) {
-    // TODO
+    ctx.get_texture(props[":#media"].source, source_time(ctx, props));
 }
 
 fn render_frame(ctx, props) {
-    let tex = ctx.get_video_texture();
+    let tex = ctx.get_texture(props[":#media"].source, source_time(ctx, props));
     let transform = props["transform"];
     ctx.render_video(tex, transform.as_mat4());
 }

@@ -19,7 +19,10 @@ use esotereel_lib::{
     util::result::EsotereelError,
 };
 
-use crate::project::{clip_add_core, clip_move_mul_core, clip_resize_core};
+use crate::{
+    assets::resolve_asset_ref_paths,
+    project::{clip_add_core, clip_move_mul_core, clip_resize_core},
+};
 
 /// クリップ実体が読み込まれていることを保証します。
 ///
@@ -373,18 +376,10 @@ pub fn execute_command(
             properties,
             drop_source_path,
         } => {
-            // メディアソースのプロパティパスを、クリップ種別が宣言する能力
-            // （frame-provider / media-source）から逆引きする。ID をハードコードしない
-            // （AGENTS.md 第9条）。解決に失敗してもクリップ追加自体は進める。
-            let source_path = loader
-                .resolve_component_definition(kind_id)
-                .ok()
-                .and_then(|definition| {
-                    definition.member_path(
-                        &ComponentCapability::FrameProvider,
-                        &ComponentCapability::MediaSource,
-                    )
-                });
+            // 文字列で渡されたアセット参照を確定させる葉は、スキーマの
+            // `asset-ref` 型宣言から解決する。定義が解決できなくても
+            // クリップ追加自体は進める。
+            let asset_ref_paths = resolve_asset_ref_paths(loader, kind_id);
             let actual_clip_id = clip_add_core(
                 project,
                 timeline_id,
@@ -393,7 +388,7 @@ pub fn execute_command(
                 *duration,
                 kind_id.clone(),
                 properties.clone(),
-                source_path.as_ref(),
+                &asset_ref_paths,
                 *clip_id,
             )?;
             // 履歴のIDを実際のIDで更新
@@ -843,19 +838,11 @@ pub fn history_entry_applicable(
             if clip.kind_id != *kind_id || !clip.shader_stack.is_empty() {
                 return false;
             }
-            // 追加時にメディア source が文字列から AssetRef へ書き換わる
+            // 追加時にアセット参照の葉が文字列から AssetRef へ書き換わる
             // ため、その葉だけ比較から外す（execute_command と同じ
-            // 能力ベースの解決を使う）。
-            let source_path = loader
-                .resolve_component_definition(kind_id)
-                .ok()
-                .and_then(|definition| {
-                    definition.member_path(
-                        &ComponentCapability::FrameProvider,
-                        &ComponentCapability::MediaSource,
-                    )
-                });
-            properties_unchanged(&clip.properties, properties, source_path.as_ref())
+            // スキーマ型ベースの解決を使う）。
+            let asset_ref_paths = resolve_asset_ref_paths(loader, kind_id);
+            properties_unchanged(&clip.properties, properties, &asset_ref_paths)
         }
         CommandHistory::AddLayer { layer_id, name, .. } => {
             let Some(layer_id) = layer_id else {
@@ -956,20 +943,22 @@ fn load_clip_body<'a>(
 }
 
 /// クリップ追加時のプロパティと現在値が同じかどうかを返します。
-/// メディア source の葉だけは追加時の書き換え（文字列 → AssetRef）を
+/// アセット参照の葉だけは追加時の書き換え（文字列 → AssetRef）を
 /// 吸収するため、両側から取り除いて比べます。
 fn properties_unchanged(
     current: &HashMap<PropertyKey, ClipBindingValue>,
     entry: &HashMap<PropertyKey, ClipBindingValue>,
-    source_path: Option<&PropertyPath>,
+    asset_ref_paths: &[PropertyPath],
 ) -> bool {
-    let Some(source_path) = source_path else {
+    if asset_ref_paths.is_empty() {
         return current == entry;
-    };
+    }
     let mut current = current.clone();
     let mut entry = entry.clone();
-    remove_property_leaf(&mut current, source_path);
-    remove_property_leaf(&mut entry, source_path);
+    for path in asset_ref_paths {
+        remove_property_leaf(&mut current, path);
+        remove_property_leaf(&mut entry, path);
+    }
     current == entry
 }
 

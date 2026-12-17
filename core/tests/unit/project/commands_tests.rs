@@ -342,7 +342,6 @@ fn clip_add_rewrites_media_source_to_asset_ref() {
     use esotereel_lib::plugin::property::value::FieldValue;
 
     let mut project = Project::new();
-    let loader = PluginLoader::new();
     let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
     let layer_id = *project
         .timeline_ref(timeline_id)
@@ -370,7 +369,7 @@ fn clip_add_rewrites_media_source_to_asset_ref() {
         50,
         kind_id,
         properties,
-        Some(&source_path),
+        std::slice::from_ref(&source_path),
         None,
     )
     .unwrap();

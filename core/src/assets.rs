@@ -16,18 +16,13 @@ use std::{
 use esotereel_lib::{
     decode::growing::UploadProgress,
     dirs::Directories,
-    plugin::{
-        NamespacedID, PluginLoader,
-        clip::component::ComponentCapability,
-        property::{PropertyPath, value::FieldValue},
-    },
+    plugin::{NamespacedID, PluginLoader, property::PropertyPath},
     project::{
         Project,
         asset::{
             AssetAvailability, AssetEntry, AssetExistence, AssetLocation, check_asset_existence,
             hash_file_blake3,
         },
-        clip::get_property_path_from_map,
         ids::{AssetRef, ClientId},
     },
     responces::Response,
@@ -293,33 +288,24 @@ fn validate_file_name(file_name: &str) -> anyhow::Result<String> {
 }
 
 
-/// 全タイムラインの全クリップがメディア source として参照している
-/// アセットの集合を返します。
+/// 全タイムラインの全クリップのプロパティが参照しているアセットの
+/// 集合を返します。
 ///
-/// source はクリップ種別の能力宣言（`FrameProvider` の `media-source`
-/// メンバー）から解決し、プロパティ ID をハードコードしません
-/// （AGENTS.md 第9条）。`AssetRef` 型の値だけを参照として数え、未設定
-/// （nil UUID）は対象外です。旧形式の文字列 source は、チャンクを
-/// 読み込んだ時点の変換で型付き値になるため、ここでは扱いません。
-/// 実体が未読みのチャンクのクリップは走査に含まれないため、正確な
-/// 判定が要る呼び出し側は事前に `ensure_all_chunks_loaded` で
-/// 読み込んでおくこと（表示用の近似は `asset_entries_with_in_use`）。
-pub fn used_asset_refs(project: &Project, loader: &PluginLoader) -> HashSet<AssetRef> {
+/// プロパティ値を再帰走査して `AssetRef` 型の値を全部拾います
+/// （map / array の中も）。アセット参照かどうかは型が語るため、
+/// クリップ種別の定義解決は要りません。未設定（nil UUID）は対象外です。
+/// 旧形式の文字列 source は、チャンクを読み込んだ時点の変換で型付き値に
+/// なるため、ここでは扱いません。実体が未読みのチャンクのクリップは
+/// 走査に含まれないため、正確な判定が要る呼び出し側は事前に
+/// `ensure_all_chunks_loaded` で読み込んでおくこと
+/// （表示用の近似は `asset_entries_with_in_use`）。
+pub fn used_asset_refs(project: &Project) -> HashSet<AssetRef> {
     let mut used = HashSet::new();
-    let mut source_paths: HashMap<NamespacedID, Option<PropertyPath>> = HashMap::new();
     for (_, timeline) in project.iter_timelines() {
         for (_, clip) in timeline.iter_clips() {
-            let source_path = source_paths
-                .entry(clip.kind_id.clone())
-                .or_insert_with(|| resolve_source_path(loader, &clip.kind_id));
-            let Some(source_path) = source_path else {
-                continue;
-            };
-            if let Some(FieldValue::AssetRef(asset_ref)) =
-                get_property_path_from_map(&clip.properties, source_path)
-            {
-                if !asset_ref.is_nil() {
-                    used.insert(*asset_ref);
+            for value in clip.properties.values() {
+                if let Some(value) = value.in_frame_of() {
+                    value.collect_asset_refs(&mut used);
                 }
             }
         }
@@ -327,17 +313,16 @@ pub fn used_asset_refs(project: &Project, loader: &PluginLoader) -> HashSet<Asse
     used
 }
 
-/// クリップ種別の能力宣言からメディア source へのパスを解決します。
-pub(crate) fn resolve_source_path(loader: &PluginLoader, kind_id: &NamespacedID) -> Option<PropertyPath> {
+/// クリップ種別のスキーマで `asset-ref` 型として宣言された葉への
+/// パス一覧を解決します。定義が解決できない種別は空です。
+pub(crate) fn resolve_asset_ref_paths(
+    loader: &PluginLoader,
+    kind_id: &NamespacedID,
+) -> Vec<PropertyPath> {
     loader
         .resolve_component_definition(kind_id)
-        .ok()
-        .and_then(|definition| {
-            definition.member_path(
-                &ComponentCapability::FrameProvider,
-                &ComponentCapability::MediaSource,
-            )
-        })
+        .map(|definition| definition.asset_ref_paths())
+        .unwrap_or_default()
 }
 
 /// アセット表を、エントリと使用中フラグの組で組み立てます。
@@ -348,8 +333,8 @@ pub(crate) fn resolve_source_path(loader: &PluginLoader, kind_id: &NamespacedID)
 /// 全チャンク読み込み済みになれば正確な値になります。アセット削除の
 /// チェックは全チャンクを読み込んで正確に行うため、この近似で
 /// 使用中アセットを消してしまうことはありません。
-pub(crate) fn asset_entries_with_in_use(project: &Project, loader: &PluginLoader) -> Vec<(AssetEntry, bool)> {
-    let used = used_asset_refs(project, loader);
+pub(crate) fn asset_entries_with_in_use(project: &Project) -> Vec<(AssetEntry, bool)> {
+    let used = used_asset_refs(project);
     let has_unloaded = project.has_unloaded_chunks();
     project
         .assets()
@@ -366,10 +351,7 @@ fn current_asset_entries(state: &ServerState) -> Vec<(AssetEntry, bool)> {
     let Some(project) = project_guard.as_ref() else {
         return Vec::new();
     };
-    let Ok(loader) = state.common.plugin_loader.read_or_err() else {
-        return Vec::new();
-    };
-    asset_entries_with_in_use(project, &loader)
+    asset_entries_with_in_use(project)
 }
 
 /// アセット表の全量をクライアントへ送り、配信済みスナップショットを
@@ -383,8 +365,7 @@ pub fn send_asset_table_sync(state: &ServerState, client_id: ClientId) -> anyhow
         let project = project_guard
             .as_ref()
             .ok_or(EsotereelError::ProjectNotFound)?;
-        let loader = state.common.plugin_loader.read_or_err()?;
-        asset_entries_with_in_use(project, &loader)
+        asset_entries_with_in_use(project)
     };
     *state.asset_sync_snapshot.lock_or_err()? = entries
         .iter()
@@ -479,11 +460,9 @@ pub fn handle_remove_asset(state: &ServerState, client_id: ClientId, id: AssetRe
             .as_mut()
             .ok_or(EsotereelError::ProjectNotFound)?;
         project.ensure_all_chunks_loaded()?;
-        let loader = state.common.plugin_loader.read_or_err()?;
-        if used_asset_refs(project, &loader).contains(&id) {
+        if used_asset_refs(project).contains(&id) {
             anyhow::bail!("asset {id} is still referenced by one or more clips");
         }
-        drop(loader);
         project.assets_mut().remove(id)?;
         Ok(())
     })();
