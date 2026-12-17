@@ -277,6 +277,7 @@ fn file_drop_handler_returns_property_map() {
             width: Some(640),
             height: Some(360),
             duration_seconds: Some(2.5),
+            ..Default::default()
         }),
         false,
         crate::project::Resolution::default(),
@@ -612,6 +613,7 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
         width: Some(640),
         height: Some(360),
         duration_seconds: Some(2.5),
+        ..Default::default()
     });
     let scale_of = |properties: &FieldValue| -> Vec<FieldValue> {
         let FieldValue::Map(properties) = properties else {
