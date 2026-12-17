@@ -1,3 +1,3 @@
-fn toolbar_redo(ctx) {
+fn redo(ctx) {
     ctx.project.request_redo();
 }

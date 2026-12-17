@@ -1,0 +1,77 @@
+[[actions]]
+id = "undo"
+label = "Undo"
+tooltip = "Undo"
+action = "undo"
+script = "actions/undo.rhai"
+placements = ["top_toolbar", "timeline_toolbar"]
+default_key = "Ctrl+Z"
+
+[[actions]]
+id = "redo"
+label = "Redo"
+tooltip = "Redo"
+action = "redo"
+script = "actions/redo.rhai"
+placements = ["top_toolbar", "timeline_toolbar"]
+default_key = "Ctrl+Shift+Z"
+
+[[actions]]
+id = "add_layer"
+label = "Add Layer"
+action = "add_layer"
+script = "actions/add_layer.rhai"
+placements = ["timeline_toolbar", "timeline_context"]
+
+[[actions]]
+id = "add_folder"
+label = "Add Folder"
+action = "add_folder"
+script = "actions/add_folder.rhai"
+placements = ["timeline_toolbar", "timeline_context"]
+
+[[actions]]
+id = "add_clip"
+label = "Add clip"
+action = "add_clip"
+script = "actions/add_clip.rhai"
+placements = ["timeline_context"]
+
+[[actions]]
+id = "clip_split"
+label = "Split at playhead"
+action = "clip_split"
+script = "actions/clip_split.rhai"
+placements = ["timeline_toolbar", "timeline_context"]
+default_key = "S"
+
+[[actions]]
+id = "zoom_in"
+label = "Zoom In"
+action = "zoom_in"
+script = "actions/zoom_in.rhai"
+placements = ["timeline_toolbar"]
+default_key = "Ctrl+="
+
+[[actions]]
+id = "zoom_out"
+label = "Zoom Out"
+action = "zoom_out"
+script = "actions/zoom_out.rhai"
+placements = ["timeline_toolbar"]
+default_key = "Ctrl+-"
+
+[[actions]]
+id = "toggle_playback"
+label = "Play/Pause"
+action = "toggle_playback"
+script = "actions/toggle_playback.rhai"
+placements = ["timeline_toolbar"]
+default_key = "Space"
+
+[[actions]]
+id = "about"
+label = "About"
+action_type = "open_panel"
+panel = "about"
+placements = ["top_toolbar"]
