@@ -109,8 +109,12 @@ pub fn build_vertices<'a>(ctx: &RenderContext<'a>) -> VertexBuildOutput<'a> {
         };
         let source_member_key = member_key(ComponentCapability::MediaSource);
         let offset_member_key = member_key(ComponentCapability::MediaOffsetProvider);
+        // 静止画（static-frame-provider）はオフセットを持たず、フレーム取得は
+        // 常に素材時刻 0 で行う。それ以外でオフセット宣言が無いのは宣言不備。
+        let static_frame =
+            runtime_def.has_component_capability(&ComponentCapability::StaticFrameProvider);
         if media_property.is_some()
-            && (source_member_key.is_none() || offset_member_key.is_none())
+            && (source_member_key.is_none() || (offset_member_key.is_none() && !static_frame))
         {
             log::warn!(
                 "media property of clip kind {} does not declare media-source / media-offset-provider members, skipping render",
@@ -122,26 +126,28 @@ pub fn build_vertices<'a>(ctx: &RenderContext<'a>) -> VertexBuildOutput<'a> {
         let mut media_time = compute_media_seconds(clip, ctx.snapshot.tps, ctx.current_frame);
         let mut video_source: Option<AssetRef> = None;
 
-        if let (Some(media_key), Some(source_member_key), Some(offset_member_key)) =
-            (media_property_key, source_member_key, offset_member_key)
+        if let (Some(media_key), Some(source_member_key)) =
+            (media_property_key, source_member_key)
         {
             if let Some(FieldValue::Map(media_map)) = clip
                 .properties
                 .get(media_key)
                 .and_then(|v| v.in_frame_of())
             {
-                let source_offset = media_map
-                    .get(offset_member_key)
-                    .and_then(|v| match v {
-                        FieldValue::Int(i) => Some(*i as f64),
-                        FieldValue::Float(f) => Some(*f),
-                        _ => None,
-                    })
-                    .unwrap_or(0.0);
-                let relative_frame = ctx.current_frame.saturating_sub(clip.position);
-                let seconds = (relative_frame as f64 + source_offset) / ctx.snapshot.tps;
-                if seconds.is_finite() {
-                    media_time = seconds;
+                if let Some(offset_member_key) = offset_member_key {
+                    let source_offset = media_map
+                        .get(offset_member_key)
+                        .and_then(|v| match v {
+                            FieldValue::Int(i) => Some(*i as f64),
+                            FieldValue::Float(f) => Some(*f),
+                            _ => None,
+                        })
+                        .unwrap_or(0.0);
+                    let relative_frame = ctx.current_frame.saturating_sub(clip.position);
+                    let seconds = (relative_frame as f64 + source_offset) / ctx.snapshot.tps;
+                    if seconds.is_finite() {
+                        media_time = seconds;
+                    }
                 }
 
                 if let Some(FieldValue::AssetRef(asset_ref)) = media_map.get(source_member_key) {
@@ -160,6 +166,10 @@ pub fn build_vertices<'a>(ctx: &RenderContext<'a>) -> VertexBuildOutput<'a> {
             Arc::clone(ctx.streams),
             Arc::clone(ctx.media_fetch_cache),
         );
+
+        if static_frame {
+            render_ctx.set_static_frame(true);
+        }
 
         if let Some(asset_ref) = video_source {
             match resolve_video_source(asset_ref, ctx.snapshot) {

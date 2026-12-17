@@ -95,7 +95,16 @@ fn collect_request_for_resource(
             BufferNeed::Sufficient => None,
             BufferNeed::NeedMore { fetch_from } => {
                 let start = fetch_from.max(range.start);
-                (start < range.end).then_some(start..range.end)
+                if start < range.end {
+                    Some(start..range.end)
+                } else if range.start >= range.end {
+                    // 静止画の長さ 0 の窓。フレームがまだ無い場合だけ、
+                    // 取得用の窓を1秒分開けて初回フェッチを成立させる。
+                    // フレームがあれば assess_buffer が Sufficient を返す。
+                    Some(range.start..range.start + 1.0)
+                } else {
+                    None
+                }
             }
         })
         .collect();

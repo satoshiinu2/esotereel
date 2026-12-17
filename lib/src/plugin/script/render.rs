@@ -27,6 +27,10 @@ use crate::{
 pub struct PluginRenderContext {
     clip_id: ClipId,
     media_time: f64,
+    /// 静止画クリップか。真ならフレーム取得は素材時刻 0 固定・先読みなし。
+    /// `media_time` 自体はクリップ内時刻として進み続ける（シェーダの
+    /// `core:time` や Rhai の `ctx.media_time()` が凍らないため）。
+    static_frame: bool,
     base_transform: Mat4,
     video_source: Option<String>,
 
@@ -51,6 +55,7 @@ impl PluginRenderContext {
         Self {
             clip_id,
             media_time,
+            static_frame: false,
             base_transform,
             video_source: None,
             batches: Arc::new(Mutex::new(Vec::new())),
@@ -63,6 +68,10 @@ impl PluginRenderContext {
 
     pub fn media_time(&self) -> f64 {
         self.media_time
+    }
+
+    pub fn set_static_frame(&mut self, static_frame: bool) {
+        self.static_frame = static_frame;
     }
 
     pub fn set_video_source(&mut self, source: String) {
@@ -306,7 +315,11 @@ pub(crate) fn register_render_api(engine: &mut rhai::Engine, manifest: &PluginMa
                 let Some(source) = ctx.video_source.clone() else {
                     return Ok(-1);
                 };
-                Ok(ctx.get_texture(&source, ctx.media_time(), DEFAULT_LOOKAHEAD_SECONDS))
+                if ctx.static_frame {
+                    Ok(ctx.get_texture(&source, 0.0, 0.0))
+                } else {
+                    Ok(ctx.get_texture(&source, ctx.media_time(), DEFAULT_LOOKAHEAD_SECONDS))
+                }
             },
         );
     }

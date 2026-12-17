@@ -110,6 +110,9 @@ component_capabilities! {
     FileDropHandler: "file-drop-handler", CapabilityCall::FileDrop { fn_name: "handle_file_drop" };
     /// クリップがタイムライン上で移動・左エッジ変更されたことを通知する。
     ClipMoveObservable: "clip-move-observable", CapabilityCall::ClipMoveObservable { fn_name: "on_clip_move_observable" };
+    /// 時刻によらない単一フレームを供給する（静止画）。フレーム取得は
+    /// 常に素材時刻 0 で行い、`media-offset-provider` メンバーは不要。
+    StaticFrameProvider: "static-frame-provider", CapabilityCall::Marker;
 }
 
 pub mod key;

@@ -198,6 +198,13 @@ impl RuntimeDefinition {
         Some(fields[*member_idx].key.local_name())
     }
 
+    /// 構成コンポーネントのいずれかが指定能力を宣言しているか。
+    pub fn has_component_capability(&self, capability: &ComponentCapability) -> bool {
+        self.components
+            .iter()
+            .any(|component| component.capabilities.contains(capability))
+    }
+
     /// プロパティ能力とメンバー能力からプロパティパスを能力ベースで解決する。
     ///
     /// ルートは `property_capability` を持つプロパティのキー、メンバーはその

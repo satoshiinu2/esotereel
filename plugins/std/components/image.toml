@@ -1,0 +1,18 @@
+[[components]]
+id = "image"
+name = "Image"
+capabilities = ["file-drop-handler", "frame-provider", "static-frame-provider"]
+script = "image.rhai"
+properties = [
+  { key = "media", label = "Media",
+    kind = { type = "group" },
+    fields = [
+      { key = "source", label = "Source", kind = { type = "asset-ref" }, default = "", capability = "media-source" },
+    ],
+    capability = "frame-provider",
+    default = { source = "" } },
+]
+
+[[components.requires]]
+name = "transform"
+required = true
