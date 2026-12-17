@@ -9,7 +9,7 @@ pub mod component;
 pub mod parse;
 
 /// 複数プラグインから合成した「どんな `ClipKind` が存在しうるか」の一覧です。
-/// `ToolbarRegistry` / `SchemaRegistry` と対になります。
+/// `ActionRegistry` / `SchemaRegistry` と対になります。
 ///
 /// 各プラグインが `clips/` ディレクトリ下の TOML でクリップ種別を宣言し、
 /// ここで重複チェック付きでマージします。
@@ -46,7 +46,7 @@ impl ClipKindRegistry {
 
 /// `ClipKind` の実体を保持する層です。
 ///
-/// 現在はレイアウト（並び順）などのユーザー設定を持たず、`ToolbarStore` と
+/// 現在はレイアウト（並び順）などのユーザー設定を持たず、`ActionStore` と
 /// 対になる位置づけとして分離しています。
 #[derive(Debug, Default)]
 pub struct ClipKindStore {
