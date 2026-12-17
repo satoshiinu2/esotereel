@@ -98,8 +98,9 @@ fn collect_request_for_resource(
                 if start < range.end {
                     Some(start..range.end)
                 } else if range.start >= range.end {
-                    // 静止画の長さ 0 の窓。フレームがまだ無い場合だけ、
-                    // 取得用の窓を1秒分開けて初回フェッチを成立させる。
+                    // 長さ 0 の窓（lookahead 0 の取得）。フレームがまだ
+                    // 無い場合だけ、取得用の窓を1秒分開けて初回フェッチを
+                    // 成立させる。
                     // フレームがあれば assess_buffer が Sufficient を返す。
                     Some(range.start..range.start + 1.0)
                 } else {

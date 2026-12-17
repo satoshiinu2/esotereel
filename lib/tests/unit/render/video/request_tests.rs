@@ -43,8 +43,8 @@ fn requests_only_the_unbuffered_tail_of_a_needed_range() {
 }
 
 #[test]
-fn zero_length_static_range_fetches_once_until_frame_arrives() {
-    // 静止画は長さ 0 の窓（0..0）を記録する。フレームが無ければ取得用の
+fn zero_length_range_fetches_once_until_frame_arrives() {
+    // 長さ 0 の窓（0..0）が記録された場合、フレームが無ければ取得用の
     // 窓を開けて初回フェッチし、フレームがあれば再取得しない。
     let players = DashMap::new();
     let player =

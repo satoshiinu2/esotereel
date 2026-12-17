@@ -206,10 +206,12 @@ fn capability_call_mappings() {
             fn_name: "handle_file_drop"
         }
     );
-    // media-source / media-offset-provider のような目印専用 capability は
-    // 廃止済み。未知の capability として読み込み時に弾かれる。
+    // media-source / media-offset-provider / static-frame-provider のような
+    // 目印専用 capability は廃止済み。未知の capability として読み込み時に
+    // 弾かれる。
     assert!(<ComponentCapability as std::str::FromStr>::from_str("media-source").is_err());
     assert!(<ComponentCapability as std::str::FromStr>::from_str("media-offset-provider").is_err());
+    assert!(<ComponentCapability as std::str::FromStr>::from_str("static-frame-provider").is_err());
 }
 
 #[test]

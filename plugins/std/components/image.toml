@@ -1,11 +1,12 @@
 [[components]]
 id = "image"
 name = "Image"
-capabilities = ["file-drop-handler", "frame-provider", "static-frame-provider"]
+capabilities = ["file-drop-handler", "frame-provider"]
 # 能力関数（render_frame / handle_file_drop）は media.rhai を共有する。
 # コンポーネントスクリプトはプラグイン内の全 .rhai を合流させるため、
-# 同名関数は複数ファイルに置けない。source_offset を持たない点と
-# static-frame-provider 宣言が std:media との違い。
+# 同名関数は複数ファイルに置けない。std:media との違いは
+# source_offset を持たない点だけで、render_frame はその有無で
+# 静止画（素材時刻 0 固定）と動画を分ける。
 script = "media.rhai"
 properties = [
   { key = "media", label = "Media",
@@ -13,7 +14,6 @@ properties = [
     fields = [
       { key = "source", label = "Source", kind = { type = "asset-ref" }, default = "" },
     ],
-    capability = "frame-provider",
     default = { source = "" } },
 ]
 

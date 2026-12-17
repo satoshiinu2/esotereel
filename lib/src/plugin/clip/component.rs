@@ -719,7 +719,7 @@ impl Scheduler {
         let props = ComponentProps::build_from_properties(definition, properties, component)?;
 
         // Scheduler 呼び出しの性質を持つ能力だけを、フックタイミング順に呼び出す。
-        // FileDrop や Marker の能力は呼び出し規約が異なるため、ここでは対象外。
+        // FileDrop や ClipMoveObservable の能力は呼び出し規約が異なるため、ここでは対象外。
         let mut calls: Vec<(ComponentHook, &str)> = Vec::new();
         for cap in &component.capabilities {
             if let CapabilityCall::Scheduler { fn_name, hook } = cap.call() {

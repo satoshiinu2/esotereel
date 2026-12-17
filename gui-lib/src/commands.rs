@@ -304,15 +304,11 @@ impl CommandQueue {
 /// 素材なしのダミークリップ追加で使う種別 ID です。
 ///
 /// 素材がある場合はサーバーが `accepts` 式で判別しますが、ダミーには
-/// 判別材料がありません。種別選択 UI ができるまでは、静止画
-/// （`StaticFrameProvider`）を除く `FrameProvider` 種別を使います
-/// （従来の動画クリップ追加と同じ挙動）。
+/// 判別材料がありません。種別選択 UI ができるまでは、`FrameProvider`
+/// 種別のうち ID の辞書順で最小のものを使います。
 fn dummy_clip_kind_id(loader: &PluginLoader) -> anyhow::Result<NamespacedID> {
     loader
-        .find_clip_kind_by_capability(
-            &ComponentCapability::FrameProvider,
-            &[ComponentCapability::StaticFrameProvider],
-        )
+        .find_clip_kind_by_capability(&ComponentCapability::FrameProvider)
         .ok_or_else(|| {
             anyhow::anyhow!("no clip kind has a component with the frame-provider capability")
         })
