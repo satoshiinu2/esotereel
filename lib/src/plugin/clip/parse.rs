@@ -3,7 +3,10 @@ use std::collections::HashMap;
 use anyhow::Context;
 
 use crate::{
-    plugin::{NamespacedID, clip::component::resolve_namespaced},
+    plugin::{
+        NamespacedID,
+        clip::{accepts::AcceptExpr, component::resolve_namespaced},
+    },
     project::clip::ClipKind,
 };
 
@@ -13,6 +16,8 @@ struct ClipKindRaw {
     render_script: String,
     #[serde(default)]
     tags: Vec<String>,
+    #[serde(default)]
+    accepts: Vec<String>,
     #[serde(default)]
     components: Vec<String>,
 }
@@ -57,9 +62,16 @@ impl ClipKind {
                     )
                 })?);
             }
+            let mut accepts = Vec::new();
+            for source in &raw.accepts {
+                accepts.push(AcceptExpr::parse(source).with_context(|| {
+                    format!("invalid accepts expression in clip kind `{}`", id.full())
+                })?);
+            }
             let kind = ClipKind {
                 render_script: raw.render_script,
                 tags: raw.tags.into_iter().collect(),
+                accepts,
                 components,
             };
             if kinds.insert(id.clone(), kind).is_some() {

@@ -5,6 +5,7 @@ use crate::{
     project::clip::ClipKind,
 };
 
+pub mod accepts;
 pub mod component;
 pub mod parse;
 
