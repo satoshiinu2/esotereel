@@ -3,6 +3,7 @@ use std::collections::VecDeque;
 use esotereel_lib::{
     plugin::{NamespacedID, PluginLoader, clip::component::ComponentCapability},
     project::{
+        Project,
         clip::ClipBindingValue,
         command::{ClipMoveCtx, ClipResizeCtx, CommandRequest},
         ids::{AssetRef, LayerFolderId, LayerId, TimelineId},
@@ -57,15 +58,21 @@ impl CommandQueue {
         }
     }
 
+    /// キューをクライアントのネットワークへ送信します。
+    pub fn send_all_to(&mut self, state: &ClientState) {
+        self.send_all(&state.network);
+    }
+
     pub fn req_cmd_clip_move_mul(
         &mut self,
-        project: &esotereel_lib::project::Project,
+        project: Option<&Project>,
         timeline_id: TimelineId,
         clip_ids: &[u64],
         position_moved: i64,
         duration_added: i64,
         layer_moved: isize,
     ) -> anyhow::Result<()> {
+        let project = project.ok_or(EsotereelError::ProjectNotFound)?;
         let timeline = project
             .timeline_ref(timeline_id)
             .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
@@ -100,12 +107,13 @@ impl CommandQueue {
 
     pub fn req_cmd_clip_resize_mul(
         &mut self,
-        project: &esotereel_lib::project::Project,
+        project: Option<&Project>,
         timeline_id: TimelineId,
         clip_ids: &[u64],
         left_edge: bool,
         frame_delta: i64,
     ) -> anyhow::Result<()> {
+        let project = project.ok_or(EsotereelError::ProjectNotFound)?;
         let timeline = project
             .timeline_ref(timeline_id)
             .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
@@ -194,7 +202,7 @@ impl CommandQueue {
         drop(project_guard);
 
         self.enqueue_request(Request::RegisterAssetReference {
-            asset_id: asset_ref.to_string(),
+            asset_id: asset_ref,
             path: source_path.to_string(),
             add_clip: Some(AddClipFromAsset {
                 timeline_id,
@@ -237,7 +245,7 @@ impl CommandQueue {
         drop(project_guard);
 
         self.enqueue_request(Request::RegisterAssetReference {
-            asset_id: asset_id.to_string(),
+            asset_id,
             path: path.to_string_lossy().into_owned(),
             add_clip: Some(AddClipFromAsset {
                 timeline_id,

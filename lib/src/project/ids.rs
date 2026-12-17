@@ -8,6 +8,8 @@ use rkyv::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::util::result::EsotereelError;
+
 /// タイムライン識別子（`u64`）。
 pub type TimelineId = u64;
 /// レイヤー識別子（`u64`）。
@@ -22,8 +24,20 @@ pub type ClipId = u64;
 pub type ScriptId = u64;
 /// リソース識別子（`u32`）。
 pub type ResourceId = u32;
+/// クライアント接続識別子（`u32`）。接続ごとにサーバーが採番します。
+pub type ClientId = u32;
 /// アセット識別子（`Uuid`）。
 pub type AssetRef = Uuid;
+
+/// 文字列境界（TOML・旧形式プロジェクト・スクリプト戻り値）で
+/// アセット ID を解釈する唯一の経路です。ワイヤ形式
+/// （Request / Response）と FFI では `AssetRef` のまま受け渡し、
+/// ここを通しません。
+pub fn parse_asset_ref(asset_id: &str) -> Result<AssetRef, EsotereelError> {
+    asset_id
+        .parse()
+        .map_err(|_| EsotereelError::InvalidAssetId(asset_id.to_string()))
+}
 
 /// 各種 ID の採番生成器です。
 ///

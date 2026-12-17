@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use crate::decode::growing::{GrowingFile, UploadProgress};
 use crate::project::MediaSec;
+use crate::project::ids::ResourceId;
 use crate::responces::Response;
 use crate::util::result::{EsotereelError, EsotereelResult};
 use anyhow::Context;
@@ -166,7 +167,7 @@ impl VideoStreamer {
     ///
     /// コーデック ID、解像度、時間基準、extradata などを含みます。
     /// コーデック ID は `unsafe` で `transmute` して `u16` に変換します。
-    pub fn get_init_packet(&self, path: &str, resource_id: u32) -> Response {
+    pub fn get_init_packet(&self, path: &str, resource_id: ResourceId) -> Response {
         let codec_id = self.codec_id();
         let width = self.width();
         let height = self.height();
@@ -191,7 +192,7 @@ impl VideoStreamer {
     /// 最後に `StreamDataEnd` を追加して返します。
     pub fn fetch_stream_data_batch(
         &mut self,
-        resource_id: u32,
+        resource_id: ResourceId,
         mut ranges: Vec<Range<MediaSec>>,
         generation: u64,
     ) -> EsotereelResult<Vec<Response>> {
@@ -240,7 +241,7 @@ impl VideoStreamer {
     /// `StreamData` レスポンスを生成します。範囲終了時刻に達すると終了します。
     fn fetch_stream_data_single(
         &mut self,
-        resource_id: u32,
+        resource_id: ResourceId,
         seek_sec_range: Range<MediaSec>,
         generation: u64,
     ) -> EsotereelResult<Vec<Response>> {

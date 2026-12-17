@@ -1,6 +1,6 @@
-use std::any::Any;
+use esotereel_gui_lib::Project;
 
-use esotereel_lib::{project::Project, util::result::format_any_error};
+pub(crate) use esotereel_gui_lib::logger::log_if_panicked;
 
 pub mod settings;
 pub mod array;
@@ -24,20 +24,6 @@ pub mod wgpuutil;
 pub type OnServerReadyFn = extern "C" fn(bool);
 
 pub type ProjectGuard<'a> = std::sync::RwLockReadGuard<'a, Option<Project>>;
-
-pub(crate) fn log_if_panicked<T>(
-    result: Result<T, Box<dyn Any + Send>>,
-    context: &str,
-) -> Option<String> {
-    if let Err(panic_info) = result {
-        let msg = format_any_error(panic_info);
-
-        log::error!("FFI: Panic occurred in {}! Message: {}", context, msg);
-        Some(msg)
-    } else {
-        None
-    }
-}
 
 #[macro_export]
 macro_rules! ffi_fn {

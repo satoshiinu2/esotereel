@@ -1,8 +1,8 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use esotereel_lib::{
-    render::wgpuutil::{OffscreenTarget, WGpuUtil},
-    util::result::EsotereelError,
+use esotereel_gui_lib::{
+    EsotereelError,
+    render::{OffscreenTarget, WGpuUtil, new_offscreen_target, new_wgpu_util},
 };
 
 use crate::ffi::result::{FfiResult, FfiResultVoid};
@@ -13,14 +13,7 @@ pub type WGpuUtilNewResult = FfiResult<*mut WGpuUtil>;
 #[unsafe(no_mangle)]
 pub extern "C" fn wgpuutil_new(width: u32, height: u32) -> WGpuUtilNewResult {
     fn inner(width: u32, height: u32) -> anyhow::Result<*mut WGpuUtil> {
-        log::debug!(
-            "wgpu init (offscreen), width: {}, height: {}",
-            width,
-            height
-        );
-
-        let wgpuutil = WGpuUtil::new(width, height);
-        Ok(Box::into_raw(Box::new(wgpuutil)))
+        Ok(Box::into_raw(Box::new(new_wgpu_util(width, height))))
     }
 
     match catch_unwind(AssertUnwindSafe(|| inner(width, height))) {
@@ -64,8 +57,9 @@ pub extern "C" fn offscreen_target_new(
             return Err(EsotereelError::NullPointer("ptr_wgpu".to_string()).into());
         }
         let util = unsafe { &*ptr_wgpu };
-        let target = OffscreenTarget::new(&util.device, util.format, width, height);
-        Ok(Box::into_raw(Box::new(target)))
+        Ok(Box::into_raw(Box::new(new_offscreen_target(
+            util, width, height,
+        ))))
     }
 
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_wgpu, width, height))) {

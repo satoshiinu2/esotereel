@@ -1,6 +1,4 @@
-use esotereel_lib::{
-    plugin::property::value::FieldValue, project::ids::AssetRef, util::color::RgbaColor,
-};
+use esotereel_gui_lib::{AssetRef, FieldValue, RgbaColor};
 
 use crate::ffi::stringview::FfiOwnedStringArray;
 use crate::ffi::{project_files::CAssetRef, stringview::FfiOwnedString};

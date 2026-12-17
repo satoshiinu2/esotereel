@@ -18,7 +18,7 @@ use esotereel_lib::{
         layer_outline::{Meta, OutlineNode},
         timeline::TimelineMeta,
     },
-    responces::ArchivedResponse,
+    responces::{ArchivedResponse, AssetSearchOutcome},
     util::result::{EsotereelError, EsotereelResult, LockExt},
 };
 use log::info;
@@ -439,7 +439,10 @@ pub fn on_responce_recveve(
             }
         }
         ArchivedResponse::AssetImported { asset_id } => {
-            info!("asset import succeeded: {asset_id}");
+            info!(
+                "asset import succeeded: {}",
+                AssetRef::from_bytes(*asset_id)
+            );
         }
         ArchivedResponse::Failed { error } => {
             let error: EsotereelError = deserialize_validated(error);
@@ -447,6 +450,12 @@ pub fn on_responce_recveve(
             // ステータスバーで失敗が見えるようにする。
             if let Ok(mut slot) = state.async_error.lock() {
                 *slot = Some(error.to_string());
+            }
+            // FetchClipsInRange の失敗なら、同じ表示範囲でも後で再試行
+            // できるよう送信記録に失敗時刻を付ける（記録を消すだけだと
+            // 描画のたびに再送してしまうため、再試行間隔は送信側で空ける）。
+            for mut record in state.last_clips_fetch.iter_mut() {
+                record.2 = Some(std::time::Instant::now());
             }
             return Err(error.into());
         }
@@ -617,6 +626,15 @@ pub fn on_responce_recveve(
                     let _ = project.assets_mut().remove(*id);
                 }
             }
+            (state.gui_callbacks.on_assets_changed)();
+        }
+        ArchivedResponse::AssetSearchResult { outcomes } => {
+            let outcomes: Vec<AssetSearchOutcome> = deserialize_validated(outcomes);
+            info!("asset search result received: {} outcomes", outcomes.len());
+            if let Ok(mut slot) = state.asset_search_result.lock() {
+                *slot = Some(outcomes);
+            }
+            // 結果の取り出しはアセット一覧の再表示に相乗りする。
             (state.gui_callbacks.on_assets_changed)();
         }
     }

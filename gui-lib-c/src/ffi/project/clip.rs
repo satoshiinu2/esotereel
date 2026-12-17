@@ -1,6 +1,9 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use esotereel_lib::project::{Clip, TimelineTick, ids::ClipId};
+use esotereel_gui_lib::{
+    Clip, ClipId, TimelineTick,
+    project_query::{clip_duration, clip_id, clip_position},
+};
 
 use crate::ffi::log_if_panicked;
 
@@ -10,8 +13,7 @@ pub unsafe extern "C" fn clip_get_id(ptr: *const Clip) -> ClipId {
         if ptr.is_null() {
             return 0;
         }
-        let clip = unsafe { &*ptr };
-        clip.id
+        clip_id(unsafe { &*ptr })
     })) {
         Ok(id) => id,
         Err(panic) => {
@@ -27,8 +29,7 @@ pub unsafe extern "C" fn clip_get_position(ptr: *const Clip) -> TimelineTick {
         if ptr.is_null() {
             return 0;
         }
-        let clip = unsafe { &*ptr };
-        clip.position
+        clip_position(unsafe { &*ptr })
     })) {
         Ok(position) => position,
         Err(panic) => {
@@ -44,8 +45,7 @@ pub unsafe extern "C" fn clip_get_duration(ptr: *const Clip) -> TimelineTick {
         if ptr.is_null() {
             return 0;
         }
-        let clip = unsafe { &*ptr };
-        clip.duration
+        clip_duration(unsafe { &*ptr })
     })) {
         Ok(duration) => duration,
         Err(panic) => {

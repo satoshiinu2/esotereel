@@ -14,7 +14,7 @@ use esotereel_lib::{
     dirs::Directories,
     plugin::PluginLoader,
     project::asset::AssetEntry,
-    project::ids::AssetRef,
+    project::ids::{AssetRef, ClientId},
     project::ids::ResourceId,
     project::ids::TimelineId,
     state::{CommonState, HostState},
@@ -32,7 +32,9 @@ pub struct ServerState {
 
     pub streams: DashMap<ResourceId, VideoStreamer>,
 
-    pub histories: Arc<Mutex<HashMap<TimelineId, HistoryStack>>>,
+    /// undo/redo 履歴です。接続（client_id）とタイムラインの組ごとに持ち、
+    /// undo は自分の接続の操作だけを戻します。
+    pub histories: Arc<Mutex<HashMap<(ClientId, TimelineId), HistoryStack>>>,
 
     pub next_resource_id: AtomicU32,
 
@@ -58,6 +60,10 @@ pub struct ServerState {
     /// `AssetTableUpdated` で配るために使います。プロジェクトが
     /// 差し替わったら全量配信側で作り直します。
     pub asset_sync_snapshot: Arc<Mutex<HashMap<AssetRef, (AssetEntry, bool)>>>,
+
+    /// 欠落アセットの再発見検索が実行中かどうかです。同時実行を
+    /// 1件に制限します（走査とハッシュは重いため）。
+    pub asset_search_running: AtomicBool,
 }
 
 impl ServerState {
@@ -79,6 +85,7 @@ impl ServerState {
             project_dirty: Arc::new(AtomicBool::new(false)),
             kind_sync_len: Arc::new(Mutex::new(0)),
             asset_sync_snapshot: Arc::new(Mutex::new(HashMap::new())),
+            asset_search_running: AtomicBool::new(false),
         }
     }
 

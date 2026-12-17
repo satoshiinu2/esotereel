@@ -8,25 +8,20 @@
 //! 値はクリッププロパティと同じ `CFieldValue` で受け渡しします。
 //! `core:log.level`／`core:log.filters` は層ファイルではなく
 //! PreBootstrapSettings で永続化します（`core_backed`）。
+//!
+//! 実装は `esotereel_gui_lib::settings`（`ClientState` のメソッド）に
+//! あり、ここは C 構造体への詰め替えだけを行います。
 
-use std::path::PathBuf;
-use std::sync::Arc;
-
-use esotereel_lib::{
-    plugin::{
-        property::{
-            PropertyPath, PropertySchema,
-            value::{FieldTypeKind, FieldValue},
-        },
-        settings::{Layer, SettingScope},
-    },
-    util::result::{EsotereelError, LockExt},
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::Arc,
 };
 
-use std::panic::{catch_unwind, AssertUnwindSafe};
-
-use esotereel_gui_lib::settings::NumericRange;
-use esotereel_gui_lib::state::ClientState;
+use esotereel_gui_lib::{
+    EsotereelError, FieldTypeKind, FieldValue, PropertySchema,
+    settings::{Layer, NumericRange, SettingScope},
+    state::ClientState,
+};
 
 use crate::ffi::{
     array::FfiArray,
@@ -105,21 +100,15 @@ pub struct FfiPropertySchema {
 }
 
 impl FfiPropertySchema {
-    pub fn from_clip_fields(fields: &[PropertySchema]) -> anyhow::Result<Vec<Self>> {
-        Ok(PropertySchema::leaf_fields(fields)?
-            .into_iter()
-            .map(|(path, field)| Self::from_clip_leaf(&path, &field))
-            .collect())
-    }
-
-    pub fn from_clip_leaf(path: &PropertyPath, field: &PropertySchema) -> Self {
-        let mut schema = Self::from_schema(field);
+    /// キー文字列だけを差し替えて詰めます（リーフパスやローカルキー表示用）。
+    pub fn from_schema_with_key(schema: &PropertySchema, key: &str) -> Self {
+        let mut ffi_schema = Self::from_schema(schema);
         // Transfer ownership of the replacement key; all other ABI fields are unchanged.
         unsafe {
-            schema.key.free();
+            ffi_schema.key.free();
         }
-        schema.key = FfiOwnedString::from_string(path.to_string());
-        schema
+        ffi_schema.key = FfiOwnedString::from_string(key.to_string());
+        ffi_schema
     }
 
     pub fn from_schema(schema: &PropertySchema) -> Self {
@@ -189,36 +178,6 @@ fn layer_of(layer: u8) -> anyhow::Result<Layer> {
     }
 }
 
-/// 層の設定ファイルのパスを返します。
-fn layer_file(state: &ClientState, layer: Layer) -> anyhow::Result<PathBuf> {
-    match layer {
-        Layer::User => Ok(state.dir.client_settings_path()?),
-        Layer::Project => {
-            let folder = state
-                .current_project_folder
-                .read_or_err()?
-                .clone()
-                .ok_or_else(|| {
-                    anyhow::anyhow!("no project folder is open; open or save a project first")
-                })?;
-            Ok(PathBuf::from(folder).join("settings.toml"))
-        }
-    }
-}
-
-/// 現在開いているプロジェクトフォルダに合わせて、ストアのプロジェクト層を
-/// 読み直します（フォルダが変わっていなければ何もしません）。
-fn sync_project_layer(state: &ClientState) -> anyhow::Result<()> {
-    let project_dir = state
-        .current_project_folder
-        .read_or_err()?
-        .clone()
-        .map(PathBuf::from);
-    let settings_arc = state.settings_arc();
-    let mut settings = settings_arc.write_or_err()?;
-    settings.sync_project_layer(project_dir.as_deref())
-}
-
 fn c_field_value_of(value: Option<FieldValue>) -> FfiOption<CFieldValue> {
     match value {
         Some(value) => FfiOption::some(CFieldValue::wrap_ffi(&value)),
@@ -238,14 +197,8 @@ pub extern "C" fn settings_list(
         layer: u8,
     ) -> anyhow::Result<FfiArray<CSetting>> {
         check_ptr(ptr_state)?;
-        let state = state_of(ptr_state);
-        let layer = layer_of(layer)?;
-        sync_project_layer(&state)?;
-        let settings = state.settings_arc();
-        let settings = settings.read_or_err()?;
-
-        let entries: Vec<CSetting> = settings
-            .list_for_layer(layer)
+        let entries = state_of(ptr_state).settings_list(layer_of(layer)?)?;
+        let entries: Vec<CSetting> = entries
             .into_iter()
             .map(|entry| {
                 let range = NumericRange::from_kind(&entry.kind);
@@ -289,14 +242,8 @@ pub unsafe extern "C" fn settings_get_value(
         key: FfiStringView,
     ) -> anyhow::Result<Option<CFieldValue>> {
         check_ptr(ptr_state)?;
-        let state = state_of(ptr_state);
-        let key = key.as_str()?;
-        sync_project_layer(&state)?;
-        let settings = state.settings_arc();
-        let settings = settings.read_or_err()?;
-        Ok(settings
-            .effective_value(key)
-            .map(|value| CFieldValue::wrap_ffi(&value)))
+        let value = state_of(ptr_state).settings_get_value(key.as_str()?)?;
+        Ok(value.map(|value| CFieldValue::wrap_ffi(&value)))
     }
 
     FfiResult::from_panic_result_result_option(
@@ -319,57 +266,10 @@ pub unsafe extern "C" fn settings_set(
         value: CFieldValue,
     ) -> anyhow::Result<()> {
         check_ptr(ptr_state)?;
-        let state = state_of(ptr_state);
         let layer = layer_of(layer)?;
-        let key = key.as_str()?.to_string();
+        let key = key.as_str()?;
         let value = value.unwrap_ffi()?;
-        sync_project_layer(&state)?;
-        let is_core_backed = {
-            let settings = state.settings_arc();
-            let settings = settings.read_or_err()?;
-            settings
-                .info(&key)
-                .map(|info| info.core_backed)
-                .unwrap_or(false)
-        };
-        if is_core_backed {
-            if layer != Layer::User {
-                anyhow::bail!("setting `{key}` cannot be set in this layer (scope)");
-            }
-            // core:log.* は prebootstrap ファイルへ。メモリ上の値は先に更新する。
-            // 保存に失敗したらメモリ上の値を戻し、ファイルと乖離させない。
-            let previous = {
-                let settings = state.settings_arc();
-                let settings = settings.read_or_err()?;
-                settings.layer_value(Layer::User, &key)
-            };
-            {
-                let settings = state.settings_arc();
-                let mut settings = settings.write_or_err()?;
-                settings.set_memory_value(&key, value)?;
-            }
-            if let Err(error) = state.save_prebootstrap_settings() {
-                let settings = state.settings_arc();
-                if let Ok(mut settings) = settings.write_or_err() {
-                    match previous {
-                        Some(value) => {
-                            let _ = settings.set_memory_value(&key, value);
-                        }
-                        None => {
-                            let _ = settings.reset_memory_value(&key);
-                        }
-                    }
-                }
-                return Err(error);
-            }
-        } else {
-            let file = layer_file(&state, layer)?;
-            let settings = state.settings_arc();
-            let mut settings = settings.write_or_err()?;
-            settings.set_layer_value(layer, &key, value, &file)?;
-        }
-        state.apply_logging_settings();
-        Ok(())
+        state_of(ptr_state).settings_set(layer, key, value)
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, layer, key, value))) {
         Ok(r) => FfiResultVoid::from_result(r),
@@ -389,50 +289,9 @@ pub unsafe extern "C" fn settings_reset(
         key: FfiStringView,
     ) -> anyhow::Result<()> {
         check_ptr(ptr_state)?;
-        let state = state_of(ptr_state);
         let layer = layer_of(layer)?;
-        let key = key.as_str()?.to_string();
-        sync_project_layer(&state)?;
-        let is_core_backed = {
-            let settings = state.settings_arc();
-            let settings = settings.read_or_err()?;
-            settings
-                .info(&key)
-                .map(|info| info.core_backed)
-                .unwrap_or(false)
-        };
-        if is_core_backed {
-            if layer != Layer::User {
-                anyhow::bail!("setting `{key}` cannot be set in this layer (scope)");
-            }
-            // 保存に失敗したらメモリ上の値を戻し、ファイルと乖離させない。
-            let previous = {
-                let settings = state.settings_arc();
-                let settings = settings.read_or_err()?;
-                settings.layer_value(Layer::User, &key)
-            };
-            {
-                let settings = state.settings_arc();
-                let mut settings = settings.write_or_err()?;
-                settings.reset_memory_value(&key)?;
-            }
-            if let Err(error) = state.save_prebootstrap_settings() {
-                if let Some(value) = previous {
-                    let settings = state.settings_arc();
-                    if let Ok(mut settings) = settings.write_or_err() {
-                        let _ = settings.set_memory_value(&key, value);
-                    }
-                }
-                return Err(error);
-            }
-        } else {
-            let file = layer_file(&state, layer)?;
-            let settings = state.settings_arc();
-            let mut settings = settings.write_or_err()?;
-            settings.reset_layer_value(layer, &key, &file)?;
-        }
-        state.apply_logging_settings();
-        Ok(())
+        let key = key.as_str()?;
+        state_of(ptr_state).settings_reset(layer, key)
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, layer, key))) {
         Ok(r) => FfiResultVoid::from_result(r),
@@ -442,7 +301,7 @@ pub unsafe extern "C" fn settings_reset(
 
 #[cfg(test)]
 mod tests {
-    use esotereel_lib::plugin::{NamespacedID, property::PropertyKey};
+    use esotereel_gui_lib::{NamespacedID, PropertyKey};
 
     use super::*;
 

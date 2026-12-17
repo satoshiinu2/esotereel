@@ -1,13 +1,14 @@
 use std::{collections::VecDeque, ops::Range};
 
-use rkyv::{Archive, CheckBytes, Deserialize, Serialize, bytecheck};
+use rkyv::{Archive, CheckBytes, Deserialize, Serialize, bytecheck, with::Map};
 
 use crate::plugin::NamespacedID;
 use crate::project::{
     MediaSec, TimelineTick,
     command::CommandRequest,
-    ids::{LayerId, ResourceId, TimelineId},
+    ids::{AssetRef, LayerId, ResourceId, TimelineId},
 };
+use crate::util::rkyv_with::UuidAsBytes;
 
 /// Asset を利用して新しいクリップを作成するための情報です。
 #[derive(Debug, Archive, Deserialize, Serialize)]
@@ -40,25 +41,29 @@ pub enum Request {
     },
     /// サーバー上にあるファイルを外部参照として登録します。
     RegisterAssetReference {
-        asset_id: String,
+        #[with(UuidAsBytes)]
+        asset_id: AssetRef,
         path: String,
         add_clip: Option<AddClipFromAsset>,
     },
     /// 管理対象 Asset のアップロードを開始します。
     BeginAssetUpload {
-        asset_id: String,
+        #[with(UuidAsBytes)]
+        asset_id: AssetRef,
         file_name: String,
         total_size: u64,
     },
     /// 管理対象 Asset の一部を送信します。
     AssetUploadChunk {
-        asset_id: String,
+        #[with(UuidAsBytes)]
+        asset_id: AssetRef,
         offset: u64,
         data: Vec<u8>,
     },
     /// アップロードを完了し、必要ならその Asset からクリップを追加します。
     FinishAssetUpload {
-        asset_id: String,
+        #[with(UuidAsBytes)]
+        asset_id: AssetRef,
         add_clip: Option<AddClipFromAsset>,
     },
     /// メディアストリームの初期化。
@@ -96,14 +101,38 @@ pub enum Request {
     /// オートセーブ世代から復元して開く。
     RestoreAutosaveGeneration { generation_id: String },
     /// アセットの表示名を変更する。
-    RenameAsset { asset_id: String, name: String },
+    RenameAsset {
+        #[with(UuidAsBytes)]
+        asset_id: AssetRef,
+        name: String,
+    },
     /// アセットをレジストリから削除する。クリップが参照している
     /// アセットは失敗する。
-    RemoveAsset { asset_id: String },
+    RemoveAsset {
+        #[with(UuidAsBytes)]
+        asset_id: AssetRef,
+    },
     /// アセットの参照先を別の外部ファイルへ付け替える。
-    RelinkAsset { asset_id: String, path: String },
+    RelinkAsset {
+        #[with(UuidAsBytes)]
+        asset_id: AssetRef,
+        path: String,
+    },
     /// 外部アセットの実ファイルを管理ストレージへコピーし、
     /// 所在を Managed へ切り替える。既に Managed のものと
     /// Missing のものは失敗する。
-    ConvertAssetToManaged { asset_id: String },
+    ConvertAssetToManaged {
+        #[with(UuidAsBytes)]
+        asset_id: AssetRef,
+    },
+    /// 欠落アセットをサーバーのファイルシステムから再発見検索する。
+    /// `asset_id` が無ければ欠落中の全アセットが対象。検索ルートは
+    /// 以前のパスのディレクトリとプロジェクトフォルダで、`folder`
+    /// があればその配下も含める（サーバー側のパス）。size と hash が
+    /// 完全一致したものは自動で付け替え、それ以外は候補として返す。
+    SearchMissingAssets {
+        #[with(Map<UuidAsBytes>)]
+        asset_id: Option<AssetRef>,
+        folder: Option<String>,
+    },
 }

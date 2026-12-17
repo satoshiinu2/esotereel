@@ -1,24 +1,13 @@
 use std::{
     collections::{BTreeMap, HashMap},
-    panic::{catch_unwind, AssertUnwindSafe},
+    panic::{AssertUnwindSafe, catch_unwind},
 };
 
-use esotereel_lib::{
-    plugin::{
-        NamespacedID, PluginLoader,
-        property::value::FieldValue,
-        shader::ShaderProperty,
-    },
-    project::{
-        Clip,
-        clip::ShaderStackEntry,
-        command::CommandRequest,
-        ids::{ClipId, TimelineId},
-    },
-    util::result::{EsotereelError, LockExt},
+use esotereel_gui_lib::{
+    Clip, ClipId, EsotereelError, FieldValue, NamespacedID, ShaderStackEntry, TimelineId,
+    clip_property::{ComputeShaderInfo, clip_shader_stack},
+    commands::CommandQueue,
 };
-
-use esotereel_gui_lib::commands::CommandQueue;
 
 use crate::ffi::{
     array::FfiArray,
@@ -95,6 +84,26 @@ pub struct CComputeShaderInfo {
     pub properties: FfiArray<FfiPropertySchema>,
 }
 
+impl CComputeShaderInfo {
+    pub(crate) fn pack(info: &ComputeShaderInfo) -> Self {
+        Self {
+            shader_id: CNamespacedId::wrap_ffi(&info.shader_id),
+            name: FfiOwnedString::from_string(info.name.clone()),
+            properties: FfiArray::from_vec(
+                info.properties
+                    .iter()
+                    .map(|property| {
+                        FfiPropertySchema::from_schema_with_key(
+                            &property.schema,
+                            &property.local_key,
+                        )
+                    })
+                    .collect(),
+            ),
+        }
+    }
+}
+
 pub type CShaderStackArrayResult = FfiResult<FfiArray<CShaderStackEntry>>;
 pub type CComputeShaderArrayResult = FfiResult<FfiArray<CComputeShaderInfo>>;
 
@@ -105,12 +114,12 @@ pub unsafe extern "C" fn clip_get_shader_stack(ptr: *const Clip) -> CShaderStack
             return Err(EsotereelError::NullPointer("ptr".to_string()).into());
         }
         let clip = unsafe { &*ptr };
-        let entries = clip
-            .shader_stack()
-            .iter()
-            .map(CShaderStackEntry::wrap_ffi)
-            .collect();
-        Ok(FfiArray::from_vec(entries))
+        Ok(FfiArray::from_vec(
+            clip_shader_stack(clip)
+                .iter()
+                .map(CShaderStackEntry::wrap_ffi)
+                .collect(),
+        ))
     }
 
     match catch_unwind(AssertUnwindSafe(|| inner(ptr))) {
@@ -145,16 +154,10 @@ pub unsafe extern "C" fn clip_set_shader_stack(
         } else {
             unsafe { std::slice::from_raw_parts(entries, len) }
         };
-        let stack: anyhow::Result<Vec<ShaderStackEntry>> =
-            raw.iter().map(CShaderStackEntry::unwrap_ffi).collect();
+        let stack: Vec<ShaderStackEntry> =
+            raw.iter().map(CShaderStackEntry::unwrap_ffi).collect::<anyhow::Result<_>>()?;
         let queue = unsafe { &mut *ptr_queue };
-        queue.enqueue(
-            timeline_id,
-            CommandRequest::SetClipShaderStack {
-                clip_id,
-                stack: stack?,
-            },
-        );
+        queue.req_cmd_set_clip_shader_stack(timeline_id, clip_id, stack);
         Ok(())
     }
 
@@ -174,45 +177,14 @@ pub unsafe extern "C" fn clip_get_available_compute_shaders(
         if ptr_state.is_null() {
             return Err(EsotereelError::NullPointer("ptr_state".to_string()).into());
         }
-        let state = ClientStateHandle::from_ptr(ptr_state);
-        let plugin_loader = state.plugin_loader.read_or_err()?;
-        Ok(FfiArray::from_vec(compute_shader_infos(&plugin_loader)))
+        let infos = ClientStateHandle::from_ptr(ptr_state).available_compute_shaders()?;
+        Ok(FfiArray::from_vec(
+            infos.iter().map(CComputeShaderInfo::pack).collect(),
+        ))
     }
 
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state))) {
         Ok(r) => FfiResult::from_result(r),
         Err(panic) => FfiResult::err_panic(panic),
     }
-}
-
-/// 追加可能な compute シェーダの一覧を所有値で返します。
-/// スナップショット取得（`clip_get_properties_snapshot`）と共有します。
-pub(crate) fn compute_shader_infos(plugin_loader: &PluginLoader) -> Vec<CComputeShaderInfo> {
-    plugin_loader
-        .get_compute_shaders()
-        .iter()
-        .map(|definition| {
-            let properties = definition
-                .properties
-                .iter()
-                .filter_map(|property| match property {
-                    ShaderProperty::Own(schema) => {
-                        let mut ffi_schema = FfiPropertySchema::from_schema(schema);
-                        unsafe {
-                            ffi_schema.key.free();
-                        }
-                        ffi_schema.key =
-                            FfiOwnedString::from_string(schema.key.local_name().to_string());
-                        Some(ffi_schema)
-                    }
-                    ShaderProperty::Core { .. } => None,
-                })
-                .collect();
-            CComputeShaderInfo {
-                shader_id: CNamespacedId::wrap_ffi(&definition.id),
-                name: FfiOwnedString::from_string(definition.name.clone()),
-                properties: FfiArray::from_vec(properties),
-            }
-        })
-        .collect()
 }

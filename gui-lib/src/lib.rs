@@ -5,10 +5,50 @@
 
 #![forbid(unsafe_code)]
 
+pub mod clip_property;
 pub mod commands;
+pub mod debug_streams;
+#[cfg(feature = "internal-server")]
+pub mod internal_server;
 pub mod logger;
 pub mod network;
+pub mod project_files;
+pub mod project_query;
 pub mod render;
+pub mod render_rows;
+pub mod requests;
 pub mod responces;
 pub mod settings;
 pub mod state;
+pub mod toolbar;
+
+/// C ABI 側が変換に使う `esotereel_lib` の型の再エクスポートです。
+///
+/// `esotereel_gui_lib_c` は `esotereel_lib` へ直接依存せず、必要な型は
+/// ここから受け取ります。実装・検証・状態操作はこのクレートの型付き
+/// API（`ClientState` のメソッド等）側に置きます。
+pub use esotereel_lib::{
+    decode::streamplayer::StreamPlayer,
+    dirs::Directories,
+    plugin::{
+        NamespacedID,
+        property::{
+            PropertyKey, PropertyPath, PropertySchema,
+            value::{FieldTypeKind, FieldValue},
+        },
+    },
+    project::{
+        Clip, Layer, LayerFolder, Project, Resolution, Timeline, TimelineTick,
+        clip::{ClipBindingValue, ShaderStackEntry},
+        ids::{
+            AssetRef, ClipId, LayerDelta, LayerFolderId, LayerId, ResourceId, ScriptId, TimelineId,
+        },
+        layer::LayerMeta,
+        save::VersionStatus,
+    },
+    responces::Response,
+    util::{
+        color::RgbaColor,
+        result::{EsotereelError, LockExt, MutexExt, format_any_error},
+    },
+};

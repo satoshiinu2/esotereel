@@ -34,6 +34,9 @@ use crate::plugin::property::{PropertySchema, value::FieldValue};
 #[derive(Debug)]
 pub struct SettingsStore {
     registry: Vec<SettingKeyInfo>,
+    /// キー → `registry` 内の位置。表示順は `registry` の順序が正で、
+    /// こちらはキー引きを線形探索にしないための副索引です。
+    registry_index: HashMap<String, usize>,
     user: LayerValues,
     project: LayerValues,
     /// `project` がどのプロジェクトフォルダから読んだものか。
@@ -44,8 +47,15 @@ pub struct SettingsStore {
 impl SettingsStore {
     /// 組み込みキーだけのレジストリでストアを作ります。
     pub fn new() -> Self {
+        let registry = declared_keys();
+        let registry_index = registry
+            .iter()
+            .enumerate()
+            .map(|(index, info)| (info.key.clone(), index))
+            .collect();
         Self {
-            registry: declared_keys(),
+            registry,
+            registry_index,
             user: LayerValues::default(),
             project: LayerValues::default(),
             loaded_project_folder: None,
@@ -74,7 +84,7 @@ impl SettingsStore {
                 )
             })?;
             let key = field.key.address();
-            if self.registry.iter().any(|info| info.key == key)
+            if self.registry_index.contains_key(&key)
                 || infos.iter().any(|info: &SettingKeyInfo| info.key == key)
             {
                 anyhow::bail!("duplicate settings key: {}", key);
@@ -91,6 +101,7 @@ impl SettingsStore {
         }
         for info in infos {
             let key = info.key.clone();
+            self.registry_index.insert(key.clone(), self.registry.len());
             self.registry.push(info);
             // ファイルに先に書かれていた保留中の値を適用します。
             self.apply_pending_for_key(&key);
@@ -100,9 +111,10 @@ impl SettingsStore {
 
     /// 保留中の生値を、レジストリにあるキーへ適用します。
     fn apply_pending_for_key(&mut self, key: &str) {
-        let Some(info) = self.registry.iter().find(|info| info.key == key) else {
+        let Some(&index) = self.registry_index.get(key) else {
             return;
         };
+        let info = &self.registry[index];
         for layer_values in [&mut self.user, &mut self.project] {
             let Some(raw) = layer_values.pending.remove(key) else {
                 continue;
@@ -120,7 +132,9 @@ impl SettingsStore {
 
     /// レジストリからキー情報を引きます。
     pub fn info(&self, key: &str) -> Option<&SettingKeyInfo> {
-        self.registry.iter().find(|info| info.key == key)
+        self.registry_index
+            .get(key)
+            .map(|&index| &self.registry[index])
     }
 
     /// ユーザー層ファイルを読み込みます。
@@ -132,11 +146,7 @@ impl SettingsStore {
             .with_context(|| format!("failed to load user settings from {}", path.display()))?;
         let mut user = fresh;
         for (key, value) in std::mem::take(&mut self.user.values) {
-            if self
-                .registry
-                .iter()
-                .any(|info| info.key == key && info.core_backed)
-            {
+            if self.info(&key).is_some_and(|info| info.core_backed) {
                 user.values.insert(key, value);
             }
         }
@@ -176,7 +186,16 @@ impl SettingsStore {
 
     /// 指定キーの実効値を返します。未宣言のキーは `None` です。
     pub fn effective_value(&self, key: &str) -> Option<FieldValue> {
-        self.effective_values().get(key).cloned()
+        let info = self.info(key)?;
+        let mut value = info.default_value.clone();
+        for (layer, values) in [(Layer::User, &self.user), (Layer::Project, &self.project)] {
+            if info.scope.allows(layer) {
+                if let Some(layer_value) = values.values.get(key) {
+                    value = Some(layer_value.clone());
+                }
+            }
+        }
+        value
     }
 
     /// 指定キーの実効値を `i64` として返します。未宣言・未設定・型違いの
@@ -256,9 +275,7 @@ impl SettingsStore {
         file: &Path,
     ) -> anyhow::Result<()> {
         let info = self
-            .registry
-            .iter()
-            .find(|info| info.key == key)
+            .info(key)
             .ok_or_else(|| anyhow::anyhow!("unknown setting key `{key}`"))?;
         if info.core_backed {
             anyhow::bail!(
@@ -290,9 +307,7 @@ impl SettingsStore {
         file: &Path,
     ) -> anyhow::Result<()> {
         let info = self
-            .registry
-            .iter()
-            .find(|info| info.key == key)
+            .info(key)
             .ok_or_else(|| anyhow::anyhow!("unknown setting key `{key}`"))?;
         if info.core_backed {
             anyhow::bail!(
@@ -320,9 +335,7 @@ impl SettingsStore {
     /// FFI が `core:` キーを prebootstrap ファイルへ保存する場合に使います。
     pub fn set_memory_value(&mut self, key: &str, value: FieldValue) -> anyhow::Result<()> {
         let info = self
-            .registry
-            .iter()
-            .find(|info| info.key == key)
+            .info(key)
             .ok_or_else(|| anyhow::anyhow!("unknown setting key `{key}`"))?;
         check_value_against_kind(&info.kind, &value)?;
         self.user.values.insert(key.to_string(), value);
@@ -334,7 +347,7 @@ impl SettingsStore {
     /// `core:` キーのリセットに使います（prebootstrap ファイルへの保存は
     /// 呼び出し側が行います）。
     pub fn reset_memory_value(&mut self, key: &str) -> anyhow::Result<()> {
-        if self.registry.iter().find(|info| info.key == key).is_none() {
+        if self.info(key).is_none() {
             anyhow::bail!("unknown setting key `{key}`");
         }
         self.user.values.remove(key);

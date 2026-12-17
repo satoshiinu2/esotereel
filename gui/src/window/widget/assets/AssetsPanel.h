@@ -47,6 +47,9 @@ class AssetsPanel : public QWidget {
     void onRemoveClicked();
     void onRelinkClicked();
     void onConvertClicked();
+    void onFindMissingClicked();
+    // 再発見検索の結果が届いていたら取り出して表示する。
+    void consumeSearchResult();
 
     // テーブル上も含めたドロップ処理の共通実装。パネル自身のアセット
     // 参照ドラッグ（kAssetRefMimeType）は対象外で、ローカルファイルの
@@ -68,7 +71,9 @@ class AssetsPanel : public QWidget {
     QPushButton *removeButton;
     QPushButton *relinkButton;
     QPushButton *convertButton;
+    QPushButton *findMissingButton;
     bool dropHighlighted = false;
+    bool showingSearchResult = false;
 };
 
 } // namespace esotereel::window

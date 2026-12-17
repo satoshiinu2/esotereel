@@ -1,5 +1,5 @@
 use esotereel_lib::network::{NetworkHandler, MAX_FRAME_SIZE};
-use esotereel_lib::project::ids::TimelineId;
+use esotereel_lib::project::ids::{ClientId, TimelineId};
 use esotereel_lib::requests::Request;
 use esotereel_lib::responces::Response;
 use esotereel_lib::util::result::{LockExt, MutexExt};
@@ -20,8 +20,8 @@ type ClientSender = mpsc::UnboundedSender<AlignedVec>;
 
 pub struct ServerNetworkHandler {
     pub dirty_signal: Arc<Notify>,
-    clients: RwLock<HashMap<u32, ClientSender>>,
-    client_views: RwLock<HashMap<u32, HashMap<TimelineId, Range<i64>>>>,
+    clients: RwLock<HashMap<ClientId, ClientSender>>,
+    client_views: RwLock<HashMap<ClientId, HashMap<TimelineId, Range<i64>>>>,
 }
 
 impl NetworkHandler for ServerNetworkHandler {
@@ -142,12 +142,18 @@ impl ServerNetworkHandler {
                     if let Ok(mut uploads) = state.uploads.lock_or_err() {
                         uploads.abort_client_sessions(client_id);
                     }
+                    // 接続単位の undo 履歴も残さない。client_id は再利用
+                    // されないため誤爆はしないが、死んだ接続のスタックを
+                    // 溜め続ける理由もない。
+                    if let Ok(mut histories) = state.histories.lock_or_err() {
+                        histories.retain(|(owner, _), _| *owner != client_id);
+                    }
                 });
             });
         }
     }
 
-    fn parse_and_handle_request(&self, state: &Arc<ServerState>, bytes: &Vec<u8>, client_id: u32) {
+    fn parse_and_handle_request(&self, state: &Arc<ServerState>, bytes: &Vec<u8>, client_id: ClientId) {
         match check_archived_root::<Request>(bytes) {
             Ok(archived_req) => {
                 if let Err(e) = on_request_receive(archived_req, client_id, state) {
@@ -159,7 +165,7 @@ impl ServerNetworkHandler {
     }
 
     /// FetchClipsInRange受信時に呼び出し、クライアントの表示範囲を更新する
-    pub fn update_client_view(&self, client_id: u32, timeline_id: TimelineId, range: Range<i64>) {
+    pub fn update_client_view(&self, client_id: ClientId, timeline_id: TimelineId, range: Range<i64>) {
         if let Ok(mut views) = self.client_views.write_or_err() {
             views
                 .entry(client_id)
@@ -200,7 +206,7 @@ impl ServerNetworkHandler {
             .collect()
     }
 
-    fn remove_client_view(&self, client_id: u32) {
+    fn remove_client_view(&self, client_id: ClientId) {
         if let Ok(mut views) = self.client_views.write_or_err() {
             views.remove(&client_id);
         }
@@ -222,7 +228,7 @@ impl ServerNetworkHandler {
         Ok(serializer.into_serializer().into_inner())
     }
 
-    pub fn send(&self, client_id: u32, response: &Response) {
+    pub fn send(&self, client_id: ClientId, response: &Response) {
         match Self::serialize_response(response) {
             Ok(bytes) => self.send_bytes(client_id, bytes),
             Err(e) => log::error!("Failed to serialize response: {}", e),
@@ -283,7 +289,7 @@ impl ServerNetworkHandler {
         }
     }
 
-    fn send_bytes(&self, client_id: u32, bytes: AlignedVec) {
+    fn send_bytes(&self, client_id: ClientId, bytes: AlignedVec) {
         if let Ok(clients) = self.clients.read_or_err() {
             if let Some(tx) = clients.get(&client_id) {
                 if let Err(_) = tx.send(bytes) {

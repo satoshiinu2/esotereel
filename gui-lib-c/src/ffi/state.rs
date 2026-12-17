@@ -1,25 +1,18 @@
-use esotereel_lib::{
-    dirs::Directories,
-    project::Project,
-    state::HostState,
-    util::result::{EsotereelError, LockExt, MutexExt},
+use std::{
+    ffi::c_void,
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::PathBuf,
+    sync::{Arc, RwLock, RwLockReadGuard},
 };
 
-use esotereel_gui_lib::state::ClientState;
+use esotereel_gui_lib::{EsotereelError, Project, state::ClientState};
 
 use crate::{
+    GuiCallbacks,
     ffi::{
-        log_if_panicked,
         result::{FfiResult, FfiResultVoid},
         stringview::FfiStringView,
     },
-    GuiCallbacks,
-};
-use std::{
-    ffi::c_void,
-    panic::{catch_unwind, AssertUnwindSafe},
-    path::PathBuf,
-    sync::{Arc, RwLock, RwLockReadGuard},
 };
 
 pub struct ClientStateHandle(pub Arc<ClientState>);
@@ -61,16 +54,13 @@ pub extern "C" fn client_state_new(
             .ok()
             .filter(|s| !s.is_empty())
             .map(PathBuf::from);
-
         let working_dir = working_dir
             .as_str()
             .ok()
             .filter(|s| !s.is_empty())
             .map(PathBuf::from);
 
-        let dirs_def = Directories::new(std_plugin_dir, working_dir);
-        let state = Arc::new(ClientState::new(callbacks.into(), dirs_def));
-
+        let state = ClientState::create(callbacks.into(), std_plugin_dir, working_dir);
         Ok(Arc::into_raw(state) as *const ClientStateHandle)
     }
 
@@ -89,65 +79,7 @@ pub extern "C" fn client_state_bootstrap(ptr_state: *const ClientStateHandle) ->
         if ptr_state.is_null() {
             return Err(EsotereelError::NullPointer("ptr_state".to_string()).into());
         }
-
-        // Arc::into_raw 由来のポインタから、参照カウントを増やして
-        // 独立した Arc クローンを作る（元のポインタは消費しない）
-        let state = ClientStateHandle::from_ptr(ptr_state);
-        let async_error = state.async_error_arc();
-
-        std::thread::spawn(move || {
-            let async_error_inner = Arc::clone(&async_error);
-            let result = catch_unwind(AssertUnwindSafe(move || {
-                let runtime = match tokio::runtime::Runtime::new() {
-                    Ok(rt) => rt,
-                    Err(e) => {
-                        let _ = async_error_inner
-                            .lock_or_err()
-                            .map(|mut g| *g = Some(format!("Failed to create tokio runtime: {e}")));
-                        return;
-                    }
-                };
-                let state_arc = Arc::clone(&state);
-
-                // Phase 1: プラグインローダーとディレクトリを取得する
-                // （ClientState 自体にロックは無く、メンバーは Arc で取り出す）
-                let (plugin_loader, dir) = (
-                    state_arc.plugin_loader_arc(),
-                    Directories::new(
-                        state_arc.common.dir.std_plugin_dir.clone(),
-                        state_arc.common.dir.working_dir.clone(),
-                    ),
-                );
-
-                runtime.block_on(async {
-                    // Phase 2: プラグイン読み込みを非同期で実行
-                    match plugin_loader.write_or_err() {
-                        Ok(mut loader) => match loader.load_from_disk(&dir).await {
-                            Ok(_) => log::info!("Plugins loaded successfully"),
-                            Err(e) => log::error!("Failed to load plugins: {:?}", e),
-                        },
-                        Err(e) => log::error!("Failed to load plugins: {:?}", e),
-                    }
-
-                    // Phase 3: プラグインフィールド適用（settings / toolbar の
-                    // ストア単位ロックだけで行う）
-                    if let Err(e) = state_arc.apply_extra_plugin_fields() {
-                        log::error!("Failed to apply settings: {:?}", e);
-                    } else {
-                        log::info!("Settings applied successfully");
-                    }
-                });
-            }));
-
-            if let Err(ref panic) = result {
-                let _ = async_error
-                    .lock_or_err()
-                    .map(|mut g| *g = Some(format!("bootstrap thread panicked: {:?}", panic)));
-            }
-            log_if_panicked(result, "Client bootstrap thread");
-            // ここで state (Arc) がドロップされ、参照カウントが1つ減る
-        });
-
+        ClientStateHandle::from_ptr(ptr_state).bootstrap();
         Ok(())
     }
 
@@ -166,50 +98,8 @@ pub extern "C" fn client_state_network_run(
         if ptr_state.is_null() {
             return Err(EsotereelError::NullPointer("ptr_state".to_string()).into());
         }
-
-        // Arc::into_raw 由来のポインタから、参照カウントを増やして
-        // 独立した Arc クローンを作る（元のポインタは消費しない）
-        let state = ClientStateHandle::from_ptr(ptr_state);
-        let state_clone = Arc::clone(&state);
-        let network = state.network_arc();
-        let async_error = state.async_error_arc();
-
-        let addr_str = addr.as_str()?;
-        let addr = addr_str.to_string();
-
-        // Rust側でバックグラウンドスレッドを生成してワーカーを開始する
-        std::thread::spawn(move || {
-            let async_error_inner = Arc::clone(&async_error);
-            let result = catch_unwind(AssertUnwindSafe(move || {
-                let runtime = match tokio::runtime::Runtime::new() {
-                    Ok(rt) => rt,
-                    Err(e) => {
-                        let _ = async_error_inner
-                            .lock_or_err()
-                            .map(|mut g| *g = Some(format!("Failed to create tokio runtime: {e}")));
-                        return;
-                    }
-                };
-                runtime.block_on(async {
-                    log::info!("Client worker thread started for: {}", addr);
-                    if let Err(e) = network.run(state_clone, &addr).await {
-                        let _ = async_error_inner
-                            .lock_or_err()
-                            .map(|mut g| *g = Some(format!("network run error: {e}")));
-                    }
-                });
-            }));
-
-            if let Err(ref panic) = result {
-                let _ = async_error
-                    .lock_or_err()
-                    .map(|mut g| *g = Some(format!("network thread panicked: {:?}", panic)));
-            }
-            log_if_panicked(result, "Client worker thread");
-
-            log::info!("Client worker thread exited");
-        });
-
+        let addr = addr.as_str()?.to_string();
+        ClientStateHandle::from_ptr(ptr_state).network_run(addr);
         Ok(())
     }
 
@@ -248,12 +138,7 @@ pub unsafe extern "C" fn client_state_take_error(
         if ptr_state.is_null() {
             return Err(EsotereelError::NullPointer("ptr_state".to_string()).into());
         }
-        let state = ClientStateHandle::from_ptr(ptr_state);
-        let mut error = state.async_error.lock_or_err()?;
-        if let Some(msg) = error.take() {
-            return Err(anyhow::Error::msg(msg));
-        }
-        Ok(())
+        ClientStateHandle::from_ptr(ptr_state).take_async_error()
     }
 
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state))) {
@@ -295,8 +180,8 @@ pub unsafe extern "C" fn client_state_project_lock_read(
         // project の Arc を取り出してから Project の read ロックを取得する。
         // 他のメンバー（settings 等）のロックを保持したまま Project を
         // 待たないこと（docs/architecture/lock-order.md）。
-        let project_arc = ClientStateHandle::from_ptr(ptr_state).project_arc();
-        let project_guard = project_arc.read_or_err()?;
+        let state = ClientStateHandle::from_ptr(ptr_state);
+        let (project_arc, project_guard) = state.project_read_lock()?;
 
         let project_ptr: *const Option<Project> = &*project_guard;
 
@@ -385,11 +270,7 @@ pub unsafe extern "C" fn client_state_log_directories_info(
         if ptr_state.is_null() {
             return Err(EsotereelError::NullPointer("ptr_state".to_string()).into());
         }
-
-        let state = ClientStateHandle::from_ptr(ptr_state);
-
-        state.dir.log_info();
-
+        ClientStateHandle::from_ptr(ptr_state).log_directories_info();
         Ok(())
     }
 

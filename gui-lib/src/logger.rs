@@ -1,5 +1,10 @@
-use esotereel_lib::util::result::LockExt;
-use log::{LevelFilter, Log, Metadata, Record};
+use std::any::Any;
+
+use esotereel_lib::util::result::{LockExt, format_any_error};
+use log::{Log, Metadata, Record};
+
+/// C ABI 側が変換に使う型の再エクスポートです。
+pub use log::LevelFilter;
 use std::{
     collections::HashMap,
     sync::{Arc, LazyLock, OnceLock, RwLock},
@@ -100,4 +105,19 @@ impl Log for GuiLogger {
     }
 
     fn flush(&self) {}
+}
+
+/// panic の内容をログへ残し、整形したメッセージを返します。
+pub fn log_if_panicked<T>(
+    result: Result<T, Box<dyn Any + Send>>,
+    context: &str,
+) -> Option<String> {
+    if let Err(panic_info) = result {
+        let msg = format_any_error(panic_info);
+
+        log::error!("FFI: Panic occurred in {}! Message: {}", context, msg);
+        Some(msg)
+    } else {
+        None
+    }
 }

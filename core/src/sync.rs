@@ -1,20 +1,23 @@
+//! プロジェクト変更のクライアントへの配信です。
+//!
+//! 変更イベントの差分配信（タイムライン・クリップ・レイヤー）に加え、
+//! kind 表の全量・増分同期もここで扱います。アセット表の差分配信は
+//! `assets` 側で、変更イベント時に併せて呼びます。
+
 use std::sync::Arc;
 
 use esotereel_lib::{
     project::{
         change::ChangeSet,
-        ids::{ClipId, LayerFolderId, LayerId, TimelineId},
+        ids::{ClientId, ClipId, LayerFolderId, LayerId, TimelineId},
         layer::LayerMeta,
         layer_outline::{Meta, OutlineNode},
     },
     responces::Response,
-    util::result::{EsotereelError, LockExt},
+    util::result::{EsotereelError, LockExt, MutexExt},
 };
 
-use crate::{
-    save::{broadcast_asset_updates, broadcast_kind_appends},
-    state::ServerState,
-};
+use crate::{assets::broadcast_asset_updates, state::ServerState};
 
 pub async fn on_project_event(state: &Arc<ServerState>) -> anyhow::Result<()> {
     // Dirtyシグナルの中身は見ない。原因(自分のCommand/他ユーザー/スクリプト)を
@@ -265,4 +268,62 @@ fn dispatch_changeset(
     }
 
     Ok(())
+}
+
+/// 現在の kind 表の全量をクライアントへ送り、配信済み長さを記録します。
+pub fn send_kind_table_sync(state: &ServerState, client_id: ClientId) -> anyhow::Result<()> {
+    let entries: Vec<String> = {
+        let project_guard = state.project.read_or_err()?;
+        let Some(project) = project_guard.as_ref() else {
+            return Ok(());
+        };
+        project
+            .kind_table()
+            .entries()
+            .iter()
+            .map(|kind| kind.full().to_string())
+            .collect()
+    };
+    *state.kind_sync_len.lock_or_err()? = entries.len();
+    state
+        .network
+        .send(client_id, &Response::KindTableSync { entries });
+    Ok(())
+}
+
+/// kind 表が伸びていたら、増分だけを全クライアントへ配信します。
+///
+/// 変更イベントのたびに呼ばれます。プロジェクトが差し替わって表が
+/// 縮んでいたら、配信済み長さを戻すだけにします（全量配信は開始
+/// バンドル側の役目）。
+pub fn broadcast_kind_appends(state: &ServerState) {
+    let entries: Vec<String> = {
+        let Ok(project_guard) = state.project.read_or_err() else {
+            return;
+        };
+        let Some(project) = project_guard.as_ref() else {
+            return;
+        };
+        project
+            .kind_table()
+            .entries()
+            .iter()
+            .map(|kind| kind.full().to_string())
+            .collect()
+    };
+    let Ok(mut synced) = state.kind_sync_len.lock_or_err() else {
+        return;
+    };
+    if entries.len() > *synced {
+        let start = *synced as u32;
+        let appended = entries[*synced..].to_vec();
+        *synced = entries.len();
+        drop(synced);
+        state.network.send_all(&Response::KindTableAppended {
+            start,
+            entries: appended,
+        });
+    } else if entries.len() < *synced {
+        *synced = entries.len();
+    }
 }

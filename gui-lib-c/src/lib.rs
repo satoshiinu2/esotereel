@@ -9,14 +9,9 @@ use std::sync::Arc;
 
 use esotereel_gui_lib::state::ClientCallbacks;
 
-pub use esotereel_lib::decode::streamplayer::StreamPlayer;
-pub use esotereel_lib::project::Layer;
-pub use esotereel_lib::project::LayerFolder;
-pub use esotereel_lib::project::Project;
-pub use esotereel_lib::project::Timeline;
-pub use esotereel_lib::project::clip::Clip;
-pub use esotereel_lib::project::ids::{
-    ClipId, LayerDelta, LayerFolderId, LayerId, ScriptId, TimelineId,
+pub use esotereel_gui_lib::{
+    Clip, ClipId, Layer, LayerDelta, LayerFolder, LayerFolderId, LayerId, Project, ScriptId,
+    StreamPlayer, Timeline, TimelineId,
 };
 
 pub mod ffi;

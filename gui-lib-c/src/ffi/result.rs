@@ -1,6 +1,6 @@
 use std::any::Any;
 
-use esotereel_lib::util::result::format_any_error;
+use esotereel_gui_lib::format_any_error;
 
 use crate::ffi::{field_value::CFieldValue, option::FfiOption, stringview::FfiOwnedString};
 

@@ -2,7 +2,11 @@ use std::collections::HashMap;
 
 use wgpu::ExperimentalFeatures;
 
-use crate::{plugin::shader::ComputeStackRunner, render::pipeline::WgpuRenderResources};
+use crate::{
+    plugin::shader::ComputeStackRunner,
+    project::ids::ResourceId,
+    render::pipeline::WgpuRenderResources,
+};
 
 /// wgpu のデバイス・キュー・リソースをまとめたユーティリティ構造体です。
 ///
@@ -16,7 +20,7 @@ pub struct WGpuUtil {
     pub config_width: u32,
     pub config_height: u32,
     pub resources: WgpuRenderResources,
-    pub textures: HashMap<u32, (wgpu::Texture, wgpu::BindGroup)>,
+    pub textures: HashMap<ResourceId, (wgpu::Texture, wgpu::BindGroup)>,
     /// シェーダスタック実行ランナー。パイプラインキャッシュをフレーム間で保持します。
     pub compute_runner: ComputeStackRunner,
 }

@@ -1,8 +1,7 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use esotereel_lib::{
-    project::ids::{AssetRef, LayerFolderId, LayerId, TimelineId},
-    util::result::EsotereelError,
+use esotereel_gui_lib::{
+    AssetRef, EsotereelError, LayerFolderId, LayerId, TimelineId, TimelineTick,
 };
 
 use esotereel_gui_lib::commands::CommandQueue;
@@ -52,11 +51,10 @@ pub unsafe extern "C" fn command_queue_send_all(
         }
 
         let state = ClientStateHandle::from_ptr(ptr_state);
-        let network = state.network_arc();
 
         catch_unwind(AssertUnwindSafe(|| {
             let queue = unsafe { &mut *ptr_queue };
-            queue.send_all(&network);
+            queue.send_all_to(&state);
         }))
         .map_err(|_| anyhow::anyhow!("panic while sending command queue"))
     }
@@ -70,8 +68,8 @@ pub unsafe extern "C" fn req_cmd_clip_move_mul(
     timeline_id: TimelineId,
     ptr: *const u64,
     len: usize,
-    position_moved: i64,
-    duration_added: i64,
+    position_moved: TimelineTick,
+    duration_added: TimelineTick,
     layer_moved: isize,
 ) -> FfiResultVoid {
     fn inner(
@@ -80,8 +78,8 @@ pub unsafe extern "C" fn req_cmd_clip_move_mul(
         timeline_id: TimelineId,
         ptr: *const u64,
         len: usize,
-        position_moved: i64,
-        duration_added: i64,
+        position_moved: TimelineTick,
+        duration_added: TimelineTick,
         layer_moved: isize,
     ) -> anyhow::Result<()> {
         if ptr_queue.is_null() {
@@ -91,10 +89,7 @@ pub unsafe extern "C" fn req_cmd_clip_move_mul(
             anyhow::bail!(EsotereelError::NullPointer("ptr_opt_project".to_owned()));
         }
 
-        let project = match unsafe { &*ptr_opt_project } {
-            Some(arc) => arc,
-            None => anyhow::bail!(EsotereelError::ProjectNotFound),
-        };
+        let project = unsafe { &*ptr_opt_project }.as_ref();
 
         let clip_ids = unsafe { slice_from_ptr_or_empty(ptr, len) };
 
@@ -133,7 +128,7 @@ pub unsafe extern "C" fn req_cmd_clip_resize_mul(
     ptr: *const u64,
     len: usize,
     left_edge: bool,
-    frame_delta: i64,
+    frame_delta: TimelineTick,
 ) -> FfiResultVoid {
     fn inner(
         ptr_queue: *mut CommandQueue,
@@ -142,7 +137,7 @@ pub unsafe extern "C" fn req_cmd_clip_resize_mul(
         ptr: *const u64,
         len: usize,
         left_edge: bool,
-        frame_delta: i64,
+        frame_delta: TimelineTick,
     ) -> anyhow::Result<()> {
         if ptr_queue.is_null() {
             anyhow::bail!(EsotereelError::NullPointer("ptr_queue".to_owned()));
@@ -151,10 +146,7 @@ pub unsafe extern "C" fn req_cmd_clip_resize_mul(
             anyhow::bail!(EsotereelError::NullPointer("ptr_opt_project".to_owned()));
         }
 
-        let project = match unsafe { &*ptr_opt_project } {
-            Some(arc) => arc,
-            None => anyhow::bail!(EsotereelError::ProjectNotFound),
-        };
+        let project = unsafe { &*ptr_opt_project }.as_ref();
 
         let clip_ids = unsafe { slice_from_ptr_or_empty(ptr, len) };
 
@@ -183,14 +175,14 @@ pub unsafe extern "C" fn req_cmd_add_clip_dummy(
     ptr_queue: *mut CommandQueue,
     ptr_state: *const ClientStateHandle,
     timeline_id: TimelineId,
-    position: i64,
+    position: TimelineTick,
     layer_id: LayerId,
 ) -> FfiResultVoid {
     fn inner(
         ptr_queue: *mut CommandQueue,
         ptr_state: *const ClientStateHandle,
         timeline_id: TimelineId,
-        position: i64,
+        position: TimelineTick,
         layer_id: LayerId,
     ) -> anyhow::Result<()> {
         if ptr_queue.is_null() {
@@ -218,7 +210,7 @@ pub unsafe extern "C" fn req_cmd_add_clip_with_source(
     ptr_queue: *mut CommandQueue,
     ptr_state: *const ClientStateHandle,
     timeline_id: TimelineId,
-    position: i64,
+    position: TimelineTick,
     layer_id: LayerId,
     source_path: FfiStringView,
 ) -> FfiResultVoid {
@@ -226,7 +218,7 @@ pub unsafe extern "C" fn req_cmd_add_clip_with_source(
         ptr_queue: *mut CommandQueue,
         ptr_state: *const ClientStateHandle,
         timeline_id: TimelineId,
-        position: i64,
+        position: TimelineTick,
         layer_id: LayerId,
         source_path: FfiStringView,
     ) -> anyhow::Result<()> {
@@ -269,7 +261,7 @@ pub unsafe extern "C" fn req_cmd_add_clip_from_asset(
     ptr_queue: *mut CommandQueue,
     ptr_state: *const ClientStateHandle,
     timeline_id: TimelineId,
-    position: i64,
+    position: TimelineTick,
     layer_id: LayerId,
     asset_id: CAssetRef,
 ) -> FfiResultVoid {
@@ -277,7 +269,7 @@ pub unsafe extern "C" fn req_cmd_add_clip_from_asset(
         ptr_queue: *mut CommandQueue,
         ptr_state: *const ClientStateHandle,
         timeline_id: TimelineId,
-        position: i64,
+        position: TimelineTick,
         layer_id: LayerId,
         asset_id: CAssetRef,
     ) -> anyhow::Result<()> {

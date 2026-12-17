@@ -107,6 +107,9 @@ pub struct Chunk {
     /// 別レイヤーなら同じ開始位置に複数のクリップが存在できるため、
     /// キーは位置だけでは足りません。
     placements: BTreeMap<(i64, ClipId), ChunkPlacement>,
+    /// `ClipId` → 開始位置の副索引。`placement_of` を配置数に依らず
+    /// 引けるようにするためのもので、`placements` と常に同期させます。
+    placement_positions: HashMap<ClipId, i64>,
     /// クリップ実体。`Loaded` のときだけ中身があります。
     clips: HashMap<ClipId, Clip>,
     /// このチャンク内のクリップの終了 tick の最大値です。
@@ -114,6 +117,14 @@ pub struct Chunk {
     max_end: i64,
     /// 最後に読み込まれてから実体が変更されたかどうかです。
     dirty: bool,
+    /// 外部ストレージ側のファイルに実体が残っている削除済みクリップの
+    /// ID 一覧です。遅延読み込みで実体を読まずに開いたチャンクでは、
+    /// 保存時にマニフェストへ再出力し、読み込み時に実体をフィルタする
+    /// ために常駐させます。実体を読み込んでフィルタした時点と、
+    /// 実体を書き出した時点で空になります（ファイル側が掃除済みに
+    /// なるため）。
+    #[serde(default)]
+    deleted_clips: Vec<ClipId>,
 }
 
 impl Chunk {
@@ -122,10 +133,39 @@ impl Chunk {
         Self {
             state: ChunkState::Loaded,
             placements: BTreeMap::new(),
+            placement_positions: HashMap::new(),
             clips: HashMap::new(),
             max_end: i64::MIN,
             dirty: false,
+            deleted_clips: Vec::new(),
         }
+    }
+
+    /// 実体未読み（`Unloaded`）のチャンクを作成します（遅延読み込み用）。
+    ///
+    /// 配置は後から `insert_placement_clean` で登録します。
+    /// `deleted_clips` は外部ファイルに残る削除済み実体の ID 一覧です。
+    pub(crate) fn new_unloaded(deleted_clips: Vec<ClipId>) -> Self {
+        Self {
+            state: ChunkState::Unloaded,
+            placements: BTreeMap::new(),
+            placement_positions: HashMap::new(),
+            clips: HashMap::new(),
+            max_end: i64::MIN,
+            dirty: false,
+            deleted_clips,
+        }
+    }
+
+    /// 外部ファイルに残る削除済み実体の ID 一覧を返します。
+    pub fn deleted_clips(&self) -> &[ClipId] {
+        &self.deleted_clips
+    }
+
+    /// 削除済み実体の記録を消します（実体のフィルタ／書き出しで
+    /// ファイル側が掃除済みになった時点で呼びます）。
+    pub(crate) fn clear_deleted_clips(&mut self) {
+        self.deleted_clips.clear();
     }
 
     /// 読み込み状態を返します。
@@ -160,10 +200,25 @@ impl Chunk {
 
     /// クリップ ID から配置と開始位置を引きます。
     pub fn placement_of(&self, clip_id: ClipId) -> Option<(i64, &ChunkPlacement)> {
+        let position = *self.placement_positions.get(&clip_id)?;
         self.placements
-            .iter()
-            .find(|(_, p)| p.clip_id == clip_id)
-            .map(|(&(pos, _), p)| (pos, p))
+            .get(&(position, clip_id))
+            .map(|placement| (position, placement))
+    }
+
+    /// 配置を登録し、副索引も同期させます。同 ID の旧配置が別の位置に
+    /// あれば取り除きます。
+    fn insert_placement_at(&mut self, placement: ChunkPlacement, position: i64) {
+        if let Some(old_position) = self
+            .placement_positions
+            .insert(placement.clip_id, position)
+        {
+            if old_position != position {
+                self.placements.remove(&(old_position, placement.clip_id));
+            }
+        }
+        self.placements
+            .insert((position, placement.clip_id), placement);
     }
 
     /// クリップ実体を引きます。アンロード中は `None` です。
@@ -199,7 +254,7 @@ impl Chunk {
         debug_assert_eq!(placement.clip_id, clip.id);
         debug_assert_eq!(placement.duration, clip.duration);
         self.max_end = self.max_end.max(placement.end(position));
-        self.placements.insert((position, placement.clip_id), placement);
+        self.insert_placement_at(placement, position);
         self.clips.insert(clip.id, clip);
         self.dirty = true;
     }
@@ -211,6 +266,7 @@ impl Chunk {
         let (position, placement) = self.placement_of(clip_id)?;
         let placement = *placement;
         self.placements.remove(&(position, clip_id));
+        self.placement_positions.remove(&clip_id);
         if placement.end(position) >= self.max_end {
             self.recompute_max_end();
         }
@@ -226,9 +282,17 @@ impl Chunk {
     /// 実体は外部にある前提で、配置と `max_end` だけを更新します。
     pub fn insert_placement(&mut self, placement: ChunkPlacement, position: i64) {
         self.max_end = self.max_end.max(placement.end(position));
-        self.placements
-            .insert((position, placement.clip_id), placement);
+        self.insert_placement_at(placement, position);
         self.dirty = true;
+    }
+
+    /// 配置だけを登録します（遅延読み込みの構築用）。
+    ///
+    /// ファイル側の内容をそのまま写す構築なので、dirty は立てません。
+    /// これにより、無編集の初回保存で全チャンクを書き直さなくなります。
+    pub(crate) fn insert_placement_clean(&mut self, placement: ChunkPlacement, position: i64) {
+        self.max_end = self.max_end.max(placement.end(position));
+        self.insert_placement_at(placement, position);
     }
 
     /// 配置だけを差し替えます（位置・duration・所属レイヤーの変更用）。
@@ -243,8 +307,7 @@ impl Chunk {
         let (old_position, old) = self.placement_of(clip_id)?;
         let was_max = old.end(old_position) >= self.max_end;
         self.placements.remove(&(old_position, clip_id));
-        self.placements
-            .insert((new_position, clip_id), new_placement);
+        self.insert_placement_at(new_placement, new_position);
         if was_max {
             self.recompute_max_end();
         } else {
@@ -327,6 +390,37 @@ pub trait ChunkStore: std::fmt::Debug + Send + Sync {
         chunk_id: ChunkId,
         clips: &[(LayerId, Clip)],
     ) -> EsotereelResult<()>;
+}
+
+/// チャンク実体を読み込んだ直後に呼ばれる変換フックです。
+///
+/// ストレージから返った実体（削除済み実体はフィルタ済み）を受け取り、
+/// その場で書き換えて、変換した件数を返します。旧形式データの
+/// レガシー変換（core 側の文字列 source → `AssetRef`）を、実体を
+/// 読んだチャンク分だけ行うために使います。変換があったチャンクは
+/// dirty になり、次回保存で書き直されます。
+#[derive(Clone)]
+pub struct ChunkBodyLoadHook(
+    std::sync::Arc<dyn Fn(&mut Vec<(LayerId, Clip)>) -> usize + Send + Sync>,
+);
+
+impl ChunkBodyLoadHook {
+    pub fn new(
+        hook: impl Fn(&mut Vec<(LayerId, Clip)>) -> usize + Send + Sync + 'static,
+    ) -> Self {
+        Self(std::sync::Arc::new(hook))
+    }
+
+    /// フックを実行し、変換した件数を返します。
+    pub fn convert(&self, clips: &mut Vec<(LayerId, Clip)>) -> usize {
+        (self.0)(clips)
+    }
+}
+
+impl std::fmt::Debug for ChunkBodyLoadHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ChunkBodyLoadHook")
+    }
 }
 
 /// チャンクのアンロード方針です。設定システムへの接続は別途行い、

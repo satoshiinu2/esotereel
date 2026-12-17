@@ -8,4 +8,4 @@ pub use crate::ffi::result::FfiResult;
 pub use crate::ffi::option::FfiOption;
 pub use crate::ffi::array::FfiArray;
 pub use crate::ffi::field_value::CFieldValue;
-pub use esotereel_lib::project::ids::{TimelineId, ClipId};
+pub use esotereel_gui_lib::{ClipId, TimelineId};
