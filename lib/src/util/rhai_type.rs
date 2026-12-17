@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::plugin::clip::component::FieldValue;
+use crate::{plugin::clip::component::FieldValue, project::ids::AssetRef};
 
 /// 文字列からの数値パースや int⇄float 相互変換などを行います。
 /// スクリプト値の入れ子の深さの上限（スタック溢れの防止）。
@@ -30,6 +30,9 @@ pub fn dynamic_to_field_value_with_depth(
     }
     if let Some(f) = value.clone().try_cast::<f64>() {
         return Ok(FieldValue::Float(f));
+    }
+    if let Some(asset_ref) = value.clone().try_cast::<AssetRef>() {
+        return Ok(FieldValue::AssetRef(asset_ref));
     }
     if let Some(s) = value.clone().try_cast::<String>() {
         // 文字列の場合：bool / int / float のパースを試行し、すべて失敗したら String として扱う

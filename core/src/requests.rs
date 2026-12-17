@@ -11,17 +11,14 @@ use esotereel_lib::{
         videostreamer::VideoStreamer,
     },
     plugin::{
-        NamespacedID, PluginLoader,
-        clip::component::{ComponentCapability, Scheduler},
-        property::value::FieldValue,
+        PluginLoader, clip::component::Scheduler, property::value::FieldValue,
         settings::SettingsStore,
     },
     project::{
-        Project, Resolution, TimelineTick,
-        command::{CommandHistory, CommandRequest},
+        Project, Resolution, command::CommandRequest,
         ids::{AssetRef, ClientId, TimelineId},
     },
-    requests::{AddClipFromAsset, ArchivedAddClipFromAsset, ArchivedRequest, Request},
+    requests::{AddClipFromAsset, ArchivedAddClipFromAsset, ArchivedRequest},
     responces::Response,
     util::result::{EsotereelError, EsotereelResult, LockExt, MutexExt},
 };
@@ -741,17 +738,9 @@ fn add_clip_from_asset(
         store.effective_bool("clip.drop_fit_to_screen", false),
         canvas,
     )?;
-    // メディアソースのプロパティパスを、クリップ種別が宣言する能力
-    // （frame-provider / media-source）から逆引きする。ID をハードコードしない。
-    let media_source_path = loader_guard
-        .resolve_component_definition(&kind_id)
-        .ok()
-        .and_then(|definition| {
-            definition.member_path(
-                &ComponentCapability::FrameProvider,
-                &ComponentCapability::MediaSource,
-            )
-        });
+    // 文字列で渡されたアセット参照を確定させる葉は、スキーマの
+    // `asset-ref` 型宣言から解決する。
+    let asset_ref_paths = assets::resolve_asset_ref_paths(&loader_guard, &kind_id);
 
     let duration = {
         let timeline = project
@@ -772,7 +761,7 @@ fn add_clip_from_asset(
         duration,
         kind_id,
         outcome.properties,
-        media_source_path.as_ref(),
+        &asset_ref_paths,
         None,
     )?;
     Ok(())

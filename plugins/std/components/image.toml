@@ -11,7 +11,7 @@ properties = [
   { key = "media", label = "Media",
     kind = { type = "group" },
     fields = [
-      { key = "source", label = "Source", kind = { type = "asset-ref" }, default = "", capability = "media-source" },
+      { key = "source", label = "Source", kind = { type = "asset-ref" }, default = "" },
     ],
     capability = "frame-provider",
     default = { source = "" } },

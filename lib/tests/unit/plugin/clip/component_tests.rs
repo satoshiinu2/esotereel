@@ -206,10 +206,10 @@ fn capability_call_mappings() {
             fn_name: "handle_file_drop"
         }
     );
-    assert_eq!(
-        ComponentCapability::MediaSource.call(),
-        CapabilityCall::Marker
-    );
+    // media-source / media-offset-provider のような目印専用 capability は
+    // 廃止済み。未知の capability として読み込み時に弾かれる。
+    assert!(<ComponentCapability as std::str::FromStr>::from_str("media-source").is_err());
+    assert!(<ComponentCapability as std::str::FromStr>::from_str("media-offset-provider").is_err());
 }
 
 #[test]
@@ -579,7 +579,9 @@ script = "video.rhai"
     let mut ctx = PluginRenderContext::new(
         0,
         0.0,
+        60.0,
         Mat4::IDENTITY,
+        Arc::new(std::collections::HashMap::new()),
         Arc::new(DashMap::new()),
         Arc::new(DashMap::new()),
         Arc::new(MediaFetchCache::default()),

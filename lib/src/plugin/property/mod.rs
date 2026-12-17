@@ -102,10 +102,6 @@ component_capabilities! {
     Prefetchable: "prefetchable", CapabilityCall::Scheduler { fn_name: "prefetch", hook: ComponentHook::Prefetch };
     /// キーフレーム編集を提供する。
     Keyframeable: "keyframeable", CapabilityCall::Scheduler { fn_name: "get_keyframes", hook: ComponentHook::Process };
-    /// メディアソースファイルパスを提供する（マップ型プロパティのメンバーとして）。
-    MediaSource: "media-source", CapabilityCall::Marker;
-    /// メディアオフセット（ティック単位のソース時間オフセット）を提供する（マップ型プロパティのメンバーとして）。
-    MediaOffsetProvider: "media-offset-provider", CapabilityCall::Marker;
     /// ファイルのドロップ時に初期プロパティを生成する。
     FileDropHandler: "file-drop-handler", CapabilityCall::FileDrop { fn_name: "handle_file_drop" };
     /// クリップがタイムライン上で移動・左エッジ変更されたことを通知する。
@@ -135,8 +131,8 @@ pub struct PropertySchema {
     pub label: String,
     pub kind: FieldTypeKind,
     pub default: FieldValue,
-    /// このプロパティが提供する能力。一部のプロパティ（例: メディアソース、変換）は
-    /// コンポーネントの能力と紐付けられ、レンダラー等は能力からプロパティを参照する。
+    /// このプロパティが提供する能力。能力はコンポーネント側で宣言するのが
+    /// 基本で、プロパティ側の宣言は現行の本体コードでは参照されない。
     /// 設定スキーマなど能力に関係ないプロパティは None。
     #[serde(default)]
     pub capability: Option<ComponentCapability>,
@@ -195,19 +191,6 @@ impl PropertySchema {
             capability: None,
             settings_scope: None,
         }
-    }
-
-    /// グループ型プロパティのメンバーのうち、指定能力を宣言するメンバーの
-    /// ローカル名を逆引きする。メンバー自身が `capability` を宣言するため、
-    /// 存在しないメンバーを指すことはない。
-    pub fn member_key_by_capability(&self, capability: &ComponentCapability) -> Option<&str> {
-        let FieldTypeKind::Group { fields } = &self.kind else {
-            return None;
-        };
-        fields
-            .iter()
-            .find(|field| field.capability.as_ref() == Some(capability))
-            .map(|field| field.key.local_name())
     }
 
     /// グループ構造を「エディタ用の平坦な葉（leaf）一覧」に展開します。

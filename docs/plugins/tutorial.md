@@ -22,7 +22,7 @@ video クリップは、次のファイルの組み合わせでできていま�
 ポイントは 2 つです。
 
 1. **クリップ種別が `components` で構成コンポーネントを宣言する**こと。種別 `std:video` は `components = ["media", "transform", "video"]` と宣言し、プロパティと描画は media / transform が、合成は video が持ちます。コンポーネントは種別から独立した部品で、他の種別からも再利用できます
-2. **描画は capability ベース**であること。media コンポーネントは `frame-provider` を宣言し、Scheduler が標準関数 `render_frame` を media の props で呼びます。media は `[[requires]]` で transform に依存し、スクリプトは `ctx.get_video_texture()` でテクスチャを受け取り、`ctx.render_video(...)` で描画します。video コンポーネントは media と transform への依存を宣言する合成役です
+2. **描画は capability ベース**であること。media コンポーネントは `frame-provider` を宣言し、Scheduler が標準関数 `render_frame` を media の props で呼びます。media は `[[requires]]` で transform に依存し、スクリプトは自プロパティの `source` / `source_offset` と `ctx.clip_time()` / `ctx.tps()` から素材時刻を計算して `ctx.get_texture(...)` でテクスチャを受け取り、`ctx.render_video(...)` で描画します。video コンポーネントは media と transform への依存を宣言する合成役です
 
 ## 2. 新しいプラグインを作る
 
@@ -50,9 +50,10 @@ video クリップは、次のファイルの組み合わせでできていま�
    id = "mypack"
    name = "My Plugin Pack"
    version = "0.0.1"
+   permissions = ["media"]
    ```
 
-   `id` がすべての名前空間付き ID の接頭辞になります。
+   `id` がすべての名前空間付き ID の接頭辞になります。`ctx.get_texture` を使うため、`media` 権限の宣言が必要です。
 
 3. クリップ種別を宣言する（`clips/photo.toml`）
 
@@ -79,11 +80,10 @@ video クリップは、次のファイルの組み合わせでできていま�
      { key = "media", label = "Media",
        kind = { type = "group" },
        fields = [
-         { key = "source", label = "Source", kind = { type = "string" }, default = "", capability = "media-source" },
-         { key = "source_offset", label = "Source Offset", kind = { type = "string" }, default = "0", capability = "media-offset-provider" },
+         { key = "source", label = "Source", kind = { type = "asset-ref" }, default = "" },
+         { key = "source_offset", label = "Source Offset", kind = { type = "int" }, default = 0 },
        ],
-       capability = "frame-provider",
-       default = { source = "", source_offset = "0" } },
+       default = { source = "", source_offset = 0 } },
    ]
 
    [[components.requires]]
@@ -112,13 +112,18 @@ video クリップは、次のファイルの組み合わせでできていま�
    - 宣言した capability に対応する標準関数を実装します
 
    ```rhai
+   fn source_time(ctx, props) {
+       ctx.clip_time() + props[":#media"].source_offset.to_float() / ctx.tps()
+   }
+
    fn render_frame(ctx, props) {
-       let tex = ctx.get_video_texture();
+       let tex = ctx.get_texture(props[":#media"].source, source_time(ctx, props));
        let transform = props["photo-transform"];
        ctx.render_video(tex, transform.as_mat4());
    }
 
    fn prefetch(ctx, props) {
+       ctx.get_texture(props[":#media"].source, source_time(ctx, props));
    }
    ```
 
@@ -131,8 +136,8 @@ video クリップは、次のファイルの組み合わせでできていま�
 
 ## 3. よくあるつまずき
 
-- **クリップは追加できるが描画されない**: クリップ種別の `components` にメディア担当コンポーネントが含まれているか、そのコンポーネントが `frame-provider` を宣言しているか、標準関数 `render_frame` を実装しているかを確認してください
-- **スクリプトの関数が見つからないとエラーになる**: capability に対応する標準関数はすべて実装が必要です。使わない場合も `prefetch` のように空の関数を置いてください
+- **クリップは追加できるが描画されない**: クリップ種別の `components` にメディア担当コンポーネントが含まれているか、そのコンポーネントが `frame-provider` を宣言しているか、標準関数 `render_frame` を実装しているかを確認してください。あわせて、マニフェストに `media` 権限を宣言しているか、`source` が設定済みで解決できるアセットを指しているかも確認してください（未設定・未解決だと `get_texture` は `-1` を返します）
+- **スクリプトの関数が見つからないとエラーになる**: capability に対応する標準関数はすべて実装が必要です。使わない場合も空の関数を置いてください
 - **読み込み時に重複エラーになる**: ID は全プラグインを通じて一意です。クリップ種別・コンポーネント・プロパティキー・ツールバーボタンの重複を確認してください
 - **関数の重複エラーになる**: 同じ基準ディレクトリ（`components/` やプラグインルート）配下の `.rhai` ファイルはすべてマージされます。同名・同引数の関数の重複を避けてください
 - **`props` で宣言していない名前だとエラーになる**: `props` で参照できるのは、自コンポーネントのプロパティ（`:#` 形式）と `[[requires]]` で宣言した依存（依存先のローカル ID）だけです。自プロパティを裸の名前で引いた場合もエラーになります（`:#` 形式へ誘導されます）。他コンポーネントの値を使う場合は依存を宣言しているか、その依存先がクリップ種別の構成に含まれているかを確認してください。任意依存の有無は `props.has()` で確認できます

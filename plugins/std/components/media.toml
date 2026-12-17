@@ -8,10 +8,9 @@ properties = [
   { key = "media", label = "Media",
     kind = { type = "group" },
     fields = [
-      { key = "source", label = "Source", kind = { type = "asset-ref" }, default = "", capability = "media-source" },
-      { key = "source_offset", label = "Source Offset", kind = { type = "int" }, default = 0, capability = "media-offset-provider" },
+      { key = "source", label = "Source", kind = { type = "asset-ref" }, default = "" },
+      { key = "source_offset", label = "Source Offset", kind = { type = "int" }, default = 0 },
     ],
-    capability = "frame-provider",
     default = { source = "", source_offset = 0 } },
 ]
 

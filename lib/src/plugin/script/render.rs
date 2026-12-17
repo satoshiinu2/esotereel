@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     ops::Range,
     sync::{Arc, Mutex},
 };
@@ -10,12 +11,12 @@ use crate::{
     StreamState,
     decode::streamplayer::StreamPlayer,
     plugin::{PluginManifest, PluginPermission},
-    project::ids::{ClipId, ResourceId},
+    project::ids::{AssetRef, ClipId, ResourceId},
     render::{
         vertex::Vertex,
         video::{MediaFetchCache, builder::VertexBatch},
     },
-    util::result::{EsotereelError, LockExt, MutexExt},
+    util::result::MutexExt,
 };
 
 /// プラグインレンダリングコンテキストです。
@@ -26,13 +27,10 @@ use crate::{
 #[derive(Clone)]
 pub struct PluginRenderContext {
     clip_id: ClipId,
-    media_time: f64,
-    /// 静止画クリップか。真ならフレーム取得は素材時刻 0 固定・先読みなし。
-    /// `media_time` 自体はクリップ内時刻として進み続ける（シェーダの
-    /// `core:time` や Rhai の `ctx.media_time()` が凍らないため）。
-    static_frame: bool,
+    clip_time: f64,
+    tps: f64,
     base_transform: Mat4,
-    video_source: Option<String>,
+    asset_paths: Arc<HashMap<AssetRef, String>>,
 
     batches: Arc<Mutex<Vec<VertexBatch>>>,
     /// 未ロードで申告されたpath
@@ -46,18 +44,20 @@ pub struct PluginRenderContext {
 impl PluginRenderContext {
     pub fn new(
         clip_id: ClipId,
-        media_time: f64,
+        clip_time: f64,
+        tps: f64,
         base_transform: Mat4,
+        asset_paths: Arc<HashMap<AssetRef, String>>,
         path_to_stream: Arc<DashMap<String, StreamState>>,
         streams: Arc<DashMap<ResourceId, StreamPlayer>>,
         plugin_cache: Arc<MediaFetchCache>,
     ) -> Self {
         Self {
             clip_id,
-            media_time,
-            static_frame: false,
+            clip_time,
+            tps,
             base_transform,
-            video_source: None,
+            asset_paths,
             batches: Arc::new(Mutex::new(Vec::new())),
             requested_paths: Arc::new(Mutex::new(Vec::new())),
             path_to_stream,
@@ -66,19 +66,36 @@ impl PluginRenderContext {
         }
     }
 
-    pub fn media_time(&self) -> f64 {
-        self.media_time
+    /// クリップ内時刻（秒）。素材時刻への写像はコンポーネント側の仕事。
+    pub fn clip_time(&self) -> f64 {
+        self.clip_time
     }
 
-    pub fn set_static_frame(&mut self, static_frame: bool) {
-        self.static_frame = static_frame;
+    pub fn tps(&self) -> f64 {
+        self.tps
     }
 
-    pub fn set_video_source(&mut self, source: String) {
-        self.video_source = Some(source);
+    /// アセット参照と素材時刻からテクスチャを取るプリミティブ。
+    /// 未設定・未登録・Missing の参照は `-1`。
+    pub fn get_texture(
+        &mut self,
+        asset_ref: AssetRef,
+        start_seconds: f64,
+        lookahead_seconds: f64,
+    ) -> i64 {
+        if asset_ref.is_nil() {
+            return -1;
+        }
+        let Some(path) = self.asset_paths.get(&asset_ref).cloned() else {
+            log::warn!(
+                "asset `{asset_ref}` could not be resolved in the project asset registry, skipping"
+            );
+            return -1;
+        };
+        self.get_texture_at_path(&path, start_seconds, lookahead_seconds)
     }
 
-    pub fn get_texture(&mut self, path: &str, start_seconds: f64, lookahead_seconds: f64) -> i64 {
+    fn get_texture_at_path(&mut self, path: &str, start_seconds: f64, lookahead_seconds: f64) -> i64 {
         let range: Range<f64> = start_seconds..(start_seconds + lookahead_seconds.max(0.0));
 
         match self.path_to_stream.get(path).map(|s| *s) {
@@ -266,7 +283,7 @@ pub const DEFAULT_LOOKAHEAD_SECONDS: f64 = 1.0;
 
 /// 描画系 API をエンジンへ登録する。
 ///
-/// `get_texture` 等のメディア読み取りは `media` 権限がある場合だけ登録する。
+/// `get_texture` のメディア読み取りは `media` 権限がある場合だけ登録する。
 /// それ以外（変換・描画・時刻）は描画の本体として常時登録する。
 pub(crate) fn register_render_api(engine: &mut rhai::Engine, manifest: &PluginManifest) {
     super::props::register_props_api(engine);
@@ -299,27 +316,14 @@ pub(crate) fn register_render_api(engine: &mut rhai::Engine, manifest: &PluginMa
     if manifest.has_permission(PluginPermission::Media) {
         engine.register_fn(
             "get_texture",
-            |ctx: &mut PluginRenderContext, path: &str, start: f64, lookahead: f64| {
-                ctx.get_texture(path, start, lookahead)
+            |ctx: &mut PluginRenderContext, asset_ref: AssetRef, start: f64, lookahead: f64| {
+                ctx.get_texture(asset_ref, start, lookahead)
             },
         );
         engine.register_fn(
             "get_texture",
-            |ctx: &mut PluginRenderContext, path: &str, start: f64| {
-                ctx.get_texture(path, start, DEFAULT_LOOKAHEAD_SECONDS)
-            },
-        );
-        engine.register_fn(
-            "get_video_texture",
-            |ctx: &mut PluginRenderContext| -> Result<i64, Box<rhai::EvalAltResult>> {
-                let Some(source) = ctx.video_source.clone() else {
-                    return Ok(-1);
-                };
-                if ctx.static_frame {
-                    Ok(ctx.get_texture(&source, 0.0, 0.0))
-                } else {
-                    Ok(ctx.get_texture(&source, ctx.media_time(), DEFAULT_LOOKAHEAD_SECONDS))
-                }
+            |ctx: &mut PluginRenderContext, asset_ref: AssetRef, start: f64| {
+                ctx.get_texture(asset_ref, start, DEFAULT_LOOKAHEAD_SECONDS)
             },
         );
     }
@@ -337,7 +341,8 @@ pub(crate) fn register_render_api(engine: &mut rhai::Engine, manifest: &PluginMa
         },
     );
 
-    engine.register_fn("media_time", |ctx: &mut PluginRenderContext| {
-        ctx.media_time()
+    engine.register_fn("clip_time", |ctx: &mut PluginRenderContext| {
+        ctx.clip_time()
     });
+    engine.register_fn("tps", |ctx: &mut PluginRenderContext| ctx.tps());
 }
