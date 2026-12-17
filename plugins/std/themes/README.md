@@ -1,28 +1,38 @@
 # Built-in themes (std plugin)
 
-The built-in `dark.json` / `light.json` themes live here, in the std plugin,
+The built-in `dark.toml` / `light.toml` themes live here, in the std plugin,
 next to the other data the std plugin owns (`shaders/`, `components/` …).
-The std plugin holds only the color definitions (JSON). Reading, resolving
-and applying a theme — `QPalette`, the generated stylesheet, and the custom
-paint colors — is the Qt GUI's job (`gui/src/theme/Theme.*`); no Qt code
-lives in the plugin.
+The std plugin holds only the color definitions (TOML, like everything else
+in the plugin). Parsing the TOML and flattening the nested tables into
+dotted token names is the Rust GUI helper's job (`guihlp/src/theme.rs`, over
+FFI — the GUI has no TOML parser); resolving and applying a theme —
+`QPalette`, the generated stylesheet, and the custom paint colors — is the
+Qt GUI's job (`gui/src/theme/Theme.*`). No Qt code lives in the plugin.
 
 ## Format
 
-VSCode-style, one flat `colors` dictionary per file:
+TOML, one `[colors]` table per file. Base tokens sit directly under
+`[colors]`; semantic tokens nest in group tables, so no dotted key ever
+needs quoting:
 
-```json
-{
-  "name": "Dark",
-  "type": "dark",
-  "colors": {
-    "background": "#1e1e1e",
-    "accent": "#007acc",
-    "timeline.clip": "auto",
-    "timeline.playhead": "#ff5050"
-  }
-}
+```toml
+name = "Dark"
+type = "dark"
+
+[colors]
+background = "#1e1e1e"
+accent = "#007acc"
+
+[colors.timeline]
+clip = "auto"
+playhead = "#ff5050"
 ```
+
+The parser flattens nested tables into dotted token names
+(`[colors.timeline]` + `clip` → `timeline.clip`). Because of that, a token
+must not be both a leaf and a group: `timeline.clip` and
+`timeline.clip.border` cannot coexist. Keep the camelCase suffix style
+(`clipBorder`, `clipSelected`, …) for tokens in the same group.
 
 - `type` is `"dark"` or `"light"`. It decides the direction of the `auto`
   derivations (see below).
@@ -44,7 +54,7 @@ Base tokens (dotless — the ones a theme author normally edits):
 | `accent` | `QPalette::Highlight` / `Link`, selection |
 | `error` | playhead, drag-error colors |
 
-Semantic tokens (dotted — normally `"auto"`, derived in code from the base
+Semantic tokens (grouped under `[colors.timeline]` — normally `"auto"`, derived in code from the base
 tokens, so changing `accent` moves all of them at once):
 
 | Token | `auto` derivation |
@@ -74,11 +84,11 @@ applied). Resolution order (first hit wins):
 
 1. `ESOTEREEL_PLUGIN_DIR` (the same variable `main.cpp` passes to
    `ClientState`):
-   - `<dir>/themes/dark.json` (the variable points at the std plugin itself,
+   - `<dir>/themes/dark.toml` (the variable points at the std plugin itself,
      as in `scripts/smoke-test.sh`), or
-   - `<dir>/std/themes/dark.json` (the variable points at the plugins root,
+   - `<dir>/std/themes/dark.toml` (the variable points at the plugins root,
      as in `.vscode/launch.json` / `.zed/debug.json`), or
-   - `<dir>/std_plugins/std/themes/dark.json`.
+   - `<dir>/std_plugins/std/themes/dark.toml`.
 2. Next to the executable (development builds and AppImage layouts):
    `<exe>/../../plugins/std`, `<exe>/../plugins/std`, `<exe>/plugins/std`,
    `<exe>/std_plugins/std`, `<exe>/../../std_plugins/std`.
@@ -94,7 +104,8 @@ a theme error.
 ## Plugin UI (future)
 
 Plugin access to theme colors is deliberately out of scope for the first
-version (decided 2026-12-12): no Rhai `ctx.theme` API, no Rust-core theme
-plumbing. When plugin UI (QML panels) lands, it should reuse the same
+version (decided 2026-12-12): no Rhai `ctx.theme` API. The TOML parsing
+already lives on the Rust side (`guihlp`), but resolved colors are still
+GUI-only. When plugin UI (QML panels) lands, it should reuse the same
 tokens through the GUI's single accessor, `Theme::color(token)`, rather
 than inventing a second color system.

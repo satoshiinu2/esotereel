@@ -10,18 +10,22 @@ namespace esotereel::theme {
 // The `core:ui.theme` setting key (declared in lib/src/plugin/settings/registry.rs).
 inline constexpr const char *kSettingKey = "core:ui.theme";
 
-// One VSCode-style theme: a flat `colors` dictionary loaded from a JSON
-// file (plugins/std/themes/dark.json / light.json). Values are hex colors,
-// "auto", or omitted (= "auto"). `auto` values are derived in code from the
-// base tokens, so changing `accent` moves every derived token at once; a
-// hex value pins its token. QSS is never the source of truth: the resolved
-// colors feed QPalette, the generated stylesheet, and custom painting alike.
+// One theme: a `[colors]` table loaded from a TOML file
+// (plugins/std/themes/dark.toml / light.toml). Base tokens sit directly
+// under `[colors]`; semantic tokens nest in group tables
+// (`[colors.timeline]`), flattened to dotted names (`timeline.clip`) by
+// the Rust parser in guihlp. Values are hex colors, "auto", or omitted
+// (= "auto"). `auto` values are derived in code from the base tokens, so
+// changing `accent` moves every derived token at once; a hex value pins
+// its token. QSS is never the source of truth: the resolved colors feed
+// QPalette, the generated stylesheet, and custom painting alike.
 //
-// This class is deliberately free of any Rust/FFI dependency so the
-// resolver can be unit-tested on its own. Settings glue lives in
-// ThemeSettings.{h,cpp}. Plugin access to theme colors is out of scope for
-// the first version (see plugins/std/themes/README.md); when plugin UI
-// lands, it should read tokens through Theme::color().
+// Only parsing is delegated to Rust (the GUI has no TOML parser); the
+// resolver itself stays here so it can be unit-tested on its own.
+// Settings glue lives in ThemeSettings.{h,cpp}. Plugin access to theme
+// colors is out of scope for the first version (see
+// plugins/std/themes/README.md); when plugin UI lands, it should read
+// tokens through Theme::color().
 class Theme {
   public:
     // Built-in fallbacks used when no theme file can be loaded, so startup
@@ -29,11 +33,11 @@ class Theme {
     static Theme defaultDark();
     static Theme defaultLight();
 
-    // Loads a theme from a JSON file. Returns false and leaves this theme
+    // Loads a theme from a TOML file. Returns false and leaves this theme
     // unchanged when the file cannot be read or parsed.
     bool loadFromFile(const QString &path);
-    // Same, from JSON text (used by the unit test).
-    bool loadFromJson(const QByteArray &json);
+    // Same, from TOML text (used by the unit test).
+    bool loadFromToml(const QByteArray &toml);
 
     QString name() const {
         return m_name;
@@ -65,7 +69,7 @@ class Theme {
     static bool resolveDark(const QString &choice);
 
     // Finds the std plugin directory (the directory that contains
-    // themes/dark.json), or an empty string when none is found. Resolution
+    // themes/dark.toml), or an empty string when none is found. Resolution
     // order is documented in plugins/std/themes/README.md.
     static QString findStdPluginDir();
     static QString themeFilePath(const QString &stdPluginDir, bool dark);

@@ -1,12 +1,13 @@
 #include "theme/Theme.h"
 
+#include "esotereel_gui_helper.h"
+#include "ffi/StringView.h"
+
 #include <QApplication>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QStyle>
 #include <QStyleFactory>
 #include <QStyleHints>
@@ -140,37 +141,40 @@ QColor Theme::lifted(const QColor &color, int points, bool dark) {
     return result;
 }
 
-bool Theme::loadFromJson(const QByteArray &json) {
-    QJsonParseError error;
-    const QJsonDocument document = QJsonDocument::fromJson(json, &error);
-    if (error.error != QJsonParseError::NoError || !document.isObject()) {
-        qWarning() << "Theme: invalid theme JSON:" << error.errorString();
+bool Theme::loadFromToml(const QByteArray &toml) {
+    // Parsing and flattening nested [colors.*] tables into dotted token
+    // names happens in Rust (guihlp); this side only receives structured
+    // token/value pairs and resolves them.
+    auto result = esotereel_gui_helper::theme_parse_toml(StringView::fromQUtf8String(toml));
+    if (!result.is_ok) {
+        qWarning() << "Theme: invalid theme TOML:" << OwnedString::intoQString(result.value.err);
         return false;
     }
-    const QJsonObject root = document.object();
-    const QString type = root.value(QStringLiteral("type")).toString(QStringLiteral("dark"));
+    auto &parsed = result.value.ok;
+    for (std::size_t i = 0; i < parsed.warnings.len; ++i) {
+        qWarning() << "Theme:" << OwnedString::intoQString(parsed.warnings.ptr[i]);
+    }
+    parsed.warnings.free_fn(&parsed.warnings);
+
+    QString type = OwnedString::intoQString(parsed.theme_type);
+    if (type.isEmpty()) {
+        type = QStringLiteral("dark");
+    }
     if (type != QStringLiteral("dark") && type != QStringLiteral("light")) {
         qWarning() << "Theme: unknown theme type" << type << ", assuming dark";
     }
-    const QJsonValue colorsValue = root.value(QStringLiteral("colors"));
-    if (!colorsValue.isObject()) {
-        qWarning() << "Theme: missing or invalid \"colors\" object";
-        return false;
-    }
 
     QMap<QString, QString> rawColors;
-    const QJsonObject colors = colorsValue.toObject();
-    for (auto it = colors.constBegin(); it != colors.constEnd(); ++it) {
-        if (!it.value().isString()) {
-            qWarning() << "Theme: ignoring non-string color for token" << it.key();
-            continue;
-        }
-        rawColors.insert(it.key(), it.value().toString());
+    for (std::size_t i = 0; i < parsed.colors.len; ++i) {
+        rawColors.insert(OwnedString::intoQString(parsed.colors.ptr[i].token),
+                         OwnedString::intoQString(parsed.colors.ptr[i].value));
     }
+    parsed.colors.free_fn(&parsed.colors);
 
-    m_name = root.value(QStringLiteral("name")).toString(type == QStringLiteral("light")
-                                                            ? QStringLiteral("Light")
-                                                            : QStringLiteral("Dark"));
+    const QString name = OwnedString::intoQString(parsed.name);
+    m_name = name.isEmpty() ? (type == QStringLiteral("light") ? QStringLiteral("Light")
+                                                               : QStringLiteral("Dark"))
+                            : name;
     m_dark = type != QStringLiteral("light");
     m_rawColors = rawColors;
     m_resolved = false;
@@ -184,7 +188,7 @@ bool Theme::loadFromFile(const QString &path) {
         qWarning() << "Theme: cannot open theme file" << path;
         return false;
     }
-    return loadFromJson(file.readAll());
+    return loadFromToml(file.readAll());
 }
 
 QColor Theme::resolveToken(const QString &token, QMap<QString, QColor> &resolved) const {
@@ -377,7 +381,7 @@ bool Theme::resolveDark(const QString &choice) {
 
 QString Theme::findStdPluginDir() {
     const auto hasThemes = [](const QString &stdDir) {
-        return QFile::exists(QDir(stdDir).filePath(QStringLiteral("themes/dark.json")));
+        return QFile::exists(QDir(stdDir).filePath(QStringLiteral("themes/dark.toml")));
     };
     const auto check = [&hasThemes](const QString &candidate) -> QString {
         if (!candidate.isEmpty() && hasThemes(candidate)) {
@@ -434,7 +438,7 @@ QString Theme::findStdPluginDir() {
 
 QString Theme::themeFilePath(const QString &stdPluginDir, bool dark) {
     return QDir(stdPluginDir).filePath(
-        QStringLiteral("themes/%1.json").arg(dark ? QStringLiteral("dark") : QStringLiteral("light")));
+        QStringLiteral("themes/%1.toml").arg(dark ? QStringLiteral("dark") : QStringLiteral("light")));
 }
 
 Theme &Theme::instance() {

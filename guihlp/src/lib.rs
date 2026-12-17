@@ -18,6 +18,7 @@ pub mod commands;
 pub mod logger;
 pub mod render;
 pub mod settings;
+pub mod theme;
 
 #[repr(C)]
 pub struct GuiCallbacks {

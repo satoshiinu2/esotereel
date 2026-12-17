@@ -18,6 +18,7 @@ pub mod requests;
 pub mod result;
 pub mod state;
 pub mod stringview;
+pub mod theme;
 pub mod toolbar;
 pub mod wgpuutil;
 

@@ -15,18 +15,36 @@ class ThemeTest : public QObject {
   private slots:
     void hexWinsOverAuto() {
         Theme theme;
-        QVERIFY(theme.loadFromJson(R"({"name": "T", "type": "dark", "colors": {
-            "background": "#1e1e1e", "surface": "#252526", "foreground": "#cccccc",
-            "muted": "#6e6e6e", "accent": "#007acc", "error": "#f44747",
-            "timeline.clip": "#ff0000"}})"));
+        QVERIFY(theme.loadFromToml(R"(name = "T"
+type = "dark"
+
+[colors]
+background = "#1e1e1e"
+surface = "#252526"
+foreground = "#cccccc"
+muted = "#6e6e6e"
+accent = "#007acc"
+error = "#f44747"
+
+[colors.timeline]
+clip = "#ff0000"
+)"));
         QCOMPARE(theme.color("timeline.clip"), QColor("#ff0000"));
     }
 
     void autoDerivesFromAccent() {
         Theme theme;
-        QVERIFY(theme.loadFromJson(R"({"name": "T", "type": "dark", "colors": {
-            "background": "#1e1e1e", "surface": "#252526", "foreground": "#cccccc",
-            "muted": "#6e6e6e", "accent": "#007acc", "error": "#f44747"}})"));
+        QVERIFY(theme.loadFromToml(R"(name = "T"
+type = "dark"
+
+[colors]
+background = "#1e1e1e"
+surface = "#252526"
+foreground = "#cccccc"
+muted = "#6e6e6e"
+accent = "#007acc"
+error = "#f44747"
+)"));
         const QColor clip = theme.color("timeline.clip");
         const QColor accent = theme.color("accent");
         QVERIFY(clip.isValid());
@@ -38,31 +56,65 @@ class ThemeTest : public QObject {
 
     void lightThemeLiftsDownward() {
         Theme theme;
-        QVERIFY(theme.loadFromJson(R"({"name": "T", "type": "light", "colors": {
-            "background": "#ffffff", "surface": "#f3f3f3", "foreground": "#333333",
-            "muted": "#8a8a8a", "accent": "#007acc", "error": "#e51400"}})"));
+        QVERIFY(theme.loadFromToml(R"(name = "T"
+type = "light"
+
+[colors]
+background = "#ffffff"
+surface = "#f3f3f3"
+foreground = "#333333"
+muted = "#8a8a8a"
+accent = "#007acc"
+error = "#e51400"
+)"));
         const QColor clip = theme.color("timeline.clip");
         QVERIFY(clip.lightnessF() < theme.color("accent").lightnessF());
     }
 
     void invalidValueFallsBackToAuto() {
         Theme broken;
-        QVERIFY(broken.loadFromJson(R"({"name": "T", "type": "dark", "colors": {
-            "background": "#1e1e1e", "surface": "#252526", "foreground": "#cccccc",
-            "muted": "#6e6e6e", "accent": "#007acc", "error": "#f44747",
-            "timeline.clip": "not-a-color"}})"));
+        QVERIFY(broken.loadFromToml(R"(name = "T"
+type = "dark"
+
+[colors]
+background = "#1e1e1e"
+surface = "#252526"
+foreground = "#cccccc"
+muted = "#6e6e6e"
+accent = "#007acc"
+error = "#f44747"
+
+[colors.timeline]
+clip = "not-a-color"
+)"));
         Theme plain;
-        QVERIFY(plain.loadFromJson(R"({"name": "T", "type": "dark", "colors": {
-            "background": "#1e1e1e", "surface": "#252526", "foreground": "#cccccc",
-            "muted": "#6e6e6e", "accent": "#007acc", "error": "#f44747"}})"));
+        QVERIFY(plain.loadFromToml(R"(name = "T"
+type = "dark"
+
+[colors]
+background = "#1e1e1e"
+surface = "#252526"
+foreground = "#cccccc"
+muted = "#6e6e6e"
+accent = "#007acc"
+error = "#f44747"
+)"));
         QCOMPARE(broken.color("timeline.clip"), plain.color("timeline.clip"));
     }
 
     void missingTokenIsAuto() {
         Theme theme;
-        QVERIFY(theme.loadFromJson(R"({"name": "T", "type": "dark", "colors": {
-            "background": "#1e1e1e", "surface": "#252526", "foreground": "#cccccc",
-            "muted": "#6e6e6e", "accent": "#007acc", "error": "#f44747"}})"));
+        QVERIFY(theme.loadFromToml(R"(name = "T"
+type = "dark"
+
+[colors]
+background = "#1e1e1e"
+surface = "#252526"
+foreground = "#cccccc"
+muted = "#6e6e6e"
+accent = "#007acc"
+error = "#f44747"
+)"));
         QCOMPARE(theme.color("timeline.playhead"), theme.color("error"));
         QCOMPARE(theme.color("timeline.selection").alpha(), 64);
         QCOMPARE(theme.color("timeline.clipDragging").alpha(), 51);
@@ -91,7 +143,7 @@ class ThemeTest : public QObject {
 
     void loadsBundledDarkThemeFromFile() {
         const QString path = QFileInfo(QString::fromLatin1(__FILE__)).absolutePath() +
-                             "/../../plugins/std/themes/dark.json";
+                             "/../../plugins/std/themes/dark.toml";
         Theme theme;
         QVERIFY(theme.loadFromFile(path));
         QCOMPARE(theme.name(), QStringLiteral("Dark"));
