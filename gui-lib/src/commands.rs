@@ -153,7 +153,7 @@ impl CommandQueue {
     ) -> anyhow::Result<()> {
         let loader = state.plugin_loader.read_or_err()?;
 
-        let kind_id = media_clip_kind_id(&loader)?;
+        let kind_id = dummy_clip_kind_id(&loader)?;
 
         let property_schema = loader
             .get_clip_properties(&kind_id)
@@ -184,10 +184,7 @@ impl CommandQueue {
         layer_id: LayerId,
         source_path: &str,
     ) -> anyhow::Result<()> {
-        let loader = state.plugin_loader.read_or_err()?;
-        let kind_id = media_clip_kind_id(&loader)?;
-        drop(loader);
-
+        // kind はサーバーが素材を判別して決める（kind_id: None）。
         // アセット参照（UUID）はクライアントが採番し、サーバーへの参照登録と
         // クライアント側レジストリへの登録を対にする。こうするとサーバーが
         // クリップに持たせる参照とクライアントがプレビュー描画で解決する参照が
@@ -209,7 +206,7 @@ impl CommandQueue {
                 layer_id,
                 position,
                 duration: 50,
-                kind_id,
+                kind_id: None,
             }),
         });
 
@@ -232,10 +229,7 @@ impl CommandQueue {
         layer_id: LayerId,
         asset_id: AssetRef,
     ) -> anyhow::Result<()> {
-        let loader = state.plugin_loader.read_or_err()?;
-        let kind_id = media_clip_kind_id(&loader)?;
-        drop(loader);
-
+        // kind はサーバーが素材を判別して決める（kind_id: None）。
         let project_arc = state.project_arc();
         let project_guard = project_arc.read_or_err()?;
         let project = project_guard
@@ -252,7 +246,7 @@ impl CommandQueue {
                 layer_id,
                 position,
                 duration: 50,
-                kind_id,
+                kind_id: None,
             }),
         });
 
@@ -307,11 +301,18 @@ impl CommandQueue {
     }
 }
 
-/// メディアクリップの種別 ID を、`FrameProvider` 能力を持つコンポーネントを
-/// 含む種別として PluginLoader から解決します（AGENTS.md 第9条）。
-fn media_clip_kind_id(loader: &PluginLoader) -> anyhow::Result<NamespacedID> {
+/// 素材なしのダミークリップ追加で使う種別 ID です。
+///
+/// 素材がある場合はサーバーが `accepts` 式で判別しますが、ダミーには
+/// 判別材料がありません。種別選択 UI ができるまでは、静止画
+/// （`StaticFrameProvider`）を除く `FrameProvider` 種別を使います
+/// （従来の動画クリップ追加と同じ挙動）。
+fn dummy_clip_kind_id(loader: &PluginLoader) -> anyhow::Result<NamespacedID> {
     loader
-        .find_clip_kind_by_capability(&ComponentCapability::FrameProvider)
+        .find_clip_kind_by_capability(
+            &ComponentCapability::FrameProvider,
+            &[ComponentCapability::StaticFrameProvider],
+        )
         .ok_or_else(|| {
             anyhow::anyhow!("no clip kind has a component with the frame-provider capability")
         })

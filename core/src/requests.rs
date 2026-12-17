@@ -6,10 +6,15 @@ use std::{
 
 use esotereel_lib::{
     StreamState,
-    decode::videostreamer::VideoStreamer,
+    decode::{
+        probe::{asset_facts, probe_media},
+        videostreamer::VideoStreamer,
+    },
     plugin::{
         NamespacedID, PluginLoader,
         clip::component::{ComponentCapability, Scheduler},
+        property::value::FieldValue,
+        settings::SettingsStore,
     },
     project::{
         Project, Resolution, TimelineTick,
@@ -211,7 +216,7 @@ pub fn on_request_receive(
                         &loader_arc,
                         &add_clip,
                         path_str,
-                        store.effective_bool("clip.drop_fit_to_screen", false),
+                        &store,
                     )?;
                     clip_added = true;
                 }
@@ -305,7 +310,7 @@ pub fn on_request_receive(
                         &loader_arc,
                         &add_clip,
                         source,
-                        store.effective_bool("clip.drop_fit_to_screen", false),
+                        &store,
                     )?;
                     clip_added = true;
                 }
@@ -678,17 +683,51 @@ fn deserialize_add_clip(
     }
 }
 
+/// ユーザー上書き設定（`core:media.kind_overrides`）を式→kind ID の列にします。
+fn kind_overrides(store: &SettingsStore) -> Vec<(String, String)> {
+    match store.effective_value("core:media.kind_overrides") {
+        Some(FieldValue::Map(entries)) => entries
+            .into_iter()
+            .filter_map(|(expression, value)| match value {
+                FieldValue::String(kind_id) => Some((expression, kind_id)),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// FileDropHandler で初期プロパティを生成し、アセットを指すクリップを追加する。
+///
+/// kind が明示されていない場合は、素材をプローブして `accepts` 式で
+/// 判別します（ドロップ経路とアセットパネル経路はどちらもここを通るため、
+/// 判別は1箇所に集まります）。判別できない素材はエラーとして返し、
+/// 黙って別の kind にはしません。
 fn add_clip_from_asset(
     project: &mut Project,
     loader_arc: &Arc<RwLock<PluginLoader>>,
     add_clip: &AddClipFromAsset,
     source_path: &str,
-    fit_to_screen: bool,
+    store: &SettingsStore,
 ) -> anyhow::Result<()> {
     const FALLBACK_CLIP_DURA_SEC: f64 = 10.0;
 
     let loader_guard = loader_arc.read_or_err()?;
+    // 判別とハンドラで同じプローブ結果を使う（二重プローブ回避）。
+    let media = probe_media(Path::new(source_path));
+    let kind_id = match &add_clip.kind_id {
+        Some(kind_id) => kind_id.clone(),
+        None => {
+            let facts = asset_facts(Path::new(source_path), media.as_ref());
+            let selection = loader_guard.select_clip_kind(&facts, &kind_overrides(store))?;
+            log::info!(
+                "clip kind for `{source_path}`: {} ({})",
+                selection.kind_id.full(),
+                selection.reason
+            );
+            selection.kind_id
+        }
+    };
     // ドロップ先タイムラインの解像度をキャンバスとして渡す。
     let canvas = project
         .timeline_ref(add_clip.timeline_id)
@@ -696,15 +735,16 @@ fn add_clip_from_asset(
         .unwrap_or_default();
     let outcome = Scheduler::new().file_drop_properties(
         &loader_guard,
-        &add_clip.kind_id,
+        &kind_id,
         source_path,
-        fit_to_screen,
+        media,
+        store.effective_bool("clip.drop_fit_to_screen", false),
         canvas,
     )?;
     // メディアソースのプロパティパスを、クリップ種別が宣言する能力
     // （frame-provider / media-source）から逆引きする。ID をハードコードしない。
     let media_source_path = loader_guard
-        .resolve_component_definition(&add_clip.kind_id)
+        .resolve_component_definition(&kind_id)
         .ok()
         .and_then(|definition| {
             definition.member_path(
@@ -730,7 +770,7 @@ fn add_clip_from_asset(
         add_clip.layer_id,
         add_clip.position,
         duration,
-        add_clip.kind_id.clone(),
+        kind_id,
         outcome.properties,
         media_source_path.as_ref(),
         None,
@@ -763,3 +803,7 @@ pub fn send_failed(state: &ServerState, client_id: ClientId, context: &str, erro
         },
     );
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/requests_tests.rs"]
+mod tests;

@@ -18,7 +18,10 @@ pub struct AddClipFromAsset {
     pub layer_id: LayerId,
     pub position: TimelineTick,
     pub duration: TimelineTick,
-    pub kind_id: NamespacedID,
+    /// クリップ種別。`None` ならサーバーが素材を判別して決めます
+    /// （kind の `accepts` 式＋ユーザー上書き設定）。明示指定は
+    /// 判別を経由しない追加経路のために残します。
+    pub kind_id: Option<NamespacedID>,
 }
 
 /// クライアントからサーバーへ送信されるリクエストの種類です。

@@ -4,7 +4,7 @@ use anyhow::{Context, bail};
 use rhai::Dynamic;
 use serde::{Deserialize, Serialize};
 
-use crate::decode::probe::probe_media;
+use crate::decode::probe::MediaInfo;
 use crate::plugin::property::path::PropertyPath;
 pub use crate::plugin::property::{
     CapabilityCall, ComponentCapability, PropertyKey, PropertySchema,
@@ -665,8 +665,9 @@ impl Scheduler {
     /// FileDropHandler を実行し、戻り値を初期プロパティとして適用します。
     ///
     /// ハンドラにはパスだけでなく素材の寸法・長さと配置設定を持つ
-    /// `FileDropContext` を渡します。メディア情報のプローブは `media`
-    /// 権限がある場合だけ行い、無い場合は寸法・長さが `()` になります。
+    /// `FileDropContext` を渡します。`media` は呼び出し側が判別用に
+    /// プローブ済みの情報で、`media` 権限が無いプラグインには渡しません
+    /// （寸法・長さが `()` になります）。
     /// `canvas` はドロップ先タイムラインの解像度です。クリップ長は
     /// プロパティではないため、ハンドラが `ctx.set_clip_duration` で
     /// 指定した秒数を結果に含めて返します（tick への変換はタイムラインの
@@ -676,6 +677,7 @@ impl Scheduler {
         loader: &PluginLoader,
         kind_id: &NamespacedID,
         source_path: &str,
+        media: Option<MediaInfo>,
         fit_to_screen: bool,
         canvas: Resolution,
     ) -> anyhow::Result<FileDropOutcome> {
@@ -710,7 +712,6 @@ impl Scheduler {
             .plugin_engine(handler.id.plugin_id())
             .ok_or_else(|| anyhow::anyhow!("plugin `{}` not found", handler.id.plugin_id()))?;
         let media = if loader.plugin_allows(handler.id.plugin_id(), PluginPermission::Media) {
-            let media = probe_media(std::path::Path::new(source_path));
             if media.is_none() {
                 log::warn!(
                     "could not probe media info for dropped file `{source_path}`; \

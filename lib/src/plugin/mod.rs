@@ -1230,26 +1230,54 @@ impl PluginLoader {
         self.component_registry.by_capability(capability)
     }
 
-    /// 指定 `Capability` を持つコンポーネントを含むクリップ種別を返します。
+    /// 指定 `Capability` を持つコンポーネントを含み、`excluded` の能力を
+    /// 持つコンポーネントを含まないクリップ種別を返します。
     ///
-    /// 複数の種別が該当する場合は ID の辞書順で最小のものを返し、選択を
-    /// 決定的にします。該当する種別が無ければ `None` を返します。
+    /// 素材判別（`select_clip_kind`）とは別に、素材なしで種別を1つ選ぶ
+    /// 場面（ダミークリップ追加）用です。複数の種別が該当する場合は ID の
+    /// 辞書順で最小のものを返し、選択を決定的にします。該当する種別が
+    /// 無ければ `None` を返します。
     pub fn find_clip_kind_by_capability(
         &self,
         capability: &ComponentCapability,
+        excluded: &[ComponentCapability],
     ) -> Option<NamespacedID> {
         self.clip_kinds
             .iter()
             .filter(|(_, kind)| {
-                kind.components.iter().any(|component_id| {
-                    self.component_registry
-                        .get(component_id)
-                        .is_some_and(|component| component.capabilities.contains(capability))
-                })
+                let mut has_capability = false;
+                for component_id in &kind.components {
+                    let Some(component) = self.component_registry.get(component_id) else {
+                        continue;
+                    };
+                    if component.capabilities.contains(capability) {
+                        has_capability = true;
+                    }
+                    if excluded
+                        .iter()
+                        .any(|excluded| component.capabilities.contains(excluded))
+                    {
+                        return false;
+                    }
+                }
+                has_capability
             })
             .map(|(id, _)| id)
             .min_by(|a, b| a.full().cmp(b.full()))
             .cloned()
+    }
+
+    /// 素材の事実からクリップ種別を判別します。
+    ///
+    /// 各 kind の `accepts` 式を評価し、スコアで競ります。ユーザー上書き
+    /// （式文字列 → kind ID 文字列）はスコア競合の前に評価します。
+    /// 同点・不一致・上書きの不備はエラーです（辞書順では決めません）。
+    pub fn select_clip_kind(
+        &self,
+        facts: &crate::plugin::clip::accepts::AssetFacts,
+        overrides: &[(String, String)],
+    ) -> anyhow::Result<crate::plugin::clip::accepts::KindSelection> {
+        crate::plugin::clip::accepts::select_clip_kind(self.clip_kinds.iter(), facts, overrides)
     }
 
     /// 全設定スキーマへのスライス参照を返します。

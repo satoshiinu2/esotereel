@@ -249,6 +249,23 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             core_backed: true,
         },
         SettingKeyInfo {
+            // 素材判別のユーザー上書き。式（accepts と同じ言語）→ kind ID。
+            // 判別はサーバー（core）が行うため、core が読める組み込みキー
+            // として宣言し、プロジェクト層でも効く Overridable にする。
+            // GUI の設定ダイアログでは Map 型は読み取り専用表示のため、
+            // 当面は settings.toml の手書きで設定する。
+            key: "core:media.kind_overrides".to_string(),
+            scope: SettingScope::Overridable,
+            kind: FieldTypeKind::Map {
+                value_kind: Box::new(FieldTypeKind::String),
+                known_keys: None,
+            },
+            default_value: Some(FieldValue::Map(Default::default())),
+            category: vec!["Clip".to_string()],
+            label: "Media kind overrides".to_string(),
+            core_backed: false,
+        },
+        SettingKeyInfo {
             key: "clip.drop_fit_to_screen".to_string(),
             scope: SettingScope::Overridable,
             kind: FieldTypeKind::Bool,
