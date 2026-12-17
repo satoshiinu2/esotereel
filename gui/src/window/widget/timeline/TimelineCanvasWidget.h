@@ -100,13 +100,7 @@ class TimelineCanvasWidget : public QWidget {
     Timeline getTimeline(Project &project);
     void markRowsDirty();
 
-    // ツールバー(Builtinボタン)から呼ぶための薄いラッパー。
-    void addLayerAtRoot() {
-        this->addLayer(std::nullopt, std::nullopt);
-    }
-    void addFolderAtRoot() {
-        this->addFolder(std::nullopt, std::nullopt);
-    }
+    // アクションのホスト効果から呼ぶための薄いラッパー。
     void zoomBy(float_t factor) {
         this->zoom = std::clamp(this->zoom * factor, 0.1f, 10.0f);
         update();
@@ -238,14 +232,7 @@ class TimelineCanvasWidget : public QWidget {
     void checkEdgeScroll(const QPoint &mousePos, const QRect &r);
 
     // context menu (context.cpp)
-    void buildLayerContextMenu(const Project &project, QMenu &menu, const QPoint &local);
-    void addLayer(std::optional<uint64_t> parentLayerId, std::optional<uint32_t> insertIndex);
-    void addFolder(std::optional<uint64_t> parentLayerId, std::optional<uint32_t> insertIndex);
-    void addClipAt(const QPoint &local);
-    // 指定クリップ（選択中クリップ等）のうち再生位置を内側に含むものを分割する。
-    void splitClipsAtPlayhead(const std::vector<ClipId> &clipIds);
     void setTimelineResolution();
-    void debugProjectLog();
     bool handleFolderLabelClick(const Project &project, const QPoint &local);
 
     // other functions (TimelineCanvasWidget.cpp)

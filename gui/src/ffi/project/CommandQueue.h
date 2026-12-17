@@ -50,11 +50,6 @@ class CommandQueue {
     void resizeClips(const Project &project, TimelineId timelineId, const std::vector<ClipId> &clipIds, bool leftEdge,
                      int64_t frameDelta) noexcept;
 
-    // 選択中クリップのうち splitPosition を内側に含むものを分割する。
-    // 対象が無い場合はエラー（呼び出し側でログに出す）。
-    Result<void> splitClips(const Project &project, TimelineId timelineId, const std::vector<ClipId> &clipIds,
-                            TimelineTick splitPosition) noexcept;
-
     Result<void> addClipAt(TimelineId timelineIdx, TimelineTick position, uint64_t layerId) noexcept;
     Result<void> addVideoClipAt(TimelineId timelineIdx, TimelineTick position, uint64_t layerId, const std::string &sourcePath) noexcept;
     Result<void> addClipFromAssetAt(TimelineId timelineIdx, TimelineTick position, uint64_t layerId,

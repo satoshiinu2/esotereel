@@ -30,12 +30,6 @@ void CommandQueue::resizeClips(const Project &project, TimelineId timelineId, co
                                                   leftEdge, frameDelta);
 }
 
-Result<void> CommandQueue::splitClips(const Project &project, TimelineId timelineId,
-                                      const std::vector<ClipId> &clipIds, TimelineTick splitPosition) noexcept {
-    return Result<void>(esotereel_gui_helper::req_cmd_clips_split(ptr_queue, project, timelineId, clipIds.data(),
-                                                                  clipIds.size(), splitPosition));
-}
-
 Result<void> CommandQueue::addClipAt(TimelineId timelineId, TimelineTick position, LayerId layerId) noexcept {
     return Result<void>(
         esotereel_gui_helper::req_cmd_add_clip_dummy(ptr_queue, ptr_state, timelineId, position, layerId));
