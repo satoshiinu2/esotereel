@@ -21,7 +21,7 @@ namespace esotereel::window {
 inline constexpr char kAssetRefMimeType[] = "application/x-esotereel-asset-ref";
 
 // サーバーから同期されたアセット一覧を表示するドックパネル。
-// 一覧の実データは guihlp 側の同期済みアセット表で、このパネルは
+// 一覧の実データは esotereel_gui_lib 側の同期済みアセット表で、このパネルは
 // reload() のたびに読み直して表示するだけ。変更（名前変更・削除・
 // 再リンク）は要求として送り、結果は次の同期で反映される。
 class AssetsPanel : public QWidget {
@@ -47,6 +47,9 @@ class AssetsPanel : public QWidget {
     void onRemoveClicked();
     void onRelinkClicked();
     void onConvertClicked();
+    void onFindMissingClicked();
+    // 再発見検索の結果が届いていたら取り出して表示する。
+    void consumeSearchResult();
 
     // テーブル上も含めたドロップ処理の共通実装。パネル自身のアセット
     // 参照ドラッグ（kAssetRefMimeType）は対象外で、ローカルファイルの
@@ -68,7 +71,9 @@ class AssetsPanel : public QWidget {
     QPushButton *removeButton;
     QPushButton *relinkButton;
     QPushButton *convertButton;
+    QPushButton *findMissingButton;
     bool dropHighlighted = false;
+    bool showingSearchResult = false;
 };
 
 } // namespace esotereel::window

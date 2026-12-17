@@ -29,12 +29,15 @@ Esotereel は GUI スレッド・ネットワークスレッド・レンダー�
 
 1. Project RwLock（`Arc<RwLock<Option<Project>>>` の read / write）
 2. PluginLoader RwLock（`Arc<RwLock<PluginLoader>>`）
-3. histories Mutex（core の `Mutex<HashMap<TimelineId, HistoryStack>>`）
-4. ストア／補助ロック（guihlp の settings / toolbar RwLock、
+3. AssetRegistry Mutex（プロジェクト共有の `SharedAssetRegistry`。
+   チャンク読み込み時のレガシー変換フックが Project ロック保持中に
+   取得する。PluginLoader とは同時保持しない）
+4. histories Mutex（core の `Mutex<HashMap<TimelineId, HistoryStack>>`）
+5. ストア／補助ロック（esotereel_gui_lib の settings / toolbar RwLock、
    `async_error` Mutex、core の uploads Mutex）
-5. ネットワーク内部 RwLock（`tx`、`clients`、`client_views` 等）
+6. ネットワーク内部 RwLock（`tx`、`clients`、`client_views` 等）
 
-逆順の取得は禁止。4 のロックは原則として単独で短時間だけ取得し、
+逆順の取得は禁止。5 のロックは原則として単独で短時間だけ取得し、
 1〜3 を保持したまま取得しない。特に GUI 側は Project の read ガード
 （C++ `Project` RAII）を保持したまま、他のロックを取る FFI
 （設定取得、クリップの共通フィールド取得など）を呼んではならない。
@@ -48,9 +51,10 @@ Project の write を取る処理（レスポンス適用など）とサイク�
 - GUI コールバック（`GuiCallbacks` の関数ポインタ呼び出し）
 - ネットワーク送信（`network.send` / `send_to_many` 等）
 - プラグインスクリプトの実行（Rhai の `call` / `call_script`）
-  - スクリプトは `PluginActionContext::set_clip_property` 経由で
-    Project の write ロックを取りうるため、Loader ロック保持中の
-    実行も禁止する
+  - スクリプトは `ctx.project.request_*` 経由でリクエストを積むだけで、
+    Project の write ロックは直接取らない。リクエストの実行はスクリプト
+    終了後にホストが行う。`ctx.get_property` は Project の read ロックを
+    取るため、Loader ロック保持中の実行も引き続き禁止する
   - `script_engine` は `Arc` なので、クローンを取り出せばどのロックも
     保持せずに実行できる
 - デコード等の重い処理（`StreamPlayer::process_packet` 等）

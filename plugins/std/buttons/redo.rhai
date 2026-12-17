@@ -1,3 +1,3 @@
 fn toolbar_redo(ctx) {
-    ctx.network.redo();
+    ctx.project.request_redo();
 }

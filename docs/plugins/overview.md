@@ -71,10 +71,13 @@ permissions = ["media", "history"]
 | 権限 | 許可される API |
 |------|----------------|
 | `media` | `ctx.get_texture` / `ctx.get_video_texture`（メディアファイルの読み取り） |
-| `property_write` | `ctx.set_property`（対象は自プラグインのコンポーネントが所有するプロパティのみ） |
-| `history` | `ctx.network.undo` / `ctx.network.redo` |
+| `edit` | `ctx.project.request_clips_move` / `request_clips_resize` / `request_add_clip` / `request_add_layer` / `request_add_folder` / `request_set_timeline_resolution`（プロジェクトの構造変更） |
+| `property_write` | `ctx.project.request_set_clip_property_value` / `request_set_shader_stack_property_value` / `request_set_clip_shader_stack`（対象は自プラグインのコンポーネントが所有するプロパティのみ） |
+| `history` | `ctx.project.request_undo` / `ctx.project.request_redo` |
 | `cross_plugin` | `property_write` の対象を他プラグインのプロパティまで広げます |
 | `*` | 全ての権限（将来追加される権限も含みます） |
+
+構造変更系の `request_*` は `edit` 権限でゲートします。GUI の同じ操作と等価でサーバー側のコマンド実行と履歴記録を通るとはいえ、プロジェクトの形を変える操作なので無宣言では使えません。
 
 未知の権限名を書くとマニフェストの読み込みが失敗し、そのプラグインは読み込まれません。
 

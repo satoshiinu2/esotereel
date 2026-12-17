@@ -1007,22 +1007,27 @@ dependencies = [
 ]
 
 [[package]]
-name = "esotereel_gui_helper"
+name = "esotereel_gui_lib"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bytecheck",
  "colored",
  "dashmap",
  "esotereel_core",
  "esotereel_lib",
- "glam",
  "log",
- "paste",
  "rkyv",
  "tokio",
  "toml",
- "uuid",
+]
+
+[[package]]
+name = "esotereel_gui_lib_c"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "esotereel_gui_lib",
+ "rkyv",
 ]
 
 [[package]]

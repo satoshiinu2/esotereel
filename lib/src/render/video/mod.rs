@@ -7,7 +7,7 @@ use ffmpeg::util::frame::video::Video;
 
 use crate::{
     StreamState,
-    project::ids::ClipId,
+    project::ids::{ClipId, ResourceId},
     render::{RenderContext, wgpuutil::WGpuUtil},
 };
 
@@ -86,7 +86,7 @@ pub(crate) fn update_timline_clips_texture(util: &mut WGpuUtil, ctx: &RenderCont
 ///
 /// テクスチャが未作成またはサイズが変更された場合は再作成し、その後
 /// キュー経由でフレームデータをコピーします。
-fn ensure_and_update_texture(util: &mut WGpuUtil, resource_id: u32, frame: &Video) {
+fn ensure_and_update_texture(util: &mut WGpuUtil, resource_id: ResourceId, frame: &Video) {
     let (width, height) = (frame.width(), frame.height());
     let mut should_recreate = false;
 
