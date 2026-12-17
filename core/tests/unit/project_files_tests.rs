@@ -12,9 +12,9 @@ use esotereel_lib::{
 };
 
 #[test]
-fn convert_legacy_media_sources_rewrites_string_sources_via_plugin_definitions() {
+fn convert_legacy_media_sources_rewrites_string_sources_via_schema_types() {
     // 旧形式プロジェクトを開くときの変換ドライバの契約:
-    // クリップ種別の能力宣言から source のパスを解決し、文字列 source を
+    // クリップ種別スキーマの asset-ref 型宣言から source のパスを解決し、文字列 source を
     // 登録したうえで AssetRef 値へ変換する。変換は冪等。
     let mut loader = PluginLoader::new();
     loader
@@ -164,13 +164,7 @@ fn legacy_sources_convert_when_chunk_loads_lazily() {
 fn asset_in_use_is_conservative_while_chunks_are_unloaded() {
     use esotereel_lib::project::save::{load_project, save_project};
 
-    let mut loader = PluginLoader::new();
-    loader
-        .load_additional_plugin(std::path::Path::new(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../plugins/std"
-        )))
-        .unwrap();
+    // 使用中判定はプロパティ値の型走査なので、プラグイン定義は要らない。
 
     let mut project = Project::new();
     let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
@@ -187,14 +181,29 @@ fn asset_in_use_is_conservative_while_chunks_are_unloaded() {
     let unused_id = project
         .register_asset(std::path::Path::new("/tmp/in-use-unused.mp4"))
         .unwrap();
+    // media source ではない場所（map / array の中）に埋まった参照も
+    // 型走査で拾われること。
+    let nested_id = project
+        .register_asset(std::path::Path::new("/tmp/in-use-nested.mp4"))
+        .unwrap();
     let media_key = PropertyKey::new(NamespacedID::new("std", "media").unwrap(), "media").unwrap();
-    let properties = HashMap::from([(
-        media_key,
-        ClipBindingValue::Static(FieldValue::Map(BTreeMap::from([(
-            "source".to_string(),
-            FieldValue::AssetRef(used_id),
-        )]))),
-    )]);
+    let extra_key =
+        PropertyKey::new(NamespacedID::new("std", "media").unwrap(), "extra").unwrap();
+    let properties = HashMap::from([
+        (
+            media_key,
+            ClipBindingValue::Static(FieldValue::Map(BTreeMap::from([(
+                "source".to_string(),
+                FieldValue::AssetRef(used_id),
+            )]))),
+        ),
+        (
+            extra_key,
+            ClipBindingValue::Static(FieldValue::Array(vec![FieldValue::Map(
+                BTreeMap::from([("font".to_string(), FieldValue::AssetRef(nested_id))]),
+            )])),
+        ),
+    ]);
     let mut ids = IdGenerator::default();
     project
         .timeline_mut(timeline_id)
@@ -221,7 +230,7 @@ fn asset_in_use_is_conservative_while_chunks_are_unloaded() {
 
     let mut loaded = load_project(&dir).unwrap().project;
     let in_use_of = |project: &Project, id| {
-        asset_entries_with_in_use(project, &loader)
+        asset_entries_with_in_use(project)
             .into_iter()
             .find(|(entry, _)| entry.id == id)
             .map(|(_, in_use)| in_use)
@@ -233,6 +242,7 @@ fn asset_in_use_is_conservative_while_chunks_are_unloaded() {
 
     loaded.ensure_all_chunks_loaded().unwrap();
     assert!(in_use_of(&loaded, used_id));
+    assert!(in_use_of(&loaded, nested_id));
     assert!(!in_use_of(&loaded, unused_id));
 
     std::fs::remove_dir_all(&dir).unwrap();

@@ -263,17 +263,15 @@ pub(crate) fn clip_add_core(
     duration: TimelineTick,
     kind_id: NamespacedID,
     mut properties: HashMap<PropertyKey, ClipBindingValue>,
-    // クリップ種別の定義から能力ベースで解決したメディアソースへのパス。
-    // `None` の場合はアセット登録をスキップする。
-    source_path: Option<&PropertyPath>,
+    // クリップ種別のスキーマで `asset-ref` 型として宣言された葉へのパス一覧。
+    // 空の場合はアセット登録をスキップする。
+    asset_ref_paths: &[PropertyPath],
     preferred_clip_id: Option<ClipId>,
 ) -> anyhow::Result<ClipId> {
-    // クリップのメディアソースをアセットレジストリへ登録し、`source` プロパティを
-    // 生パスや UUID 文字列から `AssetRef` 型の値へ確定させる。以後の解決は
-    // 描画側がレジストリ経由で行う。ソースへのパスは呼び出し側が能力ベースで
-    // 解決したものを使う（AGENTS.md 第9条）。
-    if let Some(source_path) = source_path {
-        resolve_source_to_asset_ref(&mut project.assets_mut(), &mut properties, source_path);
+    // 文字列で渡されたアセット参照をレジストリへ登録し、`AssetRef` 型の
+    // 値へ確定させる。以後の解決は描画側がレジストリ経由で行う。
+    for path in asset_ref_paths {
+        resolve_source_to_asset_ref(&mut project.assets_mut(), &mut properties, path);
     }
 
     if let Some(existing) = preferred_clip_id {

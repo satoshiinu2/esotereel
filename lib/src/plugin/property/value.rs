@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::PathBuf,
+};
 
 use rkyv::{Archive, CheckBytes, bytecheck, with::Map};
 
@@ -144,6 +147,32 @@ impl ToString for FieldValue {
                 .collect::<Vec<_>>()
                 .join(", "),
             Self::AssetRef(asset_ref) => asset_ref.to_string(),
+        }
+    }
+}
+
+impl FieldValue {
+    /// 値の中に含まれるアセット参照を全部集める（map / array の中も）。
+    /// 未設定（nil UUID）は含めない。アセット参照かどうかは型が語るので、
+    /// capability 等の目印は要らない。
+    pub fn collect_asset_refs(&self, out: &mut HashSet<AssetRef>) {
+        match self {
+            Self::AssetRef(asset_ref) => {
+                if !asset_ref.is_nil() {
+                    out.insert(*asset_ref);
+                }
+            }
+            Self::Array(values) => {
+                for value in values {
+                    value.collect_asset_refs(out);
+                }
+            }
+            Self::Map(values) => {
+                for value in values.values() {
+                    value.collect_asset_refs(out);
+                }
+            }
+            _ => {}
         }
     }
 }

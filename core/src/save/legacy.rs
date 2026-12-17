@@ -21,7 +21,7 @@ use esotereel_lib::{
     util::result::LockExt,
 };
 
-use crate::assets::resolve_source_path;
+use crate::assets::resolve_asset_ref_paths;
 
 #[cfg(test)]
 use crate::assets::asset_entries_with_in_use;
@@ -29,7 +29,8 @@ use crate::assets::asset_entries_with_in_use;
 /// チャンク実体を読み込んだ直後に旧形式 source を変換するフックを作ります。
 ///
 /// 判定はバージョン番号ではなくデータの形（文字列かどうか）で行い、
-/// 読んだチャンク分だけ変換します。source パスは種別の能力宣言から
+/// 読んだチャンク分だけ変換します。変換対象の葉は種別スキーマの
+/// `asset-ref` 型宣言から
 /// 解決し、プロジェクト開始時点で既知の kind は事前に解決しておきます
 /// （読み込み経路で PluginLoader ロックを取り直さないため。未知の kind
 /// はその場で解決します）。ロック順序は Project → PluginLoader →
@@ -39,17 +40,17 @@ pub(super) fn legacy_conversion_hook(
     project: &Project,
 ) -> ChunkBodyLoadHook {
     let assets = project.shared_asset_registry();
-    let mut cache: HashMap<NamespacedID, Option<PropertyPath>> = HashMap::new();
+    let mut cache: HashMap<NamespacedID, Vec<PropertyPath>> = HashMap::new();
 
     if let Ok(loader) = loader.read_or_err() {
         for kind_id in project.kind_table().entries() {
-            cache.insert(kind_id.clone(), resolve_source_path(&loader, kind_id));
+            cache.insert(kind_id.clone(), resolve_asset_ref_paths(&loader, kind_id));
         }
     }
     let cache = Mutex::new(cache);
     ChunkBodyLoadHook::new(move |clips| {
-        // 先に source パスを解決する（PluginLoader ロックはここで手放す）。
-        let mut paths: Vec<Option<PropertyPath>> = Vec::with_capacity(clips.len());
+        // 先に対象パスを解決する（PluginLoader ロックはここで手放す）。
+        let mut paths: Vec<Vec<PropertyPath>> = Vec::with_capacity(clips.len());
         {
             let mut cache = cache
                 .lock()
@@ -60,8 +61,8 @@ pub(super) fn legacy_conversion_hook(
                     None => {
                         let resolved = loader
                             .read_or_err()
-                            .ok()
-                            .and_then(|loader| resolve_source_path(&loader, &clip.kind_id));
+                            .map(|loader| resolve_asset_ref_paths(&loader, &clip.kind_id))
+                            .unwrap_or_default();
                         cache.insert(clip.kind_id.clone(), resolved.clone());
                         resolved
                     }
@@ -71,16 +72,19 @@ pub(super) fn legacy_conversion_hook(
         }
         let mut converted = 0;
         let mut assets = assets.lock();
-        for ((_, clip), source_path) in clips.iter_mut().zip(paths.iter()) {
-            let Some(source_path) = source_path else {
-                continue;
-            };
-            if crate::project::resolve_source_to_asset_ref(
-                &mut assets,
-                &mut clip.properties,
-                source_path,
-            ) {
-                converted += 1;
+        for ((_, clip), paths) in clips.iter_mut().zip(paths.iter()) {
+            let mut clip_converted = false;
+            for path in paths {
+                if crate::project::resolve_source_to_asset_ref(
+                    &mut assets,
+                    &mut clip.properties,
+                    path,
+                ) {
+                    converted += 1;
+                    clip_converted = true;
+                }
+            }
+            if clip_converted {
                 log::info!(
                     "converted legacy string media source of clip {} to an asset reference",
                     clip.id
@@ -100,21 +104,20 @@ pub(super) fn legacy_conversion_hook(
 /// （`legacy_conversion_hook`）が変換します。変換は冪等で、変換した
 /// 件数を返します。個々の変換はログに残します。
 pub fn convert_legacy_media_sources(project: &mut Project, loader: &PluginLoader) -> usize {
-    let mut source_paths: HashMap<NamespacedID, Option<PropertyPath>> = HashMap::new();
+    let mut asset_ref_paths: HashMap<NamespacedID, Vec<PropertyPath>> = HashMap::new();
     let mut targets: Vec<(TimelineId, ClipId, PropertyPath)> = Vec::new();
     for (timeline_id, timeline) in project.iter_timelines() {
         for (clip_id, clip) in timeline.iter_clips() {
-            let source_path = source_paths
+            let paths = asset_ref_paths
                 .entry(clip.kind_id.clone())
-                .or_insert_with(|| resolve_source_path(loader, &clip.kind_id));
-            let Some(source_path) = source_path else {
-                continue;
-            };
-            if matches!(
-                get_property_path_from_map(&clip.properties, source_path),
-                Some(FieldValue::String(_))
-            ) {
-                targets.push((*timeline_id, *clip_id, source_path.clone()));
+                .or_insert_with(|| resolve_asset_ref_paths(loader, &clip.kind_id));
+            for path in paths.iter() {
+                if matches!(
+                    get_property_path_from_map(&clip.properties, path),
+                    Some(FieldValue::String(_))
+                ) {
+                    targets.push((*timeline_id, *clip_id, path.clone()));
+                }
             }
         }
     }

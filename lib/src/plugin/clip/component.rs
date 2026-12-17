@@ -213,6 +213,36 @@ impl RuntimeDefinition {
         PropertyPath::from(property.key.clone()).child(member).ok()
     }
 
+    /// 構成全体で `asset-ref` 型として宣言された葉プロパティのパス一覧。
+    ///
+    /// 文字列で渡されたアセット参照（ドロップハンドラの戻り値・旧形式）を
+    /// 型付き値へ確定させる場所の特定に使う。どの葉がアセット参照かは
+    /// スキーマの型が語るので、capability の目印は要らない。
+    /// array / map の要素はパスで指せないため対象外（値の走査は
+    /// `FieldValue::collect_asset_refs` が担う）。
+    pub fn asset_ref_paths(&self) -> Vec<PropertyPath> {
+        fn visit(schema: &PropertySchema, path: PropertyPath, out: &mut Vec<PropertyPath>) {
+            match &schema.kind {
+                FieldTypeKind::AssetRef => out.push(path),
+                FieldTypeKind::Group { fields } => {
+                    for field in fields {
+                        if let Ok(child) = path.child(field.key.local_name()) {
+                            visit(field, child, out);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut paths = Vec::new();
+        for component in &self.components {
+            for schema in &component.properties {
+                visit(schema, PropertyPath::from(schema.key.clone()), &mut paths);
+            }
+        }
+        paths
+    }
+
     /// `[[requires]]` の依存先をコンポーネント ID で解決する単一の規則。
     ///
     /// 構成コンポーネントの中から、依存元自身を除いて、依存先 ID に一致する

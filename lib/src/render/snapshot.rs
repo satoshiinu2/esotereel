@@ -1,9 +1,6 @@
 use std::{collections::HashMap, sync::Arc};
 
-use crate::{
-    plugin::property::value::FieldValue,
-    project::{Clip, Project, Timeline, TimelineTick, clip::ClipBindingValue, ids::AssetRef},
-};
+use crate::project::{Clip, Project, Timeline, TimelineTick, ids::AssetRef};
 
 /// 1 フレームの描画に必要な Project データの所有値スナップショットです。
 ///
@@ -42,10 +39,18 @@ impl RenderSnapshot {
             clips.push(clip.clone());
         }
 
-        let mut asset_paths = HashMap::new();
+        let mut asset_refs = std::collections::HashSet::new();
         for clip in &clips {
             for value in clip.properties.values() {
-                collect_asset_paths(value, project, &mut asset_paths);
+                if let Some(value) = value.in_frame_of() {
+                    value.collect_asset_refs(&mut asset_refs);
+                }
+            }
+        }
+        let mut asset_paths = HashMap::new();
+        for asset_ref in asset_refs {
+            if let Ok(path) = project.assets().resolve(asset_ref) {
+                asset_paths.insert(asset_ref, path.to_string_lossy().into_owned());
             }
         }
 
@@ -59,43 +64,5 @@ impl RenderSnapshot {
     /// アセット参照の解決済み実パスを返します。
     pub fn resolve_asset(&self, asset_ref: AssetRef) -> Option<&str> {
         self.asset_paths.get(&asset_ref).map(String::as_str)
-    }
-}
-
-fn collect_asset_paths(
-    value: &ClipBindingValue,
-    project: &Project,
-    asset_paths: &mut HashMap<AssetRef, String>,
-) {
-    let Some(value) = value.in_frame_of() else {
-        return;
-    };
-    collect_asset_paths_from_field(value, project, asset_paths);
-}
-
-fn collect_asset_paths_from_field(
-    value: &FieldValue,
-    project: &Project,
-    asset_paths: &mut HashMap<AssetRef, String>,
-) {
-    match value {
-        FieldValue::AssetRef(asset_ref) => {
-            if !asset_ref.is_nil() && !asset_paths.contains_key(asset_ref) {
-                if let Ok(path) = project.assets().resolve(*asset_ref) {
-                    asset_paths.insert(*asset_ref, path.to_string_lossy().into_owned());
-                }
-            }
-        }
-        FieldValue::Array(values) => {
-            for value in values {
-                collect_asset_paths_from_field(value, project, asset_paths);
-            }
-        }
-        FieldValue::Map(values) => {
-            for value in values.values() {
-                collect_asset_paths_from_field(value, project, asset_paths);
-            }
-        }
-        _ => {}
     }
 }
