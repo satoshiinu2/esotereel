@@ -2,7 +2,7 @@ use esotereel_gui_lib::Project;
 
 pub(crate) use esotereel_gui_lib::logger::log_if_panicked;
 
-pub mod settings;
+pub mod actions;
 pub mod array;
 pub mod arrayview;
 pub mod commands;
@@ -16,9 +16,9 @@ pub mod project_files;
 pub mod render;
 pub mod requests;
 pub mod result;
+pub mod settings;
 pub mod state;
 pub mod stringview;
-pub mod toolbar;
 pub mod wgpuutil;
 
 pub type OnServerReadyFn = extern "C" fn(bool);
