@@ -9,8 +9,12 @@ fn render_frame(ctx, props) {
 }
 
 fn handle_file_drop(ctx) {
+    // 自コンポーネントの media プロパティを相対形で指す。このスクリプトは
+    // std:media と std:image で共有される（コンポーネントスクリプトは
+    // プラグイン内で関数名が衝突できないため、能力関数は1箇所に置く）。
+    // 静止画では ctx.duration が無いためクリップ長は既定長になる。
     let properties = #{
-        "std:media#media": #{
+        ":#media": #{
             source: ctx.path,
         },
     };

@@ -2,7 +2,11 @@
 id = "image"
 name = "Image"
 capabilities = ["file-drop-handler", "frame-provider", "static-frame-provider"]
-script = "image.rhai"
+# 能力関数（render_frame / handle_file_drop）は media.rhai を共有する。
+# コンポーネントスクリプトはプラグイン内の全 .rhai を合流させるため、
+# 同名関数は複数ファイルに置けない。source_offset を持たない点と
+# static-frame-provider 宣言が std:media との違い。
+script = "media.rhai"
 properties = [
   { key = "media", label = "Media",
     kind = { type = "group" },
