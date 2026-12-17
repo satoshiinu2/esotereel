@@ -106,3 +106,18 @@ fn asset_facts_extension_fallback_for_unknown_magic() {
     assert_eq!(facts.mime.as_deref(), Some("video/x-matroska"));
     std::fs::remove_file(&path).unwrap();
 }
+
+#[test]
+fn transparent_png_alpha_survives_decode_to_rgba() {
+    // 4x4、赤・アルファ 128 の PNG。描画経路は RGBA テクスチャ +
+    // ALPHA_BLENDING なので、デコード時点でアルファが残れば透過する。
+    let path = write_temp(
+        "alpha.png",
+        &hex_bytes("89504e470d0a1a0a0000000d4948445200000004000000040806000000a9f19e7e0000001549444154789c63fccfc0d0c080049818d00061010064110187472457640000000049454e44ae426082"),
+    );
+    let mut streamer = crate::decode::videostreamer::VideoStreamer::new(&path).unwrap();
+    let frame = streamer.next_frame().expect("PNG frame should decode");
+    let data = frame.data(0);
+    assert_eq!(&data[0..4], &[255, 0, 0, 128]);
+    std::fs::remove_file(&path).unwrap();
+}

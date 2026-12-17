@@ -87,6 +87,8 @@ capability は「コンポーネントが何を提供できるか」の宣言で
 | `media-source` | メディアソースのファイルパスを提供する（主にマップ型プロパティのメンバーに対して使う） | ― | Evaluate |
 | `media-offset-provider` | メディアオフセット（ソース時間オフセット）を提供する（主にメンバーに対して使う） | ― | Evaluate |
 | `file-drop-handler` | ファイルドロップ時に初期プロパティを返す | `handle_file_drop` | Prepare |
+| `clip-move-observable` | クリップの移動・左エッジ変更の通知を受ける | `on_clip_move_observable` | ― |
+| `static-frame-provider` | 時刻によらない単一フレームを供給する（静止画）。フレーム取得は素材時刻 0 固定で、`media-offset-provider` メンバーは不要 | ― | ― |
 
 - **標準関数がある capability を宣言した場合、スクリプトに対応する関数を実装する必要があります**。未実装だとスケジューラの呼び出しがエラーになり、そのクリップは描画されません
 - 標準関数のない capability は、プロパティやメンバーへの目印として使います（第 5 節の `capability`）
@@ -195,7 +197,7 @@ required = true
 - media コンポーネントのプロパティ `media`（group）に `capability = "frame-provider"` を宣言し、このプロパティがメディア情報の提供者であることを示す
 - そのメンバーは各フィールド自身が `capability` を宣言する（`source` に `"media-source"`、`source_offset` に `"media-offset-provider"`）
 
-レンダラー側は、`frame-provider` 能力を持つプロパティからメディア情報を読みます。ソース参照のメンバーキーは `media-source` 能力を宣言するメンバーから、オフセットのメンバーキーは `media-offset-provider` から解決されます。`media-source` のメンバーは `asset-ref` 型で宣言し、値はアセットレジストリ経由で実パスへ解決されます。どちらかが宣言されていない場合、そのクリップは描画されません（警告ログが出力されます）。
+レンダラー側は、`frame-provider` 能力を持つプロパティからメディア情報を読みます。ソース参照のメンバーキーは `media-source` 能力を宣言するメンバーから、オフセットのメンバーキーは `media-offset-provider` から解決されます。`media-source` のメンバーは `asset-ref` 型で宣言し、値はアセットレジストリ経由で実パスへ解決されます。どちらかが宣言されていない場合、そのクリップは描画されません（警告ログが出力されます）。例外として、`static-frame-provider` を宣言するコンポーネント（静止画）ではオフセットメンバーは不要で、フレーム取得は常に素材時刻 0 で行われます。`std:image` がこの形で、`source_offset` を持たないため分割・左エッジリサイズでもオフセット追随は起きません。
 
 #### プロパティアドレス
 
@@ -218,6 +220,7 @@ id = "video"
 components = ["media", "transform", "video"]
 render_script = "render_clip_video"
 tags = ["media"]
+accepts = ["video/*", "#animated", "#has-video-stream"]
 ```
 
 | フィールド | 型 | 必須 | 説明 |
@@ -226,6 +229,30 @@ tags = ["media"]
 | `components` | 文字列の配列 | ― | この種別を構成するコンポーネントの ID 列（第 4 節）。宣言順に実行され、プロパティは全コンポーネント分が合成されます。省略時は空で、その種別には描画もプロパティも提供されません |
 | `render_script` | 文字列 | ○ | スクリプト名を保持するフィールド（下記の注意を参照） |
 | `tags` | 文字列の配列 | ― | 種別の分類タグ。省略時は空 |
+| `accepts` | 文字列の配列 | ― | どの素材を受け付けるかの判別式（下記）。省略時は空で、素材からは選ばれません |
+
+### 素材判別（`accepts`）
+
+ファイルドロップやアセットパネルからクリップを追加するとき、サーバーが素材を判別して種別を決めます。各 kind の `accepts` の各要素が1つの式で、要素同士は OR です。式の中では `AND` / `OR` / `NOT` / 括弧が書けます。原子は3種類です。
+
+- mime: `video/*`、`image/gif`（判定はマジックバイト優先、次に拡張子表）
+- 拡張子: `.png`
+- probe 由来タグ: `#animated`（複数フレーム）、`#has-video-stream`（表紙画像と静止画を除く映像ストリーム）、`#has-audio-stream`
+
+タグの語彙は本体が決めており、未知のタグは読み込み時にエラーになります。複数の kind が同時に真になった場合はスコアで競ります。当たった正の原子の具体度を mime 完全一致 > `#`タグ > mime ワイルドカード > 拡張子の順に比べ、`NOT` の中身は数えません。同点の場合や、どの kind も受け付けない素材はエラーになり、黙って別の kind にはなりません。選択理由はサーバーログに出ます。
+
+```toml
+# std の例
+accepts = ["video/*", "#animated", "#has-video-stream"]   # std:video
+accepts = ["image/*", ".png", ".jpg"]                      # std:image
+accepts = ["audio/*", "#has-audio-stream AND (NOT #has-video-stream)"]  # 音声 kind の例
+```
+
+ユーザーは設定 `core:media.kind_overrides`（式 → kind ID の表）で判別を上書きできます。上書きはスコア競合の前に評価され、当たれば確定します。設定ダイアログでは表型は読み取り専用のため、当面は `settings.toml` に手書きします。
+
+```toml
+"core:media.kind_overrides" = { "image/gif AND #animated" = "std:image" }
+```
 
 > **注意**: 現在の実装では、描画はコンポーネントの capability に基づくスケジューラ経由で行われ、`render_script` は描画には使用されません。ただし TOML のフィールド自体は必須です。
 
