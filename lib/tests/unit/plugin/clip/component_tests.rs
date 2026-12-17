@@ -578,7 +578,9 @@ script = "video.rhai"
     let mut ctx = PluginRenderContext::new(
         0,
         0.0,
+        60.0,
         Mat4::IDENTITY,
+        Arc::new(std::collections::HashMap::new()),
         Arc::new(DashMap::new()),
         Arc::new(DashMap::new()),
         Arc::new(MediaFetchCache::default()),

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use crate::{
     plugin::property::value::FieldValue,
@@ -19,7 +19,7 @@ pub struct RenderSnapshot {
     pub clips: Vec<Clip>,
     /// 対象クリップのプロパティが参照するアセットの解決済み実パス。
     /// 未登録・Missing の参照は含まれません。
-    pub asset_paths: HashMap<AssetRef, String>,
+    pub asset_paths: Arc<HashMap<AssetRef, String>>,
 }
 
 impl RenderSnapshot {
@@ -52,7 +52,7 @@ impl RenderSnapshot {
         Self {
             tps: timeline.tps,
             clips,
-            asset_paths,
+            asset_paths: Arc::new(asset_paths),
         }
     }
 

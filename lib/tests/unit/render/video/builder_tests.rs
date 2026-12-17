@@ -5,8 +5,12 @@ use uuid::Uuid;
 
 use super::*;
 use crate::{
-    plugin::NamespacedID,
-    project::{Project, Timeline, ids::IdGenerator},
+    plugin::{NamespacedID, property::value::FieldValue},
+    project::{
+        Project, Timeline,
+        ids::{AssetRef, IdGenerator},
+    },
+    render::RenderSnapshot,
 };
 
 fn snapshot_with_asset_ref(project: &Project, asset_ref: AssetRef) -> RenderSnapshot {
@@ -29,23 +33,20 @@ fn snapshot_with_asset_ref(project: &Project, asset_ref: AssetRef) -> RenderSnap
 }
 
 #[test]
-fn resolve_video_source_resolves_asset_ref_through_registry() {
+fn snapshot_resolves_asset_ref_through_registry() {
     let mut project = Project::new();
     let id = project.register_asset(Path::new("/tmp/video.mp4")).unwrap();
     let snapshot = snapshot_with_asset_ref(&project, id);
 
     // アセット参照 → スナップショット抽出時にレジストリ経由で実パスに解決
-    assert_eq!(
-        resolve_video_source(id, &snapshot),
-        Some("/tmp/video.mp4".to_string())
-    );
+    assert_eq!(snapshot.resolve_asset(id), Some("/tmp/video.mp4"));
 }
 
 #[test]
-fn resolve_video_source_skips_unregistered_asset_ref() {
+fn snapshot_skips_unregistered_asset_ref() {
     let project = Project::new();
     let unknown = Uuid::new_v4();
     let snapshot = snapshot_with_asset_ref(&project, unknown);
     // 未登録のアセット参照は None を返し、存在しないパスを初期化しない
-    assert_eq!(resolve_video_source(unknown, &snapshot), None);
+    assert_eq!(snapshot.resolve_asset(unknown), None);
 }

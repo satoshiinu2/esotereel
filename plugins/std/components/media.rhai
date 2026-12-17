@@ -1,9 +1,15 @@
+// 素材時刻への写像はこのコンポーネントの仕事。クリップ内時刻に
+// source_offset（tick）を加えて秒へ変換する。
+fn source_time(ctx, props) {
+    ctx.clip_time() + props[":#media"].source_offset.to_float() / ctx.tps()
+}
+
 fn prefetch(ctx, props) {
-    // TODO
+    ctx.get_texture(props[":#media"].source, source_time(ctx, props));
 }
 
 fn render_frame(ctx, props) {
-    let tex = ctx.get_video_texture();
+    let tex = ctx.get_texture(props[":#media"].source, source_time(ctx, props));
     let transform = props["transform"];
     ctx.render_video(tex, transform.as_mat4());
 }
@@ -44,9 +50,9 @@ fn handle_file_drop(ctx) {
 fn on_clip_move_observable(props, delta_ticks) {
     // クリップの移動・左エッジ変更に合わせて source_offset を追従させる。
     // props から自プロパティの source_offset を読み、delta_ticks を加算して返す。
-    let current_offset = props[":#source_offset"];
+    let current_offset = props[":#media"].source_offset;
     let new_offset = current_offset + delta_ticks;
     #{
-        ":#source_offset": new_offset,
+        ":#media/source_offset": new_offset,
     }
 }
