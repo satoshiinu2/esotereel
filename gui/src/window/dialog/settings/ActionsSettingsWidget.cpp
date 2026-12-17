@@ -91,7 +91,7 @@ ActionsSettingsWidget::ActionsSettingsWidget(WindowGState &windowState, QWidget 
         saveLayout();
     });
     connect(resetLayoutButton, &QPushButton::clicked, this, [this]() {
-        auto result = Actions::resetLayout(windowState.state, currentLayer(), currentPlacement());
+        auto result = Actions::resetLayout(this->windowState.state, currentLayer(), currentPlacement());
         if (result.isError()) {
             showError(QString::fromStdString(*result.getError()));
             return;

@@ -156,24 +156,6 @@ fn invocation(
     })
 }
 
-macro_rules! ffi_actions_fn {
-    ($name:ident, $ret:ty, $body:expr) => {
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name(ptr_state: *const ClientStateHandle) -> FfiResult<$ret> {
-            fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<$ret> {
-                let state = state_of(ptr_state)?;
-                let state = &*state;
-                $body(state)
-            }
-            match catch_unwind(AssertUnwindSafe(|| inner(ptr_state))) {
-                Ok(Ok(v)) => FfiResult::ok(v),
-                Ok(Err(e)) => FfiResult::err(e),
-                Err(panic) => FfiResult::err_panic(panic),
-            }
-        }
-    };
-}
-
 /// placement が空文字列なら全アクション、そうでなければその配置の
 /// レイアウト順です。
 #[unsafe(no_mangle)]
@@ -204,10 +186,15 @@ pub unsafe extern "C" fn actions_list(
     }
 }
 
-ffi_actions_fn!(
-    actions_panels,
-    FfiArray<FfiPanelInfo>,
-    |state: &esotereel_gui_lib::state::ClientState| {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn actions_panels(
+    ptr_state: *const ClientStateHandle,
+) -> FfiResult<FfiArray<FfiPanelInfo>> {
+    fn inner(
+        ptr_state: *const ClientStateHandle,
+    ) -> anyhow::Result<FfiArray<FfiPanelInfo>> {
+        let state = state_of(ptr_state)?;
+        let state = &*state;
         let panels = state.actions_panels()?;
         Ok(FfiArray::from_vec(
             panels
@@ -224,12 +211,22 @@ ffi_actions_fn!(
                 .collect(),
         ))
     }
-);
+    match catch_unwind(AssertUnwindSafe(|| inner(ptr_state))) {
+        Ok(Ok(v)) => FfiResult::ok(v),
+        Ok(Err(e)) => FfiResult::err(e),
+        Err(panic) => FfiResult::err_panic(panic),
+    }
+}
 
-ffi_actions_fn!(
-    actions_errors,
-    FfiArray<FfiOwnedString>,
-    |state: &esotereel_gui_lib::state::ClientState| {
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn actions_errors(
+    ptr_state: *const ClientStateHandle,
+) -> FfiResult<FfiArray<FfiOwnedString>> {
+    fn inner(
+        ptr_state: *const ClientStateHandle,
+    ) -> anyhow::Result<FfiArray<FfiOwnedString>> {
+        let state = state_of(ptr_state)?;
+        let state = &*state;
         Ok(FfiArray::from_vec(
             state
                 .actions_errors()?
@@ -238,7 +235,12 @@ ffi_actions_fn!(
                 .collect(),
         ))
     }
-);
+    match catch_unwind(AssertUnwindSafe(|| inner(ptr_state))) {
+        Ok(Ok(v)) => FfiResult::ok(v),
+        Ok(Err(e)) => FfiResult::err(e),
+        Err(panic) => FfiResult::err_panic(panic),
+    }
+}
 
 #[allow(clippy::too_many_arguments)]
 #[unsafe(no_mangle)]
