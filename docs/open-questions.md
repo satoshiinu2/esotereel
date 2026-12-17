@@ -9,7 +9,7 @@
 ### 現状
 - `HistoryStack`（`core/src/project/history.rs`）が undo/redo スタックを管理する。上限は100件で、push時は redo をクリアし、上限超過時は最古の履歴を落とす
 - `command_to_history()`（`core/src/project/commands.rs`）でCommandRequestをCommandHistoryに変換する。実行は `core/src/requests.rs` の Command / Undo / Redo ハンドラが行い、再実行は `execute_command` / `execute_command_undo` が担う
-- GUI側のUIは実装されている。専用メニューではなく、std プラグインのツールバーボタン（`plugins/std/toolbars.toml`、`plugins/std/buttons/undo.rhai` / `redo.rhai`）から `Request::Undo` / `Request::Redo` を送る形である
+- GUI側のUIは実装されている。専用メニューではなく、std プラグインのツールバーボタン（`plugins/std/actions.toml`、`plugins/std/actions/undo.rhai` / `redo.rhai`）から `Request::Undo` / `Request::Redo` を送る形である
 - 履歴は実行が成功した後にだけ積まれる（`execute_command_with_history`）。失敗したコマンドで履歴が汚染されることはない
 - 履歴は `ServerState` のメモリ上（TimelineIdごとの `HistoryStack`）にのみあり、プロジェクト保存の対象ではない
 
@@ -242,7 +242,7 @@
 
 ### 現状
 - `PluginLoader` が実装されている
-- ClipKind、ToolbarButton、Scriptの定義が可能
+- ClipKind、Action、Scriptの定義が可能
 - コンポーネント宣言（`components/*.toml` の `ComponentDefinition`: 能力、プロパティ、スクリプト、`[[requires]]` 依存宣言）が中核になっている。std プラグインは media / transform / video の3部品構成
 - シェーダ宣言（`shaders/*.toml` ＋ WGSL の `ShaderDefinition`、読み込み時のコンパイル検証、Clip の `shader_stack` への適用、compute の重ねがけ）が lib に入っている
 - ホットリロードの API は実装されている（`load_additional_plugin` / `reload_plugin_by_id` / `unload_plugin_by_id`）。再構築は build-then-swap で、失敗時に旧状態を壊さない
