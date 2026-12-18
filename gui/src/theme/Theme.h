@@ -14,7 +14,7 @@ inline constexpr const char *kSettingKey = "core:ui.theme";
 // (plugins/std/themes/dark.toml / light.toml). Base tokens sit directly
 // under `[colors]`; semantic tokens nest in group tables
 // (`[colors.timeline]`), flattened to dotted names (`timeline.clip`) by
-// the Rust parser in guihlp. Values are hex colors, "auto", or omitted
+// the Rust parser in gui-lib. Values are hex colors, "auto", or omitted
 // (= "auto"). `auto` values are derived in code from the base tokens, so
 // changing `accent` moves every derived token at once; a hex value pins
 // its token. QSS is never the source of truth: the resolved colors feed

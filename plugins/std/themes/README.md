@@ -4,8 +4,8 @@ The built-in `dark.toml` / `light.toml` themes live here, in the std plugin,
 next to the other data the std plugin owns (`shaders/`, `components/` …).
 The std plugin holds only the color definitions (TOML, like everything else
 in the plugin). Parsing the TOML and flattening the nested tables into
-dotted token names is the Rust GUI helper's job (`guihlp/src/theme.rs`, over
-FFI — the GUI has no TOML parser); resolving and applying a theme —
+dotted token names is the Rust side's job (`gui-lib/src/theme.rs`, over
+the gui-lib-c FFI — the GUI has no TOML parser); resolving and applying a theme —
 `QPalette`, the generated stylesheet, and the custom paint colors — is the
 Qt GUI's job (`gui/src/theme/Theme.*`). No Qt code lives in the plugin.
 
@@ -105,7 +105,7 @@ a theme error.
 
 Plugin access to theme colors is deliberately out of scope for the first
 version (decided 2026-12-12): no Rhai `ctx.theme` API. The TOML parsing
-already lives on the Rust side (`guihlp`), but resolved colors are still
+already lives on the Rust side (`gui-lib`), but resolved colors are still
 GUI-only. When plugin UI (QML panels) lands, it should reuse the same
 tokens through the GUI's single accessor, `Theme::color(token)`, rather
 than inventing a second color system.

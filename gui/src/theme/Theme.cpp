@@ -143,7 +143,7 @@ QColor Theme::lifted(const QColor &color, int points, bool dark) {
 
 bool Theme::loadFromToml(const QByteArray &toml) {
     // Parsing and flattening nested [colors.*] tables into dotted token
-    // names happens in Rust (guihlp); this side only receives structured
+    // names happens in Rust (gui-lib, over the gui-lib-c FFI); this side only receives structured
     // token/value pairs and resolves them.
     auto result = esotereel_gui_helper::theme_parse_toml(StringView::fromQUtf8String(toml));
     if (!result.is_ok) {
