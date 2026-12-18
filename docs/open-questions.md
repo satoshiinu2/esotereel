@@ -26,21 +26,19 @@
 ## 2. プロジェクト保存/読み込み
 
 ### 現状
-- 部品（`Timeline`、`Clip`、`IdGenerator`）は serde 対応済みだが、`Project` 本体と `AssetRegistry` は serde 未対応で、Project 全体をシリアライズできない
-- `lib/src/project/save.rs` は空（モジュール宣言のみ）で、master に保存/読み込みの実装は無い。GUI側の保存/読み込みUIも無い
-- 実装は未マージの `feat/project-save-load` ブランチにのみある。同ブランチで決まっていること: フォーマットはバージョン付きJSON（v1、エンベロープ `{version, project}`）、未対応バージョンはエラーで拒否、メディアパスは絶対パスのまま相対化しない、圧縮はしない
+- フォルダ形式で実装済み（`lib/src/project/save.rs`）。`project.json`（version、プロジェクト ID、timeline 一覧、assets レジストリ）、`timelines/<id>/timeline.json`（tps、outline、レイヤー定義、チャンクマニフェスト）、`timelines/<id>/overview.json`（全クリップの配置）、`timelines/<id>/chunks/<n>.json`（クリップ実体）からなる。フォーマット仕様の正は `save.rs` 冒頭コメントとバージョン履歴コメントにある
+- 現行フォーマットは 1.2.0。チャンクマニフェストの `deleted_clips` フラグにより、未ロードチャンクのファイルを保存時に引き継げる
+- オートセーブは Word 式で、プロジェクトフォルダを汚さず `data_dir/autosave/<project_id>/` に世代アーカイブを書く
+- 読み込みは現行、全チャンク実体を即時読み込みする。遅延読み込みは 2026-12-14 に設計決定済みで未実装（`docs/architecture/lazy-chunk-loading.md`）
 
 ### 不明点
-- **ブランチ実装の採否**: `feat/project-save-load` の実装を採るかどうか（マージ判断）
-- **保存対象**: Project全体か、メタデータのみか？（ブランチ実装は Project 全体）
-- **メディアファイルのパス管理**: 絶対パスのままか、相対化するか？
-- **外部ファイルの扱い**: メディアファイルのコピー/リンクは？
-- **GUI配線**: 保存/読み込みUIの形は？
+- **遅延読み込みの実装**: 設計は決定済み（上記メモ）。実装時期と切り分けが残る
+- **Save As 別フォルダ／オートセーブの force-load 廃止**: 引き継ぎチャンクファイルのコピー方式が候補で未実施
 
 ### 影響範囲
 - `lib/src/project/save.rs`
-- `lib/src/project/project.rs`
-- GUI側の保存/読み込みUI
+- `core/src/save/`
+- `docs/architecture/lazy-chunk-loading.md`
 
 ---
 
@@ -171,7 +169,7 @@
 
 ### 影響範囲
 - `gui/src/`
-- `guihlp/src/ffi/`
+- `gui-lib-c/src/ffi/`
 
 ---
 
@@ -193,7 +191,7 @@
 
 ### 影響範囲
 - `core/src/network.rs`
-- `guihlp/src/network.rs`
+- `gui-lib/src/network.rs`
 - プロトコル設計
 
 ---
@@ -270,8 +268,8 @@
 ## 13. テスト
 
 ### 現状
-- 単体テストは各クレートの `tests/unit/` に分離されている（`src` 側は `#[cfg(test)]` ＋ `#[path]` の宣言のみ）。件数は lib 116件 / core 7件 / guihlp 2件の計125件（master `8f511c4` 時点）
-- うち5件は wgpu アダプタや実メディアを要するため `#[ignore]` で通常実行から外されている（通常実行は lib 111件 / core 7件 / guihlp 2件）。実メディア依存のテストは `ESOTEREEL_TEST_VIDEO` 環境変数で渡す運用
+- 単体テストは各クレートの `tests/unit/` に分離されている（`src` 側は `#[cfg(test)]` ＋ `#[path]` の宣言のみ）。件数は lib 203件 / core 16件 / esotereel_gui_lib 4件 / esotereel_gui_lib_c 4件の計227件（`feat/gui-lib-split` 時点）
+- うち6件は wgpu アダプタや実メディアを要するため `#[ignore]` で通常実行から外されている（通常実行は lib 197件 / core 16件 / esotereel_gui_lib 4件 / esotereel_gui_lib_c 4件）。実メディア依存のテストは `ESOTEREEL_TEST_VIDEO` 環境変数で渡す運用
 - CI で `cargo test --workspace --release` が実行されている
 - 統合寄りの確認として `scripts/smoke-test.sh` ＋ `core/examples/smoke_client.rs` のサーバー疎通スモークがある。GUI を通す自動 E2E テストは無い（CI の起動スモークが最も近い）
 - ベンチマークは無い（§10参照）
@@ -329,7 +327,7 @@
 ## 優先度分類
 
 ### 高優先度（実装ブロッカー）
-1. プロジェクト保存/読み込み（§2）
+1. チャンク実体の遅延読み込み（§2、設計決定済み・未実装）
 
 ### 中優先度（機能完全性）
 2. エクスポート機能（§3）

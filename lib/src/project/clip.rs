@@ -185,7 +185,14 @@ pub struct ClipKind {
 /// 現在は `Static(FieldValue)` のみですが、将来的にキーフレーム
 /// （`Vec<(TimelineTick, FieldValue)>` 等）を追加予定です。
 #[derive(
-    Archive, rkyv::Deserialize, rkyv::Serialize, serde::Serialize, serde::Deserialize, Debug, Clone,
+    Archive,
+    rkyv::Deserialize,
+    rkyv::Serialize,
+    serde::Serialize,
+    serde::Deserialize,
+    Debug,
+    Clone,
+    PartialEq,
 )]
 #[archive_attr(derive(CheckBytes))]
 pub enum ClipBindingValue {

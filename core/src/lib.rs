@@ -2,11 +2,13 @@ use crate::{save::autosave::autosave_loop, state::ServerState, sync::on_project_
 use esotereel_lib::{dirs::Directories, plugin::PluginLoader, state::HostState};
 use std::sync::{Arc, RwLock};
 
+pub mod asset_search;
 pub mod assets;
 pub mod network;
 pub mod project;
 pub mod requests;
 pub mod save;
+pub mod settings;
 pub mod state;
 pub mod sync;
 

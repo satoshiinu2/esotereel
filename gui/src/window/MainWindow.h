@@ -23,6 +23,8 @@ using Direction = esotereel_gui_helper::Direction;
 
 class TimelineWidget;
 
+class GpuPreviewWidget;
+
 class DebugStreamsWidget;
 
 class ClipPropertiesPanel;
@@ -79,6 +81,7 @@ class MainWindow : public QMainWindow {
 
     ads::CDockManager *dockManager;
     QTimer *asyncErrorTimer;
+    GpuPreviewWidget *previewWidget = nullptr;
     TimelineWidget *timelineWidget;
     DebugStreamsWidget *debugStreamsWidget;
     ClipPropertiesPanel *clipPropertiesPanel;

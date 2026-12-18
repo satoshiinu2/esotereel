@@ -37,8 +37,7 @@ pub struct CommonState {
 
     /// プラグインごとのアクション用エンジンのキャッシュ。
     /// 値は (構築時の権限スナップショット, エンジン) で、権限が変わって
-    /// いたら再構築します。登録内容がホストの `NetworkHandler` に依存する
-    /// ため、プラグイン側ではなくホストごとに持ちます。
+    /// いたら再構築します。
     action_engines: RwLock<HashMap<String, (Vec<PluginPermission>, Arc<rhai::Engine>)>>,
 }
 
@@ -93,7 +92,7 @@ impl CommonState {
             return Ok(engine);
         }
         let mut engine = new_script_engine();
-        register_fn_for::<T>(&mut engine, &plugin_dir, &manifest);
+        register_fn_for(&mut engine, &plugin_dir, &manifest);
         let engine = Arc::new(engine);
         self.action_engines.write_or_err()?.insert(
             plugin_id.to_string(),

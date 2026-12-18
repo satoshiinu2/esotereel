@@ -148,6 +148,8 @@ fn sample_project() -> (Project, crate::project::ids::TimelineId) {
                 size: 4096,
                 hash: Some(blake3::Hash::from_bytes([7u8; 32])),
             }),
+            derived_missing: false,
+            size_mismatch: false,
         })
         .unwrap();
 
@@ -218,7 +220,9 @@ fn save_load_round_trip_preserves_project() {
     assert_eq!(loaded.project.timeline_count(), 1);
     assert_eq!(loaded.project.assets().iter().count(), 3);
     let timeline = loaded.project.timeline_ref(timeline_id).unwrap();
-    assert_eq!(timeline.iter_clips().count(), 3);
+    // 遅延読み込みでは配置だけが常駐し、実体は未読み。
+    assert_eq!(timeline.iter_placements().count(), 3);
+    assert_eq!(timeline.iter_clips().count(), 0);
 
     // チャンクマニフェスト: 開始位置で 0 / 1 に分かれ、max_end は
     // チャンク 0 内の長いクリップの終了位置（29_000 + 5_000）になる。
@@ -237,6 +241,19 @@ fn save_load_round_trip_preserves_project() {
     assert_eq!(chunks[1]["max_end"], 35_120);
 
     // 再保存したフォルダ全体が、保存直後のフォルダと等価になる。
+    // 新しいフォルダへの保存は引き継ぐファイルが無いため、先に
+    // 全実体を読み込む。
+    let mut loaded = loaded;
+    loaded.project.ensure_all_chunks_loaded().unwrap();
+    assert_eq!(
+        loaded
+            .project
+            .timeline_ref(timeline_id)
+            .unwrap()
+            .iter_clips()
+            .count(),
+        3
+    );
     let dir2 = test_dir();
     save_project(&loaded.project, &dir2).unwrap();
     assert_eq!(
@@ -319,13 +336,13 @@ fn load_reports_version_status_for_newer_files() {
         .unwrap();
     };
 
-    write_project(r#"{"major": 1, "minor": 1, "revision": 5}"#);
+    write_project(r#"{"major": 1, "minor": 2, "revision": 2}"#);
     assert_eq!(
         load_project(&dir).unwrap().status,
         VersionStatus::NewerRevision
     );
 
-    write_project(r#"{"major": 1, "minor": 2, "revision": 0}"#);
+    write_project(r#"{"major": 1, "minor": 3, "revision": 0}"#);
     assert_eq!(
         load_project(&dir).unwrap().status,
         VersionStatus::NewerMinor
@@ -429,9 +446,15 @@ fn save_load_round_trip_preserves_asset_ref_values() {
     let project_text = fs::read_to_string(dir.join("project.json")).unwrap();
     let project_json: serde_json::Value = serde_json::from_str(&project_text).unwrap();
     assert_eq!(project_json["version"]["major"], 1);
-    assert_eq!(project_json["version"]["minor"], 1);
+    assert_eq!(project_json["version"]["minor"], 2);
 
-    let loaded = load_project(&dir).unwrap();
+    let mut loaded = load_project(&dir).unwrap();
+    loaded
+        .project
+        .timeline_mut(timeline_id)
+        .unwrap()
+        .ensure_clip_loaded(clip_id)
+        .unwrap();
     let timeline = loaded.project.timeline_ref(timeline_id).unwrap();
     let clip = timeline.get_clip(clip_id).unwrap();
     let source_path =
@@ -475,7 +498,7 @@ fn load_accepts_legacy_1_0_0_project_with_string_sources() {
     );
     assert_eq!(loaded.status, VersionStatus::Compatible);
     let timeline = loaded.project.timeline_ref(timeline_id).unwrap();
-    assert_eq!(timeline.iter_clips().count(), 3);
+    assert_eq!(timeline.iter_placements().count(), 3);
 
     fs::remove_dir_all(&dir).unwrap();
 }
@@ -559,6 +582,474 @@ fn folder_chunk_store_supports_unload_reload_and_independent_copy() {
 
     let timeline = loaded.timeline_mut(timeline_id).unwrap();
     timeline.ensure_all_chunks_loaded().unwrap();
+    assert_eq!(timeline.chunk_state(0), Some(ChunkState::Loaded));
+    assert_eq!(timeline.iter_clips().count(), 3);
+
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// アンロード中のチャンクがある状態で同じフォルダへ保存すると、
+/// そのチャンクのファイルは引き継がれ、読み戻しても全クリップが
+/// 復元すること。
+#[test]
+fn save_preserves_unloaded_chunk_files() {
+    use crate::project::chunk::ChunkState;
+
+    let dir = test_dir();
+    let (project, timeline_id) = sample_project();
+    save_project(&project, &dir).unwrap();
+
+    let mut loaded = load_project(&dir).unwrap().project;
+    loaded.attach_folder_chunk_stores(&dir);
+    let timeline = loaded.timeline_mut(timeline_id).unwrap();
+    timeline.unload_chunk(1).unwrap();
+    assert_eq!(timeline.chunk_state(1), Some(ChunkState::Unloaded));
+
+    let chunk1_path = dir
+        .join("timelines")
+        .join(timeline_id.to_string())
+        .join("chunks")
+        .join("1.json");
+    let chunk1_before = fs::read_to_string(&chunk1_path).unwrap();
+
+    save_project(&loaded, &dir).unwrap();
+
+    // アンロード中のチャンクファイルは書き換えられていない。
+    assert_eq!(fs::read_to_string(&chunk1_path).unwrap(), chunk1_before);
+
+    // 読み戻すと全クリップが揃う。
+    let reloaded = load_project(&dir).unwrap().project;
+    assert_eq!(
+        reloaded
+            .timeline_ref(timeline_id)
+            .unwrap()
+            .iter_placements()
+            .count(),
+        3
+    );
+
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// アンロード中のチャンクがあるプロジェクトを、チャンクファイルの
+/// 無い新しいフォルダへ保存すると、黙って実体を落とさず失敗し、
+/// 保存先には何も書かれないこと。
+#[test]
+fn save_to_new_folder_with_unloaded_chunk_fails() {
+    use crate::project::save::SaveError;
+
+    let dir = test_dir();
+    let (project, timeline_id) = sample_project();
+    save_project(&project, &dir).unwrap();
+
+    let mut loaded = load_project(&dir).unwrap().project;
+    loaded.attach_folder_chunk_stores(&dir);
+    loaded
+        .timeline_mut(timeline_id)
+        .unwrap()
+        .unload_chunk(1)
+        .unwrap();
+
+    let other = test_dir();
+    let result = save_project(&loaded, &other);
+    assert!(matches!(result, Err(SaveError::Invalid(_))));
+    assert!(!other.join("project.json").exists());
+
+    fs::remove_dir_all(&dir).unwrap();
+    fs::remove_dir_all(&other).unwrap();
+}
+
+/// 読み込み済みで変更の無いチャンクは、保存先にファイルがあれば
+/// 書き直されないこと。
+#[test]
+fn save_skips_clean_loaded_chunks_with_existing_files() {
+    let dir = test_dir();
+    let (project, timeline_id) = sample_project();
+    save_project(&project, &dir).unwrap();
+
+    let mut loaded = load_project(&dir).unwrap().project;
+    loaded.attach_folder_chunk_stores(&dir);
+    let timeline = loaded.timeline_mut(timeline_id).unwrap();
+    // アンロード→再読み込みで、チャンク 0 は変更なしの読み込み済みになる。
+    timeline.unload_chunk(0).unwrap();
+    timeline.ensure_chunk_loaded(0).unwrap();
+
+    // チャンク 0 のファイルを、同じ JSON のコンパクト表記に書き換える。
+    // 保存で書き直されれば pretty 表記に戻るため、書き直しの有無が見える。
+    let chunk0_path = dir
+        .join("timelines")
+        .join(timeline_id.to_string())
+        .join("chunks")
+        .join("0.json");
+    let value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&chunk0_path).unwrap()).unwrap();
+    let compact = serde_json::to_string(&value).unwrap();
+    fs::write(&chunk0_path, &compact).unwrap();
+
+    save_project(&loaded, &dir).unwrap();
+    assert_eq!(fs::read_to_string(&chunk0_path).unwrap(), compact);
+
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 引き継ぐチャンク（アンロード中）に削除済みレイヤーのクリップが
+/// 混ざっていても、保存が成功し、開き直しても削除したクリップが
+/// 戻らないこと。チャンクファイル自体は書き直さず、マニフェストの
+/// `deleted_clips` に記録して読み込み側でスキップさせる。再読み込み
+/// 後の保存ではファイルが書き直されて実体も掃除されること。
+#[test]
+fn save_records_deleted_clips_in_manifest_for_preserved_chunks() {
+    let dir = test_dir();
+    let (project, timeline_id) = sample_project();
+    save_project(&project, &dir).unwrap();
+
+    let mut loaded = load_project(&dir).unwrap().project;
+    loaded.attach_folder_chunk_stores(&dir);
+    let (layer1_id, nested_layer_id, deleted_clip_id) = {
+        let timeline = loaded.timeline_ref(timeline_id).unwrap();
+        let find = |name: &str| {
+            *timeline
+                .iter_layers()
+                .find(|(_, layer)| layer.name == name)
+                .unwrap()
+                .0
+        };
+        let deleted_clip_id = timeline
+            .iter_placements()
+            .find(|(_, placement)| placement.position == 35_000)
+            .map(|(clip_id, _)| clip_id)
+            .unwrap();
+        (find("Layer 1"), find("Nested"), deleted_clip_id)
+    };
+    // チャンク 1 に、生き残るレイヤーのクリップも置く（35_000 のクリップと同居）。
+    loaded
+        .new_clip_in_timeline(
+            timeline_id,
+            layer1_id,
+            40_000,
+            120,
+            NamespacedID::new("std", "video").unwrap(),
+            HashMap::new(),
+        )
+        .unwrap();
+
+    let timeline = loaded.timeline_mut(timeline_id).unwrap();
+    timeline.remove_layer(nested_layer_id).unwrap();
+    timeline.unload_chunk(1).unwrap();
+
+    let chunk1_path = dir
+        .join("timelines")
+        .join(timeline_id.to_string())
+        .join("chunks")
+        .join("1.json");
+    let chunk1_before = fs::read_to_string(&chunk1_path).unwrap();
+
+    // 保存は成功し、チャンク 1 のファイルは書き直されない。代わりに
+    // マニフェストへ削除済みクリップが記録される。
+    save_project(&loaded, &dir).unwrap();
+    assert_eq!(fs::read_to_string(&chunk1_path).unwrap(), chunk1_before);
+    let timeline_text = fs::read_to_string(
+        dir.join("timelines")
+            .join(timeline_id.to_string())
+            .join("timeline.json"),
+    )
+    .unwrap();
+    let timeline_json: serde_json::Value = serde_json::from_str(&timeline_text).unwrap();
+    let chunks = timeline_json["chunks"].as_array().unwrap();
+    let chunk1 = chunks.iter().find(|c| c["index"] == 1).unwrap();
+    assert_eq!(
+        chunk1["deleted_clips"].as_array().unwrap(),
+        &vec![serde_json::json!(deleted_clip_id)]
+    );
+
+    // 開き直せて、削除したクリップは戻らない。
+    let reloaded = load_project(&dir).unwrap().project;
+    let timeline = reloaded.timeline_ref(timeline_id).unwrap();
+    let mut positions: Vec<i64> = timeline
+        .iter_placements()
+        .map(|(_, placement)| placement.position)
+        .collect();
+    positions.sort_unstable();
+    assert_eq!(positions, vec![0, 29_000, 40_000]);
+
+    // 遅延読み込みのまま（チャンク 1 を読まずに）保存しても、
+    // deleted_clips の記録は再出力され、ファイルは引き継がれる。
+    // フラグだけ消えて削除済みクリップが復活することはない。
+    save_project(&reloaded, &dir).unwrap();
+    assert_eq!(fs::read_to_string(&chunk1_path).unwrap(), chunk1_before);
+    let timeline_json: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(
+            dir.join("timelines")
+                .join(timeline_id.to_string())
+                .join("timeline.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let chunk1 = timeline_json["chunks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["index"] == 1)
+        .unwrap();
+    assert_eq!(
+        chunk1["deleted_clips"].as_array().unwrap(),
+        &vec![serde_json::json!(deleted_clip_id)]
+    );
+    let mut reloaded = load_project(&dir).unwrap().project;
+    assert_eq!(
+        reloaded
+            .timeline_ref(timeline_id)
+            .unwrap()
+            .iter_placements()
+            .count(),
+        3
+    );
+
+    // チャンクを読み込むと削除済み実体がフィルタされ、次の保存で
+    // ファイルが書き直されて実体も記録も掃除される。
+    reloaded
+        .timeline_mut(timeline_id)
+        .unwrap()
+        .ensure_chunk_loaded(1)
+        .unwrap();
+    save_project(&reloaded, &dir).unwrap();
+    let chunk1_json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&chunk1_path).unwrap()).unwrap();
+    assert_eq!(chunk1_json["clips"].as_array().unwrap().len(), 1);
+    let timeline_json: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(
+            dir.join("timelines")
+                .join(timeline_id.to_string())
+                .join("timeline.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let chunk1 = timeline_json["chunks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["index"] == 1)
+        .unwrap();
+    assert!(chunk1.get("deleted_clips").is_none());
+
+    // 掃除後も開き直せる。
+    let reloaded = load_project(&dir).unwrap().project;
+    assert_eq!(
+        reloaded
+            .timeline_ref(timeline_id)
+            .unwrap()
+            .iter_placements()
+            .count(),
+        3
+    );
+
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 読み込み済みで変更のあるチャンクは、保存先にファイルがあっても
+/// 書き直され、変更が読み戻しに反映されること。
+#[test]
+fn save_rewrites_dirty_loaded_chunks() {
+    let dir = test_dir();
+    let (project, timeline_id) = sample_project();
+    save_project(&project, &dir).unwrap();
+
+    let mut loaded = load_project(&dir).unwrap().project;
+    loaded.attach_folder_chunk_stores(&dir);
+    let timeline = loaded.timeline_mut(timeline_id).unwrap();
+    // アンロード→再読み込みで、チャンク 1 は変更なしの読み込み済みになる。
+    timeline.unload_chunk(1).unwrap();
+    timeline.ensure_chunk_loaded(1).unwrap();
+    let clip_id = timeline
+        .iter_placements()
+        .find(|(_, placement)| placement.position == 35_000)
+        .map(|(clip_id, _)| clip_id)
+        .unwrap();
+
+    // チャンク 1 のファイルをコンパクト表記に書き換える。保存で
+    // 書き直されれば pretty 表記に戻るため、書き直しの有無が見える。
+    let chunk1_path = dir
+        .join("timelines")
+        .join(timeline_id.to_string())
+        .join("chunks")
+        .join("1.json");
+    let value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&chunk1_path).unwrap()).unwrap();
+    let compact = serde_json::to_string(&value).unwrap();
+    fs::write(&chunk1_path, &compact).unwrap();
+
+    // クリップを動かしてチャンクを変更ありにする。
+    loaded
+        .timeline_mut(timeline_id)
+        .unwrap()
+        .move_clip(clip_id, 36_000)
+        .unwrap();
+
+    save_project(&loaded, &dir).unwrap();
+    assert_ne!(fs::read_to_string(&chunk1_path).unwrap(), compact);
+
+    // 読み戻すと移動が反映されている。
+    let reloaded = load_project(&dir).unwrap().project;
+    let timeline = reloaded.timeline_ref(timeline_id).unwrap();
+    assert!(
+        timeline
+            .iter_placements()
+            .any(|(_, placement)| placement.position == 36_000),
+        "移動したクリップが読み戻しに反映されていない"
+    );
+    assert_eq!(timeline.iter_placements().count(), 3);
+
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 遅延読み込みでは配置だけが常駐し、実体は触れたチャンクだけ
+/// 読み込まれること。無編集の初回保存ではチャンクファイルが
+/// 書き直されないこと（clean で始まる）。
+///
+/// 書き直しの有無は、チャンクファイルをコンパクト表記に書き換え、
+/// マニフェストの `file_size` も合わせておくことで見えるようにします
+/// （書き直されれば pretty 表記に戻ります）。
+#[test]
+fn lazy_load_defers_bodies_and_clean_save_preserves_chunk_files() {
+    use crate::project::chunk::ChunkState;
+
+    let dir = test_dir();
+    let (project, timeline_id) = sample_project();
+    save_project(&project, &dir).unwrap();
+
+    let timeline_dir = dir.join("timelines").join(timeline_id.to_string());
+    let chunk0_path = timeline_dir.join("chunks").join("0.json");
+    let value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&chunk0_path).unwrap()).unwrap();
+    let compact = serde_json::to_string(&value).unwrap();
+    fs::write(&chunk0_path, &compact).unwrap();
+    let timeline_path = timeline_dir.join("timeline.json");
+    let mut timeline_json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&timeline_path).unwrap()).unwrap();
+    for chunk in timeline_json["chunks"].as_array_mut().unwrap() {
+        if chunk["index"] == 0 {
+            chunk["file_size"] = serde_json::json!(compact.len());
+        }
+    }
+    fs::write(
+        &timeline_path,
+        serde_json::to_string_pretty(&timeline_json).unwrap(),
+    )
+    .unwrap();
+
+    let mut loaded = load_project(&dir).unwrap().project;
+    {
+        let timeline = loaded.timeline_ref(timeline_id).unwrap();
+        assert_eq!(timeline.chunk_state(0), Some(ChunkState::Unloaded));
+        assert_eq!(timeline.chunk_state(1), Some(ChunkState::Unloaded));
+        assert_eq!(timeline.iter_placements().count(), 3);
+        assert_eq!(timeline.iter_clips().count(), 0);
+    }
+
+    // 無編集で保存してもチャンクファイルは書き直されない。
+    save_project(&loaded, &dir).unwrap();
+    assert_eq!(fs::read_to_string(&chunk0_path).unwrap(), compact);
+
+    // 触れたチャンクだけ実体が読み込まれる。
+    let timeline = loaded.timeline_mut(timeline_id).unwrap();
+    timeline.ensure_chunk_loaded(1).unwrap();
+    assert_eq!(timeline.chunk_state(1), Some(ChunkState::Loaded));
+    assert_eq!(timeline.chunk_state(0), Some(ChunkState::Unloaded));
+    assert_eq!(timeline.iter_clips().count(), 1);
+
+    // 遅延読み込み後も新規クリップ ID が既存配置と衝突しない。
+    let layer_id = *timeline.iter_layers().next().unwrap().0;
+    let existing: std::collections::HashSet<_> = timeline
+        .iter_placements()
+        .map(|(clip_id, _)| clip_id)
+        .collect();
+    let new_clip_id = loaded
+        .new_clip_in_timeline(
+            timeline_id,
+            layer_id,
+            60_000,
+            60,
+            NamespacedID::new("std", "video").unwrap(),
+            HashMap::new(),
+        )
+        .unwrap();
+    assert!(!existing.contains(&new_clip_id));
+
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// 遅延読み込み用メタデータ（指紋・ファイルサイズ）が無い旧ファイルは
+/// 全実体を読むフォールバックで開け、次回保存でメタデータが付いて
+/// 遅延読み込みできるようになること。
+#[test]
+fn load_without_lazy_metadata_falls_back_and_next_save_enables_lazy() {
+    use crate::project::chunk::ChunkState;
+
+    let dir = test_dir();
+    let (project, timeline_id) = sample_project();
+    save_project(&project, &dir).unwrap();
+
+    // 1.2.0 以前のファイル相当に、メタデータを剥がす。
+    let timeline_path = dir
+        .join("timelines")
+        .join(timeline_id.to_string())
+        .join("timeline.json");
+    let mut timeline_json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&timeline_path).unwrap()).unwrap();
+    timeline_json
+        .as_object_mut()
+        .unwrap()
+        .remove("overview_fingerprint");
+    for chunk in timeline_json["chunks"].as_array_mut().unwrap() {
+        chunk.as_object_mut().unwrap().remove("file_size");
+    }
+    fs::write(
+        &timeline_path,
+        serde_json::to_string_pretty(&timeline_json).unwrap(),
+    )
+    .unwrap();
+
+    let loaded = load_project(&dir).unwrap().project;
+    let timeline = loaded.timeline_ref(timeline_id).unwrap();
+    assert_eq!(timeline.chunk_state(0), Some(ChunkState::Loaded));
+    assert_eq!(timeline.iter_clips().count(), 3);
+
+    // 保存するとメタデータが付き、次回は遅延読み込みになる。
+    save_project(&loaded, &dir).unwrap();
+    let reloaded = load_project(&dir).unwrap().project;
+    let timeline = reloaded.timeline_ref(timeline_id).unwrap();
+    assert_eq!(timeline.chunk_state(0), Some(ChunkState::Unloaded));
+    assert_eq!(timeline.iter_placements().count(), 3);
+    assert_eq!(timeline.iter_clips().count(), 0);
+
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// チャンクファイルがマニフェストと違うサイズ（保存途中クラッシュや
+/// 外部編集で世代がずれた状態）なら、遅延読み込みせず全実体を
+/// 読んで開けること。
+#[test]
+fn chunk_size_mismatch_falls_back_to_reading_bodies() {
+    use crate::project::chunk::ChunkState;
+
+    let dir = test_dir();
+    let (project, timeline_id) = sample_project();
+    save_project(&project, &dir).unwrap();
+
+    // チャンクファイルの表記だけ変えてサイズをずらす（内容は同じ）。
+    let chunk0_path = dir
+        .join("timelines")
+        .join(timeline_id.to_string())
+        .join("chunks")
+        .join("0.json");
+    let value: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&chunk0_path).unwrap()).unwrap();
+    fs::write(&chunk0_path, serde_json::to_string(&value).unwrap()).unwrap();
+
+    let loaded = load_project(&dir).unwrap().project;
+    let timeline = loaded.timeline_ref(timeline_id).unwrap();
     assert_eq!(timeline.chunk_state(0), Some(ChunkState::Loaded));
     assert_eq!(timeline.iter_clips().count(), 3);
 

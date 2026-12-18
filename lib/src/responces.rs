@@ -15,6 +15,7 @@ use crate::project::{
     timeline::TimelineMeta,
 };
 use crate::util::result::EsotereelError;
+use crate::util::rkyv_with::UuidAsBytes;
 
 /// サーバーからクライアントへ送信されるレスポンスの種類です。
 ///
@@ -53,7 +54,10 @@ pub enum Response {
         current_layer_id: LayerId,
     },
     /// Asset の参照登録またはアップロードが完了しました。
-    AssetImported { asset_id: String },
+    AssetImported {
+        #[with(UuidAsBytes)]
+        asset_id: AssetRef,
+    },
     /// 処理が失敗しました。
     Failed { error: EsotereelError },
     /// レイヤーの更新。
@@ -155,6 +159,34 @@ pub enum Response {
         in_use: Vec<AssetRef>,
         removed: Vec<AssetRef>,
     },
+    /// 欠落アセット再発見検索の結果（要求したクライアント宛て）。
+    AssetSearchResult {
+        outcomes: Vec<AssetSearchOutcome>,
+    },
+}
+
+/// 再発見検索の1アセット分の結果です。
+#[derive(Archive, Deserialize, Serialize)]
+#[archive_attr(derive(CheckBytes))]
+pub struct AssetSearchOutcome {
+    pub asset_id: AssetRef,
+    pub status: AssetSearchStatus,
+}
+
+#[derive(Archive, Deserialize, Serialize)]
+#[archive_attr(derive(CheckBytes))]
+pub enum AssetSearchStatus {
+    /// size と hash の完全一致で自動付け替え済みです。
+    /// `also_found` は同じ内容の他のコピー（複数一致した場合）。
+    Relinked {
+        path: String,
+        also_found: Vec<String>,
+    },
+    /// 同一ファイルとは証明できない候補です。ユーザーが選んで
+    /// 通常の Relink で付け替えます。
+    Candidates { paths: Vec<String> },
+    /// 候補が見つかりませんでした。
+    NotFound,
 }
 
 #[cfg(test)]

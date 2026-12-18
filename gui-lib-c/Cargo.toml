@@ -1,0 +1,14 @@
+[package]
+name = "esotereel_gui_lib_c"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+anyhow = "1.0"
+esotereel_gui_lib = { path = "../gui-lib", features = ["internal-server"] }
+
+[dev-dependencies]
+rkyv = { version = "0.7", features = ["validation"] }

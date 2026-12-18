@@ -11,18 +11,17 @@
 [[components]]
 id = "media"
 name = "Media"
-capabilities = ["prefetchable", "file-drop-handler", "frame-provider"]
+capabilities = ["prefetchable", "file-drop-handler", "frame-provider", "clip-move-observable"]
 editor = "video"
 script = "media.rhai"
 properties = [
   { key = "media", label = "Media",
     kind = { type = "group" },
     fields = [
-      { key = "source", label = "Source", kind = { type = "string" }, default = "", capability = "media-source" },
-      { key = "source_offset", label = "Source Offset", kind = { type = "string" }, default = "0", capability = "media-offset-provider" },
+      { key = "source", label = "Source", kind = { type = "asset-ref" }, default = "" },
+      { key = "source_offset", label = "Source Offset", kind = { type = "int" }, default = 0 },
     ],
-    capability = "frame-provider",
-    default = { source = "", source_offset = "0" } },
+    default = { source = "", source_offset = 0 } },
 ]
 
 [[components.requires]]
@@ -84,12 +83,11 @@ capability は「コンポーネントが何を提供できるか」の宣言で
 | `timeline-positionable` | タイムライン上での位置・長さ編集を提供する | `get_timeline_position` | Process |
 | `prefetchable` | データの先読みを提供する | `prefetch` | Prefetch |
 | `keyframeable` | キーフレーム編集を提供する | `get_keyframes` | Process |
-| `media-source` | メディアソースのファイルパスを提供する（主にマップ型プロパティのメンバーに対して使う） | ― | Evaluate |
-| `media-offset-provider` | メディアオフセット（ソース時間オフセット）を提供する（主にメンバーに対して使う） | ― | Evaluate |
 | `file-drop-handler` | ファイルドロップ時に初期プロパティを返す | `handle_file_drop` | Prepare |
+| `clip-move-observable` | クリップの移動・左エッジ変更を通知する | `on_clip_move_observable` | ―（移動・左エッジ変更時） |
 
 - **標準関数がある capability を宣言した場合、スクリプトに対応する関数を実装する必要があります**。未実装だとスケジューラの呼び出しがエラーになり、そのクリップは描画されません
-- 標準関数のない capability は、プロパティやメンバーへの目印として使います（第 5 節の `capability`）
+- `file-drop-handler` と `clip-move-observable` は Scheduler のフックではなく、それぞれファイルドロップ時・クリップ移動時に専用経路から呼ばれます
 - 上記以外の文字列は書けません。未知の capability 文字列を指定すると、コンポーネント定義の読み込み時にエラーになります
 
 ## 3. フックと実行順序
@@ -147,7 +145,7 @@ required = true
 | `kind` | テーブル | ○ | 値の型（第 5.1 節） |
 | `category` | 文字列の配列 | ― | GUI での分類。省略時は空 |
 | `default` | 任意の TOML 値 | ― | 既定値。省略した場合は `kind` から導出されます（第 5.2 節） |
-| `capability` | 文字列 | ― | このプロパティ（グループの場合はそのメンバー）が提供する能力。本体はこの宣言を使ってプロパティやメンバーを逆引きします |
+| `capability` | 文字列 | ― | このプロパティ（グループの場合はそのメンバー）が提供する能力 |
 | `fields` | スキーマの配列 | ― | `group` 型の場合の子フィールド定義 |
 
 同じ一覧内での `key` の重複はエラーになります。
@@ -164,7 +162,7 @@ required = true
 | `string` | ― | 文字列 | |
 | `enum` | `options`（必須） | 選択肢のうち 1 つ（文字列） | `options` が空だとエラー |
 | `filepath` | `extensions`（任意） | 文字列、または文字列の配列 | ファイルパス。値はパスの集合として保持されます |
-| `asset-ref` | ― | UUID 文字列（空文字列は未設定） | アセットレジストリへの参照。値は文字列ではなく `AssetRef` 型として保持され、未設定は nil UUID で表されます |
+| `asset-ref` | ― | UUID 文字列（空文字列は未設定） | アセットレジストリへの参照。値は文字列ではなく `AssetRef` 型として保持され、スクリプトへも不透明な `AssetRef` 値として渡されます。未設定は nil UUID で表されます |
 | `color` | ― | `"#RRGGBB"` または `"#RRGGBBAA"` 文字列 | |
 | `array` | `item_kind`（必須） | 要素の配列 | `item_kind` には任意の kind を再帰的に書けます |
 | `map` | `value_kind`（必須）, `known_keys`（任意） | キー → 値のテーブル | `known_keys` を指定すると、それ以外のキーは既定値の変換時に読み飛ばされます |
@@ -186,16 +184,16 @@ required = true
 | `map` | 空のテーブル |
 | `group` | 各子フィールドの既定値を集めたテーブル |
 
-### 5.3 プロパティと capability の紐付け
+### 5.3 プロパティと capability
 
-本体はプロパティを ID のハードコードではなく capability から解決します。プラグイン側では、役割を持つプロパティに `capability` を宣言してください。
+capability はコンポーネント側で宣言するのが基本で、本体は ID のハードコードではなく capability から対象コンポーネントを解決します。素材ソースや素材時刻への写像のようにコンポーネント自身のプロパティで完結するものは、capability で本体へ知らせるのではなく、コンポーネントのスクリプトが自プロパティを読んで処理します。
 
 `plugins/std` の例（コンポーネントは第 4 節のとおり media / transform に分かれています）:
 
-- media コンポーネントのプロパティ `media`（group）に `capability = "frame-provider"` を宣言し、このプロパティがメディア情報の提供者であることを示す
-- そのメンバーは各フィールド自身が `capability` を宣言する（`source` に `"media-source"`、`source_offset` に `"media-offset-provider"`）
+- media コンポーネントはコンポーネント側で `frame-provider` 等を宣言し、プロパティ `media`（group）のメンバー `source`（`asset-ref` 型）と `source_offset`（`int` 型、tick 単位）には capability を宣言しません
+- `render_frame` / `prefetch` は `props[":#media"].source` と `source_offset` を読み、`ctx.clip_time() + source_offset / ctx.tps()` で素材時刻を計算して `ctx.get_texture(source, 素材時刻)` を呼びます（[スクリプト API リファレンス](script-api.md) 第 3 節）
 
-レンダラー側は、`frame-provider` 能力を持つプロパティからメディア情報を読みます。ソース参照のメンバーキーは `media-source` 能力を宣言するメンバーから、オフセットのメンバーキーは `media-offset-provider` から解決されます。`media-source` のメンバーは `asset-ref` 型で宣言し、値はアセットレジストリ経由で実パスへ解決されます。どちらかが宣言されていない場合、そのクリップは描画されません（警告ログが出力されます）。
+アセット参照の検出は capability ではなく `asset-ref` 型のプロパティの走査で行われ、値はアセットレジストリ経由で実パスへ解決されます。`source` が未設定・未解決の場合、`get_texture` は `-1` を返し、そのクリップは描画されません。
 
 #### プロパティアドレス
 
@@ -206,7 +204,7 @@ required = true
 - `/` — プロパティ内のメンバー
 - `.` — プラグイン名前空間内のサブモジュール用に予約されており、プロパティ記法では使いません
 
-所有者が文脈から明らかな場所では、所有者部分を省略した相対形 `:#property/member` も使えます（先頭の `:` が所有者の省略＝self を明示します。例: file-drop ハンドラの戻り値で自コンポーネントのプロパティを指す場合）。スクリプトの `set_property` などでは正規形を使います（[スクリプト API リファレンス](script-api.md)）。
+所有者が文脈から明らかな場所では、所有者部分を省略した相対形 `:#property/member` も使えます（先頭の `:` が所有者の省略＝self を明示します。例: file-drop ハンドラの戻り値で自コンポーネントのプロパティを指す場合）。スクリプトの `request_set_clip_property_value` などでは正規形を使います（[スクリプト API リファレンス](script-api.md)）。
 
 ## 6. クリップ定義（clips/*.toml）
 

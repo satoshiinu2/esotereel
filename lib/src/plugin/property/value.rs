@@ -1,8 +1,11 @@
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::PathBuf,
+};
 
 use rkyv::{Archive, CheckBytes, bytecheck, with::Map};
 
-use crate::project::ids::AssetRef;
+use crate::project::ids::{AssetRef, parse_asset_ref};
 use crate::util::color::RgbaColor;
 use crate::util::rkyv_with::{PathAsString, UuidAsBytes};
 
@@ -148,6 +151,32 @@ impl ToString for FieldValue {
     }
 }
 
+impl FieldValue {
+    /// 値の中に含まれるアセット参照を全部集める（map / array の中も）。
+    /// 未設定（nil UUID）は含めない。アセット参照かどうかは型が語るので、
+    /// capability 等の目印は要らない。
+    pub fn collect_asset_refs(&self, out: &mut HashSet<AssetRef>) {
+        match self {
+            Self::AssetRef(asset_ref) => {
+                if !asset_ref.is_nil() {
+                    out.insert(*asset_ref);
+                }
+            }
+            Self::Array(values) => {
+                for value in values {
+                    value.collect_asset_refs(out);
+                }
+            }
+            Self::Map(values) => {
+                for value in values.values() {
+                    value.collect_asset_refs(out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 impl FieldTypeKind {
     /// TOML 値をこのフィールド種類に従って `FieldValue` に変換します。
     ///
@@ -235,7 +264,7 @@ impl FieldTypeKind {
                 if s.is_empty() {
                     Ok(FieldValue::AssetRef(AssetRef::nil()))
                 } else {
-                    s.parse::<AssetRef>()
+                    parse_asset_ref(s)
                         .map(FieldValue::AssetRef)
                         .map_err(|_| ConvertError::TypeMismatch {
                             expected: "AssetRef (UUID string)",

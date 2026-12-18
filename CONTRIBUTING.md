@@ -89,7 +89,7 @@ type(scope): description
   - `ci` — CI configuration
   - `chore` — anything else that does not modify source or tests
 - `scope` names the area you touched, for example `core`, `lib`, `gui`,
-  `guihlp`, `plugin`, `network`, `project`, or `render`. It may be omitted
+  `gui-lib`, `gui-lib-c`, `plugin`, `network`, `project`, or `render`. It may be omitted
   when a change spans areas.
 - `description` is a short, lowercase summary of the change. Reference
   issues and pull requests with `#123` where relevant.

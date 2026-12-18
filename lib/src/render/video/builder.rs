@@ -5,15 +5,15 @@ use std::sync::Arc;
 use crate::{
     plugin::{
         clip::component::{RuntimeDefinition, Scheduler},
-        property::{ComponentCapability, PropertyKey, value::FieldValue},
+        property::PropertyKey,
         script::render::PluginRenderContext,
     },
     project::{
         Clip,
         clip::{ClipBindingValue, ShaderStackEntry},
-        ids::AssetRef,
+        ids::ResourceId,
     },
-    render::{RenderContext, snapshot::RenderSnapshot, vertex::Vertex},
+    render::{RenderContext, vertex::Vertex},
     util::result::LockExt,
 };
 use glam::Mat4;
@@ -23,7 +23,7 @@ use glam::Mat4;
 /// `texture_id` でどのビデオテクスチャを使用するかを識別します。
 pub struct VertexBatch {
     pub vertices: Vec<Vertex>,
-    pub texture_id: u32,
+    pub texture_id: ResourceId,
     pub transform: Mat4,
 }
 
@@ -44,8 +44,8 @@ pub struct VertexBuildOutput<'a> {
 /// 頂点列を入力とするため、フレームをまたいだ累積は起きません。
 pub struct ClipDeformation<'a> {
     pub batch_range: Range<usize>,
-    /// クリップのメディア時刻（秒）。`core:time` の供給値です。
-    pub media_time: f64,
+    /// クリップ内時刻（秒）。`core:time` の供給値です。
+    pub clip_time: f64,
     /// クリップのシェーダスタック（適用順）。クリップ本体からの借用で、
     /// フレーム構築中だけ使われる。
     pub shader_stack: &'a [ShaderStackEntry],
@@ -60,21 +60,19 @@ pub struct ClipDeformation<'a> {
 ///
 /// スナップショット内の描画対象クリップ（実行順）について
 /// コンポーネントスケジューラを実行し、プラグインから頂点バッチを取得します。
-/// シェーダスタックを持つクリップについては、そのバッチ範囲とメディア時刻を
+/// シェーダスタックを持つクリップについては、そのバッチ範囲とクリップ内時刻を
 /// `VertexBuildOutput::deformations` に記録し、描画側で compute 変形を適用します。
 ///
-/// # 能力ベースプロパティ参照
-///
-/// プロパティ ID（`std:media#media` 等）をコード中にハードコードせず、
-/// コンポーネント定義の `capability` フィールドから `FrameProvider` などの能力を
-/// 逆引きしてプロパティキーを解決します。メディアプロパティのメンバー能力が
-/// 未宣言の場合は宣言不備として、そのクリップを描画しません。
+/// スクリプトへ渡す時刻はクリップ内時刻だけです。素材時刻への写像
+/// （source_offset 等）は各コンポーネントのスクリプトが自分の
+/// プロパティから計算します。アセット参照の実パス解決済み表は
+/// スナップショットからそのまま渡し、どのアセットをいつ読むかは
+/// コンポーネントが `get_texture` プリミティブで決めます。
 ///
 /// # スケジューラ
 ///
-/// 従来の `script.rhai` + `kind.render_script` 経由ではなく、コンポーネントが
-/// 宣言する能力（`frame-provider`, `prefetchable` 等）に基づき、
-/// 各標準関数（`render_frame`, `prefetch` …）をフックタイミング順に
+/// コンポーネントが宣言する能力（`frame-provider`, `prefetchable` 等）に
+/// 基づき、各標準関数（`render_frame`, `prefetch` …）をフックタイミング順に
 /// 呼び出します。
 pub fn build_vertices<'a>(ctx: &RenderContext<'a>) -> VertexBuildOutput<'a> {
     let mut batches = vec![];
@@ -94,85 +92,18 @@ pub fn build_vertices<'a>(ctx: &RenderContext<'a>) -> VertexBuildOutput<'a> {
             continue;
         };
 
-        // コンポーネントが宣言する能力から、どのプロパティを参照すべきかを解決する。
-        // メディアプロパティはクリップ種別を構成するいずれかのコンポーネントが
-        // 提供するため、構成全体から `FrameProvider` 能力を持つプロパティを逆引きする。
-        let media_property = runtime_def.property_by_capability(&ComponentCapability::FrameProvider);
-        let media_property_key = media_property.map(|p| &p.key);
-
-        // メンバキーもハードコードせず、メンバー自身が宣言する能力から
-        // 解決する。メディアプロパティがあるのにメンバー能力が宣言されて
-        // いない場合は宣言不備として、そのクリップを描画しない。
-        // メンバー名を推測して続行はしない。
-        let member_key = |capability: ComponentCapability| -> Option<&str> {
-            media_property.and_then(|p| p.member_key_by_capability(&capability))
-        };
-        let source_member_key = member_key(ComponentCapability::MediaSource);
-        let offset_member_key = member_key(ComponentCapability::MediaOffsetProvider);
-        if media_property.is_some()
-            && (source_member_key.is_none() || offset_member_key.is_none())
-        {
-            log::warn!(
-                "media property of clip kind {} does not declare media-source / media-offset-provider members, skipping render",
-                clip.kind_id.full()
-            );
-            continue;
-        }
-
-        let mut media_time = compute_media_seconds(clip, ctx.snapshot.tps, ctx.current_frame);
-        let mut video_source: Option<AssetRef> = None;
-
-        if let (Some(media_key), Some(source_member_key), Some(offset_member_key)) =
-            (media_property_key, source_member_key, offset_member_key)
-        {
-            if let Some(FieldValue::Map(media_map)) = clip
-                .properties
-                .get(media_key)
-                .and_then(|v| v.in_frame_of())
-            {
-                let source_offset = media_map
-                    .get(offset_member_key)
-                    .and_then(|v| match v {
-                        FieldValue::Int(i) => Some(*i as f64),
-                        FieldValue::Float(f) => Some(*f),
-                        _ => None,
-                    })
-                    .unwrap_or(0.0);
-                let relative_frame = ctx.current_frame.saturating_sub(clip.position);
-                let seconds = (relative_frame as f64 + source_offset) / ctx.snapshot.tps;
-                if seconds.is_finite() {
-                    media_time = seconds;
-                }
-
-                if let Some(FieldValue::AssetRef(asset_ref)) = media_map.get(source_member_key) {
-                    if !asset_ref.is_nil() {
-                        video_source = Some(*asset_ref);
-                    }
-                }
-            }
-        }
+        let clip_time = compute_clip_seconds(clip, ctx.snapshot.tps, ctx.current_frame);
 
         let mut render_ctx = PluginRenderContext::new(
             clip.id,
-            media_time,
+            clip_time,
+            ctx.snapshot.tps,
             Mat4::IDENTITY,
+            Arc::clone(&ctx.snapshot.asset_paths),
             Arc::clone(ctx.path_to_stream),
             Arc::clone(ctx.streams),
             Arc::clone(ctx.media_fetch_cache),
         );
-
-        if let Some(asset_ref) = video_source {
-            match resolve_video_source(asset_ref, ctx.snapshot) {
-                Some(resolved) => render_ctx.set_video_source(resolved),
-                None => {
-                    // 参照先がレジストリで解決できない（未登録または Missing）。
-                    // 存在しないパスをストリーム初期化に回さないよう、映像を供給しない。
-                    log::warn!(
-                        "video source asset `{asset_ref}` could not be resolved in the project asset registry, skipping"
-                    );
-                }
-            }
-        }
 
         let scheduler = Scheduler::new();
         if let Err(e) = scheduler.run_clip_with_properties(
@@ -197,7 +128,7 @@ pub fn build_vertices<'a>(ctx: &RenderContext<'a>) -> VertexBuildOutput<'a> {
         if !clip.shader_stack.is_empty() && batches.len() > batch_start {
             deformations.push(ClipDeformation {
                 batch_range: batch_start..batches.len(),
-                media_time,
+                clip_time,
                 shader_stack: &clip.shader_stack,
                 properties: &clip.properties,
                 runtime_def: Arc::clone(&runtime_def),
@@ -210,21 +141,12 @@ pub fn build_vertices<'a>(ctx: &RenderContext<'a>) -> VertexBuildOutput<'a> {
     }
 }
 
-fn compute_media_seconds(clip: &Clip, global_tps: f64, current_frame: i64) -> f64 {
+fn compute_clip_seconds(clip: &Clip, global_tps: f64, current_frame: i64) -> f64 {
     let relative_frame = current_frame - clip.position;
     if relative_frame < 0 {
         return 0.0;
     }
     relative_frame as f64 / global_tps
-}
-
-/// アセット参照をレンダリング用のファイルパスに解決する。
-///
-/// スナップショット抽出時に解決済みの実パスを引きます。
-/// 未登録・Missing の場合は `None` を返し、存在しないパスを
-/// ストリーム初期化に回さない。
-fn resolve_video_source(asset_ref: AssetRef, snapshot: &RenderSnapshot) -> Option<String> {
-    snapshot.resolve_asset(asset_ref).map(str::to_owned)
 }
 
 #[cfg(test)]

@@ -7,36 +7,33 @@ use std::{
 use esotereel_lib::{
     StreamState,
     decode::videostreamer::VideoStreamer,
-    plugin::{
-        NamespacedID, PluginLoader, PluginPermission,
-        clip::component::{ComponentCapability, Scheduler},
-        script::action::PluginActionContext,
-    },
+    plugin::{PluginLoader, clip::component::Scheduler},
     project::{
-        Project, Resolution, TimelineTick,
-        command::{CommandHistory, CommandRequest},
-        ids::TimelineId,
+        Project, Resolution,
+        command::CommandRequest,
+        ids::{AssetRef, ClientId, TimelineId},
     },
-    requests::{AddClipFromAsset, ArchivedAddClipFromAsset, ArchivedRequest, Request},
+    requests::{AddClipFromAsset, ArchivedAddClipFromAsset, ArchivedRequest},
     responces::Response,
     util::result::{EsotereelError, EsotereelResult, LockExt, MutexExt},
 };
-use uuid::Uuid;
 
 use crate::{
+    asset_search, assets,
     network::ServerNetworkHandler,
     project::{
         clip_add_core,
         commands::command_to_history,
         history::{HistoryStack, execute_command_with_history, redo_command, undo_command},
     },
-    save,
+    save, settings,
     state::ServerState,
+    sync,
 };
 
 pub fn on_request_receive(
     request: &ArchivedRequest,
-    client_id: u32,
+    client_id: ClientId,
     state: &Arc<ServerState>,
 ) -> EsotereelResult<()> {
     match request {
@@ -52,14 +49,13 @@ pub fn on_request_receive(
             // 新規タイムラインの初期解像度は設定のキャンバス寸法
             // （`core:clip.canvas_width` / `core:clip.canvas_height`）から取ります。
             // 無効な値なら既定解像度になります。
-            let store = save::load_settings_store(state);
+            let store = settings::load_settings_store(state);
             let initial_resolution = Resolution::new(
                 u32::try_from(store.effective_int("core:clip.canvas_width", 1920)).unwrap_or(0),
                 u32::try_from(store.effective_int("core:clip.canvas_height", 1080)).unwrap_or(0),
             )
             .valid_or(Resolution::default());
-            let timeline_key =
-                new_project.insert_timeline(placeholder_fps, initial_resolution);
+            let timeline_key = new_project.insert_timeline(placeholder_fps, initial_resolution);
 
             if timeline_key != 0 {
                 anyhow::bail!("main timeline should be first, got key {timeline_key}");
@@ -88,7 +84,7 @@ pub fn on_request_receive(
 
             // 新規プロジェクトは仮フォルダ（data_dir/temp/<ID>）で開始し、
             // 標準形式で書き出してからチャンクストアを付けます。
-            let folder = match save::temp_project_folder(state, new_project.id()) {
+            let folder = match save::project::make_temp_project_folder(state, new_project.id()) {
                 Ok(folder) => {
                     new_project.attach_folder_chunk_stores(&folder);
                     if let Err(error) =
@@ -107,7 +103,7 @@ pub fn on_request_receive(
                 }
             };
 
-            save::install_project(state, client_id, new_project, folder)?;
+            save::project::install_project(state, client_id, new_project, folder)?;
             state
                 .project_dirty
                 .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -132,38 +128,52 @@ pub fn on_request_receive(
 
             let cmd = Response::ProjectMeta { timelines };
             network.send(client_id, &cmd);
-            save::send_kind_table_sync(state, client_id)?;
-            save::send_asset_table_sync(state, client_id)?;
+            sync::send_kind_table_sync(state, client_id)?;
+            assets::send_asset_table_sync(state, client_id)?;
         }
         ArchivedRequest::InspectProject { path } => {
-            save::handle_inspect_project(state, client_id, path);
+            save::project::handle_inspect_project(state, client_id, path);
         }
         ArchivedRequest::OpenProject { path, backup } => {
-            save::handle_open_project(state, client_id, path, *backup);
+            save::project::handle_open_project(state, client_id, path, *backup);
         }
         ArchivedRequest::SaveProject { overwrite } => {
-            save::handle_save_project(state, client_id, *overwrite);
+            save::project::handle_save_project(state, client_id, *overwrite);
         }
         ArchivedRequest::SaveProjectAs { path, overwrite } => {
-            save::handle_save_project_as(state, client_id, path, *overwrite);
+            save::project::handle_save_project_as(state, client_id, path, *overwrite);
         }
         ArchivedRequest::ListAutosaveGenerations => {
-            save::handle_list_autosave_generations(state, client_id);
+            save::autosave::handle_list_autosave_generations(state, client_id);
         }
         ArchivedRequest::RestoreAutosaveGeneration { generation_id } => {
-            save::handle_restore_autosave_generation(state, client_id, generation_id);
+            save::autosave::handle_restore_autosave_generation(state, client_id, generation_id);
         }
         ArchivedRequest::RenameAsset { asset_id, name } => {
-            save::handle_rename_asset(state, client_id, asset_id, name);
+            assets::handle_rename_asset(state, client_id, AssetRef::from_bytes(*asset_id), name);
         }
         ArchivedRequest::RemoveAsset { asset_id } => {
-            save::handle_remove_asset(state, client_id, asset_id);
+            assets::handle_remove_asset(state, client_id, AssetRef::from_bytes(*asset_id));
         }
         ArchivedRequest::RelinkAsset { asset_id, path } => {
-            save::handle_relink_asset(state, client_id, asset_id, path);
+            assets::handle_relink_asset(state, client_id, AssetRef::from_bytes(*asset_id), path);
         }
         ArchivedRequest::ConvertAssetToManaged { asset_id } => {
-            save::handle_convert_asset_to_managed(state, client_id, asset_id);
+            assets::handle_convert_asset_to_managed(
+                state,
+                client_id,
+                AssetRef::from_bytes(*asset_id),
+            );
+        }
+        ArchivedRequest::SearchMissingAssets { asset_id, folder } => {
+            let asset_id = asset_id.as_ref().map(|bytes| AssetRef::from_bytes(*bytes));
+            let folder: Option<String> = deserialize_validated(folder);
+            asset_search::handle_search_missing_assets(
+                state,
+                client_id,
+                asset_id,
+                folder.as_deref(),
+            );
         }
         ArchivedRequest::RegisterAssetReference {
             asset_id,
@@ -176,12 +186,11 @@ pub fn on_request_receive(
                 Arc::clone(&state.network),
                 Arc::clone(&state.common.plugin_loader),
             );
-            let asset_id_raw: &str = asset_id;
+            let asset_uuid = AssetRef::from_bytes(*asset_id);
             let path_str: &str = path;
             // ファイルドロップ時の配置設定。プロジェクトのロックを取る前に読む。
-            let store = save::load_settings_store(state);
+            let store = settings::load_settings_store(state);
             let result = (|| -> anyhow::Result<bool> {
-                let asset_uuid = parse_asset_ref(asset_id_raw)?;
                 let source_path = std::path::Path::new(path_str);
                 if !source_path.is_file() {
                     anyhow::bail!("asset source `{path_str}` is not an existing file");
@@ -194,29 +203,35 @@ pub fn on_request_receive(
                 project.register_external_asset(asset_uuid, source_path)?;
                 let mut clip_added = false;
                 if let Some(add_clip) = add_clip {
-                    add_clip_from_asset(project, &loader_arc, &add_clip, path_str, store.effective_bool("clip.drop_fit_to_screen", false))?;
+                    add_clip_from_asset(
+                        project,
+                        &loader_arc,
+                        &add_clip,
+                        path_str,
+                        store.effective_bool("clip.drop_fit_to_screen", false),
+                    )?;
                     clip_added = true;
                 }
                 Ok(clip_added)
             })();
             match result {
                 Ok(clip_added) => {
-                    log::info!("asset reference registered: {asset_id_raw} -> {path_str}");
+                    log::info!("asset reference registered: {asset_uuid} -> {path_str}");
                     network.send(
                         client_id,
                         &Response::AssetImported {
-                            asset_id: asset_id_raw.to_string(),
+                            asset_id: asset_uuid,
                         },
                     );
                     // External 登録時は fingerprint の hash を後埋めする。
-                    save::spawn_fingerprint_backfill(state);
+                    assets::spawn_fingerprint_backfill(state);
                     // 登録を他のクライアントへも増分配信する。
-                    save::broadcast_asset_updates(state);
+                    assets::broadcast_asset_updates(state);
                     if clip_added {
                         network.notify_dirty();
                     }
                 }
-                Err(error) => send_asset_import_failed(&network, client_id, asset_id_raw, &error),
+                Err(error) => send_asset_import_failed(&network, client_id, asset_uuid, &error),
             }
         }
         ArchivedRequest::BeginAssetUpload {
@@ -225,15 +240,14 @@ pub fn on_request_receive(
             total_size,
         } => {
             let (network, uploads) = (Arc::clone(&state.network), Arc::clone(&state.uploads));
-            let asset_id_raw: &str = asset_id;
+            let asset_uuid = AssetRef::from_bytes(*asset_id);
             let file_name_str: &str = file_name;
             let result = (|| -> anyhow::Result<()> {
-                let asset_uuid = parse_asset_ref(asset_id_raw)?;
                 let mut uploads = uploads.lock_or_err()?;
                 uploads.begin(asset_uuid, file_name_str, *total_size, client_id)
             })();
             if let Err(error) = result {
-                send_asset_import_failed(&network, client_id, asset_id_raw, &error);
+                send_asset_import_failed(&network, client_id, asset_uuid, &error);
             }
         }
         ArchivedRequest::AssetUploadChunk {
@@ -242,14 +256,13 @@ pub fn on_request_receive(
             data,
         } => {
             let (network, uploads) = (Arc::clone(&state.network), Arc::clone(&state.uploads));
-            let asset_id_raw: &str = asset_id;
+            let asset_uuid = AssetRef::from_bytes(*asset_id);
             let result = (|| -> anyhow::Result<()> {
-                let asset_uuid = parse_asset_ref(asset_id_raw)?;
                 let mut uploads = uploads.lock_or_err()?;
                 uploads.write_chunk(asset_uuid, *offset, data)
             })();
             if let Err(error) = result {
-                send_asset_import_failed(&network, client_id, asset_id_raw, &error);
+                send_asset_import_failed(&network, client_id, asset_uuid, &error);
             }
         }
         ArchivedRequest::FinishAssetUpload { asset_id, add_clip } => {
@@ -260,11 +273,10 @@ pub fn on_request_receive(
                 Arc::clone(&state.uploads),
                 Arc::clone(&state.common.plugin_loader),
             );
-            let asset_id_raw: &str = asset_id;
+            let asset_uuid = AssetRef::from_bytes(*asset_id);
             // ファイルドロップ時の配置設定。プロジェクトのロックを取る前に読む。
-            let store = save::load_settings_store(state);
+            let store = settings::load_settings_store(state);
             let result = (|| -> anyhow::Result<bool> {
-                let asset_uuid = parse_asset_ref(asset_id_raw)?;
                 let add_clip = deserialize_add_clip(add_clip)?;
                 // 先にアップロード側で完了を検証してセッションを閉じ、
                 // その後でプロジェクトの台帳へ登録する（ロックの保持範囲を分ける）。
@@ -285,7 +297,13 @@ pub fn on_request_receive(
                     let source = path
                         .to_str()
                         .ok_or_else(|| anyhow::anyhow!("asset path is not valid UTF-8"))?;
-                    add_clip_from_asset(project, &loader_arc, &add_clip, source, store.effective_bool("clip.drop_fit_to_screen", false))?;
+                    add_clip_from_asset(
+                        project,
+                        &loader_arc,
+                        &add_clip,
+                        source,
+                        store.effective_bool("clip.drop_fit_to_screen", false),
+                    )?;
                     clip_added = true;
                 }
                 Ok(clip_added)
@@ -295,16 +313,16 @@ pub fn on_request_receive(
                     network.send(
                         client_id,
                         &Response::AssetImported {
-                            asset_id: asset_id_raw.to_string(),
+                            asset_id: asset_uuid,
                         },
                     );
                     // 登録を他のクライアントへも増分配信する。
-                    save::broadcast_asset_updates(state);
+                    assets::broadcast_asset_updates(state);
                     if clip_added {
                         network.notify_dirty();
                     }
                 }
-                Err(error) => send_asset_import_failed(&network, client_id, asset_id_raw, &error),
+                Err(error) => send_asset_import_failed(&network, client_id, asset_uuid, &error),
             }
         }
         ArchivedRequest::Command { commands } => {
@@ -335,7 +353,7 @@ pub fn on_request_receive(
                     Ok(command_history) => {
                         let mut histories = histories_arc.lock_or_err()?;
                         let history = histories
-                            .entry(*timeline_id)
+                            .entry((client_id, *timeline_id))
                             .or_insert_with(|| HistoryStack::default());
                         if let Err(e) = execute_command_with_history(
                             project,
@@ -394,11 +412,18 @@ pub fn on_request_receive(
                 uploads.progress_for_path(Path::new(path))
             };
 
+            let growing = progress.is_some();
             let streamer = match progress {
                 Some(progress) => VideoStreamer::new_growing(path, progress),
                 None => VideoStreamer::new(path),
             }
             .map_err(|e| {
+                // アップロード中でなく、実ファイル自体が無い場合は
+                // アセットの欠落として記録する（セッション中に消えた
+                // ファイルを開く時の存在チェックでは拾えないため）。
+                if !growing && !Path::new(path).is_file() {
+                    assets::mark_asset_missing_by_path(state, Path::new(path));
+                }
                 EsotereelError::IoError(format!("Failed to open video stream: {:?}", e))
             })?;
 
@@ -471,7 +496,7 @@ pub fn on_request_receive(
             // クライアントの表示範囲をサーバーに記憶させる
             network.update_client_view(client_id, *timeline_key, range.clone());
 
-            let clips = {
+            let clips = (|| -> anyhow::Result<Vec<_>> {
                 let mut project_guard = project_arc.write_or_err()?;
                 let project = project_guard
                     .as_mut()
@@ -483,20 +508,32 @@ pub fn on_request_receive(
 
                 timeline.ensure_range_loaded(range.clone())?;
 
-                timeline
+                Ok(timeline
                     .query_range(range)
                     .into_iter()
                     .map(|(layer, clip)| (layer.id, clip.clone()))
-                    .collect::<Vec<_>>()
-            };
+                    .collect::<Vec<_>>())
+            })();
 
-            network.send(
-                client_id,
-                &Response::UpdateClip {
-                    timeline_id: *timeline_key,
-                    clips,
-                },
-            );
+            match clips {
+                Ok(clips) => {
+                    network.send(
+                        client_id,
+                        &Response::UpdateClip {
+                            timeline_id: *timeline_key,
+                            clips,
+                        },
+                    );
+                    // チャンクが読み込まれたことでアセット in_use の近似が
+                    // 精緻化しうるため、差分があれば配信する。
+                    assets::broadcast_asset_updates(state);
+                }
+                Err(error) => {
+                    // チャンク読み込み失敗をログだけに留めず、クライアントへ
+                    // 返してステータスバー表示と再試行を可能にする。
+                    send_failed(state, client_id, "fetch clips in range", &error);
+                }
+            }
         }
         ArchivedRequest::DebugFetchProjectStruct => {
             // 読み取り専用なので read ロックでよい。送信は解放後に行う。
@@ -512,109 +549,6 @@ pub fn on_request_receive(
 
             network.send(client_id, &Response::DebugProjectStruct(None));
             network.send(client_id, &&Response::DebugProjectStruct(Some(str)));
-        }
-        ArchivedRequest::ToolbarAction {
-            button_id,
-            func_name,
-            run_on: _,
-            timeline_id,
-        } => {
-            let button_id = NamespacedID::parse(button_id.as_ref())?;
-            let func_name = func_name.as_ref();
-
-            let plugin_id = button_id.plugin_id();
-
-            // Phase 1: 必要な Arc の取り出しと、実行するスクリプトの
-            // クローンだけを先に行う（lock-order.md）
-            let network = Arc::clone(&state.network);
-            let project_arc = Arc::clone(&state.project);
-            let histories_arc = Arc::clone(&state.histories);
-            let loader_arc = Arc::clone(&state.common.plugin_loader);
-
-            // エンジンと権限は実行するプラグインの宣言から解決する
-            let script_engine = state.common.script_engine_for::<ServerState>(plugin_id)?;
-            let (allow_cross_plugin, allow_property_read) = {
-                let loader = loader_arc.read_or_err()?;
-                (
-                    loader.plugin_allows(plugin_id, PluginPermission::CrossPlugin),
-                    loader.plugin_allows(plugin_id, PluginPermission::PropertyRead),
-                )
-            };
-
-            let context = PluginActionContext::new(
-                Arc::clone(&network),
-                Arc::clone(&project_arc),
-                *timeline_id,
-                plugin_id.to_owned(),
-                allow_cross_plugin,
-                allow_property_read,
-            );
-
-            // スクリプトはクローンして所有し、PluginLoader の read ガードは
-            // 実行前に drop する。スクリプトは set_clip_property 経由で
-            // Project の write ロックを取りうるため、Loader ロック保持中の
-            // 実行は禁止（lock-order.md）。
-            let script = {
-                let loader = loader_arc.read_or_err()?;
-                loader
-                    .get_script(&plugin_id)
-                    .cloned()
-                    .ok_or_else(|| anyhow::anyhow!("Plugin '{}' not found", plugin_id))?
-            }; // loader ガードはここで drop される
-
-            // script_engine は Arc なので、クローンを取り出しておけば
-            // 他のロックを保持せずにスクリプトを実行できる。
-            script
-                .call::<()>(&script_engine, func_name, (context.clone(),))
-                .map_err(|e| anyhow::anyhow!("Failed to execute toolbar script: {}", e))?;
-
-            // スクリプト内で積まれた Request を回収して処理する。
-            // ここからはクローンした Arc だけで処理する。
-            let packets = context.take_packets();
-
-            for packet in packets {
-                match packet {
-                    Request::Undo { timeline_id } => {
-                        let mut project_guard = project_arc.write_or_err()?;
-                        let project = project_guard
-                            .as_mut()
-                            .ok_or(EsotereelError::ProjectNotFound)?;
-
-                        let loader = loader_arc.read_or_err()?;
-
-                        let mut histories = histories_arc.lock_or_err()?;
-                        let history = histories
-                            .entry(timeline_id)
-                            .or_insert_with(|| HistoryStack::default());
-
-                        undo_command(project, timeline_id, history, &loader)?;
-                    }
-                    Request::Redo { timeline_id } => {
-                        let mut project_guard = project_arc.write_or_err()?;
-                        let project = project_guard
-                            .as_mut()
-                            .ok_or(EsotereelError::ProjectNotFound)?;
-
-                        let loader = loader_arc.read_or_err()?;
-
-                        let mut histories = histories_arc.lock_or_err()?;
-                        let history = histories
-                            .entry(timeline_id)
-                            .or_insert_with(|| HistoryStack::default());
-
-                        redo_command(project, timeline_id, history, &loader)?;
-                    }
-                    _ => {
-                        log::warn!("Unhandled packet type in toolbar action: {:?}", packet);
-                    }
-                }
-            }
-
-            log::debug!(target: "core_toolbar_action",
-                "Core: Executed toolbar action {} from plugin {}",
-                func_name,
-                plugin_id
-            );
         }
         ArchivedRequest::Undo { timeline_id } => {
             // 実行は取り出した Arc だけで行う。
@@ -633,7 +567,7 @@ pub fn on_request_receive(
 
             let mut histories = histories_arc.lock_or_err()?;
             let history = histories
-                .entry(*timeline_id)
+                .entry((client_id, *timeline_id))
                 .or_insert_with(|| HistoryStack::default());
 
             undo_command(project, *timeline_id, history, &loader)?;
@@ -658,7 +592,7 @@ pub fn on_request_receive(
 
             let mut histories = histories_arc.lock_or_err()?;
             let history = histories
-                .entry(*timeline_id)
+                .entry((client_id, *timeline_id))
                 .or_insert_with(|| HistoryStack::default());
 
             redo_command(project, *timeline_id, history, &loader)?;
@@ -672,73 +606,50 @@ pub fn on_request_receive(
 
 /// コマンドが拒否された場合にクライアントへ送信する `CommandRejected` レスポンスを構築する。
 /// クライアントはこれを受け取り、サーバー側の正しいクリップ状態に同期し直す。
-fn build_command_rejected_responses(
+/// 現在値は配置から取るため、実体未読みのクリップでも構築できる。
+pub(crate) fn build_command_rejected_responses(
     project: &Project,
     timeline_id: TimelineId,
-    client_id: u32,
+    client_id: ClientId,
     command: &CommandRequest,
 ) -> Vec<Response> {
     let Some(timeline) = project.timeline_ref(timeline_id) else {
         return vec![];
     };
 
+    let rejected = |kind: &str, clip_id, base_position, base_duration| {
+        let placement = timeline.get_placement(clip_id)?;
+        if placement.position == base_position && placement.duration == base_duration {
+            return None;
+        }
+        log::warn!(
+            "stale {kind} request: client ({}) base ({}, {}) != server current ({}, {})",
+            client_id,
+            base_position,
+            base_duration,
+            placement.position,
+            placement.duration
+        );
+        Some(Response::CommandRejected {
+            timeline_id,
+            clip_id,
+            current_position: placement.position,
+            current_duration: placement.duration,
+            current_layer_id: placement.layer_id,
+        })
+    };
+
     match command {
         CommandRequest::ClipsMove { clips } => clips
             .iter()
-            .filter_map(|ctx| {
-                let (clip, layer) = timeline.get_clip_and_layer(ctx.clip_id)?;
-                if clip.position != ctx.base_position || clip.duration != ctx.base_duration {
-log::warn!(
-                            "stale move request: client ({}) base ({}, {}) != server current ({}, {})",
-                            client_id,
-                            ctx.base_position, ctx.base_duration, clip.position, clip.duration
-                        );
-
-                    Some(Response::CommandRejected {
-                        timeline_id,
-                        clip_id: ctx.clip_id,
-                        current_position: clip.position,
-                        current_duration: clip.duration,
-                        current_layer_id: layer,
-                    })
-                } else {
-                    None
-                }
-            })
+            .filter_map(|ctx| rejected("move", ctx.clip_id, ctx.base_position, ctx.base_duration))
             .collect(),
         CommandRequest::ClipsResize { clips } => clips
             .iter()
-            .filter_map(|ctx| {
-                let clip = timeline.get_clip(ctx.clip_id)?;
-                if clip.position != ctx.base_position || clip.duration != ctx.base_duration {
-                    log::warn!(
-                        "stale resize request: client ({}) base ({}, {}) != server current ({}, {})",
-                        client_id,
-                        ctx.base_position,
-                        ctx.base_duration,
-                        clip.position,
-                        clip.duration
-                    );
-
-                    Some(Response::CommandRejected {
-                        timeline_id,
-                        clip_id: ctx.clip_id,
-                        current_position: clip.position,
-                        current_duration: clip.duration,
-                        current_layer_id: 0,
-                    })
-                } else {
-                    None
-                }
-            })
+            .filter_map(|ctx| rejected("resize", ctx.clip_id, ctx.base_position, ctx.base_duration))
             .collect(),
         _ => vec![],
     }
-}
-
-/// ワイヤ形式のアセット ID を `AssetRef`（UUID）として解釈する。
-fn parse_asset_ref(asset_id: &str) -> anyhow::Result<Uuid> {
-    Uuid::parse_str(asset_id).map_err(|_| anyhow::anyhow!("invalid asset id `{asset_id}`"))
 }
 
 /// `check_archived_root` で検証済みのペイロードをデシリアライズする。
@@ -787,17 +698,9 @@ fn add_clip_from_asset(
         fit_to_screen,
         canvas,
     )?;
-    // メディアソースのプロパティパスを、クリップ種別が宣言する能力
-    // （frame-provider / media-source）から逆引きする。ID をハードコードしない。
-    let media_source_path = loader_guard
-        .resolve_component_definition(&add_clip.kind_id)
-        .ok()
-        .and_then(|definition| {
-            definition.member_path(
-                &ComponentCapability::FrameProvider,
-                &ComponentCapability::MediaSource,
-            )
-        });
+    // 文字列で渡されたアセット参照を確定させる葉は、スキーマの
+    // `asset-ref` 型宣言から解決する。
+    let asset_ref_paths = assets::resolve_asset_ref_paths(&loader_guard, &add_clip.kind_id);
 
     let duration = {
         let timeline = project
@@ -818,7 +721,7 @@ fn add_clip_from_asset(
         duration,
         add_clip.kind_id.clone(),
         outcome.properties,
-        media_source_path.as_ref(),
+        &asset_ref_paths,
         None,
     )?;
     Ok(())
@@ -826,8 +729,8 @@ fn add_clip_from_asset(
 
 fn send_asset_import_failed(
     network: &ServerNetworkHandler,
-    client_id: u32,
-    asset_id: &str,
+    client_id: ClientId,
+    asset_id: AssetRef,
     error: &anyhow::Error,
 ) {
     log::error!("asset import failed for `{asset_id}`: {error:#}");
@@ -835,6 +738,17 @@ fn send_asset_import_failed(
         client_id,
         &Response::Failed {
             error: EsotereelError::UploadFailed(format!("asset import `{asset_id}`: {error:#}")),
+        },
+    );
+}
+
+/// 失敗をクライアントへ `Response::Failed` で返します。
+pub fn send_failed(state: &ServerState, client_id: ClientId, context: &str, error: &anyhow::Error) {
+    log::error!("{context} failed: {error:#}");
+    state.network.send(
+        client_id,
+        &Response::Failed {
+            error: EsotereelError::CommandFailed(format!("{context}: {error:#}")),
         },
     );
 }

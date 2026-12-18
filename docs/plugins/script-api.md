@@ -34,8 +34,16 @@
 標準プラグインの `components/media.rhai`（`std:media` コンポーネント、`render_frame`）:
 
 ```rhai
+fn source_time(ctx, props) {
+    ctx.clip_time() + props[":#media"].source_offset.to_float() / ctx.tps()
+}
+
+fn prefetch(ctx, props) {
+    ctx.get_texture(props[":#media"].source, source_time(ctx, props));
+}
+
 fn render_frame(ctx, props) {
-    let tex = ctx.get_video_texture();
+    let tex = ctx.get_texture(props[":#media"].source, source_time(ctx, props));
     let transform = props["transform"];
     ctx.render_video(tex, transform.as_mat4());
 }
@@ -66,29 +74,29 @@ fn render_frame(ctx, props) {
 | `float` | 小数（f64） |
 | `string` / `enum` | 文字列 |
 | `filepath` | 文字列の配列 |
-| `asset-ref` | 文字列（UUID。参照の解決はホスト側が行います） |
+| `asset-ref` | 不透明な `AssetRef` 値（文字列ではありません。そのまま `ctx.get_texture` へ渡します。未設定は nil UUID） |
 | `color` | `r`, `g`, `b`, `a` をキーに持つマップ |
 | `array` | 配列 |
 | `map` / `group` | マップ（キーはメンバー名） |
 
 ## 3. 描画コンテキスト（RenderContext）
 
-コンポーネントスクリプトの `ctx` は描画専用コンテキストです。次のメソッドが使えます。`get_texture` / `get_video_texture` はマニフェストの `media` 権限を宣言したプラグインでのみ使えます（[概要](overview.md) 第 3 節）。
+コンポーネントスクリプトの `ctx` は描画専用コンテキストです。次のメソッドが使えます。`get_texture` はマニフェストの `media` 権限を宣言したプラグインでのみ使えます（[概要](overview.md) 第 3 節）。
 
 | メソッド | 戻り値 | 説明 |
 |----------|--------|------|
-| `ctx.get_video_texture()` | 整数 | ホストが解決した映像ソースについて、現在のメディア時刻のテクスチャ ID を返します。未読み込み・フレーム未到着の場合は `-1` |
-| `ctx.get_texture(path, start)` | 整数 | パスと開始秒を指定してテクスチャ ID を取得します。先読み幅は既定の 1 秒です |
-| `ctx.get_texture(path, start, lookahead)` | 整数 | 先読み幅（秒）を明示する形式 |
+| `ctx.get_texture(asset_ref, start_seconds)` | 整数 | アセット参照（`AssetRef` 値）と素材時刻（秒）を指定してテクスチャ ID を取得します。先読み幅は既定の 1 秒です。参照が未設定・未解決の場合や、未読み込み・フレーム未到着の場合は `-1` |
+| `ctx.get_texture(asset_ref, start_seconds, lookahead_seconds)` | 整数 | 先読み幅（秒）を明示する形式 |
 | `ctx.render_video(tex, mat4)` | ― | テクスチャを変換行列つきで描画します |
 | `ctx.render_video(tex, x, y, width, height)` | ― | テクスチャを指定位置・サイズで描画します |
 | `ctx.set_transform(mat4)` | ― | ベース変換を置き換えます |
 | `ctx.apply_transform(mat4)` | ― | ベース変換に行列を乗算します |
-| `ctx.media_time()` | 小数 | このクリップの現在のメディア時刻（秒） |
+| `ctx.clip_time()` | 小数 | このクリップのクリップ内時刻（秒） |
+| `ctx.tps()` | 小数 | タイムラインの ticks per second |
 
-テクスチャ ID が `-1` の場合や、対象の映像の寸法が未確定の場合、`render_video` は何も描画しません。未読み込みのパスを `get_texture` に渡すと読み込みが要求され、その場では `-1` が返ります。
+テクスチャ ID が `-1` の場合や、対象の映像の寸法が未確定の場合、`render_video` は何も描画しません。未読み込みのアセットを `get_texture` に渡すと読み込みが要求され、その場では `-1` が返ります。
 
-映像ソース（どのファイルを読むか）は、ホストが `frame-provider` 能力を持つプロパティとそのメンバー（`media-source` 能力）から解決して `ctx` に設定します。スクリプトは `get_video_texture()` を使うことで、ソースの解決方法を意識せずに済みます。
+どのアセットを素材時刻何秒で読むかは、コンポーネント側の責務です。ホストはクリップ内時刻（`ctx.clip_time()`）と `ctx.tps()` を渡し、`asset-ref` 型プロパティの走査で解決した実パスを `get_texture` で引けるようにします。`source_offset` のような素材時刻への写像はスクリプトが自プロパティから計算します（上の `source_time` の例）。
 
 ### 3.1 変換行列（Mat4）
 
@@ -105,29 +113,37 @@ fn render_frame(ctx, props) {
 
 ```rhai
 fn toolbar_undo(ctx) {
-    ctx.network.undo();
+    ctx.project.request_undo();
 }
 ```
 
-### 4.1 ctx.network
+### 4.1 ctx.project
 
-`undo` / `redo` はマニフェストの `history` 権限を宣言したプラグインでのみ使えます。
+プロジェクトへの書き込みは `ctx.project.request_*` 経由で行います。発行されたリクエストはスクリプト終了後にホストが回収し、サーバーへ送信され、サーバー側でコマンド実行と履歴記録が行われます。`ctx.network` は廃止されました。
 
-| メソッド | 説明 |
-|----------|------|
-| `ctx.network.undo()` | 対象タイムラインの Undo リクエストを発行します |
-| `ctx.network.undo(timeline_id)` | タイムライン ID（整数）を明示する形式 |
-| `ctx.network.redo()` | 対象タイムラインの Redo リクエストを発行します |
-| `ctx.network.redo(timeline_id)` | タイムライン ID を明示する形式 |
+| メソッド | 権限 | 説明 |
+|----------|------|------|
+| `ctx.project.request_undo()` | `history` | 対象タイムラインの Undo リクエストを発行します |
+| `ctx.project.request_undo(timeline_id)` | `history` | タイムライン ID（整数）を明示する形式。負の値はエラーになります |
+| `ctx.project.request_redo()` | `history` | 対象タイムラインの Redo リクエストを発行します |
+| `ctx.project.request_redo(timeline_id)` | `history` | タイムライン ID（整数）を明示する形式。負の値はエラーになります |
+| `ctx.project.request_clips_move(clips)` | `edit` | 複数クリップの移動リクエストを発行します |
+| `ctx.project.request_clips_resize(clips)` | `edit` | 複数クリップのリサイズリクエストを発行します |
+| `ctx.project.request_add_clip(layer_id, position, duration, kind_id, properties, drop_source_path)` | `edit` | 新しいクリップの追加リクエストを発行します |
+| `ctx.project.request_add_layer(parent_folder_id, insert_index, name)` | `edit` | 新しいレイヤーの追加リクエストを発行します |
+| `ctx.project.request_add_folder(parent_folder_id, insert_index, name)` | `edit` | 新しいフォルダーの追加リクエストを発行します |
+| `ctx.project.request_set_shader_stack_property_value(clip_id, stack_index, key, value)` | `property_write` | シェーダスタックエントリの固有プロパティの値を設定するリクエストを発行します |
+| `ctx.project.request_set_clip_shader_stack(clip_id, stack)` | `property_write` | クリップのシェーダスタックを丸ごと差し替えるリクエストを発行します |
+| `ctx.project.request_set_timeline_resolution(width, height)` | `edit` | タイムラインの解像度を設定するリクエストを発行します。幅・高さは両方とも 0 より大きい必要があります |
 
-発行されたリクエストはスクリプト終了後にホストが回収し、クライアント側で実行した場合はサーバーへ送信され、サーバー側で実行した場合はそのまま処理されます。
+`request_clips_move` の各要素は `#{clip_id, base_position, base_duration, new_position, new_duration, new_layer_id}`、`request_clips_resize` の各要素は `#{clip_id, left_edge, base_position, base_duration, new_position, new_duration}` のマップです。`base_*` はクライアントが認識している現在値で、サーバー側のステールネス検出に使います。`request_add_clip` の `properties` はプロパティキー（`"std:media#media"` 形式）から値へのマップ、`drop_source_path` は unit（なし）か文字列です。`request_add_layer` / `request_add_folder` の `parent_folder_id` と `insert_index` は unit（なし）か整数です。`request_set_clip_shader_stack` の各要素は `#{shader_id, properties}` のマップで、`properties` は省略すると空になります。
 
-### 4.2 ctx.set_property
+### 4.2 ctx.project.request_set_clip_property_value
 
-マニフェストの `property_write` 権限を宣言したプラグインでのみ使えます。書き込み対象は自プラグインのコンポーネントが所有するプロパティに限られ、他プラグインのプロパティを書くには `cross_plugin` 権限も必要です（権限が無い場合はエラーになります）。
+マニフェストの `property_write` 権限を宣言したプラグインでのみ使えます。書き込み対象は自プラグインのコンポーネントが所有するプロパティに限られ、他プラグインのプロパティを書くには `cross_plugin` 権限も必要です（権限が無い場合はエラーになります）。旧 `ctx.set_property` の直接書き込みは廃止され、このリクエスト経由でのみ書けます。実際の適用・履歴記録・変更通知はサーバー側のコマンド実行で行います。
 
 ```rhai
-ctx.set_property(clip_id, "std:media#media/source_offset", 100);
+ctx.project.request_set_clip_property_value(clip_id, "std:media#media/source_offset", 100);
 ```
 
 - 第 1 引数: クリップ ID（整数）
@@ -139,6 +155,26 @@ ctx.set_property(clip_id, "std:media#media/source_offset", 100);
 - bool / 整数 / 小数はそのまま対応する型になります
 - 文字列は bool → 整数 → 小数の順に解釈を試み、すべて失敗した場合は文字列として扱われます
 - 配列とマップは要素ごとに再帰的に変換されます
+
+### 4.3 権限とゲート（まとめ）
+
+書き込みはすべて `ctx.project.request_*` 経由で、読み取り・描画・`wasm_submit` は直接の API のままです。ゲートの表は次のとおりです。
+
+| 権限 | 登録される `request_*` |
+|------|------------------------|
+| なし（`ctx.project` 自体は常時登録） | （なし） |
+| `edit` | `request_clips_move` / `request_clips_resize` / `request_add_clip` / `request_add_layer` / `request_add_folder` / `request_set_timeline_resolution` |
+| `history` | `request_undo` / `request_redo` |
+| `property_write` | `request_set_clip_property_value` / `request_set_shader_stack_property_value` / `request_set_clip_shader_stack` |
+| `cross_plugin` | `property_write` 系の対象を他プラグインのプロパティまで広げます（`request_set_clip_property_value` と `request_add_clip` の発行時に所有者を検査します） |
+
+構造変更系は `edit` 権限でゲートします。GUI の同じ操作と等価でサーバー側でコマンド実行・ステールネス検出・履歴記録を通るとはいえ、プロジェクトの形を変える操作なので無宣言では使えません。`request_*` はスクリプト内では検証（パスの構文、ID の符号、値の型変換）だけを行い、クリップやレイヤーの存在、スキーマ、ステールネスはサーバー側のコマンド実行で検証されます。失敗したコマンドはサーバー側で拒否され、クライアントには `CommandRejected` などで通知されます。
+
+実行の流れは次のとおりです。
+
+1. スクリプトが `ctx.project.request_*` を呼ぶと、リクエストはコンテキスト内のパケット列に積まれます
+2. スクリプト終了後、ホストがパケットを回収してサーバーへ送信します
+3. サーバーは `Request::Command` / `Undo` / `Redo` として受け取り、コマンド実行と履歴記録を行って他のクライアントへ同期します
 
 ## 5. 設定とツールバーの定義
 
@@ -170,7 +206,7 @@ scope = "user_only"
 id = "undo"
 label = "Undo"
 tooltip = "Undo"
-action = { entry = "toolbar_undo", run_on = "client" }
+action = { entry = "toolbar_undo" }
 script = "buttons/undo.rhai"
 ```
 
@@ -179,14 +215,11 @@ script = "buttons/undo.rhai"
 | `id` | 文字列 | ○ | ボタンのローカル ID |
 | `label` | 文字列 | ○ | ボタンの表示ラベル |
 | `script` | 文字列 | ○ | このボタン専用のスクリプト。プラグインルートからの相対パス |
-| `action` | テーブル | ○ | `entry`（呼ぶ関数名、必須）と `run_on`（`"client"` / `"server"`、省略時は `"client"`） |
+| `action` | テーブル | ○ | `entry`（呼ぶ関数名、必須  |
 | `target` | 文字列 | ― | 属するツールバーの名前。省略時は `"timeline"` |
 | `tooltip` | 文字列 | ― | ツールチップ。省略時は空 |
 | `icon` | 文字列 | ― | アイコンの指定（任意） |
 
-実行場所の違いは次のとおりです。
+実行場所は常にクライアントです。GUI 側で、そのボタンの `script` でコンパイルされたスクリプトから `entry` 関数を実行し、スクリプトが発行したリクエストはサーバーへ送信されて処理されます。サーバー側でツールバースクリプトを実行することは廃止されました。
 
-- `run_on = "client"`: GUI 側で、そのボタンの `script` でコンパイルされたスクリプトから `entry` 関数を実行します
-- `run_on = "server"`: サーバーへ実行リクエストが送られ、サーバー側でプラグイン共通スクリプト（プラグインルート配下のマージ済みスクリプト）から `entry` 関数を実行します
-
-どちらの場合も、エントリ関数は `ctx`（ActionContext）を 1 引数で受け取ります。`script` ファイルが存在しない場合、そのボタンのスクリプトは登録されず、実行時にエラーになります。
+エントリ関数は `ctx`（ActionContext）を 1 引数で受け取ります。`script` ファイルが存在しない場合、そのボタンのスクリプトは登録されず、実行時にエラーになります。

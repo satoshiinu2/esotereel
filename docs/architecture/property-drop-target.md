@@ -31,7 +31,7 @@ fn handle_file_drop(ctx) {
 
 クリップの長さはプロパティではないため、戻り値のマップでは指定できません。代わりに `ctx.set_clip_duration(seconds)` で秒数を指定すると、サーバーがタイムラインの tps で tick に変換してクリップ長にします。指定しなかった場合はクライアントが送った長さのままです。標準の media ハンドラは、素材の長さが取れた場合にクリップ長を素材に合わせ、寸法が取れた場合に表示サイズ（`std:transform#transform` の `scale`）を設定に従ってセットします。
 
-Video コンポーネントの定義では `file-drop-handler` を宣言し、`script` に対応するコンポーネントスクリプトを指定します。標準 Video のソースメンバーは引き続き `media-source` capability で宣言し、レンダラーが値を読むために使います。`media-offset-provider` も編集・描画時に参照する能力であり、ドロップ時の書き込み先指定ではありません。
+標準では media コンポーネントの定義で `file-drop-handler` を宣言し、`script` に対応するコンポーネントスクリプトを指定します。ソースメンバーは `asset-ref` 型で capability の宣言はなく、ドロップ時の書き込み先は Handler の戻り値のプロパティアドレスで決まります。描画時は media コンポーネントのスクリプトが `source` / `source_offset` を読んで素材時刻を計算し、`ctx.get_texture` を呼びます。本体は `asset-ref` 型プロパティの走査でアセット参照を検出して実パスへ解決します。
 
 ## サーバー側の検証
 

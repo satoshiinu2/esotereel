@@ -1,0 +1,122 @@
+use esotereel_lib::{
+    project::ids::TimelineId,
+    render::snapshot::RenderSnapshot,
+    render::video::request::request_stream_packets_for_time,
+    render::{RenderContext, render_frame_offscreen},
+    util::result::{EsotereelError, LockExt},
+};
+
+use crate::state::ClientState;
+
+/// C ABI 側が変換に使う型の再エクスポートです。
+pub use esotereel_lib::{
+    project::camera::CameraInfo,
+    render::wgpuutil::{OffscreenTarget, WGpuUtil},
+};
+
+/// オフスクリーン描画用の WGpuUtil を生成します。
+pub fn new_wgpu_util(width: u32, height: u32) -> WGpuUtil {
+    log::debug!(
+        "wgpu init (offscreen), width: {}, height: {}",
+        width,
+        height
+    );
+    WGpuUtil::new(width, height)
+}
+
+/// オフスクリーンターゲットを生成します。
+pub fn new_offscreen_target(util: &WGpuUtil, width: u32, height: u32) -> OffscreenTarget {
+    OffscreenTarget::new(&util.device, util.format, width, height)
+}
+
+/// readback 済みフレームです。
+pub struct RenderedFrame {
+    pub width: u32,
+    pub height: u32,
+    pub data: Vec<u8>,
+}
+
+/// フレームを描画し、readback した RGBA バイト列を返します。
+pub fn render_frame_to_bytes(
+    wgpuutil: &mut WGpuUtil,
+    offscreen: &OffscreenTarget,
+    state: &ClientState,
+    camera_info: &CameraInfo,
+    timeline_id: TimelineId,
+    current_frame: i64,
+) -> anyhow::Result<RenderedFrame> {
+    // Phase 1: GPUレンダリングコマンドを記録（高速）。
+    // Project の read ロックはスナップショット抽出の間だけ保持される。
+    render_frame(
+        wgpuutil,
+        offscreen,
+        state,
+        camera_info,
+        timeline_id,
+        current_frame,
+    )?;
+
+    // Phase 2: GPU readbackを実行（低速）。
+    let bytes = offscreen
+        .readback(&wgpuutil.device)
+        .map_err(|msg| EsotereelError::RenderError(msg))?;
+
+    Ok(RenderedFrame {
+        data: bytes,
+        width: offscreen.width,
+        height: offscreen.height,
+    })
+}
+
+/// GPUレンダリング（コマンド記録+submit+ネットワーク送信）を実行。
+/// Project の read ロックはスナップショット抽出の間だけ保持し、
+/// 頂点構築・スクリプト実行・GPU コマンド記録はロック外で行う。
+/// readbackは呼び出し側で実行する。
+pub fn render_frame(
+    wgpuutil: &mut WGpuUtil,
+    offscreen: &OffscreenTarget,
+    state: &ClientState,
+    camera_info: &CameraInfo,
+    timeline_id: TimelineId,
+    current_frame: i64,
+) -> anyhow::Result<()> {
+    let snapshot = {
+        let project_guard = state.project.read_or_err()?;
+
+        let project = match project_guard.as_ref() {
+            Some(project) => Ok(project),
+            None => Err(EsotereelError::ProjectNotFound),
+        }?;
+
+        let timeline = match project.timeline_ref(timeline_id) {
+            Some(tl) => Ok(tl),
+            None => Err(EsotereelError::TimelineNotFound(timeline_id)),
+        }?;
+
+        RenderSnapshot::capture(project, timeline, current_frame)
+    };
+
+    let ctx = RenderContext {
+        path_to_stream: &state.stream_state_map,
+        streams: &state.stream_players,
+        media_fetch_cache: &state.media_fetch_cache,
+        plugin_loader: &state.plugin_loader,
+        snapshot: &snapshot,
+        camera_info,
+        current_frame,
+    };
+
+    render_frame_offscreen(wgpuutil, offscreen, &ctx)
+        .map_err(|msg| EsotereelError::RenderError(msg))?;
+
+    // 一時停止プレビューでもメディア初期化/フェッチは実行。
+    for request in request_stream_packets_for_time(
+        &state.stream_state_map,
+        &state.stream_players,
+        &state.media_fetch_cache,
+    ) {
+        state.network.send(&request);
+    }
+
+    Ok(())
+}

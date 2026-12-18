@@ -11,7 +11,7 @@ use esotereel_lib::{
         asset::AssetRegistry,
         clip::{ClipBindingValue, get_property_path_from_map, set_property_path_in_map},
         command::{ClipMoveHistoryCtx, ClipResizeHistoryCtx},
-        ids::{AssetRef, ClipId, LayerId, TimelineId},
+        ids::{AssetRef, ClipId, LayerId, TimelineId, parse_asset_ref},
     },
     util::result::EsotereelError,
 };
@@ -52,6 +52,12 @@ pub(crate) fn clip_move_mul_core(
         // クリップの取り出し処理
         // remove_clip_by_id が所属レイヤーの検索・除去・Clip実体の取り出しを一括でやってくれる
         for ctx in moved_clips {
+            // 未読みクリップの取り出し失敗（読み込みエラー）を
+            // 「存在しない」として黙って飛ばさない。
+            if timeline.get_placement(ctx.clip_id).is_none() {
+                return Err(EsotereelError::ClipNotFound(ctx.clip_id).into());
+            }
+            timeline.ensure_clip_loaded(ctx.clip_id)?;
             if let Some((clip, src_layer_id)) = timeline.remove_clip_by_id(ctx.clip_id) {
                 let original_position = clip.position();
                 let original_duration = clip.duration;
@@ -140,8 +146,9 @@ pub(crate) fn clip_resize_core(
             .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
         let exclude_ids: Vec<_> = resized_clips.iter().map(|c| c.clip_id).collect();
         for ctx in resized_clips {
-            let (_, layer_id) = timeline
-                .get_clip_and_layer(ctx.clip_id)
+            // レイヤーは配置側で分かるため、実体読み込みは不要。
+            let layer_id = timeline
+                .layer_of_clip(ctx.clip_id)
                 .ok_or(EsotereelError::ClipNotFound(ctx.clip_id))?;
             if !timeline.can_place_clip_at(
                 layer_id,
@@ -161,6 +168,8 @@ pub(crate) fn clip_resize_core(
     // クリップの取り出し処理
     let mut extracted = Vec::new();
     for ctx in resized_clips {
+        // 読み込み失敗を ClipNotFound と誤報しない。
+        timeline.ensure_clip_loaded(ctx.clip_id)?;
         let (clip, layer_id) = timeline
             .remove_clip_by_id(ctx.clip_id)
             .ok_or(EsotereelError::ClipNotFound(ctx.clip_id))?;
@@ -201,7 +210,7 @@ fn legacy_source_string_to_asset_ref(
     if source.is_empty() {
         return Some(FieldValue::AssetRef(AssetRef::nil()));
     }
-    if let Ok(id) = source.parse::<AssetRef>() {
+    if let Ok(id) = parse_asset_ref(source) {
         if assets.get(id).is_none() {
             log::warn!("media source `{source}` is not registered in the project asset registry");
         }
@@ -222,7 +231,7 @@ fn legacy_source_string_to_asset_ref(
 /// 書き換えて `true` を返します。登録に失敗した場合は文字列のままにして
 /// `false` を返します（次にプロジェクトを開いたときの変換で再試行されます）。
 /// クリップ作成経路（`clip_add_core`）と、旧形式プロジェクトを開くときの
-/// 変換（`crate::save::convert_legacy_media_sources`）の共通処理です。
+/// 変換（`crate::save::legacy::convert_legacy_media_sources`）の共通処理です。
 pub(crate) fn resolve_source_to_asset_ref(
     assets: &mut AssetRegistry,
     properties: &mut HashMap<PropertyKey, ClipBindingValue>,
@@ -254,17 +263,15 @@ pub(crate) fn clip_add_core(
     duration: TimelineTick,
     kind_id: NamespacedID,
     mut properties: HashMap<PropertyKey, ClipBindingValue>,
-    // クリップ種別の定義から能力ベースで解決したメディアソースへのパス。
-    // `None` の場合はアセット登録をスキップする。
-    source_path: Option<&PropertyPath>,
+    // クリップ種別のスキーマで `asset-ref` 型として宣言された葉へのパス一覧。
+    // 空の場合はアセット登録をスキップする。
+    asset_ref_paths: &[PropertyPath],
     preferred_clip_id: Option<ClipId>,
 ) -> anyhow::Result<ClipId> {
-    // クリップのメディアソースをアセットレジストリへ登録し、`source` プロパティを
-    // 生パスや UUID 文字列から `AssetRef` 型の値へ確定させる。以後の解決は
-    // 描画側がレジストリ経由で行う。ソースへのパスは呼び出し側が能力ベースで
-    // 解決したものを使う（AGENTS.md 第9条）。
-    if let Some(source_path) = source_path {
-        resolve_source_to_asset_ref(project.assets_mut(), &mut properties, source_path);
+    // 文字列で渡されたアセット参照をレジストリへ登録し、`AssetRef` 型の
+    // 値へ確定させる。以後の解決は描画側がレジストリ経由で行う。
+    for path in asset_ref_paths {
+        resolve_source_to_asset_ref(&mut project.assets_mut(), &mut properties, path);
     }
 
     if let Some(existing) = preferred_clip_id {

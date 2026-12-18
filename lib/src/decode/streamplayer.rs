@@ -87,6 +87,20 @@ impl StreamPlayer {
     ///
     /// `unsafe` で FFmpeg の `AVCodecContext` に幅・高さ・extradata を直接設定し、
     /// extradata の末尾には FFmpeg が要求するパディングを付加します。
+    /// プロトコル上の codec_id（`ffmpeg::codec::Id` の判別値を u16 にした
+    /// もの。送信側 `VideoStreamer::get_init_packet` と対）から初期化します。
+    /// 変換はここに閉じ、呼び出し側に unsafe を持ち込みません。
+    pub fn new_from_wire_metadata(
+        codec_id: u16,
+        width: u32,
+        height: u32,
+        time_base: f64,
+        extradata: &[u8],
+    ) -> Result<Self, ffmpeg::Error> {
+        let codec_id: ffmpeg::codec::Id = unsafe { std::mem::transmute(codec_id) };
+        Self::new_from_metadata(codec_id, width, height, time_base, extradata)
+    }
+
     pub fn new_from_metadata(
         codec_id: ffmpeg::codec::Id,
         width: u32,

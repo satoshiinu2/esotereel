@@ -22,7 +22,7 @@ mkdir -p "$APP_DIR/Contents/Resources"
 cp -r plugins "$APP_DIR/Contents/Resources/std_plugins"
 
 # GUI Helper 共有ライブラリ (esotereel_guiの実行に必須)
-cp build/target/release/libesotereel_gui_helper.dylib "$APP_DIR/Contents/MacOS/"
+cp build/target/release/libesotereel_gui_lib_c.dylib "$APP_DIR/Contents/MacOS/"
 
 # Info.plistを作成
 cat > "$APP_DIR/Contents/Info.plist" << 'PLIST'
