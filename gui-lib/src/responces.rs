@@ -563,10 +563,14 @@ pub fn on_responce_recveve(
         ArchivedResponse::AutosaveRestored { generation_id } => {
             info!("autosave generation restored: {generation_id}");
         }
-        ArchivedResponse::AssetTableSync { entries, in_use } => {
+        ArchivedResponse::AssetTableSync { entries, in_use, folders } => {
             let entries: Vec<AssetEntry> = deserialize_validated(entries);
             let in_use: Vec<AssetRef> = deserialize_validated(in_use);
+            let folders: Vec<String> = deserialize_validated(folders);
             info!("asset table sync received: {} entries", entries.len());
+            if let Ok(mut slot) = state.synced_asset_folders.lock() {
+                *slot = folders.clone();
+            }
             // 同期済みアセット表を差し替える（一覧表示用の FFI が読む）。
             if let Ok(mut slot) = state.synced_assets.lock() {
                 *slot = entries.clone();
@@ -581,7 +585,7 @@ pub fn on_responce_recveve(
             let (project_arc, _) = project_and_callback(state);
             let mut project_guard = project_arc.write_or_err()?;
             if let Some(project) = project_guard.as_mut() {
-                project.assets_mut().replace_all(entries);
+                project.assets_mut().replace_all_with_folders(entries, folders);
             }
             (state.gui_callbacks.on_assets_changed)();
         }
@@ -589,10 +593,15 @@ pub fn on_responce_recveve(
             upserts,
             in_use,
             removed,
+            folders,
         } => {
             let upserts: Vec<AssetEntry> = deserialize_validated(upserts);
             let in_use: Vec<AssetRef> = deserialize_validated(in_use);
             let removed: Vec<AssetRef> = deserialize_validated(removed);
+            let folders: Vec<String> = deserialize_validated(folders);
+            if let Ok(mut slot) = state.synced_asset_folders.lock() {
+                *slot = folders.clone();
+            }
             if let Ok(mut slot) = state.synced_assets.lock() {
                 for entry in &upserts {
                     match slot.iter_mut().find(|existing| existing.id == entry.id) {
@@ -625,6 +634,17 @@ pub fn on_responce_recveve(
                 for id in &removed {
                     let _ = project.assets_mut().remove(*id);
                 }
+                project.assets_mut().set_folders(folders);
+            }
+            (state.gui_callbacks.on_assets_changed)();
+        }
+        ArchivedResponse::AssetTreeNotices { notices } => {
+            let notices: Vec<String> = deserialize_validated(notices);
+            for notice in &notices {
+                log::info!("asset tree: {notice}");
+            }
+            if let Ok(mut slot) = state.asset_tree_notices.lock() {
+                slot.extend(notices);
             }
             (state.gui_callbacks.on_assets_changed)();
         }

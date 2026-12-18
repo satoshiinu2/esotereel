@@ -170,6 +170,29 @@ pub fn on_request_receive(
                 AssetRef::from_bytes(*asset_id),
             );
         }
+        ArchivedRequest::CreateAssetFolder { folder } => {
+            assets::handle_create_asset_folder(state, client_id, folder);
+        }
+        ArchivedRequest::MoveAsset { asset_id, folder } => {
+            assets::handle_move_asset(
+                state,
+                client_id,
+                AssetRef::from_bytes(*asset_id),
+                folder,
+            );
+        }
+        ArchivedRequest::SetAssetPosition { asset_id, x, y } => {
+            assets::handle_set_asset_position(
+                state,
+                client_id,
+                AssetRef::from_bytes(*asset_id),
+                *x,
+                *y,
+            );
+        }
+        ArchivedRequest::RescanAssetTree => {
+            assets::handle_rescan_asset_tree(state, client_id);
+        }
         ArchivedRequest::SearchMissingAssets { asset_id, folder } => {
             let asset_id = asset_id.as_ref().map(|bytes| AssetRef::from_bytes(*bytes));
             let folder: Option<String> = deserialize_validated(folder);
@@ -183,6 +206,7 @@ pub fn on_request_receive(
         ArchivedRequest::RegisterAssetReference {
             asset_id,
             path,
+            folder,
             add_clip,
         } => {
             // 必要な Arc はフィールドから直接取り出す（lock-order.md）
@@ -206,6 +230,9 @@ pub fn on_request_receive(
                     .as_mut()
                     .ok_or_else(|| anyhow::anyhow!("no active project"))?;
                 project.register_external_asset(asset_uuid, source_path)?;
+                // 外部素材は参照ファイルとして assets/<folder>/ へ置く。
+                // タイムラインへ直接入れた素材は folder 空＝imported。
+                assets::place_external_reference(state, project, asset_uuid, source_path, folder)?;
                 let mut clip_added = false;
                 if let Some(add_clip) = add_clip {
                     add_clip_from_asset(
@@ -243,13 +270,27 @@ pub fn on_request_receive(
             asset_id,
             file_name,
             total_size,
+            folder,
         } => {
             let (network, uploads) = (Arc::clone(&state.network), Arc::clone(&state.uploads));
             let asset_uuid = AssetRef::from_bytes(*asset_id);
             let file_name_str: &str = file_name;
+            // 実体はプロジェクトの assets/<folder>/ へ直接書く。
+            let dest = assets::current_project_folder(state).map(|project_folder| {
+                let folder_name = if folder.is_empty() {
+                    esotereel_lib::project::asset::DEFAULT_ASSET_FOLDER.to_string()
+                } else {
+                    folder.to_string()
+                };
+                (
+                    esotereel_lib::project::asset_tree::assets_dir(&project_folder)
+                        .join(&folder_name),
+                    folder_name,
+                )
+            });
             let result = (|| -> anyhow::Result<()> {
                 let mut uploads = uploads.lock_or_err()?;
-                uploads.begin(asset_uuid, file_name_str, *total_size, client_id)
+                uploads.begin_in(asset_uuid, file_name_str, *total_size, client_id, dest)
             })();
             if let Err(error) = result {
                 send_asset_import_failed(&network, client_id, asset_uuid, &error);
@@ -285,7 +326,7 @@ pub fn on_request_receive(
                 let add_clip = deserialize_add_clip(add_clip)?;
                 // 先にアップロード側で完了を検証してセッションを閉じ、
                 // その後でプロジェクトの台帳へ登録する（ロックの保持範囲を分ける）。
-                let (name, path, hash) = {
+                let (name, path, hash, upload_folder) = {
                     let mut uploads = uploads.lock_or_err()?;
                     uploads.complete(asset_uuid)?
                 };
@@ -297,6 +338,7 @@ pub fn on_request_receive(
                 project
                     .assets_mut()
                     .set_fingerprint_hash(asset_uuid, hash)?;
+                assets::place_uploaded_asset(state, project, asset_uuid, &path, &upload_folder)?;
                 let mut clip_added = false;
                 if let Some(add_clip) = add_clip {
                     let source = path

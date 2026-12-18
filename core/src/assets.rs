@@ -20,8 +20,13 @@ use esotereel_lib::{
     project::{
         Project,
         asset::{
-            AssetAvailability, AssetEntry, AssetExistence, AssetLocation, check_asset_existence,
-            hash_file_blake3,
+            AssetAvailability, AssetEntry, AssetExistence, AssetLocation, AssetPosition,
+            DEFAULT_ASSET_FOLDER, check_asset_existence, hash_file_blake3, validate_asset_folder,
+        },
+        asset_tree::{
+            AssetTreeReport, assets_dir, create_asset_folder, create_reference_file,
+            delete_tree_file, ensure_asset_tree, materialize_asset_tree, move_asset_in_tree,
+            scan_asset_tree, tree_rel_string, unique_file_name, update_reference_target,
         },
         ids::{AssetRef, ClientId},
     },
@@ -35,6 +40,8 @@ use crate::{requests::send_failed, state::ServerState};
 struct UploadSession {
     file_name: String,
     path: PathBuf,
+    /// 実体を置くアセットフォルダ（`assets/` からの相対パス）。
+    folder: String,
     total_size: u64,
     /// アップロードを開始したクライアント。切断時の後片付けに使う。
     client_id: ClientId,
@@ -63,6 +70,7 @@ impl Drop for UploadSession {
 /// （`Project::register_managed_asset`）へ登録する。参照登録についても同様で、
 /// 実体は `Project::register_external_asset` が台帳に載せる。
 pub struct UploadManager {
+    /// プロジェクトフォルダが無い場合の退避先です。
     root_dir: PathBuf,
     sessions: HashMap<AssetRef, UploadSession>,
 }
@@ -82,22 +90,43 @@ impl UploadManager {
 
     /// アップロードを開始し、保存先の空ファイルを用意する。
     ///
-    /// 保存先はアセット ID ごとのディレクトリ配下に固定する。ファイル名は
-    /// そのまま使うため、パス区切りを含む名前は受け付けない。
-    pub fn begin(
+    /// 保存先はプロジェクトの `assets/<folder>/` 配下です（実体は
+    /// ファイルマネージャーで見える普通のファイルとして置きます）。
+    /// プロジェクトフォルダが無い場合だけ、従来の
+    /// `data_dir/assets/<AssetRef>/` へ退避します。ファイル名は
+    /// そのまま使うため、パス区切りを含む名前は受け付けません。
+    /// 同名ファイルが既にあれば番号を付けて衝突を避けます。
+    pub fn begin_in(
         &mut self,
         asset_id: AssetRef,
         file_name: &str,
         total_size: u64,
         client_id: ClientId,
+        dest: Option<(PathBuf, String)>,
     ) -> anyhow::Result<()> {
         let file_name = validate_file_name(file_name)?;
-        let dir = self.root_dir.join(asset_id.to_string());
-        fs::create_dir_all(&dir)?;
-        let path = dir.join(&file_name);
-        if path.exists() {
-            fs::remove_file(&path)?;
-        }
+        let (path, file_name, folder) = match dest {
+            Some((dir, folder)) => {
+                let folder = validate_asset_folder(&folder)?;
+                let folder = if folder.is_empty() {
+                    DEFAULT_ASSET_FOLDER.to_string()
+                } else {
+                    folder
+                };
+                fs::create_dir_all(&dir)?;
+                let file_name = unique_file_name(&dir, &file_name);
+                (dir.join(&file_name), file_name, folder)
+            }
+            None => {
+                let dir = self.root_dir.join(asset_id.to_string());
+                fs::create_dir_all(&dir)?;
+                let path = dir.join(&file_name);
+                if path.exists() {
+                    fs::remove_file(&path)?;
+                }
+                (path, file_name, DEFAULT_ASSET_FOLDER.to_string())
+            }
+        };
         fs::File::create(&path)?;
 
         self.sessions.insert(
@@ -105,6 +134,7 @@ impl UploadManager {
             UploadSession {
                 file_name,
                 path,
+                folder,
                 total_size,
                 client_id,
                 progress: Arc::new(UploadProgress::new(total_size)),
@@ -115,24 +145,44 @@ impl UploadManager {
         Ok(())
     }
 
+    /// プロジェクトフォルダが無い場合の従来配置で開始します。
+    pub fn begin(
+        &mut self,
+        asset_id: AssetRef,
+        file_name: &str,
+        total_size: u64,
+        client_id: ClientId,
+    ) -> anyhow::Result<()> {
+        self.begin_in(asset_id, file_name, total_size, client_id, None)
+    }
+
     /// 外部ファイルを管理ストレージへコピーし、保存先パスを返します。
     ///
-    /// 保存先はアップロードと同じ配置（アセット ID ごとのディレクトリ
-    /// 配下にファイル名のまま）です。同名ファイルが既にあれば、
-    /// アップロード開始時と同じく置き換えます。コピー元が保存先
-    /// そのものだった場合はコピーしません。
+    /// 保存先は `dest_dir`（プロジェクトの `assets/<folder>/`）配下で、
+    /// 無ければ従来の data_dir 配置です。同名ファイルが既にあれば
+    /// 番号を付けて衝突を避けます。コピー元が保存先そのものだった
+    /// 場合はコピーしません。
     pub fn copy_to_managed_storage(
         &self,
         asset_id: AssetRef,
         source: &Path,
+        dest_dir: Option<&Path>,
     ) -> anyhow::Result<PathBuf> {
         let file_name = source
             .file_name()
             .and_then(|name| name.to_str())
             .ok_or_else(|| anyhow::anyhow!("asset source `{}` has no file name", source.display()))?;
         let file_name = validate_file_name(file_name)?;
-        let dir = self.root_dir.join(asset_id.to_string());
+        let dir = match dest_dir {
+            Some(dir) => dir.to_path_buf(),
+            None => self.root_dir.join(asset_id.to_string()),
+        };
         fs::create_dir_all(&dir)?;
+        let file_name = if dest_dir.is_some() {
+            unique_file_name(&dir, &file_name)
+        } else {
+            file_name
+        };
         let path = dir.join(&file_name);
         let already_in_place = path.exists()
             && fs::canonicalize(&path).ok() == fs::canonicalize(source).ok();
@@ -233,7 +283,7 @@ impl UploadManager {
     pub fn complete(
         &mut self,
         asset_id: AssetRef,
-    ) -> anyhow::Result<(String, PathBuf, blake3::Hash)> {
+    ) -> anyhow::Result<(String, PathBuf, blake3::Hash, String)> {
         let session = self
             .sessions
             .get(&asset_id)
@@ -270,7 +320,7 @@ impl UploadManager {
             .sessions
             .remove(&asset_id)
             .ok_or_else(|| anyhow::anyhow!("asset `{asset_id}` has no active upload"))?;
-        Ok((session.file_name.clone(), session.path.clone(), hash))
+        Ok((session.file_name.clone(), session.path.clone(), hash, session.folder.clone()))
     }
 }
 
@@ -354,23 +404,83 @@ fn current_asset_entries(state: &ServerState) -> Vec<(AssetEntry, bool)> {
     asset_entries_with_in_use(project)
 }
 
+fn current_asset_folders(state: &ServerState) -> Vec<String> {
+    let Ok(project_guard) = state.project.read_or_err() else {
+        return Vec::new();
+    };
+    let Some(project) = project_guard.as_ref() else {
+        return Vec::new();
+    };
+    project.assets().folders().to_vec()
+}
+
+/// 現在のプロジェクトフォルダを返します。
+pub fn current_project_folder(state: &ServerState) -> Option<PathBuf> {
+    state.project_folder.read_or_err().ok()?.clone()
+}
+
+/// スキャン・移行の通知を全クライアントへ配り、ログにも残します。
+pub fn broadcast_asset_tree_notices(state: &ServerState, notices: &[String]) {
+    if notices.is_empty() {
+        return;
+    }
+    for notice in notices {
+        log::info!("asset tree: {notice}");
+    }
+    state.network.send_all(&Response::AssetTreeNotices {
+        notices: notices.to_vec(),
+    });
+}
+
+/// プロジェクトを開いたときの実体化＋スキャンです。旧形式の
+/// エントリを `assets/` へ移し、ファイルマネージャー側の変更を
+/// 取り込みます。通知と変更有無を返します。
+pub fn materialize_and_scan(project_dir: &Path, project: &mut Project) -> AssetTreeReport {
+    let mut notices = Vec::new();
+    let mut changed = false;
+    {
+        let mut registry = project.assets_mut();
+        match materialize_asset_tree(project_dir, &mut registry) {
+            Ok(report) => {
+                notices.extend(report.notices);
+                changed |= report.changed;
+            }
+            Err(error) => notices.push(format!("could not prepare the assets folder: {error:#}")),
+        }
+        match scan_asset_tree(project_dir, &mut registry) {
+            Ok(report) => {
+                notices.extend(report.notices);
+                changed |= report.changed;
+            }
+            Err(error) => notices.push(format!("could not scan the assets folder: {error:#}")),
+        }
+    }
+    AssetTreeReport { notices, changed }
+}
+
 /// アセット表の全量をクライアントへ送り、配信済みスナップショットを
 /// 作り直します（プロジェクト開始バンドル用）。
 ///
 /// `in_use` は近似です（`asset_entries_with_in_use` を参照）。
 /// 全チャンクを読み込んで正確化はしません。
 pub fn send_asset_table_sync(state: &ServerState, client_id: ClientId) -> anyhow::Result<()> {
-    let entries: Vec<(AssetEntry, bool)> = {
+    let (entries, folders): (Vec<(AssetEntry, bool)>, Vec<String>) = {
         let project_guard = state.project.read_or_err()?;
         let project = project_guard
             .as_ref()
             .ok_or(EsotereelError::ProjectNotFound)?;
-        asset_entries_with_in_use(project)
+        (
+            asset_entries_with_in_use(project),
+            project.assets().folders().to_vec(),
+        )
     };
-    *state.asset_sync_snapshot.lock_or_err()? = entries
-        .iter()
-        .map(|(entry, in_use)| (entry.id, (entry.clone(), *in_use)))
-        .collect();
+    *state.asset_sync_snapshot.lock_or_err()? = (
+        entries
+            .iter()
+            .map(|(entry, in_use)| (entry.id, (entry.clone(), *in_use)))
+            .collect(),
+        folders.clone(),
+    );
     let in_use: Vec<AssetRef> = entries
         .iter()
         .filter(|(_, in_use)| *in_use)
@@ -379,7 +489,14 @@ pub fn send_asset_table_sync(state: &ServerState, client_id: ClientId) -> anyhow
     let entries: Vec<AssetEntry> = entries.into_iter().map(|(entry, _)| entry).collect();
     state
         .network
-        .send(client_id, &Response::AssetTableSync { entries, in_use });
+        .send(
+            client_id,
+            &Response::AssetTableSync {
+                entries,
+                in_use,
+                folders,
+            },
+        );
     Ok(())
 }
 
@@ -392,9 +509,11 @@ pub fn send_asset_table_sync(state: &ServerState, client_id: ClientId) -> anyhow
 /// 拾えます。
 pub fn broadcast_asset_updates(state: &ServerState) {
     let entries = current_asset_entries(state);
-    let Ok(mut snapshot) = state.asset_sync_snapshot.lock_or_err() else {
+    let folders = current_asset_folders(state);
+    let Ok(mut snapshot_guard) = state.asset_sync_snapshot.lock_or_err() else {
         return;
     };
+    let (snapshot, snapshot_folders) = &mut *snapshot_guard;
     let mut upserts: Vec<AssetEntry> = Vec::new();
     let mut upsert_in_use: Vec<AssetRef> = Vec::new();
     let mut current_ids: HashSet<AssetRef> = HashSet::new();
@@ -416,16 +535,19 @@ pub fn broadcast_asset_updates(state: &ServerState) {
         .filter(|id| !current_ids.contains(id))
         .copied()
         .collect();
+    let folders_changed = *snapshot_folders != folders;
     *snapshot = entries
         .into_iter()
         .map(|(entry, in_use)| (entry.id, (entry, in_use)))
         .collect();
-    drop(snapshot);
-    if !upserts.is_empty() || !removed.is_empty() {
+    *snapshot_folders = folders.clone();
+    drop(snapshot_guard);
+    if !upserts.is_empty() || !removed.is_empty() || folders_changed {
         state.network.send_all(&Response::AssetTableUpdated {
             upserts,
             in_use: upsert_in_use,
             removed,
+            folders,
         });
     }
 }
@@ -463,7 +585,13 @@ pub fn handle_remove_asset(state: &ServerState, client_id: ClientId, id: AssetRe
         if used_asset_refs(project).contains(&id) {
             anyhow::bail!("asset {id} is still referenced by one or more clips");
         }
-        project.assets_mut().remove(id)?;
+        let entry = project.assets_mut().remove(id)?;
+        // 実配置（実体または参照ファイル）を残すと再スキャンで
+        // 復活してしまうため、ツリー側のファイルも消します。外部
+        // 素材の参照先そのものは消しません。
+        if let Some(folder) = current_project_folder(state) {
+            delete_tree_file(&folder, &entry)?;
+        }
         Ok(())
     })();
     match result {
@@ -490,6 +618,17 @@ pub fn handle_relink_asset(state: &Arc<ServerState>, client_id: ClientId, id: As
             .as_mut()
             .ok_or(EsotereelError::ProjectNotFound)?;
         project.assets_mut().relink_external(id, new_path)?;
+        // 参照ファイルがあれば参照先も書き換え、開き直しても
+        // 付け替えが残るようにします。実体ファイルだった場合は
+        // ツリーに残るため、再スキャンで別アセットとして取り込まれます。
+        if let Some(folder) = current_project_folder(state) {
+            let entry = project
+                .assets()
+                .get(id)
+                .cloned()
+                .ok_or(EsotereelError::AssetNotFound(id))?;
+            update_reference_target(&folder, &entry, new_path, entry.fingerprint.as_ref())?;
+        }
         Ok(())
     })();
     match result {
@@ -533,9 +672,29 @@ pub fn handle_convert_asset_to_managed(state: &ServerState, client_id: ClientId,
                 source_path.display()
             );
         }
+        let project_folder = current_project_folder(state);
+        let entry_folder = {
+            let project_guard = state.project.read_or_err()?;
+            let project = project_guard
+                .as_ref()
+                .ok_or(EsotereelError::ProjectNotFound)?;
+            project
+                .assets()
+                .get(id)
+                .map(|entry| entry.folder.clone())
+                .ok_or(EsotereelError::AssetNotFound(id))?
+        };
+        let dest_dir = project_folder.as_ref().map(|folder| {
+            let root = assets_dir(folder);
+            if entry_folder.is_empty() {
+                root
+            } else {
+                root.join(&entry_folder)
+            }
+        });
         let managed_path = {
             let uploads = state.uploads.lock_or_err()?;
-            uploads.copy_to_managed_storage(id, &source_path)?
+            uploads.copy_to_managed_storage(id, &source_path, dest_dir.as_deref())?
         };
         let mut project_guard = state.project.write_or_err()?;
         let project = project_guard
@@ -548,10 +707,24 @@ pub fn handle_convert_asset_to_managed(state: &ServerState, client_id: ClientId,
                 if *path == source_path => {}
             _ => anyhow::bail!("asset {id} changed while it was being converted"),
         }
+        let old_entry = entry.clone();
         drop(assets);
-        project
-            .assets_mut()
-            .relink(id, AssetLocation::Managed { path: managed_path })?;
+        project.assets_mut().relink(
+            id,
+            AssetLocation::Managed {
+                path: managed_path.clone(),
+            },
+        )?;
+        if let Some(folder) = &project_folder {
+            // 参照ファイルは実体に置き換わったので消し、実配置を
+            // 実体ファイルへ付け替えます。
+            delete_tree_file(folder, &old_entry)?;
+            if let Some(tree_path) = tree_rel_string(&assets_dir(folder), &managed_path) {
+                project
+                    .assets_mut()
+                    .set_entry_placement(id, entry_folder.clone(), Some(tree_path))?;
+            }
+        }
         Ok(())
     })();
     match result {
@@ -561,6 +734,168 @@ pub fn handle_convert_asset_to_managed(state: &ServerState, client_id: ClientId,
         }
         Err(error) => send_failed(state, client_id, "convert asset to managed", &error),
     }
+}
+
+
+/// アセットフォルダを実ディレクトリとして作ります。
+pub fn handle_create_asset_folder(state: &ServerState, client_id: ClientId, folder: &str) {
+    let result = (|| -> anyhow::Result<()> {
+        let project_folder = current_project_folder(state)
+            .ok_or_else(|| anyhow::anyhow!("project has no folder yet"))?;
+        let mut project_guard = state.project.write_or_err()?;
+        let project = project_guard
+            .as_mut()
+            .ok_or(EsotereelError::ProjectNotFound)?;
+        create_asset_folder(&project_folder, &mut project.assets_mut(), folder)
+    })();
+    match result {
+        Ok(()) => {
+            state.project_dirty.store(true, Ordering::SeqCst);
+            broadcast_asset_updates(state);
+        }
+        Err(error) => send_failed(state, client_id, "create asset folder", &error),
+    }
+}
+
+/// アセットの実ファイル／参照ファイルを別フォルダへ移動します。
+pub fn handle_move_asset(
+    state: &ServerState,
+    client_id: ClientId,
+    id: AssetRef,
+    folder: &str,
+) {
+    let result = (|| -> anyhow::Result<Vec<String>> {
+        let project_folder = current_project_folder(state)
+            .ok_or_else(|| anyhow::anyhow!("project has no folder yet"))?;
+        let mut project_guard = state.project.write_or_err()?;
+        let project = project_guard
+            .as_mut()
+            .ok_or(EsotereelError::ProjectNotFound)?;
+        // 実配置がまだ無いエントリは先に実体化してから動かします。
+        let report = materialize_and_scan(&project_folder, project);
+        move_asset_in_tree(&project_folder, &mut project.assets_mut(), id, folder)?;
+        Ok(report.notices)
+    })();
+    match result {
+        Ok(notices) => {
+            state.project_dirty.store(true, Ordering::SeqCst);
+            broadcast_asset_updates(state);
+            broadcast_asset_tree_notices(state, &notices);
+        }
+        Err(error) => send_failed(state, client_id, "move asset", &error),
+    }
+}
+
+/// アセットの2D配置座標を更新し、全クライアントへ同期します。
+/// 履歴（undo）には載せません。座標はタイムライン編集ではなく
+/// 整理のための配置で、既存の履歴機構はタイムライン単位のためです。
+pub fn handle_set_asset_position(
+    state: &ServerState,
+    client_id: ClientId,
+    id: AssetRef,
+    x: f64,
+    y: f64,
+) {
+    let result = (|| -> anyhow::Result<()> {
+        let mut project_guard = state.project.write_or_err()?;
+        let project = project_guard
+            .as_mut()
+            .ok_or(EsotereelError::ProjectNotFound)?;
+        project
+            .assets_mut()
+            .set_position(id, AssetPosition { x, y })
+    })();
+    match result {
+        Ok(()) => {
+            state.project_dirty.store(true, Ordering::SeqCst);
+            broadcast_asset_updates(state);
+        }
+        Err(error) => send_failed(state, client_id, "set asset position", &error),
+    }
+}
+
+/// `assets/` を再スキャンし、ファイルマネージャー側の変更を
+/// 取り込んで全クライアントへ配信します。
+pub fn handle_rescan_asset_tree(state: &Arc<ServerState>, client_id: ClientId) {
+    let result = (|| -> anyhow::Result<AssetTreeReport> {
+        let project_folder = current_project_folder(state)
+            .ok_or_else(|| anyhow::anyhow!("project has no folder yet"))?;
+        let mut project_guard = state.project.write_or_err()?;
+        let project = project_guard
+            .as_mut()
+            .ok_or(EsotereelError::ProjectNotFound)?;
+        Ok(materialize_and_scan(&project_folder, project))
+    })();
+    match result {
+        Ok(report) => {
+            if report.changed {
+                state.project_dirty.store(true, Ordering::SeqCst);
+            }
+            broadcast_asset_updates(state);
+            broadcast_asset_tree_notices(state, &report.notices);
+            spawn_fingerprint_backfill(state);
+        }
+        Err(error) => send_failed(state, client_id, "rescan asset tree", &error),
+    }
+}
+
+/// 外部素材の参照ファイルをプロジェクトの `assets/<folder>/` へ
+/// 作り、エントリへ実配置を付けます。既に登録済みのエントリ
+/// （クリップ追加時の再登録など）では何もしません。
+pub fn place_external_reference(
+    state: &ServerState,
+    project: &mut Project,
+    id: AssetRef,
+    target: &Path,
+    folder: &str,
+) -> anyhow::Result<()> {
+    let Some(project_folder) = current_project_folder(state) else {
+        return Ok(());
+    };
+    let entry = project
+        .assets()
+        .get(id)
+        .cloned()
+        .ok_or(EsotereelError::AssetNotFound(id))?;
+    if entry.tree_path.is_some() {
+        return Ok(());
+    }
+    let folder = validate_asset_folder(folder)?;
+    let folder = if folder.is_empty() {
+        DEFAULT_ASSET_FOLDER.to_string()
+    } else {
+        folder
+    };
+    ensure_asset_tree(&project_folder)?;
+    let tree_path = create_reference_file(
+        &project_folder,
+        &folder,
+        id,
+        target,
+        entry.fingerprint.as_ref(),
+    )?;
+    project
+        .assets_mut()
+        .set_entry_placement(id, folder, Some(tree_path))
+}
+
+/// アップロード完了した実体の実配置をエントリへ付けます。
+pub fn place_uploaded_asset(
+    state: &ServerState,
+    project: &mut Project,
+    id: AssetRef,
+    path: &Path,
+    folder: &str,
+) -> anyhow::Result<()> {
+    let Some(project_folder) = current_project_folder(state) else {
+        return Ok(());
+    };
+    if let Some(tree_path) = tree_rel_string(&assets_dir(&project_folder), path) {
+        project
+            .assets_mut()
+            .set_entry_placement(id, folder.to_string(), Some(tree_path))?;
+    }
+    Ok(())
 }
 
 /// 全アセットの実ファイル存在をバックグラウンドで確認し、導出
@@ -592,6 +927,7 @@ pub fn spawn_asset_existence_check(state: &Arc<ServerState>) {
             return;
         }
         let data_dir = state.dir.data_dir().ok();
+        let project_folder = current_project_folder(&state);
         let checked = tokio::task::spawn_blocking(move || {
             entries
                 .into_iter()
@@ -603,13 +939,24 @@ pub fn spawn_asset_existence_check(state: &Arc<ServerState>) {
                     let managed_correction = if existence == AssetExistence::Missing {
                         match &entry.source {
                             AssetAvailability::Available(AssetLocation::Managed { path }) => {
-                                data_dir.as_ref().and_then(|dir| {
-                                    let file_name = path.file_name()?;
-                                    let expected = dir
-                                        .join("assets")
-                                        .join(entry.id.to_string())
-                                        .join(file_name);
+                                // 実配置が分かっていればプロジェクトの
+                                // assets/ 配下を、無ければ従来の
+                                // data_dir 配置を確認します。
+                                let in_tree = project_folder.as_ref().and_then(|folder| {
+                                    let tree_path = entry.tree_path.as_ref()?;
+                                    let expected = assets_dir(folder).join(tree_path);
                                     (expected != *path && expected.is_file()).then_some(expected)
+                                });
+                                in_tree.or_else(|| {
+                                    data_dir.as_ref().and_then(|dir| {
+                                        let file_name = path.file_name()?;
+                                        let expected = dir
+                                            .join("assets")
+                                            .join(entry.id.to_string())
+                                            .join(file_name);
+                                        (expected != *path && expected.is_file())
+                                            .then_some(expected)
+                                    })
                                 })
                             }
                             _ => None,
@@ -672,20 +1019,20 @@ pub fn spawn_asset_existence_check(state: &Arc<ServerState>) {
                     // いたら、所在を復元する。Managed 配置配下なら
                     // Managed、それ以外は External とみなす。
                     let previous_path = snapshot.path().to_path_buf();
-                    let managed_root = state
-                        .dir
-                        .data_dir()
-                        .ok()
-                        .map(|dir| dir.join("assets").join(snapshot.id.to_string()));
-                    let location = match &managed_root {
-                        Some(root) if previous_path.starts_with(root) => {
-                            AssetLocation::Managed {
-                                path: previous_path,
-                            }
-                        }
-                        _ => AssetLocation::External {
+                    let in_managed_storage = current_project_folder(&state)
+                        .is_some_and(|folder| previous_path.starts_with(assets_dir(&folder)))
+                        || state.dir.data_dir().is_ok_and(|dir| {
+                            previous_path
+                                .starts_with(dir.join("assets").join(snapshot.id.to_string()))
+                        });
+                    let location = if in_managed_storage {
+                        AssetLocation::Managed {
                             path: previous_path,
-                        },
+                        }
+                    } else {
+                        AssetLocation::External {
+                            path: previous_path,
+                        }
                     };
                     log::info!("asset {} is available again at {}", snapshot.id, snapshot.path().display());
                     if project.assets_mut().relink(snapshot.id, location).is_ok() {

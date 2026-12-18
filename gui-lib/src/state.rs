@@ -92,6 +92,13 @@ pub struct ClientState {
     /// エントリ本体とは別に保持します。
     pub synced_assets_in_use: Arc<Mutex<HashSet<AssetRef>>>,
 
+    /// 同期されたフォルダツリー（`assets/` からの相対パスの集合）。
+    pub synced_asset_folders: Arc<Mutex<Vec<String>>>,
+
+    /// サーバーから届いたアセットツリーの通知（UUID 重複の振り直し
+    /// など）。GUI が取り出して表示する（取り出すと空になる）。
+    pub asset_tree_notices: Arc<Mutex<Vec<String>>>,
+
     /// 欠落アセット再発見検索の直近の結果。GUI が取り出して
     /// 候補確認ダイアログに使う（取り出すと空になる）。
     pub asset_search_result:
@@ -193,6 +200,8 @@ impl ClientState {
             autosave_generations: Arc::new(Mutex::new(Vec::new())),
             synced_assets: Arc::new(Mutex::new(Vec::new())),
             synced_assets_in_use: Arc::new(Mutex::new(HashSet::new())),
+            synced_asset_folders: Arc::new(Mutex::new(vec!["imported".to_string()])),
+            asset_tree_notices: Arc::new(Mutex::new(Vec::new())),
             asset_search_result: Arc::new(Mutex::new(None)),
             current_project_folder: Arc::new(RwLock::new(None)),
             previous_session_abnormal,

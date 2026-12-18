@@ -167,6 +167,8 @@ impl CommandQueue {
         self.enqueue_request(Request::RegisterAssetReference {
             asset_id: asset_ref,
             path: source_path.to_string(),
+            // タイムラインへ直接入れた素材は imported フォルダへ。
+            folder: String::new(),
             add_clip: Some(AddClipFromAsset {
                 timeline_id,
                 layer_id,
@@ -207,6 +209,7 @@ impl CommandQueue {
         self.enqueue_request(Request::RegisterAssetReference {
             asset_id,
             path: path.to_string_lossy().into_owned(),
+            folder: String::new(),
             add_clip: Some(AddClipFromAsset {
                 timeline_id,
                 layer_id,
