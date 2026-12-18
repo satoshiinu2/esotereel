@@ -4,7 +4,6 @@ use esotereel_lib::{
     plugin::{NamespacedID, PluginLoader, clip::component::ComponentCapability},
     project::{
         Project,
-        clip::ClipBindingValue,
         command::{ClipMoveCtx, ClipResizeCtx, CommandRequest},
         ids::{AssetRef, LayerFolderId, LayerId, TimelineId},
     },
@@ -139,38 +138,6 @@ impl CommandQueue {
             .collect();
 
         let command = CommandRequest::ClipsResize { clips: clip_data };
-        self.enqueue(timeline_id, command);
-
-        Ok(())
-    }
-
-    pub fn req_cmd_add_clip_dummy(
-        &mut self,
-        state: &ClientState,
-        timeline_id: TimelineId,
-        position: i64,
-        layer_id: LayerId,
-    ) -> anyhow::Result<()> {
-        let loader = state.plugin_loader.read_or_err()?;
-
-        let kind_id = media_clip_kind_id(&loader)?;
-
-        let property_schema = loader
-            .get_clip_properties(&kind_id)
-            .ok_or(EsotereelError::ClipKindNotFound(kind_id.clone()))?;
-
-        let properties = ClipBindingValue::default_properties(&property_schema);
-        drop(loader);
-
-        let command = CommandRequest::AddClip {
-            layer_id,
-            position,
-            duration: 50,
-            kind_id,
-            properties,
-            drop_source_path: None,
-        };
-
         self.enqueue(timeline_id, command);
 
         Ok(())

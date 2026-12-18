@@ -30,11 +30,6 @@ void CommandQueue::resizeClips(const Project &project, TimelineId timelineId, co
                                                   leftEdge, frameDelta);
 }
 
-Result<void> CommandQueue::addClipAt(TimelineId timelineId, TimelineTick position, LayerId layerId) noexcept {
-    return Result<void>(
-        esotereel_gui_helper::req_cmd_add_clip_dummy(ptr_queue, ptr_state, timelineId, position, layerId));
-}
-
 Result<void> CommandQueue::addVideoClipAt(TimelineId timelineId, TimelineTick position, LayerId layerId,
                                           const std::string &sourcePath) noexcept {
     return Result<void>(esotereel_gui_helper::req_cmd_add_clip_with_source(

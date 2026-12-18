@@ -52,9 +52,15 @@ HostEffect convertEffect(FfiHostEffect ffi) {
     case esotereel_gui_helper::FfiHostEffectKind::OpenPanel:
         effect.kind = HostEffect::Kind::OpenPanel;
         break;
+    case esotereel_gui_helper::FfiHostEffectKind::AddClipFromFile:
+        effect.kind = HostEffect::Kind::AddClipFromFile;
+        break;
     }
     effect.value = ffi.value;
     effect.id = takeString(ffi.id);
+    effect.timelineId = ffi.timeline_id;
+    effect.layerId = ffi.layer_id;
+    effect.position = ffi.position;
     return effect;
 }
 

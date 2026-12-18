@@ -4,5 +4,5 @@ fn add_clip(ctx) {
     if layer_id == () || tick == () {
         throw "add_clip requires a layer and a position";
     }
-    ctx.host_add_dummy_clip(layer_id, tick);
+    ctx.host_add_clip_from_file(layer_id, tick);
 }

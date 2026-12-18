@@ -3,6 +3,7 @@
 #include "widget/timeline/TimelineCanvasWidget.h"
 
 #include <QDebug>
+#include <QFileDialog>
 #include <QInputDialog>
 #include <QLineEdit>
 
@@ -41,6 +42,25 @@ void ActionHost::applyEffects(WindowGState &windowState, TimelineCanvasWidget &c
         case HostEffect::Kind::TogglePlayback:
             canvas.togglePlaybackPublic();
             break;
+        case HostEffect::Kind::AddClipFromFile: {
+            // 判別の正はサーバー側 accepts 式なので、フィルタは目安に
+            // 留め、全ファイルも選べるようにします。
+            const QString path = QFileDialog::getOpenFileName(
+                &canvas, QStringLiteral("Add Clip from File"), QString(),
+                QStringLiteral(
+                    "Media files (*.mp4 *.mov *.mkv *.webm *.avi *.m4v *.mpg *.mpeg *.wmv "
+                    "*.flv *.ts *.m2ts *.png *.jpg *.jpeg *.gif *.webp *.bmp *.tif *.tiff "
+                    "*.avif *.mp3 *.wav *.flac *.ogg *.m4a *.aac *.opus);;All files (*)"));
+            if (!path.isEmpty()) {
+                auto addResult = canvas.addClipFromFile(
+                    effect.timelineId, effect.position, effect.layerId, path.toStdString());
+                if (addResult.isError()) {
+                    qWarning() << "ActionHost: add clip from file failed:"
+                               << QString::fromStdString(*addResult.getError());
+                }
+            }
+            break;
+        }
         case HostEffect::Kind::OpenPanel:
             if (windowState.openPanel) {
                 windowState.openPanel(effect.id);

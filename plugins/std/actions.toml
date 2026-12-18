@@ -32,7 +32,7 @@ placements = ["timeline_toolbar", "timeline_context"]
 
 [[actions]]
 id = "add_clip"
-label = "Add clip"
+label = "Add clip from file..."
 action = "add_clip"
 script = "actions/add_clip.rhai"
 placements = ["timeline_context"]

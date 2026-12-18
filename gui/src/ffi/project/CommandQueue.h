@@ -50,7 +50,6 @@ class CommandQueue {
     void resizeClips(const Project &project, TimelineId timelineId, const std::vector<ClipId> &clipIds, bool leftEdge,
                      int64_t frameDelta) noexcept;
 
-    Result<void> addClipAt(TimelineId timelineIdx, TimelineTick position, uint64_t layerId) noexcept;
     Result<void> addVideoClipAt(TimelineId timelineIdx, TimelineTick position, uint64_t layerId, const std::string &sourcePath) noexcept;
     Result<void> addClipFromAssetAt(TimelineId timelineIdx, TimelineTick position, uint64_t layerId,
                                     const std::array<uint8_t, 16> &assetId) noexcept;

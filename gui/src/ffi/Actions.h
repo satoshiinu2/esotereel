@@ -34,10 +34,14 @@ struct PanelInfo {
 };
 
 struct HostEffect {
-    enum class Kind { ZoomBy, TogglePlayback, OpenPanel };
+    enum class Kind { ZoomBy, TogglePlayback, OpenPanel, AddClipFromFile };
     Kind kind;
     double value = 0.0;
     QString id;
+    // AddClipFromFile の追加先（それ以外では未使用）。
+    TimelineId timelineId = 0;
+    uint64_t layerId = 0;
+    int64_t position = 0;
 };
 
 struct ActionInvocation {

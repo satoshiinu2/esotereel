@@ -24,12 +24,12 @@ use esotereel_lib::{
         },
         settings::Layer,
     },
-    project::Project,
+    project::{Project, ids::TimelineId},
     state::{ActionEngineCache, CommonState},
     util::result::LockExt,
 };
 
-use crate::{commands::CommandQueue, state::ClientState};
+use crate::state::ClientState;
 
 /// C ABI 側が変換に使う型の再エクスポートです。
 pub use esotereel_lib::plugin::action::{
@@ -57,6 +57,11 @@ pub enum GuiHostEffect {
     ZoomBy(f64),
     TogglePlayback,
     OpenPanel(String),
+    AddClipFromFile {
+        timeline_id: TimelineId,
+        layer_id: u64,
+        position: i64,
+    },
 }
 
 const KEYBINDINGS_KEY: &str = "core:actions.keybindings";
@@ -307,10 +312,12 @@ impl ClientState {
                 HostEffect::OpenPanel(panel) => {
                     gui_effects.push(GuiHostEffect::OpenPanel(panel.full().to_string()))
                 }
-                HostEffect::AddDummyClip { layer_id, position } => {
-                    let mut queue = CommandQueue::default();
-                    queue.req_cmd_add_clip_dummy(self, context.timeline_id, position, layer_id)?;
-                    queue.send_all_to(self);
+                HostEffect::AddClipFromFile { layer_id, position } => {
+                    gui_effects.push(GuiHostEffect::AddClipFromFile {
+                        timeline_id: context.timeline_id,
+                        layer_id,
+                        position,
+                    });
                 }
             }
         }

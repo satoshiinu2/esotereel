@@ -32,8 +32,9 @@ pub enum HostEffect {
     ZoomBy(f64),
     TogglePlayback,
     OpenPanel(NamespacedID),
-    /// 種別選択と既定プロパティの解決をホスト側で行うダミークリップ追加。
-    AddDummyClip {
+    /// ファイル選択ダイアログを開き、選んだ素材をクリップとして追加します。
+    /// 判別とアセット登録は素材あり追加経路（ドロップと同じ）に乗ります。
+    AddClipFromFile {
         layer_id: u64,
         position: i64,
     },
@@ -368,11 +369,11 @@ pub(super) fn register_action_api(engine: &mut rhai::Engine) {
         ctx.push_effect(HostEffect::TogglePlayback)
     });
     engine.register_fn(
-        "host_add_dummy_clip",
+        "host_add_clip_from_file",
         |ctx: &mut PluginActionContext, layer_id: i64, position: i64| {
             let layer_id = u64::try_from(layer_id)
                 .map_err(|_| Box::<rhai::EvalAltResult>::from("layer_id must not be negative"))?;
-            ctx.push_effect(HostEffect::AddDummyClip { layer_id, position })
+            ctx.push_effect(HostEffect::AddClipFromFile { layer_id, position })
         },
     );
     engine.register_fn(

@@ -108,6 +108,10 @@ class TimelineCanvasWidget : public QWidget {
     void togglePlaybackPublic() {
         this->togglePlayback();
     }
+    Result<void> addClipFromFile(TimelineId timelineId, TimelineTick position, uint64_t layerId,
+                                 const std::string &sourcePath) {
+        return this->commandQueue.addVideoClipAt(timelineId, position, layerId, sourcePath);
+    }
 
   signals:
     void clipSelectionChanged(TimelineId timelineId, const std::vector<ClipId> &clipIds);

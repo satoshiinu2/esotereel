@@ -63,6 +63,7 @@ pub enum FfiHostEffectKind {
     ZoomBy = 0,
     TogglePlayback = 1,
     OpenPanel = 2,
+    AddClipFromFile = 3,
 }
 
 #[repr(C)]
@@ -71,6 +72,10 @@ pub struct FfiHostEffect {
     pub kind: FfiHostEffectKind,
     pub value: f64,
     pub id: FfiOwnedString,
+    /// AddClipFromFile の追加先（それ以外では 0）。
+    pub timeline_id: u64,
+    pub layer_id: u64,
+    pub position: i64,
 }
 
 impl From<&GuiHostEffect> for FfiHostEffect {
@@ -80,16 +85,37 @@ impl From<&GuiHostEffect> for FfiHostEffect {
                 kind: FfiHostEffectKind::ZoomBy,
                 value: *factor,
                 id: FfiOwnedString::from_string(String::new()),
+                timeline_id: 0,
+                layer_id: 0,
+                position: 0,
             },
             GuiHostEffect::TogglePlayback => Self {
                 kind: FfiHostEffectKind::TogglePlayback,
                 value: 0.0,
                 id: FfiOwnedString::from_string(String::new()),
+                timeline_id: 0,
+                layer_id: 0,
+                position: 0,
             },
             GuiHostEffect::OpenPanel(id) => Self {
                 kind: FfiHostEffectKind::OpenPanel,
                 value: 0.0,
                 id: FfiOwnedString::from_string(id.clone()),
+                timeline_id: 0,
+                layer_id: 0,
+                position: 0,
+            },
+            GuiHostEffect::AddClipFromFile {
+                timeline_id,
+                layer_id,
+                position,
+            } => Self {
+                kind: FfiHostEffectKind::AddClipFromFile,
+                value: 0.0,
+                id: FfiOwnedString::from_string(String::new()),
+                timeline_id: *timeline_id,
+                layer_id: *layer_id,
+                position: *position,
             },
         }
     }
