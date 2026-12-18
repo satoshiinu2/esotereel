@@ -1230,29 +1230,6 @@ impl PluginLoader {
         self.component_registry.by_capability(capability)
     }
 
-    /// 指定 `Capability` を持つコンポーネントを含むクリップ種別を返します。
-    ///
-    /// 素材判別（`select_clip_kind`）とは別に、素材なしで種別を1つ選ぶ
-    /// 場面（ダミークリップ追加）用です。複数の種別が該当する場合は ID の
-    /// 辞書順で最小のものを返し、選択を決定的にします。該当する種別が
-    /// 無ければ `None` を返します。
-    pub fn find_clip_kind_by_capability(
-        &self,
-        capability: &ComponentCapability,
-    ) -> Option<NamespacedID> {
-        self.clip_kinds
-            .iter()
-            .filter(|(_, kind)| {
-                kind.components.iter().any(|component_id| {
-                    self.component_registry
-                        .get(component_id)
-                        .is_some_and(|component| component.capabilities.contains(capability))
-                })
-            })
-            .map(|(id, _)| id)
-            .min_by(|a, b| a.full().cmp(b.full()))
-            .cloned()
-    }
 
     /// 素材の事実からクリップ種別を判別します。
     ///

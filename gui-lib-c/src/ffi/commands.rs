@@ -169,42 +169,6 @@ pub unsafe extern "C" fn req_cmd_clip_resize_mul(
     })))
 }
 
-/// be careful of deadlock
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn req_cmd_add_clip_dummy(
-    ptr_queue: *mut CommandQueue,
-    ptr_state: *const ClientStateHandle,
-    timeline_id: TimelineId,
-    position: TimelineTick,
-    layer_id: LayerId,
-) -> FfiResultVoid {
-    fn inner(
-        ptr_queue: *mut CommandQueue,
-        ptr_state: *const ClientStateHandle,
-        timeline_id: TimelineId,
-        position: TimelineTick,
-        layer_id: LayerId,
-    ) -> anyhow::Result<()> {
-        if ptr_queue.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_queue".to_string()));
-        }
-        if ptr_state.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_state".to_string()));
-        }
-
-        let state = ClientStateHandle::from_ptr(ptr_state);
-
-        let queue = unsafe { &mut *ptr_queue };
-        queue.req_cmd_add_clip_dummy(&state, timeline_id, position, layer_id)?;
-
-        Ok(())
-    }
-
-    FfiResultVoid::from_panic_result_result(catch_unwind(AssertUnwindSafe(|| {
-        inner(ptr_queue, ptr_state, timeline_id, position, layer_id)
-    })))
-}
-
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn req_cmd_add_clip_with_source(
     ptr_queue: *mut CommandQueue,

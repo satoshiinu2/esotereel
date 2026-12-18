@@ -241,7 +241,7 @@ class TimelineCanvasWidget : public QWidget {
     void buildLayerContextMenu(const Project &project, QMenu &menu, const QPoint &local);
     void addLayer(std::optional<uint64_t> parentLayerId, std::optional<uint32_t> insertIndex);
     void addFolder(std::optional<uint64_t> parentLayerId, std::optional<uint32_t> insertIndex);
-    void addClipAt(const QPoint &local);
+    void addClipFromFileAt(const QPoint &local);
     void setTimelineResolution();
     void debugProjectLog();
     bool handleFolderLabelClick(const Project &project, const QPoint &local);

@@ -1,10 +1,8 @@
 use std::collections::VecDeque;
 
 use esotereel_lib::{
-    plugin::{NamespacedID, PluginLoader, clip::component::ComponentCapability},
     project::{
         Project,
-        clip::ClipBindingValue,
         command::{ClipMoveCtx, ClipResizeCtx, CommandRequest},
         ids::{AssetRef, LayerFolderId, LayerId, TimelineId},
     },
@@ -144,38 +142,6 @@ impl CommandQueue {
         Ok(())
     }
 
-    pub fn req_cmd_add_clip_dummy(
-        &mut self,
-        state: &ClientState,
-        timeline_id: TimelineId,
-        position: i64,
-        layer_id: LayerId,
-    ) -> anyhow::Result<()> {
-        let loader = state.plugin_loader.read_or_err()?;
-
-        let kind_id = dummy_clip_kind_id(&loader)?;
-
-        let property_schema = loader
-            .get_clip_properties(&kind_id)
-            .ok_or(EsotereelError::ClipKindNotFound(kind_id.clone()))?;
-
-        let properties = ClipBindingValue::default_properties(&property_schema);
-        drop(loader);
-
-        let command = CommandRequest::AddClip {
-            layer_id,
-            position,
-            duration: 50,
-            kind_id,
-            properties,
-            drop_source_path: None,
-        };
-
-        self.enqueue(timeline_id, command);
-
-        Ok(())
-    }
-
     pub fn req_cmd_add_clip_with_source(
         &mut self,
         state: &ClientState,
@@ -299,17 +265,4 @@ impl CommandQueue {
 
         self.enqueue(timeline_id, command);
     }
-}
-
-/// 素材なしのダミークリップ追加で使う種別 ID です。
-///
-/// 素材がある場合はサーバーが `accepts` 式で判別しますが、ダミーには
-/// 判別材料がありません。種別選択 UI ができるまでは、`FrameProvider`
-/// 種別のうち ID の辞書順で最小のものを使います。
-fn dummy_clip_kind_id(loader: &PluginLoader) -> anyhow::Result<NamespacedID> {
-    loader
-        .find_clip_kind_by_capability(&ComponentCapability::FrameProvider)
-        .ok_or_else(|| {
-            anyhow::anyhow!("no clip kind has a component with the frame-provider capability")
-        })
 }

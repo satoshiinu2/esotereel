@@ -10,6 +10,7 @@ using LayerId = esotereel_gui_helper::LayerId;
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QEvent>
+#include <QFileDialog>
 #include <QFormLayout>
 #include <QInputDialog>
 #include <QLineEdit>
@@ -89,8 +90,9 @@ void TimelineCanvasWidget::contextMenuEvent(QContextMenuEvent *e) {
                 QAction *clipDeleteAction = menu.addAction("Delete");
                 QObject::connect(clipDeleteAction, &QAction::triggered, this, []() {});
             } else {
-                QAction *clipAddAction = menu.addAction("Add clip");
-                QObject::connect(clipAddAction, &QAction::triggered, this, [pos, this]() { this->addClipAt(pos); });
+                QAction *clipAddAction = menu.addAction("Add clip from file...");
+                QObject::connect(clipAddAction, &QAction::triggered, this,
+                                 [pos, this]() { this->addClipFromFileAt(pos); });
 
                 QAction *resolutionAction = menu.addAction("Timeline resolution...");
                 QObject::connect(resolutionAction, &QAction::triggered, this,
@@ -199,48 +201,32 @@ void TimelineCanvasWidget::addFolder(std::optional<LayerFolderId> parentFolderId
     update();
 }
 
-void TimelineCanvasWidget::addClipAt(const QPoint &local) {
-    int64_t frame = 0;
-    LayerId layerId = 0;
-    bool canAdd = false;
-
-    // スコープでロック期間を最小化
-    {
-        auto projectResult = windowState.state->getProject();
-        if (projectResult.isError())
-            return;
-        auto project = std::move(projectResult.unwrap());
-        if (!project.isValid())
-            return;
-
-        frame = this->XToFrame(local.x());
-        int rowIdx = this->YToRow(local.y());
-
-        std::unique_ptr<RenderRows> &rr = this->cachedRows;
-        if (!rr) {
-            return;
-        }
-        const auto &rows = rr->rows();
-        if (rowIdx >= 0 && static_cast<size_t>(rowIdx) < rows.size()) {
-            const auto &row = rows[rowIdx];
-            if (row.timeline_id == this->timelineId) {
-                layerId = row.node_id;
-                canAdd = true;
-            }
-        }
-    } // <-- ロック解放
-
-    if (canAdd) {
-        // ロックを持たない状態でネットワークへリクエスト
-        auto addResult = commandQueue.addClipAt(this->timelineId, frame, layerId);
-        if (addResult.isError()) {
-            auto err = addResult.getError();
-            qWarning() << "TimelineCanvasWidget: addClipAt failed:" << QString::fromStdString(*err);
-            return;
-        }
-        this->markRowsDirty();
-        update();
+void TimelineCanvasWidget::addClipFromFileAt(const QPoint &local) {
+    const auto target = this->resolveDropTarget(local);
+    if (!target) {
+        qWarning() << "TimelineCanvasWidget: addClipFromFileAt: no layer at position";
+        return;
     }
+    // 判別の正はサーバー側 accepts 式なので、フィルタは目安に留め、
+    // 全ファイルも選べるようにします。
+    const QString path = QFileDialog::getOpenFileName(
+        this, tr("Add Clip from File"), QString(),
+        tr("Media files (*.mp4 *.mov *.mkv *.webm *.avi *.m4v *.mpg *.mpeg *.wmv *.flv *.ts "
+           "*.m2ts *.png *.jpg *.jpeg *.gif *.webp *.bmp *.tif *.tiff *.avif *.mp3 *.wav "
+           "*.flac *.ogg *.m4a *.aac *.opus);;All files (*)"));
+    if (path.isEmpty()) {
+        return;
+    }
+    auto addResult = commandQueue.addVideoClipAt(this->timelineId, target->first, target->second,
+                                                 path.toStdString());
+    if (addResult.isError()) {
+        auto err = addResult.getError();
+        qWarning() << "TimelineCanvasWidget: addClipFromFileAt failed:"
+                   << QString::fromStdString(*err);
+        return;
+    }
+    this->markRowsDirty();
+    update();
 }
 
 void TimelineCanvasWidget::debugProjectLog() {
