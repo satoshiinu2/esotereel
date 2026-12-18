@@ -5,6 +5,7 @@
 //!
 //! ## モジュール一覧
 //! - `asset` - アセットレジストリ（`AssetRegistry`）。
+//! - `asset_tree` - `assets/` 実ディレクトリ、参照ファイル、ツリースキャン。
 //! - `autosave` - オートセーブの世代管理。
 //! - `camera` - カメラ情報（`CameraInfo`）。
 //! - `change` - 変更セット（`ChangeSet`）。
@@ -23,6 +24,7 @@
 //! - `value` - プロジェクト固有の値型。
 
 pub mod asset;
+pub mod asset_tree;
 pub mod asset_search;
 pub mod autosave;
 pub mod camera;

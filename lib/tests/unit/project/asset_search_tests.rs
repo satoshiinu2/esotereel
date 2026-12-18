@@ -16,6 +16,9 @@ fn target(previous_path: &str, content: &[u8], with_hash: bool) -> AssetEntry {
             size: content.len() as u64,
             hash: with_hash.then(|| blake3::hash(content)),
         }),
+        folder: "imported".to_string(),
+        tree_path: None,
+        position: None,
         derived_missing: false,
         size_mismatch: false,
     }

@@ -148,7 +148,10 @@ fn sample_project() -> (Project, crate::project::ids::TimelineId) {
                 size: 4096,
                 hash: Some(blake3::Hash::from_bytes([7u8; 32])),
             }),
-            derived_missing: false,
+            folder: "imported".to_string(),
+        tree_path: None,
+        position: None,
+        derived_missing: false,
             size_mismatch: false,
         })
         .unwrap();
