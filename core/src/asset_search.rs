@@ -18,6 +18,7 @@ use esotereel_lib::{
             AssetSearchMatches, CandidateKind, FoundCandidate, SearchLimits,
             prefix_remap_candidate, search_missing_assets, verify_candidate,
         },
+        asset_tree::{assets_dir, folder_of_tree_path, tree_rel_string, update_reference_target},
         ids::{AssetRef, ClientId},
     },
     responces::{AssetSearchOutcome, AssetSearchStatus, Response},
@@ -73,9 +74,7 @@ async fn run_search(
         let assets = project.assets();
         let targets: Vec<AssetEntry> = match asset_id {
             Some(id) => {
-                let entry = assets
-                    .get(id)
-                    .ok_or(EsotereelError::AssetNotFound(id))?;
+                let entry = assets.get(id).ok_or(EsotereelError::AssetNotFound(id))?;
                 if !entry.is_missing() {
                     anyhow::bail!("asset {id} is not missing");
                 }
@@ -98,10 +97,11 @@ async fn run_search(
     let limits = SearchLimits::default();
     let search_targets = targets.clone();
     let search_data_dir = data_dir.clone();
+    let search_project_folder = project_folder.clone();
     let matches = tokio::task::spawn_blocking(move || {
         search_with_managed_and_remap(
             &search_targets,
-            project_folder.as_deref(),
+            search_project_folder.as_deref(),
             folder.as_deref(),
             search_data_dir.as_deref(),
             limits,
@@ -129,20 +129,49 @@ async fn run_search(
                 .is_some_and(|current| current.source == target.source && current.is_missing());
             if !exact.is_empty() && still_missing {
                 let chosen = exact[0].to_path_buf();
-                // Managed の期待パスで見つかったものは Managed のまま。
+                // プロジェクトの assets/ 配下や Managed の期待パスで
+                // 見つかったものは Managed、それ以外は External。
+                let in_tree = project_folder
+                    .as_ref()
+                    .and_then(|folder| tree_rel_string(&assets_dir(folder), &chosen));
                 let location = match &target.source {
+                    _ if in_tree.is_some() => AssetLocation::Managed {
+                        path: chosen.clone(),
+                    },
                     AssetAvailability::Available(AssetLocation::Managed { .. })
                         if data_dir
                             .as_ref()
                             .is_some_and(|dir| chosen.starts_with(dir.join("assets"))) =>
                     {
-                        AssetLocation::Managed { path: chosen.clone() }
+                        AssetLocation::Managed {
+                            path: chosen.clone(),
+                        }
                     }
                     _ => AssetLocation::External {
                         path: chosen.clone(),
                     },
                 };
+                let is_external = matches!(location, AssetLocation::External { .. });
                 project.assets_mut().relink(target.id, location)?;
+                if let Some(tree_path) = in_tree {
+                    let folder = folder_of_tree_path(&tree_path).to_string();
+                    project
+                        .assets_mut()
+                        .set_entry_placement(target.id, folder, Some(tree_path))?;
+                } else if is_external {
+                    // 参照ファイルがあれば参照先も書き換える。
+                    if let (Some(folder), Some(entry)) = (
+                        project_folder.as_ref(),
+                        project.assets().get(target.id).cloned(),
+                    ) {
+                        update_reference_target(
+                            folder,
+                            &entry,
+                            &chosen,
+                            entry.fingerprint.as_ref(),
+                        )?;
+                    }
+                }
                 relinked_any = true;
                 log::info!(
                     "asset {} ({}) rediscovered at {}",
@@ -297,12 +326,10 @@ fn search_with_managed_and_remap(
                     if kind == CandidateKind::Exact {
                         progressed = true;
                     }
-                    found.candidates.push(
-                        FoundCandidate {
-                            path: candidate,
-                            kind,
-                        },
-                    );
+                    found.candidates.push(FoundCandidate {
+                        path: candidate,
+                        kind,
+                    });
                 }
             }
         }

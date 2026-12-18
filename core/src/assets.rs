@@ -171,7 +171,9 @@ impl UploadManager {
         let file_name = source
             .file_name()
             .and_then(|name| name.to_str())
-            .ok_or_else(|| anyhow::anyhow!("asset source `{}` has no file name", source.display()))?;
+            .ok_or_else(|| {
+                anyhow::anyhow!("asset source `{}` has no file name", source.display())
+            })?;
         let file_name = validate_file_name(file_name)?;
         let dir = match dest_dir {
             Some(dir) => dir.to_path_buf(),
@@ -184,8 +186,8 @@ impl UploadManager {
             file_name
         };
         let path = dir.join(&file_name);
-        let already_in_place = path.exists()
-            && fs::canonicalize(&path).ok() == fs::canonicalize(source).ok();
+        let already_in_place =
+            path.exists() && fs::canonicalize(&path).ok() == fs::canonicalize(source).ok();
         if !already_in_place {
             fs::copy(source, &path)?;
         }
@@ -320,7 +322,12 @@ impl UploadManager {
             .sessions
             .remove(&asset_id)
             .ok_or_else(|| anyhow::anyhow!("asset `{asset_id}` has no active upload"))?;
-        Ok((session.file_name.clone(), session.path.clone(), hash, session.folder.clone()))
+        Ok((
+            session.file_name.clone(),
+            session.path.clone(),
+            hash,
+            session.folder.clone(),
+        ))
     }
 }
 
@@ -336,7 +343,6 @@ fn validate_file_name(file_name: &str) -> anyhow::Result<String> {
     }
     Ok(name.to_string())
 }
-
 
 /// 全タイムラインの全クリップのプロパティが参照しているアセットの
 /// 集合を返します。
@@ -487,16 +493,14 @@ pub fn send_asset_table_sync(state: &ServerState, client_id: ClientId) -> anyhow
         .map(|(entry, _)| entry.id)
         .collect();
     let entries: Vec<AssetEntry> = entries.into_iter().map(|(entry, _)| entry).collect();
-    state
-        .network
-        .send(
-            client_id,
-            &Response::AssetTableSync {
-                entries,
-                in_use,
-                folders,
-            },
-        );
+    state.network.send(
+        client_id,
+        &Response::AssetTableSync {
+            entries,
+            in_use,
+            folders,
+        },
+    );
     Ok(())
 }
 
@@ -607,7 +611,12 @@ pub fn handle_remove_asset(state: &ServerState, client_id: ClientId, id: AssetRe
 ///
 /// fingerprint はサイズを取り直して hash は未計算に戻り、登録時と
 /// 同じ後埋め（`spawn_fingerprint_backfill`）で再計算されます。
-pub fn handle_relink_asset(state: &Arc<ServerState>, client_id: ClientId, id: AssetRef, path: &str) {
+pub fn handle_relink_asset(
+    state: &Arc<ServerState>,
+    client_id: ClientId,
+    id: AssetRef,
+    path: &str,
+) {
     let result = (|| -> anyhow::Result<()> {
         let new_path = Path::new(path);
         if !new_path.is_file() {
@@ -720,9 +729,11 @@ pub fn handle_convert_asset_to_managed(state: &ServerState, client_id: ClientId,
             // 実体ファイルへ付け替えます。
             delete_tree_file(folder, &old_entry)?;
             if let Some(tree_path) = tree_rel_string(&assets_dir(folder), &managed_path) {
-                project
-                    .assets_mut()
-                    .set_entry_placement(id, entry_folder.clone(), Some(tree_path))?;
+                project.assets_mut().set_entry_placement(
+                    id,
+                    entry_folder.clone(),
+                    Some(tree_path),
+                )?;
             }
         }
         Ok(())
@@ -735,7 +746,6 @@ pub fn handle_convert_asset_to_managed(state: &ServerState, client_id: ClientId,
         Err(error) => send_failed(state, client_id, "convert asset to managed", &error),
     }
 }
-
 
 /// アセットフォルダを実ディレクトリとして作ります。
 pub fn handle_create_asset_folder(state: &ServerState, client_id: ClientId, folder: &str) {
@@ -758,12 +768,7 @@ pub fn handle_create_asset_folder(state: &ServerState, client_id: ClientId, fold
 }
 
 /// アセットの実ファイル／参照ファイルを別フォルダへ移動します。
-pub fn handle_move_asset(
-    state: &ServerState,
-    client_id: ClientId,
-    id: AssetRef,
-    folder: &str,
-) {
+pub fn handle_move_asset(state: &ServerState, client_id: ClientId, id: AssetRef, folder: &str) {
     let result = (|| -> anyhow::Result<Vec<String>> {
         let project_folder = current_project_folder(state)
             .ok_or_else(|| anyhow::anyhow!("project has no folder yet"))?;
@@ -987,8 +992,10 @@ pub fn spawn_asset_existence_check(state: &Arc<ServerState>) {
                 return;
             }
             for (snapshot, existence, managed_correction) in checked {
-                let Some(current_source) =
-                    project.assets().get(snapshot.id).map(|entry| entry.source.clone())
+                let Some(current_source) = project
+                    .assets()
+                    .get(snapshot.id)
+                    .map(|entry| entry.source.clone())
                 else {
                     continue;
                 };
@@ -1034,7 +1041,11 @@ pub fn spawn_asset_existence_check(state: &Arc<ServerState>) {
                             path: previous_path,
                         }
                     };
-                    log::info!("asset {} is available again at {}", snapshot.id, snapshot.path().display());
+                    log::info!(
+                        "asset {} is available again at {}",
+                        snapshot.id,
+                        snapshot.path().display()
+                    );
                     if project.assets_mut().relink(snapshot.id, location).is_ok() {
                         changed = true;
                         corrected = true;
@@ -1042,12 +1053,12 @@ pub fn spawn_asset_existence_check(state: &Arc<ServerState>) {
                     continue;
                 }
                 let derived_missing = existence == AssetExistence::Missing;
-                let size_mismatch =
-                    matches!(existence, AssetExistence::SizeMismatch { .. });
-                if project
-                    .assets_mut()
-                    .set_derived_state(snapshot.id, derived_missing, size_mismatch)
-                {
+                let size_mismatch = matches!(existence, AssetExistence::SizeMismatch { .. });
+                if project.assets_mut().set_derived_state(
+                    snapshot.id,
+                    derived_missing,
+                    size_mismatch,
+                ) {
                     changed = true;
                     if derived_missing {
                         log::warn!(
@@ -1175,6 +1186,22 @@ pub fn spawn_fingerprint_backfill(state: &Arc<ServerState>) {
                                 project.assets_mut().set_fingerprint_hash(asset_id, hash)
                             {
                                 log::warn!("fingerprint backfill failed for {asset_id}: {error:#}");
+                            } else if let (Some(folder), Some(entry)) = (
+                                current_project_folder(&state),
+                                project.assets().get(asset_id).cloned(),
+                            ) {
+                                // 参照ファイルの hash も後埋めする。
+                                let target = entry.path().to_path_buf();
+                                if let Err(error) = update_reference_target(
+                                    &folder,
+                                    &entry,
+                                    &target,
+                                    entry.fingerprint.as_ref(),
+                                ) {
+                                    log::warn!(
+                                        "could not update asset reference for {asset_id}: {error:#}"
+                                    );
+                                }
                             }
                         }
                     }
