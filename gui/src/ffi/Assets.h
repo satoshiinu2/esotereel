@@ -27,6 +27,11 @@ struct AssetEntry {
     bool hasFingerprintHash = false;
     bool inUse = false;
     bool sizeMismatch = false;
+    // 所属フォルダ（assets/ からの相対パス、ルート直下は空）と
+    // 実配置の相対パス。position は2D配置座標（未配置は空）。
+    QString folder;
+    QString treePath;
+    std::optional<std::pair<double, double>> position;
 
     AssetEntry() = default;
     explicit AssetEntry(esotereel_gui_helper::CAssetEntry ffi);
@@ -50,6 +55,10 @@ struct AssetSearchOutcome {
 class Assets {
   public:
     static Result<QVector<AssetEntry>> list(ClientState *state);
+    // 同期されたフォルダツリー（相対パスの集合。空フォルダ含む）。
+    static Result<QStringList> folders(ClientState *state);
+    // アセットツリーの通知を取り出す（取り出すと空になる）。
+    static Result<QStringList> takeTreeNotices(ClientState *state);
     // 再発見検索の結果を取り出す（取り出すと空になる）。
     // 結果がまだ無ければ nullopt。
     static Result<std::optional<QVector<AssetSearchOutcome>>> takeSearchResult(ClientState *state);

@@ -481,6 +481,14 @@ pub struct CAssetEntry {
     pub has_fingerprint_hash: bool,
     pub in_use: bool,
     pub size_mismatch: bool,
+    /// 所属フォルダ（`assets/` からの相対パス、ルート直下は空）。
+    pub folder: FfiOwnedString,
+    /// 実配置（実体／参照ファイル）の相対パス。無ければ空。
+    pub tree_path: FfiOwnedString,
+    /// 2D配置座標。`has_position` が偽なら未配置（自動整列）。
+    pub has_position: bool,
+    pub position_x: f64,
+    pub position_y: f64,
 }
 
 pub type CAssetEntryArrayResult = FfiResult<FfiArray<CAssetEntry>>;
@@ -523,6 +531,13 @@ pub extern "C" fn client_synced_assets(
                         .is_some_and(|fingerprint| fingerprint.hash.is_some()),
                     in_use: synced.in_use,
                     size_mismatch: entry.size_mismatch,
+                    folder: FfiOwnedString::from_string(entry.folder.clone()),
+                    tree_path: FfiOwnedString::from_string(
+                        entry.tree_path.clone().unwrap_or_default(),
+                    ),
+                    has_position: entry.position.is_some(),
+                    position_x: entry.position.map(|position| position.x).unwrap_or(0.0),
+                    position_y: entry.position.map(|position| position.y).unwrap_or(0.0),
                 }
             })
             .collect();
@@ -620,5 +635,152 @@ pub extern "C" fn client_take_asset_search_result(
         Ok(Ok(v)) => FfiResult::ok(FfiOption::from(v)),
         Ok(Err(e)) => FfiResult::err(e),
         Err(panic) => FfiResult::err_panic(panic),
+    }
+}
+
+pub type CStringArrayResult = FfiResult<FfiArray<FfiOwnedString>>;
+
+fn string_array_result(
+    result: anyhow::Result<Vec<String>>,
+) -> CStringArrayResult {
+    match result {
+        Ok(values) => FfiResult::ok(FfiArray::from_vec(
+            values.into_iter().map(FfiOwnedString::from_string).collect(),
+        )),
+        Err(error) => FfiResult::err(error),
+    }
+}
+
+/// 同期されたフォルダツリー（相対パスの集合）を返します。
+#[unsafe(no_mangle)]
+pub extern "C" fn client_synced_asset_folders(
+    ptr_state: *const ClientStateHandle,
+) -> CStringArrayResult {
+    fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<Vec<String>> {
+        check_ptr(ptr_state)?;
+        state_of(ptr_state).synced_asset_folders()
+    }
+    match catch_unwind(AssertUnwindSafe(|| inner(ptr_state))) {
+        Ok(result) => string_array_result(result),
+        Err(panic) => FfiResult::err_panic(panic),
+    }
+}
+
+/// アセットツリーの通知を取り出します（取り出すと空になります）。
+#[unsafe(no_mangle)]
+pub extern "C" fn client_take_asset_tree_notices(
+    ptr_state: *const ClientStateHandle,
+) -> CStringArrayResult {
+    fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<Vec<String>> {
+        check_ptr(ptr_state)?;
+        state_of(ptr_state).take_asset_tree_notices()
+    }
+    match catch_unwind(AssertUnwindSafe(|| inner(ptr_state))) {
+        Ok(result) => string_array_result(result),
+        Err(panic) => FfiResult::err_panic(panic),
+    }
+}
+
+/// ファイルを指定フォルダへ新規アセットとして登録します。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn req_register_asset_reference_in_folder(
+    ptr_state: *const ClientStateHandle,
+    path: FfiStringView,
+    folder: FfiStringView,
+) -> CAssetRefResult {
+    fn inner(
+        ptr_state: *const ClientStateHandle,
+        path: FfiStringView,
+        folder: FfiStringView,
+    ) -> anyhow::Result<CAssetRef> {
+        check_ptr(ptr_state)?;
+        let asset_ref = state_of(ptr_state).req_register_asset_reference_in_folder(
+            path.as_str()?.to_string(),
+            folder.as_str()?.to_string(),
+        )?;
+        Ok(asset_ref.into())
+    }
+    match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, path, folder))) {
+        Ok(r) => FfiResult::from_result(r),
+        Err(panic) => FfiResult::err_panic(panic),
+    }
+}
+
+/// アセットフォルダを作ります。`folder` は相対パスです。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn req_create_asset_folder(
+    ptr_state: *const ClientStateHandle,
+    folder: FfiStringView,
+) -> FfiResultVoid {
+    fn inner(ptr_state: *const ClientStateHandle, folder: FfiStringView) -> anyhow::Result<()> {
+        check_ptr(ptr_state)?;
+        state_of(ptr_state).req_create_asset_folder(folder.as_str()?.to_string());
+        Ok(())
+    }
+    match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, folder))) {
+        Ok(r) => FfiResultVoid::from_result(r),
+        Err(panic) => FfiResultVoid::err_panic(panic),
+    }
+}
+
+/// アセットを別フォルダへ移動します。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn req_move_asset(
+    ptr_state: *const ClientStateHandle,
+    asset_id: CAssetRef,
+    folder: FfiStringView,
+) -> FfiResultVoid {
+    fn inner(
+        ptr_state: *const ClientStateHandle,
+        asset_id: CAssetRef,
+        folder: FfiStringView,
+    ) -> anyhow::Result<()> {
+        check_ptr(ptr_state)?;
+        state_of(ptr_state).req_move_asset(asset_id.into(), folder.as_str()?.to_string());
+        Ok(())
+    }
+    match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, asset_id, folder))) {
+        Ok(r) => FfiResultVoid::from_result(r),
+        Err(panic) => FfiResultVoid::err_panic(panic),
+    }
+}
+
+/// アセットの2D配置座標を更新します。
+#[unsafe(no_mangle)]
+pub extern "C" fn req_set_asset_position(
+    ptr_state: *const ClientStateHandle,
+    asset_id: CAssetRef,
+    x: f64,
+    y: f64,
+) -> FfiResultVoid {
+    fn inner(
+        ptr_state: *const ClientStateHandle,
+        asset_id: CAssetRef,
+        x: f64,
+        y: f64,
+    ) -> anyhow::Result<()> {
+        check_ptr(ptr_state)?;
+        state_of(ptr_state).req_set_asset_position(asset_id.into(), x, y);
+        Ok(())
+    }
+    match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, asset_id, x, y))) {
+        Ok(r) => FfiResultVoid::from_result(r),
+        Err(panic) => FfiResultVoid::err_panic(panic),
+    }
+}
+
+/// `assets/` の再スキャンを要求します。
+#[unsafe(no_mangle)]
+pub extern "C" fn req_rescan_asset_tree(
+    ptr_state: *const ClientStateHandle,
+) -> FfiResultVoid {
+    fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<()> {
+        check_ptr(ptr_state)?;
+        state_of(ptr_state).req_rescan_asset_tree();
+        Ok(())
+    }
+    match catch_unwind(AssertUnwindSafe(|| inner(ptr_state))) {
+        Ok(r) => FfiResultVoid::from_result(r),
+        Err(panic) => FfiResultVoid::err_panic(panic),
     }
 }

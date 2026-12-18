@@ -31,6 +31,13 @@ class Requests {
     // アセット ID は UUID の16バイトを文字列化せずそのまま渡す。
     // ファイルを新規アセットとして登録し、採番された参照（UUID の16バイト）を返す。失敗時は nullopt。
     std::optional<std::array<uint8_t, 16>> registerAssetReference(const QString &path);
+    // 指定フォルダ（assets/ からの相対パス）へ新規アセットとして登録する。
+    std::optional<std::array<uint8_t, 16>> registerAssetReferenceInFolder(const QString &path,
+                                                                          const QString &folder);
+    void createAssetFolder(const QString &folder);
+    void moveAsset(const std::array<uint8_t, 16> &assetId, const QString &folder);
+    void setAssetPosition(const std::array<uint8_t, 16> &assetId, double x, double y);
+    void rescanAssetTree();
     void renameAsset(const std::array<uint8_t, 16> &assetId, const QString &name);
     void removeAsset(const std::array<uint8_t, 16> &assetId);
     void relinkAsset(const std::array<uint8_t, 16> &assetId, const QString &path);

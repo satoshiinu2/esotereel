@@ -63,6 +63,42 @@ std::optional<std::array<uint8_t, 16>> Requests::registerAssetReference(const QS
     return assetId;
 }
 
+std::optional<std::array<uint8_t, 16>> Requests::registerAssetReferenceInFolder(
+    const QString &path, const QString &folder) {
+    QByteArray pathUtf8 = path.toUtf8();
+    QByteArray folderUtf8 = folder.toUtf8();
+    auto result = esotereel_gui_helper::req_register_asset_reference_in_folder(
+        ptr_network, StringView::fromQUtf8String(pathUtf8),
+        StringView::fromQUtf8String(folderUtf8));
+    if (!result.is_ok) {
+        (void)OwnedString::intoStdString(result.value.err);
+        return std::nullopt;
+    }
+    std::array<uint8_t, 16> assetId{};
+    std::copy(std::begin(result.value.ok.bytes), std::end(result.value.ok.bytes), assetId.begin());
+    return assetId;
+}
+
+void Requests::createAssetFolder(const QString &folder) {
+    QByteArray folderUtf8 = folder.toUtf8();
+    esotereel_gui_helper::req_create_asset_folder(ptr_network,
+                                                  StringView::fromQUtf8String(folderUtf8));
+}
+
+void Requests::moveAsset(const std::array<uint8_t, 16> &assetId, const QString &folder) {
+    QByteArray folderUtf8 = folder.toUtf8();
+    esotereel_gui_helper::req_move_asset(ptr_network, toCAssetRef(assetId),
+                                         StringView::fromQUtf8String(folderUtf8));
+}
+
+void Requests::setAssetPosition(const std::array<uint8_t, 16> &assetId, double x, double y) {
+    esotereel_gui_helper::req_set_asset_position(ptr_network, toCAssetRef(assetId), x, y);
+}
+
+void Requests::rescanAssetTree() {
+    esotereel_gui_helper::req_rescan_asset_tree(ptr_network);
+}
+
 void Requests::renameAsset(const std::array<uint8_t, 16> &assetId, const QString &name) {
     QByteArray nameUtf8 = name.toUtf8();
     esotereel_gui_helper::req_rename_asset(ptr_network, toCAssetRef(assetId),

@@ -8,13 +8,20 @@ namespace esotereel {
 AssetEntry::AssetEntry(esotereel_gui_helper::CAssetEntry ffi)
     : name(OwnedString::toQString(ffi.name)), availability(ffi.availability),
       path(OwnedString::toQString(ffi.path)), hasFingerprintHash(ffi.has_fingerprint_hash),
-      inUse(ffi.in_use), sizeMismatch(ffi.size_mismatch) {
+      inUse(ffi.in_use), sizeMismatch(ffi.size_mismatch),
+      folder(OwnedString::toQString(ffi.folder)),
+      treePath(OwnedString::toQString(ffi.tree_path)) {
     std::copy(std::begin(ffi.id.bytes), std::end(ffi.id.bytes), id.begin());
     if (ffi.fingerprint_size.has_value) {
         fingerprintSize = ffi.fingerprint_size.value.some;
     }
+    if (ffi.has_position) {
+        position = std::make_pair(ffi.position_x, ffi.position_y);
+    }
     OwnedString::free(ffi.name);
     OwnedString::free(ffi.path);
+    OwnedString::free(ffi.folder);
+    OwnedString::free(ffi.tree_path);
 }
 
 Result<QVector<AssetEntry>> Assets::list(ClientState *state) {
@@ -65,6 +72,29 @@ Result<std::optional<QVector<AssetSearchOutcome>>> Assets::takeSearchResult(Clie
             auto array = ffi;
             Array::free(array);
             return out;
+        });
+}
+
+
+Result<QStringList> Assets::folders(ClientState *state) {
+    if (!state) {
+        return Result<QStringList>::err("State is null");
+    }
+    auto result = esotereel_gui_helper::client_synced_asset_folders(*state);
+    return Result<QStringList>(
+        result, [](const esotereel_gui_helper::FfiOwnedString &owned) {
+            return OwnedString::intoQString(owned);
+        });
+}
+
+Result<QStringList> Assets::takeTreeNotices(ClientState *state) {
+    if (!state) {
+        return Result<QStringList>::err("State is null");
+    }
+    auto result = esotereel_gui_helper::client_take_asset_tree_notices(*state);
+    return Result<QStringList>(
+        result, [](const esotereel_gui_helper::FfiOwnedString &owned) {
+            return OwnedString::intoQString(owned);
         });
 }
 
