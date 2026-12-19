@@ -119,7 +119,8 @@ fn write_generation_if_dirty(state: &ServerState, store: &SettingsStore) {
         let project = project_guard
             .as_mut()
             .ok_or(esotereel_lib::util::result::EsotereelError::ProjectNotFound)?;
-        project.ensure_all_chunks_loaded()?;
+        // 未読みチャンクは実体化せず、現在のフォルダからファイル複製で
+        // 世代へ引き継ぐ（save 側がストア経由で行う）。
         let generation = write_autosave_generation(
             &data_dir,
             project,

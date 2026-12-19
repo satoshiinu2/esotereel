@@ -203,7 +203,8 @@ pub fn handle_save_project_as(state: &ServerState, client_id: ClientId, path: &s
             return Ok(target);
         }
         prepare_save_target(&target, project.id(), overwrite)?;
-        project.ensure_all_chunks_loaded()?;
+        // 未読みチャンクは実体化せず、現在のフォルダからファイル複製で
+        // 引き継ぐ（save 側がストア経由で行う）。
         save_project(project, &target)?;
         project.attach_folder_chunk_stores(&target);
         let old_folder = {
