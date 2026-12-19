@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use esotereel_lib::{
-    plugin::property::value::{FieldTypeKind, FieldValue},
+    plugin::{NamespacedID, property::value::{FieldTypeKind, FieldValue}},
     util::result::LockExt,
 };
 
@@ -51,23 +51,23 @@ impl ClientState {
     }
 
     /// 指定キーの実効値を返します。未宣言・未設定のキーは `None` です。
-    pub fn settings_get_value(&self, key: &str) -> anyhow::Result<Option<FieldValue>> {
+    pub fn settings_get_value(&self, key: &NamespacedID) -> anyhow::Result<Option<FieldValue>> {
         self.sync_project_layer()?;
         let settings = self.settings_arc();
         let settings = settings.read_or_err()?;
         Ok(settings.effective_value(key))
     }
 
-    /// 指定層へ値を設定し、層ファイル（core-backed キーは
+    /// 指定層へ値を設定し、層ファイル（prebootstrap キーは
     /// PreBootstrapSettings）へ永続化します。
     pub fn settings_set(
         &self,
         layer: Layer,
-        key: &str,
+        key: &NamespacedID,
         value: FieldValue,
     ) -> anyhow::Result<()> {
         self.sync_project_layer()?;
-        if self.is_core_backed(key)? {
+        if self.is_prebootstraped(key)? {
             if layer != Layer::User {
                 anyhow::bail!("setting `{key}` cannot be set in this layer (scope)");
             }
@@ -108,9 +108,9 @@ impl ClientState {
     }
 
     /// 指定層の値をリセットし、永続化します。
-    pub fn settings_reset(&self, layer: Layer, key: &str) -> anyhow::Result<()> {
+    pub fn settings_reset(&self, layer: Layer, key: &NamespacedID) -> anyhow::Result<()> {
         self.sync_project_layer()?;
-        if self.is_core_backed(key)? {
+        if self.is_prebootstraped(key)? {
             if layer != Layer::User {
                 anyhow::bail!("setting `{key}` cannot be set in this layer (scope)");
             }
@@ -144,12 +144,12 @@ impl ClientState {
         Ok(())
     }
 
-    fn is_core_backed(&self, key: &str) -> anyhow::Result<bool> {
+    fn is_prebootstraped(&self, key: &NamespacedID) -> anyhow::Result<bool> {
         let settings = self.settings_arc();
         let settings = settings.read_or_err()?;
         Ok(settings
             .info(key)
-            .map(|info| info.core_backed)
+            .map(|info| info.prebootstraped)
             .unwrap_or(false))
     }
 

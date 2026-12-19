@@ -12,16 +12,16 @@
 //!   1 つのプラグインの失敗が全体を止めません（`load_from_disk`）。
 
 use std::{
+    borrow::Cow,
     collections::HashMap,
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock, RwLock},
+    sync::{Arc, RwLock},
 };
 
 use anyhow::Context;
 use log;
-use regex::Regex;
-use rkyv::{Archive, CheckBytes, bytecheck};
+use rkyv::{Archive, CheckBytes, bytecheck, with::AsOwned};
 
 use crate::{
     dirs::Directories,
@@ -65,34 +65,57 @@ pub mod wasm;
 )]
 #[archive_attr(derive(CheckBytes))]
 pub struct NamespacedID {
-    /// `plugin_id:local_id` 形式のフル ID 文字列。
-    full: String,
-    /// プラグイン識別子。
-    plugin_id: String,
-    /// プラグイン内部でのローカル識別子。
-    local_id: String,
+    /// "plugin_id:local_id"
+    #[with(AsOwned)]
+    full: Cow<'static, str>,
+    /// byte length of plugin_id（full[split] == ':'）
+    split: u16,
 }
-
-static ID_VALIDATION_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[a-zA-Z0-9_.:-]+$").unwrap());
 
 impl NamespacedID {
     /// `plugin_id:local_id` 形式の新しい `NamespacedID` を作成します。
     ///
     /// 入力は ASCII 英字・数字・`.` `_` `-` `:` のみを含む必要があります
     /// （`local_id` には `:` を含む階層形も使えます）。
+    /// 不正な場合は panicになります
+    pub const fn from_static(full: &'static str, split: usize) -> Self {
+        if !Self::is_valid_full(full, split) {
+            panic!("invalid NamespacedID");
+        }
+        Self {
+            full: Cow::Borrowed(full),
+            split: split as u16,
+        }
+    }
+
+    /// `plugin_id:local_id` 形式の新しい `NamespacedID` を作成します。
+    ///
+    /// 入力は ASCII 英字・数字・`.` `_` `-` `:` のみを含む必要があります
+    /// （`local_id` には `:` を含む階層形も使えます）。
     /// 不正な場合は `anyhow::bail!` でエラーを返します。
     pub fn new(plugin_id: &str, local_id: &str) -> anyhow::Result<Self> {
-        if !ID_VALIDATION_REGEX.is_match(plugin_id) || !ID_VALIDATION_REGEX.is_match(local_id) {
-            anyhow::bail!(
-                "plugin_id/local_id must contain only ASCII letters, digits, '.', '_', '-' or ':': {plugin_id}:{local_id}"
-            );
+        let full = format!("{plugin_id}:{local_id}");
+        if !Self::is_valid_full(&full, plugin_id.len()) {
+            anyhow::bail!("invalid id: {plugin_id}:{local_id}");
         }
         Ok(Self {
-            full: format!("{plugin_id}:{local_id}"),
-            plugin_id: plugin_id.to_string(),
-            local_id: local_id.to_string(),
+            full: Cow::Owned(full),
+            split: plugin_id.len() as u16,
         })
+    }
+
+    const fn is_valid_part(b: &[u8]) -> bool {
+        const_regex::match_regex!(r"^[a-zA-Z0-9_.:-]+$", b)
+    }
+
+    const fn is_valid_full(full: &str, split: usize) -> bool {
+        let b = full.as_bytes();
+        if split > u16::MAX as usize || split >= b.len() || b[split] != b':' {
+            return false;
+        }
+        let (plugin, rest) = b.split_at(split);
+        let (_colon, local) = rest.split_at(1);
+        Self::is_valid_part(plugin) && Self::is_valid_part(local)
     }
 
     /// `plugin_id:local_id` 形式の文字列をパースして `NamespacedID` を作成します。
@@ -113,13 +136,23 @@ impl NamespacedID {
 
     /// プラグイン識別子を返します。
     pub fn plugin_id(&self) -> &str {
-        &self.plugin_id
+        &self.full[..self.split as usize]
     }
 
     /// プラグイン内部のローカル識別子を返します。
     pub fn local_id(&self) -> &str {
-        &self.local_id
+        &self.full[self.split as usize + 1..]
     }
+}
+
+#[macro_export]
+macro_rules! namespaced_id {
+    ($namespace:expr, $local:expr) => {
+        $crate::plugin::NamespacedID::from_static(
+            const_format::concatcp!($namespace, ":", $local),
+            $namespace.len(),
+        )
+    };
 }
 
 impl PartialEq for NamespacedID {

@@ -10,15 +10,18 @@ use esotereel_lib::{
     decode::streamplayer::StreamPlayer,
     dirs::Directories,
     plugin::{
-        PluginLoader, property::value::FieldValue, settings::SettingsStore, toolbar::ToolbarStore,
+        PluginLoader,
+        property::value::FieldValue,
+        settings::{SettingsStore, declared},
+        toolbar::ToolbarStore,
     },
     prebootstrap::PreBootstrapSettings,
     project::{
+        MediaSec, Project, TimelineTick,
         asset::AssetEntry,
         autosave::AutosaveGeneration,
         ids::{AssetRef, ResourceId, TimelineId},
         save::VersionStatus,
-        MediaSec, Project, TimelineTick,
     },
     render::video::MediaFetchCache,
     state::{CommonState, HostState},
@@ -142,25 +145,30 @@ impl ClientState {
         // 組み込みキーは SettingsStore::new() のレジストリに含まれる。
         // core:log.* の初期値は prebootstrap ファイルから入れる。
         let mut settings = SettingsStore::new();
-        settings
-            .set_memory_value(
-                "core:log.level",
-                FieldValue::Enum(prebootstrap_settings.logging.level.as_name().to_owned()),
-            )
-            .expect("built-in log level setting must exist");
+        if let Err(error) = settings.set_memory_value(
+            &declared::LOG_LEVEL,
+            FieldValue::Enum(prebootstrap_settings.logging.level.as_name().to_owned()),
+        ) {
+            log::error!("failed to initialize built-in log level setting: {error}");
+        }
         let log_filters = prebootstrap_settings
             .logging
             .filters
             .iter()
             .map(|(target, level)| (target.clone(), FieldValue::Enum(level.as_name().to_owned())))
             .collect();
-        settings
-            .set_memory_value("core:log.filters", FieldValue::Map(log_filters))
-            .expect("built-in log filters setting must exist");
+        if let Err(error) =
+            settings.set_memory_value(&declared::LOG_FILTERS, FieldValue::Map(log_filters))
+        {
+            log::error!("failed to initialize built-in log filters setting: {error}");
+        }
 
         // 異常終了の検知: 正常終了マーカーが残っていれば前回は異常終了。
         // 検知したら今回分のマーカーを置き直す（正常終了時に消す）。
-        let session_marker = dirs_def.data_dir().ok().map(|dir| dir.join("session.marker"));
+        let session_marker = dirs_def
+            .data_dir()
+            .ok()
+            .map(|dir| dir.join("session.marker"));
         let previous_session_abnormal = session_marker
             .as_ref()
             .is_some_and(|marker| marker.exists());
@@ -172,7 +180,10 @@ impl ClientState {
                 let _ = std::fs::create_dir_all(parent);
             }
             if let Err(error) = std::fs::write(marker, b"running") {
-                log::warn!("failed to write session marker {}: {error}", marker.display());
+                log::warn!(
+                    "failed to write session marker {}: {error}",
+                    marker.display()
+                );
             }
         }
 
@@ -358,14 +369,14 @@ impl ClientState {
         };
 
         if let Some(FieldValue::Enum(level) | FieldValue::String(level)) =
-            settings.effective_value("core:log.level").as_ref()
+            settings.effective_value(&declared::LOG_LEVEL).as_ref()
         {
             if let Some(level) = crate::logger::level_filter_from_name(level) {
                 crate::logger::set_default_log_level(level);
             }
         }
 
-        if let Some(FieldValue::Map(filters)) = settings.effective_value("core:log.filters") {
+        if let Some(FieldValue::Map(filters)) = settings.effective_value(&declared::LOG_FILTERS) {
             let filters = filters
                 .iter()
                 .filter_map(|(target, value)| {
@@ -387,13 +398,13 @@ impl ClientState {
         let store = self.settings.read_or_err()?;
 
         if let Some(FieldValue::Enum(level) | FieldValue::String(level)) =
-            store.effective_value("core:log.level").as_ref()
+            store.effective_value(&declared::LOG_LEVEL).as_ref()
         {
             if let Some(level) = esotereel_lib::prebootstrap::LogLevel::parse(level) {
                 settings.logging.level = level;
             }
         }
-        if let Some(FieldValue::Map(filters)) = store.effective_value("core:log.filters") {
+        if let Some(FieldValue::Map(filters)) = store.effective_value(&declared::LOG_FILTERS) {
             settings.logging.filters = filters
                 .iter()
                 .filter_map(|(target, value)| {
