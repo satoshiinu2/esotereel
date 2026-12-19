@@ -81,4 +81,29 @@ impl ChunkStore for FolderChunkStore {
         )?;
         Ok(())
     }
+
+    fn preserved_chunk_size(&self, chunk_id: ChunkId) -> Option<u64> {
+        fs::metadata(self.chunk_path(chunk_id))
+            .ok()
+            .map(|metadata| metadata.len())
+    }
+
+    fn copy_preserved_chunk(
+        &self,
+        chunk_id: ChunkId,
+        dest_path: &std::path::Path,
+    ) -> Option<EsotereelResult<u64>> {
+        let source = self.chunk_path(chunk_id);
+        if source == dest_path {
+            return Some(Ok(fs::metadata(&source).map(|m| m.len()).unwrap_or(0)));
+        }
+        Some((|| {
+            // 保存先の一時ファイルへコピーしてからリネームし、途中で
+            // 失敗しても中途半端なチャンクファイルが残らないようにする。
+            let tmp_path = dest_path.with_extension("json.tmp");
+            let copied = fs::copy(&source, &tmp_path)?;
+            fs::rename(&tmp_path, dest_path)?;
+            Ok(copied)
+        })())
+    }
 }

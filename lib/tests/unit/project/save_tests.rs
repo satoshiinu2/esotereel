@@ -631,12 +631,13 @@ fn save_preserves_unloaded_chunk_files() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
-/// アンロード中のチャンクがあるプロジェクトを、チャンクファイルの
-/// 無い新しいフォルダへ保存すると、黙って実体を落とさず失敗し、
-/// 保存先には何も書かれないこと。
+/// アンロード中のチャンクがあるプロジェクトを新しいフォルダへ
+/// 保存すると、実体を読まずにチャンクファイルが複製され、保存先を
+/// 開き直しても全クリップが復元すること。元のチャンクは未読みの
+/// ままであること。
 #[test]
-fn save_to_new_folder_with_unloaded_chunk_fails() {
-    use crate::project::save::SaveError;
+fn save_to_new_folder_copies_unloaded_chunk_files() {
+    use crate::project::chunk::ChunkState;
 
     let dir = test_dir();
     let (project, timeline_id) = sample_project();
@@ -649,6 +650,51 @@ fn save_to_new_folder_with_unloaded_chunk_fails() {
         .unwrap()
         .unload_chunk(1)
         .unwrap();
+
+    let other = test_dir();
+    save_project(&loaded, &other).unwrap();
+
+    // 保存で実体化されていない。
+    assert_eq!(
+        loaded.timeline_ref(timeline_id).unwrap().chunk_state(1),
+        Some(ChunkState::Unloaded)
+    );
+    // チャンクファイルはバイト単位で複製されている。
+    let chunk_rel = Path::new("timelines")
+        .join(timeline_id.to_string())
+        .join("chunks")
+        .join("1.json");
+    assert_eq!(
+        fs::read(other.join(&chunk_rel)).unwrap(),
+        fs::read(dir.join(&chunk_rel)).unwrap()
+    );
+    // 保存先を開き直すと配置も実体も揃う。
+    let mut reloaded = load_project(&other).unwrap().project;
+    let timeline = reloaded.timeline_mut(timeline_id).unwrap();
+    assert_eq!(timeline.iter_placements().count(), 3);
+    timeline.ensure_all_chunks_loaded().unwrap();
+    assert_eq!(timeline.iter_clips().count(), 3);
+
+    fs::remove_dir_all(&dir).unwrap();
+    fs::remove_dir_all(&other).unwrap();
+}
+
+/// アンロード中のチャンクがあり、複製元ストアも無いプロジェクトを
+/// 新しいフォルダへ保存すると、黙って実体を落とさず失敗し、保存先に
+/// project.json は書かれないこと。
+#[test]
+fn save_to_new_folder_with_unloaded_chunk_without_store_fails() {
+    use crate::project::save::SaveError;
+
+    let dir = test_dir();
+    let (project, timeline_id) = sample_project();
+    save_project(&project, &dir).unwrap();
+
+    let mut loaded = load_project(&dir).unwrap().project;
+    loaded.attach_folder_chunk_stores(&dir);
+    let timeline = loaded.timeline_mut(timeline_id).unwrap();
+    timeline.unload_chunk(1).unwrap();
+    timeline.set_chunk_store(None);
 
     let other = test_dir();
     let result = save_project(&loaded, &other);
@@ -805,6 +851,21 @@ fn save_records_deleted_clips_in_manifest_for_preserved_chunks() {
             .count(),
         3
     );
+
+    // 別フォルダへ保存しても、チャンクファイル複製と deleted_clips の
+    // 再出力で、削除したクリップは復活しない。
+    let other = test_dir();
+    save_project(&reloaded, &other).unwrap();
+    let copied = load_project(&other).unwrap().project;
+    let mut positions: Vec<i64> = copied
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .iter_placements()
+        .map(|(_, placement)| placement.position)
+        .collect();
+    positions.sort_unstable();
+    assert_eq!(positions, vec![0, 29_000, 40_000]);
+    fs::remove_dir_all(&other).unwrap();
 
     // チャンクを読み込むと削除済み実体がフィルタされ、次の保存で
     // ファイルが書き直されて実体も記録も掃除される。

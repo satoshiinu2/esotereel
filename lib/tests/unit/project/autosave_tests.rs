@@ -161,3 +161,47 @@ fn restore_of_unknown_generation_fails() {
     );
     fs::remove_dir_all(&dir).unwrap();
 }
+
+/// 未読みチャンクがあるプロジェクトの世代書き込みが、実体化せずに
+/// チャンクファイル複製で成立し、復旧で全配置が戻ること。
+#[test]
+fn write_generation_copies_unloaded_chunk_files() {
+    use crate::project::chunk::ChunkState;
+    use crate::project::save::load_project;
+
+    let dir = test_dir("unloaded");
+    let data_dir = dir.join("data");
+    let project_dir = dir.join("project");
+    let project = sample_project();
+    let timeline_id = *project.iter_timelines().next().unwrap().0;
+    save_project(&project, &project_dir).unwrap();
+
+    let mut loaded = load_project(&project_dir).unwrap().project;
+    loaded.attach_folder_chunk_stores(&project_dir);
+    loaded
+        .timeline_mut(timeline_id)
+        .unwrap()
+        .unload_chunk(0)
+        .unwrap();
+
+    let generation = write_autosave_generation(&data_dir, &loaded, 5, u64::MAX).unwrap();
+    assert_eq!(
+        loaded.timeline_ref(timeline_id).unwrap().chunk_state(0),
+        Some(ChunkState::Unloaded),
+        "世代書き込みで実体化しないこと"
+    );
+
+    let restored = restore_autosave_generation(&data_dir, &generation.id)
+        .unwrap()
+        .project;
+    assert_eq!(
+        restored
+            .timeline_ref(timeline_id)
+            .unwrap()
+            .iter_placements()
+            .count(),
+        1
+    );
+
+    fs::remove_dir_all(&dir).unwrap();
+}

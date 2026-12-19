@@ -325,6 +325,29 @@ pub fn save_project(project: &Project, dir: &Path) -> Result<(), SaveError> {
             let path = chunks_dir.join(format_chunk_save_file(*index));
             write_atomic(&path, text)?;
         }
+        // 保存先にファイルが無い未読みチャンクは、現在のストアから
+        // 実体を読まずに複製する。複製サイズがマニフェストと食い違えば
+        // コミットポイント（project.json 差し替え）前に失敗させる。
+        for (index, expected_size) in &built.copies {
+            let path = chunks_dir.join(format_chunk_save_file(*index));
+            let copied = project
+                .timeline_ref(timeline_file.id)
+                .and_then(|timeline| timeline.chunk_store())
+                .and_then(|store| store.copy_preserved_chunk(*index, &path))
+                .ok_or_else(|| {
+                    SaveError::Invalid(format!(
+                        "chunk {index} cannot be copied from its store"
+                    ))
+                })?
+                .map_err(|error| {
+                    SaveError::Invalid(format!("failed to copy chunk {index}: {error:#}"))
+                })?;
+            if copied != *expected_size {
+                return Err(SaveError::Invalid(format!(
+                    "copied chunk {index} size {copied} differs from manifest {expected_size}"
+                )));
+            }
+        }
         // 書き換えたチャンクと、ファイルを引き継ぐチャンクは残す。
         let mut live: HashSet<ChunkId> = chunks.iter().map(|(index, _)| *index).collect();
         live.extend(preserved.iter().copied());
@@ -359,14 +382,19 @@ struct BuiltTimelineFiles {
     chunks: Vec<(ChunkId, String)>,
     /// 保存先に既にあるファイルを引き継ぐチャンクの一覧。
     preserved: Vec<ChunkId>,
+    /// 現在のストアから実体を読まずに複製するチャンクと、その
+    /// バイト数（マニフェストの `file_size` と一致させる）。
+    copies: Vec<(ChunkId, u64)>,
 }
 
 /// 1タイムライン分の保存ファイル内容を組み立てます。
 ///
 /// チャンクファイルを書き直すのは、読み込み済みで変更が
-/// あるチャンクと、保存先にファイルがまだ無いチャンクだけです。
-/// アンロード中のチャンクは実体が保存先のファイルにしかないため、
-/// ファイルが無い保存先へは書けず、見える失敗にします。配置は
+/// あるチャンクと、保存先にファイルがまだ無い読み込み済みチャンク
+/// だけです。アンロード中のチャンクは、保存先にファイルがあれば
+/// それを引き継ぎ、無ければ現在のストアから実体を読まずに複製
+/// します（別フォルダへの保存・オートセーブ用）。複製もできない
+/// 場合は見える失敗にします。配置は
 /// アンロード中でも常駐するため、引き継ぐチャンクのクリップも
 /// overview とマニフェストには残ります。引き継ぐチャンクに削除済み
 /// レイヤーの配置が残っている場合は、その実体がファイルに残るため、
@@ -381,7 +409,8 @@ fn build_timeline_files(
     let mut placements: Vec<Placement> = Vec::new();
     let mut chunks: BTreeMap<ChunkId, Vec<ChunkClip>> = BTreeMap::new();
     // ファイルを引き継ぐチャンクと、そのマニフェスト用の max_end。
-    let mut preserved: BTreeMap<ChunkId, i64> = BTreeMap::new();
+    // 値は (max_end, ストアから複製する場合のバイト数)。
+    let mut preserved: BTreeMap<ChunkId, (i64, Option<u64>)> = BTreeMap::new();
     // チャンクごとに書き直すかどうかの判定キャッシュ。
     let mut rewrite: BTreeMap<ChunkId, bool> = BTreeMap::new();
     // チャンクごとの削除済みレイヤーのクリップ ID。
@@ -409,17 +438,28 @@ fn build_timeline_files(
                     )));
                 };
                 let exists = existing_chunks.contains_key(&owner);
-                if info.state != ChunkState::Loaded && !exists {
-                    // 実体は保存先のファイルにしかなく、そのファイルも無い。
-                    return Err(SaveError::Invalid(format!(
-                        "clip {clip_id} is in an unloaded chunk and the destination has no file for chunk {owner}; load it before saving"
-                    )));
-                }
+                // 未読みで保存先にもファイルが無いチャンクは、現在の
+                // ストアから複製できる場合だけ引き継げる。
+                let copy_size = if info.state != ChunkState::Loaded && !exists {
+                    match timeline
+                        .chunk_store()
+                        .and_then(|store| store.preserved_chunk_size(owner))
+                    {
+                        Some(size) => Some(size),
+                        None => {
+                            return Err(SaveError::Invalid(format!(
+                                "clip {clip_id} is in an unloaded chunk and neither the destination nor the current store has a file for chunk {owner}; load it before saving"
+                            )));
+                        }
+                    }
+                } else {
+                    None
+                };
                 // 読み込み済みで変更があるか、保存先にファイルが無ければ
-                // 実体から書き直す。それ以外は保存先のファイルを引き継ぐ。
+                // 実体から書き直す。それ以外はファイルを引き継ぐ。
                 let flag = info.state == ChunkState::Loaded && (info.is_dirty || !exists);
                 if !flag {
-                    preserved.insert(owner, info.max_end);
+                    preserved.insert(owner, (info.max_end, copy_size));
                 }
                 rewrite.insert(owner, flag);
                 flag
@@ -509,7 +549,7 @@ fn build_timeline_files(
     // 消えて削除済みクリップが復活しないよう再出力する）の和集合。
     // 実体が書き込まれたチャンク（配置と実体のチャンクが食い違う場合）が
     // あれば、そちらのエントリが優先される。
-    for (index, max_end) in &preserved {
+    for (index, (max_end, copy_size)) in &preserved {
         let mut deleted = deleted_clips.get(index).cloned().unwrap_or_default();
         deleted.extend(timeline.deleted_clips_in_chunk(*index).iter().copied());
         deleted.sort_unstable();
@@ -519,7 +559,7 @@ fn build_timeline_files(
             start: index * CHUNK_TICKS,
             max_end: *max_end,
             deleted_clips: deleted,
-            file_size: existing_chunks.get(index).copied(),
+            file_size: copy_size.or_else(|| existing_chunks.get(index).copied()),
         });
     }
 
@@ -540,11 +580,16 @@ fn build_timeline_files(
     };
     let overview = OverviewFile { placements };
     let preserved_ids: Vec<ChunkId> = preserved.keys().copied().collect();
+    let copies: Vec<(ChunkId, u64)> = preserved
+        .iter()
+        .filter_map(|(index, (_, copy_size))| copy_size.map(|size| (*index, size)))
+        .collect();
     Ok(BuiltTimelineFiles {
         timeline_file,
         overview,
         chunks: chunk_files,
         preserved: preserved_ids,
+        copies,
     })
 }
 

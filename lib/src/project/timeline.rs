@@ -895,6 +895,12 @@ impl Timeline {
         self.chunk_store = store;
     }
 
+    /// 付いているチャンクストアを返します（保存時の未読みチャンク
+    /// 複製用）。
+    pub(crate) fn chunk_store(&self) -> Option<&dyn ChunkStore> {
+        self.chunk_store.as_deref()
+    }
+
     /// チャンク実体を読み込んだ直後の変換フックを付け替えます。
     pub fn set_chunk_body_load_hook(&mut self, hook: Option<ChunkBodyLoadHook>) {
         self.chunk_body_load_hook = hook;
