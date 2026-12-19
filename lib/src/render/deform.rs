@@ -147,7 +147,7 @@ pub fn apply_shader_stacks(
             for (entry, definition) in &entries {
                 let core_values = core_values_for(
                     definition,
-                    deformation.media_time,
+                    deformation.clip_time,
                     screen_size,
                     view_projection,
                     batch.transform,
@@ -334,7 +334,7 @@ fn core_value_to_dynamic(value: CoreParamValue) -> Dynamic {
 /// シェーダ定義が宣言する `core:` パラメータについてだけ、供給値のマップを作ります。
 fn core_values_for(
     definition: &ShaderDefinition,
-    media_time: f64,
+    clip_time: f64,
     screen_size: [f32; 2],
     view_projection: Mat4,
     transform: Mat4,
@@ -345,7 +345,7 @@ fn core_values_for(
             continue;
         };
         let value = match key.as_str() {
-            "core:time" => CoreParamValue::Float32(media_time as f32),
+            "core:time" => CoreParamValue::Float32(clip_time as f32),
             "core:screen_size" => CoreParamValue::Vec2F32(screen_size),
             "core:view_projection" => CoreParamValue::Mat4x4F32(view_projection.to_cols_array()),
             "core:transform" => CoreParamValue::Mat4x4F32(transform.to_cols_array()),

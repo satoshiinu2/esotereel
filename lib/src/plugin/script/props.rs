@@ -8,7 +8,7 @@ use crate::plugin::clip::component::{
 };
 use crate::plugin::property::PropertyKey;
 use crate::plugin::NamespacedID;
-use crate::project::clip::ClipBindingValue;
+use crate::project::{clip::ClipBindingValue, ids::AssetRef};
 
 use super::bridge::binding_value_to_dynamic;
 
@@ -213,6 +213,7 @@ impl ComponentProps {
 /// props ハンドルの型と、キーアクセス・存在確認の関数をエンジンへ登録する。
 pub fn register_props_api(engine: &mut Engine) {
     engine.register_type_with_name::<ComponentProps>("ComponentProps");
+    engine.register_type_with_name::<AssetRef>("AssetRef");
     engine.register_indexer_get(|props: &mut ComponentProps, name: ImmutableString| {
         props.resolve(&name)
     });

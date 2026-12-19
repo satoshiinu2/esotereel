@@ -350,8 +350,9 @@ Result: Video Stream Ready for Playback
 ```
 RenderContext / Rhai script
     ↓
-PluginRenderContext::get_video_texture()
-    - 動画パスと現在のメディア時刻を MediaFetchCache に記録
+PluginRenderContext::get_texture(asset_ref, start_seconds)
+    - アセット参照を解決済み実パスへ引き、実パスと素材時刻（start_seconds）を MediaFetchCache に記録
+    - 参照が未設定・未解決の場合は -1 を返し、記録しない
     - StreamPlayer にフレームがあればテクスチャ更新に使用
     ↓
 GUI helper: request_stream_packets_for_time()
@@ -369,7 +370,7 @@ GUI helper: StreamPlayer
 ```
 
 取得要求は再生中だけでなく、停止中のオフスクリーンプレビュー後にも処理する。
-したがって、タイムライン範囲の取得要求だけに依存せず、描画時に実際に必要となったメディア時刻から
+したがって、タイムライン範囲の取得要求だけに依存せず、描画時に実際に必要となった素材時刻（コンポーネントのスクリプトが計算する）から
 動画初期化・パケット取得を行う。取得要求は `MediaFetchCache` の記録から生成し、
 バッファに連続して存在する部分は再取得しない。フェッチ中の同一リソースへの要求は完了後まで待機する。
 

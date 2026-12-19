@@ -6,8 +6,11 @@
 `components/` 直下のコンポーネントが持つ。クリップ種別は `components` フィールドで
 構成コンポーネントを宣言し、プロパティは構成全体から合成される。
 全プラグインの読み込み後に参照を解決するため、ファイルの読み込み順には依存しない。
-プロパティはコンポーネントが宣言する能力（`ComponentCapability`）から参照し、
-プロパティアドレス（`std:media#media` など）をコード中にハードコードしてはならない。
+本体が他コンポーネントのプロパティを参照する場合はコンポーネントが宣言する
+能力（`ComponentCapability`）から解決し、プロパティアドレス（`std:media#media`
+など）をコード中にハードコードしてはならない。素材ソースや素材時刻への写像の
+ようにコンポーネント自身のプロパティで完結するものは本体が逆引きせず、
+コンポーネントのスクリプトが自プロパティを読んで処理する。
 プロパティは「所有コンポーネントの名前空間付き ID + コンポーネント内ローカル名」で
 識別し、正規形は `plugin:component#property/member` とする。`:` は名前空間付き ID、
 `#` はプロパティ、 `/` はメンバーの区切りで、`.` はサブモジュール用に予約する。
@@ -19,11 +22,11 @@
 [[components]]
 id = "media"
 name = "Media"
-capabilities = ["prefetchable", "file-drop-handler", "frame-provider"]
+capabilities = ["prefetchable", "file-drop-handler", "frame-provider", "clip-move-observable"]
 editor = "video"
 script = "media.rhai"
 properties = [
-  { key = "media", label = "Media", kind = { type = "group" }, fields = [ { key = "source", label = "Source", kind = { type = "string" }, default = "", capability = "media-source" }, { key = "source_offset", label = "Source Offset", kind = { type = "string" }, default = "0", capability = "media-offset-provider" } ], capability = "frame-provider", default = { source = "", source_offset = "0" } },
+  { key = "media", label = "Media", kind = { type = "group" }, fields = [ { key = "source", label = "Source", kind = { type = "asset-ref" }, default = "" }, { key = "source_offset", label = "Source Offset", kind = { type = "int" }, default = 0 } ], default = { source = "", source_offset = 0 } },
 ]
 
 [[components.requires]]
@@ -60,15 +63,18 @@ tags = ["media"]
 components = ["media", "transform", "video"]
 ```
 
-`capability` フィールドは、このプロパティがどのコンポーネント能力に紐付くかを示す。
-レンダラー等は `FrameProvider` 能力を持つプロパティからメディア情報を逆引きする。
+capability はコンポーネントが提供する能力の宣言であり、Scheduler 等は
+コンポーネント側の宣言を見て標準関数を呼ぶ。media の `source` / `source_offset`
+にはプロパティ側の capability を宣言しない。どのアセットを素材時刻何秒で読むかは
+media コンポーネントのスクリプトが自プロパティから決め、本体は `asset-ref` 型
+プロパティの走査でアセット参照を検出して実パスへ解決し、
+`ctx.get_texture(asset_ref, start_seconds)` で引けるようにする。
 変換情報は能力では逆引きせず、media コンポーネントのスクリプトが
 `[[components.requires]]` で宣言した transform コンポーネントへの依存経由で読む。
 
-グループ型プロパティのメンバー（`source`, `source_offset` 等）もまた、メンバー自身が
-`capability` を宣言して能力を紐付けられる。レンダラーはハードコードされたメンバキー
-文字列ではなく、能力ベースでメンバキーを逆引きする。これによりプラグインは
-任意のメンバー名を宣言できる。
+グループ型プロパティのメンバー名（`source`, `source_offset` 等）はコンポーネント
+内部のローカル名であり、本体はその名前を知らない。プラグインは任意のメンバー名を
+宣言でき、自分のスクリプトで読めばよい。
 
 グループ内のキーはローカル名で扱う。異なるグループには同じキーを配置できるが、
 同じグループ内の重複は拒否する。未定義参照、参照の循環、32グループを超える深さも拒否する。
@@ -200,10 +206,12 @@ Rhai の `props["transform"].as_mat4()` は Transform 型の値から
 以前の `std:width` / `std:height` の値が
 既存クリップに残っていても描画には使わず、`std:transform#transform/scale` の寸法を基準にする。
 
-標準動画スクリプトは `ctx.get_video_texture()` を使う。動画ソース、取得時刻、変換行列は
-Rust 側の型付きプロパティビューで処理し、`(クリップ内の経過 tick +
-std:media#media/source_offset) / ticks_per_second` を取得時刻とする。
-プロパティのパス・型変換は Rust 内で集約し、GUI は引き続き TOML スキーマから生成する。
+標準動画スクリプトは `ctx.get_texture(props[":#media"].source, 素材時刻)` を使う。
+素材時刻はスクリプトが `ctx.clip_time() +
+props[":#media"].source_offset.to_float() / ctx.tps()` で計算する。core / builder は
+`source_offset` を知らず、クリップ内時刻と tps、アセット参照の解決済み実パスだけを
+渡す。`asset-ref` 型の値は文字列ではなく不透明な `AssetRef` 値としてスクリプトへ
+渡り、GUI は引き続き TOML スキーマから生成する。
 
 ## 4. 動画取得と描画
 
