@@ -1236,8 +1236,10 @@ pub fn spawn_fingerprint_backfill(state: &Arc<ServerState>) {
             let Some(project) = project_guard.as_ref() else {
                 return;
             };
-            project
-                .assets()
+            // ガードを1つだけ持ち、走査中に assets() を取り直さない
+            // （Mutex の再ロックで自分自身とデッドロックする）。
+            let assets = project.assets();
+            assets
                 .iter()
                 .filter(|entry| {
                     entry
@@ -1246,8 +1248,7 @@ pub fn spawn_fingerprint_backfill(state: &Arc<ServerState>) {
                         .is_some_and(|fp| fp.hash.is_none())
                 })
                 .filter_map(|entry| {
-                    project
-                        .assets()
+                    assets
                         .resolve(entry.id)
                         .ok()
                         .map(|path| (entry.id, path.to_path_buf()))
