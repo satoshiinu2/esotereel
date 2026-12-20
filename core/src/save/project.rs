@@ -26,7 +26,10 @@ use esotereel_lib::{
 
 use super::legacy::{self, legacy_conversion_hook};
 use crate::{
-    assets::{send_asset_table_sync, spawn_asset_existence_check, spawn_fingerprint_backfill},
+    assets::{
+        broadcast_asset_tree_notices, materialize_and_scan, send_asset_table_sync,
+        spawn_asset_existence_check, spawn_fingerprint_backfill,
+    },
     requests::send_failed,
     state::ServerState,
 };
@@ -43,6 +46,11 @@ pub fn install_project(
     folder: Option<PathBuf>,
 ) -> anyhow::Result<()> {
     let mut project = project;
+    // 開くとき（新規・復元含む）に assets/ を実体化＋スキャンし、
+    // ファイルマネージャー側の整理を取り込む。実行中の監視はしない。
+    let tree_report = folder
+        .as_ref()
+        .map(|folder| materialize_and_scan(folder, &mut project));
     // 遅延読み込みしたチャンクの旧形式 source は、読み込んだ時点で
     // その分だけ変換する（未読みチャンクは旧形式のまま残る）。
     let hook = legacy_conversion_hook(state.common.plugin_loader.clone(), &project);
@@ -78,6 +86,12 @@ pub fn install_project(
         },
     );
     send_asset_table_sync(state, client_id)?;
+    if let Some(report) = tree_report {
+        if report.changed {
+            state.project_dirty.store(true, Ordering::SeqCst);
+        }
+        broadcast_asset_tree_notices(state, &report.notices);
+    }
     Ok(())
 }
 
@@ -205,6 +219,42 @@ pub fn handle_save_project_as(state: &ServerState, client_id: ClientId, path: &s
         prepare_save_target(&target, project.id(), overwrite)?;
         // 未読みチャンクは実体化せず、現在のフォルダからファイル複製で
         // 引き継ぐ（save 側がストア経由で行う）。
+        // assets/ ツリーも一緒に移す。実体・参照ファイルが付いて
+        // こないと、保存先で素材が欠落してしまう。
+        let mut notices = Vec::new();
+        if let Some(current_folder) = &current {
+            notices.extend(esotereel_lib::project::asset_tree::copy_asset_tree(
+                current_folder,
+                &target,
+            )?);
+        }
+        let report = materialize_and_scan(&target, project);
+        notices.extend(report.notices);
+        // 参照ファイルの相対パスは保存先基準で書き直す。
+        let external_entries: Vec<_> = project
+            .assets()
+            .iter()
+            .filter(|entry| {
+                matches!(
+                    entry.source,
+                    esotereel_lib::project::asset::AssetAvailability::Available(
+                        esotereel_lib::project::asset::AssetLocation::External { .. }
+                    )
+                )
+            })
+            .cloned()
+            .collect();
+        for entry in external_entries {
+            esotereel_lib::project::asset_tree::update_reference_target(
+                &target,
+                &entry,
+                entry.path(),
+                entry.fingerprint.as_ref(),
+            )?;
+        }
+        for notice in &notices {
+            log::info!("asset tree: {notice}");
+        }
         save_project(project, &target)?;
         project.attach_folder_chunk_stores(&target);
         let old_folder = {

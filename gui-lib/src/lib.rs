@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod actions;
 pub mod clip_property;
 pub mod commands;
 pub mod debug_streams;
@@ -20,7 +21,6 @@ pub mod requests;
 pub mod responces;
 pub mod settings;
 pub mod state;
-pub mod toolbar;
 
 /// C ABI 側が変換に使う `esotereel_lib` の型の再エクスポートです。
 ///

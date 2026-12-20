@@ -7,13 +7,14 @@ use std::{
 
 use dashmap::DashMap;
 use esotereel_lib::{
+    HostRole,
     decode::streamplayer::StreamPlayer,
     dirs::Directories,
     plugin::{
         PluginLoader,
+        action::ActionStore,
         property::value::FieldValue,
         settings::{SettingsStore, declared},
-        toolbar::ToolbarStore,
     },
     prebootstrap::PreBootstrapSettings,
     project::{
@@ -26,7 +27,6 @@ use esotereel_lib::{
     render::video::MediaFetchCache,
     state::{CommonState, HostState},
     util::result::{LockExt, MutexExt},
-    HostRole,
 };
 
 use crate::network::ClientNetworkHandler;
@@ -39,6 +39,10 @@ pub struct ClientCallbacks {
     pub mark_dirty_timeline: Arc<dyn Fn(TimelineId) + Send + Sync>,
     pub on_connected: Arc<dyn Fn() + Send + Sync>,
     pub on_assets_changed: Arc<dyn Fn() + Send + Sync>,
+    /// プラグイン読み込みで actions レジストリが差し替わった通知。
+    /// bootstrap スレッドから呼ばれるため、GUI 側でメインスレッドへ
+    /// キューしてツールバー等を作り直す。
+    pub on_actions_changed: Arc<dyn Fn() + Send + Sync>,
 }
 
 pub struct ClientState {
@@ -64,8 +68,8 @@ pub struct ClientState {
     /// 設定ストア。読み取りが支配的で書き込みは設定変更時のみのため、
     /// ストア単位の `RwLock` で保護し、ClientState 全体のロックは持たない。
     pub settings: Arc<RwLock<SettingsStore>>,
-    /// ツールバーストア。settings と同じくストア単位の `RwLock` で保護する。
-    pub toolbar: Arc<RwLock<ToolbarStore>>,
+    /// アクションストア。settings と同じくストア単位の `RwLock` で保護する。
+    pub actions: Arc<RwLock<ActionStore>>,
 
     pub gui_callbacks: ClientCallbacks,
 
@@ -95,10 +99,16 @@ pub struct ClientState {
     /// エントリ本体とは別に保持します。
     pub synced_assets_in_use: Arc<Mutex<HashSet<AssetRef>>>,
 
+    /// 同期されたフォルダツリー（`assets/` からの相対パスの集合）。
+    pub synced_asset_folders: Arc<Mutex<Vec<String>>>,
+
+    /// サーバーから届いたアセットツリーの通知（UUID 重複の振り直し
+    /// など）。GUI が取り出して表示する（取り出すと空になる）。
+    pub asset_tree_notices: Arc<Mutex<Vec<String>>>,
+
     /// 欠落アセット再発見検索の直近の結果。GUI が取り出して
     /// 候補確認ダイアログに使う（取り出すと空になる）。
-    pub asset_search_result:
-        Arc<Mutex<Option<Vec<esotereel_lib::responces::AssetSearchOutcome>>>>,
+    pub asset_search_result: Arc<Mutex<Option<Vec<esotereel_lib::responces::AssetSearchOutcome>>>>,
 
     /// サーバーが現在開いているプロジェクトフォルダ（開く／保存の
     /// 応答で更新される）。プロジェクト設定タブの編集先に使う。
@@ -194,7 +204,7 @@ impl ClientState {
             last_clips_fetch: DashMap::new(),
             last_stream_fetch: DashMap::new(),
             settings: Arc::new(RwLock::new(settings)),
-            toolbar: Arc::new(RwLock::new(ToolbarStore::default())),
+            actions: Arc::new(RwLock::new(ActionStore::default())),
             media_fetch_cache: Arc::new(MediaFetchCache::default()),
             gui_callbacks,
             async_error: Arc::new(Mutex::new(None)),
@@ -204,6 +214,8 @@ impl ClientState {
             autosave_generations: Arc::new(Mutex::new(Vec::new())),
             synced_assets: Arc::new(Mutex::new(Vec::new())),
             synced_assets_in_use: Arc::new(Mutex::new(HashSet::new())),
+            synced_asset_folders: Arc::new(Mutex::new(vec!["imported".to_string()])),
+            asset_tree_notices: Arc::new(Mutex::new(Vec::new())),
             asset_search_result: Arc::new(Mutex::new(None)),
             current_project_folder: Arc::new(RwLock::new(None)),
             previous_session_abnormal,
@@ -267,7 +279,7 @@ impl ClientState {
                         Err(e) => log::error!("Failed to load plugins: {:?}", e),
                     }
 
-                    // Phase 3: プラグインフィールド適用（settings / toolbar の
+                    // Phase 3: プラグインフィールド適用（settings / actions の
                     // ストア単位ロックだけで行う）
                     if let Err(e) = state_arc.apply_extra_plugin_fields() {
                         log::error!("Failed to apply settings: {:?}", e);
@@ -340,7 +352,10 @@ impl ClientState {
     /// ガードの寿命を延ばす場合に一緒に保持します）。
     pub fn project_read_lock(
         &self,
-    ) -> anyhow::Result<(Arc<RwLock<Option<Project>>>, RwLockReadGuard<'_, Option<Project>>)> {
+    ) -> anyhow::Result<(
+        Arc<RwLock<Option<Project>>>,
+        RwLockReadGuard<'_, Option<Project>>,
+    )> {
         let project_arc = self.project_arc();
         let guard = self.common.project.read_or_err()?;
         Ok((project_arc, guard))
@@ -453,8 +468,8 @@ impl ClientState {
         Arc::clone(&self.settings)
     }
 
-    pub fn toolbar_arc(&self) -> Arc<RwLock<ToolbarStore>> {
-        Arc::clone(&self.toolbar)
+    pub fn actions_arc(&self) -> Arc<RwLock<ActionStore>> {
+        Arc::clone(&self.actions)
     }
 
     pub fn async_error_arc(&self) -> Arc<Mutex<Option<String>>> {
@@ -467,17 +482,19 @@ impl HostState for ClientState {
     type NetworkHandler = ClientNetworkHandler;
 
     fn apply_extra_plugin_fields(&self) -> anyhow::Result<()> {
-        let (schemas, toolbar_buttons) = {
+        let (schemas, plugin_actions, panels, action_errors) = {
             let loader = self.plugin_loader.read_or_err()?;
             (
                 loader.get_settings_schemas().to_vec(),
-                loader.get_toolbar_buttons().to_vec(),
+                loader.get_actions().to_vec(),
+                loader.get_panels().to_vec(),
+                loader.action_errors().to_vec(),
             )
         };
 
         // 先に層ファイルを読み込む。merge が失敗しても読み込みは
-        // 継続し、ツールバーの構築も行う。merge の失敗は、設定の
-        // 読み込みとツールバーの構築が済んでから呼び出し側へ返す
+        // 継続し、アクションの構築も行う。merge の失敗は、設定の
+        // 読み込みとアクションの構築が済んでから呼び出し側へ返す
         // （bootstrap がログに残す）。
         let merge_result = {
             let mut settings = self.settings.write_or_err()?;
@@ -500,10 +517,12 @@ impl HostState for ClientState {
         self.apply_logging_settings();
 
         {
-            let mut toolbar = self.toolbar.write_or_err()?;
-            *toolbar = ToolbarStore::from_plugin_buttons(toolbar_buttons);
-            toolbar.fill_missing_from_registry();
+            let mut actions = self.actions.write_or_err()?;
+            *actions = ActionStore::from_plugin_actions(plugin_actions, panels, action_errors);
         }
+        // GUI は bootstrap と並行して構築されるため、構築時点では
+        // レジストリが空のことがある。差し替え後に通知して作り直させる。
+        (self.gui_callbacks.on_actions_changed)();
 
         merge_result
     }

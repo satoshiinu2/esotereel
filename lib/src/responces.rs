@@ -150,6 +150,9 @@ pub enum Response {
     AssetTableSync {
         entries: Vec<AssetEntry>,
         in_use: Vec<AssetRef>,
+        /// フォルダツリー（`assets/` からの相対パスの集合）。
+        /// 空フォルダも含みます。
+        folders: Vec<String>,
     },
     /// アセット表への増分配信。`upserts` は新規・変更分、
     /// `in_use` は `upserts` のうち使用中のものの ID 集合、
@@ -158,7 +161,13 @@ pub enum Response {
         upserts: Vec<AssetEntry>,
         in_use: Vec<AssetRef>,
         removed: Vec<AssetRef>,
+        /// フォルダツリーの全量です（差分ではなく置き換え）。
+        folders: Vec<String>,
     },
+    /// アセットツリーのスキャン・移行で起きた、ユーザーへ知らせる
+    /// 出来事です（UUID 重複の振り直し、読めない参照ファイル、
+    /// 再発見での付け替えなど）。全クライアントへ配ります。
+    AssetTreeNotices { notices: Vec<String> },
     /// 欠落アセット再発見検索の結果（要求したクライアント宛て）。
     AssetSearchResult {
         outcomes: Vec<AssetSearchOutcome>,

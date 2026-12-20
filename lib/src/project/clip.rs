@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::{
     plugin::{
         NamespacedID,
+        clip::accepts::AcceptExpr,
         property::{PropertyKey, PropertyPath, PropertySchema, value::FieldValue},
     },
     project::{
@@ -176,6 +177,12 @@ impl Clip {
 pub struct ClipKind {
     pub render_script: String,
     pub tags: HashSet<String>,
+    /// どの素材を受け付けるかの判別式（`accepts`）。空なら素材からは
+    /// 選ばれません（明示指定でのみ使える kind）。
+    pub accepts: Vec<AcceptExpr>,
+    /// 判別の優先スコア（manifest の `score` 宣言、省略時 0）。
+    /// 複数の kind が素材を受け付けたとき、大きい方が勝ちます。
+    pub score: i64,
     /// このクリップ種別を構成するコンポーネント（宣言順 = 実行順）。
     pub components: Vec<NamespacedID>,
 }

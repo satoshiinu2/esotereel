@@ -15,10 +15,11 @@ fn parse_clip_kinds_from_toml() {
     let kinds = ClipKind::parse_toml(KIND, "std").unwrap();
     assert_eq!(kinds.len(), 1);
 
-    let video = kinds
-        .get(&NamespacedID::new("std", "video").unwrap())
-        .unwrap();
+    let (id, video) = &kinds[0];
+    assert_eq!(id.full(), "std:video");
     assert_eq!(video.render_script, "render");
+    // score 省略時は 0。
+    assert_eq!(video.score, 0);
     assert!(video.tags.contains("media"));
     // ローカル ID は自プラグインの名前空間で、`plugin:local` 形式はそのまま解決される。
     assert_eq!(
@@ -28,6 +29,13 @@ fn parse_clip_kinds_from_toml() {
             NamespacedID::new("other", "transform").unwrap(),
         ]
     );
+}
+
+#[test]
+fn parse_clip_kinds_reads_declared_score() {
+    let text = format!("{KIND}score = 3\n");
+    let kinds = ClipKind::parse_toml(&text, "std").unwrap();
+    assert_eq!(kinds[0].1.score, 3);
 }
 
 #[test]

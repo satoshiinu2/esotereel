@@ -1,7 +1,8 @@
 #include "window/widget/timeline/context.h"
 #include "TimelineCanvasWidget.h"
 #include "ffi/ClientState.h"
-#include "ffi/Requests.h"
+#include "ffi/Actions.h"
+#include "window/ActionHost.h"
 #include "ffi/project/RenderRows.h"
 
 using LayerId = esotereel_gui_helper::LayerId;
@@ -10,9 +11,8 @@ using LayerId = esotereel_gui_helper::LayerId;
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QEvent>
+#include <QFileDialog>
 #include <QFormLayout>
-#include <QInputDialog>
-#include <QLineEdit>
 #include <QMenu>
 #include <QSpinBox>
 #include <optional>
@@ -65,186 +65,86 @@ void TimelineCanvasWidget::contextMenuEvent(QContextMenuEvent *e) {
     this->updateSnapshot();
 
     QPoint pos = e->pos();
-    QMenu menu(this);
+    ActionInvocation invocation;
+    invocation.timelineId = this->timelineId;
+    invocation.tick = this->playhead;
+    invocation.clipIds.assign(this->selectedClipIds.begin(), this->selectedClipIds.end());
 
-    // ロック保持のスコープを限定
     {
         auto projectResult = windowState.state->getProject();
         if (projectResult.isError()) {
-            auto err = projectResult.getError();
-            qWarning() << "TimelineCanvasWidget: getProject failed in context menu:" << QString::fromStdString(*err);
-            menu.exec(e->globalPos());
+            qWarning() << "TimelineCanvasWidget: getProject failed in context menu:"
+                       << QString::fromStdString(*projectResult.getError());
             return;
         }
         auto project = std::move(projectResult.unwrap());
 
         if (pos.x() < LABEL_WIDTH && pos.y() >= RULER_HEIGHT) {
-            this->buildLayerContextMenu(project, menu, pos);
+            // ラベル領域: 行から親フォルダーと挿入位置を逆算する。
+            if (this->cachedRows) {
+                const auto &rows = this->cachedRows->rows();
+                int rowIdx = this->YToRow(pos.y());
+                if (rowIdx >= 0 && static_cast<size_t>(rowIdx) < rows.size()) {
+                    const FfiLayerRow &row = rows[rowIdx];
+                    if (row.timeline_id == this->timelineId) {
+                        invocation.layerId = row.node_id;
+                        if (row.node_kind == FfiLayerRowKind::Folder) {
+                            invocation.parentFolderId = row.node_id;
+                        } else if (row.node_kind == FfiLayerRowKind::Layer) {
+                            invocation.parentFolderId = findParentLayerId(rows, rowIdx);
+                            invocation.insertIndex = siblingIndexOf(rows, rowIdx) + 1;
+                        }
+                    }
+                }
+            }
         } else {
             auto [clip, layerId] = this->findClipAt(project, pos);
             if (clip.isValid()) {
-                QAction *clipCopyAction = menu.addAction("Copy");
-                QObject::connect(clipCopyAction, &QAction::triggered, this, []() {});
-
-                QAction *clipDeleteAction = menu.addAction("Delete");
-                QObject::connect(clipDeleteAction, &QAction::triggered, this, []() {});
+                invocation.layerId = layerId;
+                if (!this->selectedClipIds.contains(clip.id())) {
+                    invocation.clipIds = {clip.id()};
+                }
             } else {
-                QAction *clipAddAction = menu.addAction("Add clip");
-                QObject::connect(clipAddAction, &QAction::triggered, this, [pos, this]() { this->addClipAt(pos); });
-
-                QAction *resolutionAction = menu.addAction("Timeline resolution...");
-                QObject::connect(resolutionAction, &QAction::triggered, this,
-                                 [this]() { this->setTimelineResolution(); });
-
-                QAction *clipTestAction = menu.addAction("request test");
-                QObject::connect(clipTestAction, &QAction::triggered, this, [this]() { this->debugProjectLog(); });
+                invocation.tick = this->XToFrame(pos.x());
+                if (this->cachedRows) {
+                    const auto &rows = this->cachedRows->rows();
+                    int rowIdx = this->YToRow(pos.y());
+                    if (rowIdx >= 0 && static_cast<size_t>(rowIdx) < rows.size() &&
+                        rows[rowIdx].timeline_id == this->timelineId) {
+                        invocation.layerId = rows[rowIdx].node_id;
+                    }
+                }
             }
         }
-    } // <-- ここでProjectのデストラクタが呼ばれ、ロックが確実に解放される
-
-    // ロックを解放してからメニューを表示
-    if (!menu.actions().isEmpty()) {
-        menu.exec(e->globalPos());
-    }
-}
-
-// ラベル領域用: 右クリックした行に応じて「子として追加」か「兄弟として追加」かを決め、
-// Add Layer / Add Folder のアクションを積む。
-void TimelineCanvasWidget::buildLayerContextMenu(const Project &project, QMenu &menu, const QPoint &local) {
-    if (!project.isValid()) {
-        return;
     }
 
-    std::unique_ptr<RenderRows> &rr = this->cachedRows;
-    if (!rr) {
-        return;
-    }
-
-    const auto &rows = rr->rows();
-    int rowIdx = this->YToRow(local.y());
-
-    std::optional<uint64_t> parentLayerId = std::nullopt;
-    std::optional<uint32_t> insertIndex = std::nullopt;
-
-    if (rowIdx >= 0 && static_cast<size_t>(rowIdx) < rows.size()) {
-        const FfiLayerRow &row = rows[rowIdx];
-
-        // Composite展開行(子Timeline)の上でのレイヤー追加は今回未対応。
-        // ルートTimeline(このウィジェットが表示しているtimelineIdx)の行のみ許可。
-        if (row.timeline_id != this->timelineId) {
-            return;
-        }
-
-        if (row.node_kind == FfiLayerRowKind::Folder) {
-            // フォルダー行 → その子として追加(末尾に追加。挿入位置は指定しない)
-            parentLayerId = row.node_id;
-            insertIndex = std::nullopt;
-        } else if (row.node_kind == FfiLayerRowKind::Layer) {
-            // 通常レイヤー行 → 同じ親(=兄弟)として、その行の直後に追加
-            parentLayerId = findParentLayerId(rows, rowIdx);
-            insertIndex = siblingIndexOf(rows, rowIdx) + 1;
-        } else {
-            throw std::runtime_error("invalid fiLayerRowKind");
-        }
-    }
-    // rowIdx が範囲外(ラベル領域の空白部分)なら parentLayerId/insertIndex は
-    // nullopt のまま → ルート直下(root_layers)の末尾に追加される
-
-    QAction *addLayerAction = menu.addAction("Add Layer");
-    QObject::connect(addLayerAction, &QAction::triggered, this,
-                     [this, parentLayerId, insertIndex]() { this->addLayer(parentLayerId, insertIndex); });
-
-    QAction *addFolderAction = menu.addAction("Add Folder");
-    QObject::connect(addFolderAction, &QAction::triggered, this,
-                     [this, parentLayerId, insertIndex]() { this->addFolder(parentLayerId, insertIndex); });
-}
-
-void TimelineCanvasWidget::addLayer(std::optional<LayerFolderId> parentFolderId, std::optional<uint32_t> insertIndex) {
-    bool ok = false;
-    const QString defaultName = "Layer";
-
-    QString name = QInputDialog::getText(this, "Add Layer", "Name:", QLineEdit::Normal, defaultName, &ok);
-    if (!ok || name.trimmed().isEmpty()) {
-        return;
-    }
-
-    this->commandQueue.addLayer(this->timelineId, parentFolderId, insertIndex, name.toStdString());
-
-    // 子として追加した場合は、追加直後にそのフォルダーが見えるようにしておく
-    if (parentFolderId.has_value()) {
-        this->openFolder(parentFolderId.value());
-    }
-
-    this->markRowsDirty();
-    update();
-}
-
-void TimelineCanvasWidget::addFolder(std::optional<LayerFolderId> parentFolderId, std::optional<uint32_t> insertIndex) {
-    bool ok = false;
-    const QString defaultName = "Folder";
-
-    QString name = QInputDialog::getText(this, "Add Layer", "Name:", QLineEdit::Normal, defaultName, &ok);
-    if (!ok || name.trimmed().isEmpty()) {
-        return;
-    }
-
-    this->commandQueue.addFolder(this->timelineId, parentFolderId, insertIndex, name.toStdString());
-
-    // 子として追加した場合は、追加直後にそのフォルダーが見えるようにしておく
-    if (parentFolderId.has_value()) {
-        this->openFolder(parentFolderId.value());
-    }
-
-    this->markRowsDirty();
-    update();
-}
-
-void TimelineCanvasWidget::addClipAt(const QPoint &local) {
-    int64_t frame = 0;
-    LayerId layerId = 0;
-    bool canAdd = false;
-
-    // スコープでロック期間を最小化
-    {
-        auto projectResult = windowState.state->getProject();
-        if (projectResult.isError())
-            return;
-        auto project = std::move(projectResult.unwrap());
-        if (!project.isValid())
-            return;
-
-        frame = this->XToFrame(local.x());
-        int rowIdx = this->YToRow(local.y());
-
-        std::unique_ptr<RenderRows> &rr = this->cachedRows;
-        if (!rr) {
-            return;
-        }
-        const auto &rows = rr->rows();
-        if (rowIdx >= 0 && static_cast<size_t>(rowIdx) < rows.size()) {
-            const auto &row = rows[rowIdx];
-            if (row.timeline_id == this->timelineId) {
-                layerId = row.node_id;
-                canAdd = true;
+    QMenu menu(this);
+    auto actionsResult = Actions::list(windowState.state, QStringLiteral("timeline_context"));
+    if (actionsResult.isError()) {
+        qWarning() << "TimelineCanvasWidget: failed to load context actions:"
+                   << QString::fromStdString(*actionsResult.getError());
+    } else {
+        for (const ActionInfo &action : actionsResult.unwrap()) {
+            QString label = action.label;
+            if (!action.key.isEmpty()) {
+                label += QStringLiteral("\t%1").arg(action.key);
             }
+            QAction *menuAction = menu.addAction(label);
+            const QString actionId = action.id;
+            QObject::connect(menuAction, &QAction::triggered, this,
+                             [this, actionId, invocation]() {
+                                 ActionHost::execute(windowState, *this, actionId, invocation);
+                                 this->markRowsDirty();
+                                 update();
+                             });
         }
-    } // <-- ロック解放
-
-    if (canAdd) {
-        // ロックを持たない状態でネットワークへリクエスト
-        auto addResult = commandQueue.addClipAt(this->timelineId, frame, layerId);
-        if (addResult.isError()) {
-            auto err = addResult.getError();
-            qWarning() << "TimelineCanvasWidget: addClipAt failed:" << QString::fromStdString(*err);
-            return;
-        }
-        this->markRowsDirty();
-        update();
     }
-}
+    menu.addSeparator();
+    QAction *resolutionAction = menu.addAction("Timeline resolution...");
+    QObject::connect(resolutionAction, &QAction::triggered, this,
+                     [this]() { this->setTimelineResolution(); });
 
-void TimelineCanvasWidget::debugProjectLog() {
-    this->windowState.state->requests().debugProjectLog();
+    menu.exec(e->globalPos());
 }
 
 void TimelineCanvasWidget::setTimelineResolution() {

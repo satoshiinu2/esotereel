@@ -1,3 +1,3 @@
-fn toolbar_undo(ctx) {
+fn undo(ctx) {
     ctx.project.request_undo();
 }

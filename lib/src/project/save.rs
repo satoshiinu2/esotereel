@@ -3,6 +3,7 @@
 //! ```text
 //! <folder>/
 //!   project.json                  — version、プロジェクト ID、timeline 一覧、assets レジストリ
+//!   assets/                       — アセットの実ディレクトリ（実体と `.esoref` 参照ファイル）
 //!   timelines/<id>/timeline.json  — tps、outline、レイヤー定義、チャンクマニフェスト
 //!   timelines/<id>/overview.json  — 全クリップの配置（所属レイヤー・position・duration・kind_id）
 //!   timelines/<id>/chunks/<n>.json — 開始位置がその時間範囲に入るクリップ実体
@@ -310,6 +311,11 @@ pub fn save_project(project: &Project, dir: &Path) -> Result<(), SaveError> {
     };
 
     fs::create_dir_all(dir)?;
+    // アセットの実ディレクトリ（assets/imported）も用意する。
+    fs::create_dir_all(
+        dir.join(crate::project::asset_tree::ASSETS_DIR)
+            .join(crate::project::asset::DEFAULT_ASSET_FOLDER),
+    )?;
     for built in &timeline_files {
         let (timeline_file, overview, chunks, preserved) = (
             &built.timeline_file,

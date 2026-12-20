@@ -2,4 +2,7 @@
 id = "video"
 render_script = "render_clip_video"
 tags = ["media"]
+accepts = ["video/*", "#animated", "#has-video-stream"]
+# アニメ GIF 等は image/* と #animated の両方に当たるため、video を優先する。
+score = 1
 components = ["media", "transform", "video"]

@@ -9,14 +9,26 @@ fn prefetch(ctx, props) {
 }
 
 fn render_frame(ctx, props) {
-    let tex = ctx.get_texture(props[":#media"].source, source_time(ctx, props));
+    // このスクリプトは std:media と std:image で共有される（コンポーネント
+    // スクリプトはプラグイン内で関数名が衝突できないため）。std:image は
+    // source_offset を持たない静止画なので、素材時刻 0 のフレームを取る。
+    let media = props[":#media"];
+    let tex = if "source_offset" in media {
+        ctx.get_texture(media.source, source_time(ctx, props))
+    } else {
+        ctx.get_texture(media.source, 0.0)
+    };
     let transform = props["transform"];
     ctx.render_video(tex, transform.as_mat4());
 }
 
 fn handle_file_drop(ctx) {
+    // 自コンポーネントの media プロパティを相対形で指す。このスクリプトは
+    // std:media と std:image で共有される（コンポーネントスクリプトは
+    // プラグイン内で関数名が衝突できないため、能力関数は1箇所に置く）。
+    // 静止画では ctx.duration が無いためクリップ長は既定長になる。
     let properties = #{
-        "std:media#media": #{
+        ":#media": #{
             source: ctx.path,
         },
     };

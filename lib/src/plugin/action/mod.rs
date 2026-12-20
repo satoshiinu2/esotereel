@@ -1,0 +1,539 @@
+//! アクション（旧ツールバーボタン）の統一レジストリです。
+//!
+//! 1 action = id / label / tooltip / icon / action（エントリ関数名の素の
+//! 文字列）/ script / placements / action_type / 既定キーです。実行は
+//! クライアントだけで行い、サーバー実行経路はありません。
+//!
+//! 解析エラーはプラグイン全体を落とさず、その action だけを無効化して
+//! エラー一覧に残します（呼び出し側がログ等で通知します）。
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use crate::plugin::{NamespacedID, action::parse::ActionRaw};
+
+mod parse;
+
+pub use parse::PanelRaw;
+
+/// アクションの表示場所です。名前はこの5つに固定します。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Placement {
+    TimelineToolbar,
+    TopToolbar,
+    TimelineContext,
+    /// アセットパネルの右クリックメニュー。
+    AssetsContext,
+    /// アセットパネルのナビゲーションバー。
+    AssetsNav,
+}
+
+impl Placement {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Placement::TimelineToolbar => "timeline_toolbar",
+            Placement::TopToolbar => "top_toolbar",
+            Placement::TimelineContext => "timeline_context",
+            Placement::AssetsContext => "assets_context",
+            Placement::AssetsNav => "assets_nav",
+        }
+    }
+
+    pub fn parse(text: &str) -> anyhow::Result<Self> {
+        match text {
+            "timeline_toolbar" => Ok(Placement::TimelineToolbar),
+            "top_toolbar" => Ok(Placement::TopToolbar),
+            "timeline_context" => Ok(Placement::TimelineContext),
+            "assets_context" => Ok(Placement::AssetsContext),
+            "assets_nav" => Ok(Placement::AssetsNav),
+            other => anyhow::bail!(
+                "unknown placement `{other}`: expected timeline_toolbar, top_toolbar, timeline_context, assets_context or assets_nav"
+            ),
+        }
+    }
+
+    pub fn all() -> [Placement; 5] {
+        [
+            Placement::TimelineToolbar,
+            Placement::TopToolbar,
+            Placement::TimelineContext,
+            Placement::AssetsContext,
+            Placement::AssetsNav,
+        ]
+    }
+}
+
+/// アクション実行時に何をするかです。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionType {
+    /// 専用 Rhai スクリプトのエントリ関数を呼ぶ。
+    RunScript,
+    /// 対応する `[[panels]]` パネルを開く。
+    OpenPanel,
+}
+
+impl ActionType {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ActionType::RunScript => "run_script",
+            ActionType::OpenPanel => "open_panel",
+        }
+    }
+
+    pub fn parse(text: &str) -> anyhow::Result<Self> {
+        match text {
+            "run_script" => Ok(ActionType::RunScript),
+            "open_panel" => Ok(ActionType::OpenPanel),
+            other => {
+                anyhow::bail!("unknown action_type `{other}`: expected run_script or open_panel")
+            }
+        }
+    }
+}
+
+/// QML パネルの開き方です。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelKind {
+    Dock,
+    Window,
+}
+
+impl PanelKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PanelKind::Dock => "dock",
+            PanelKind::Window => "window",
+        }
+    }
+
+    pub fn parse(text: &str) -> anyhow::Result<Self> {
+        match text {
+            "dock" => Ok(PanelKind::Dock),
+            "window" => Ok(PanelKind::Window),
+            other => anyhow::bail!("unknown panel kind `{other}`: expected dock or window"),
+        }
+    }
+}
+
+/// `[[panels]]` で宣言される QML パネルです。
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+pub struct PanelSpec {
+    pub id: NamespacedID,
+    pub title: String,
+    /// QML ファイルパス。読み込み時にプラグインディレクトリからの
+    /// 相対パスを絶対パスへ解決します。
+    pub qml: String,
+    pub kind: PanelKind,
+    /// デフォルトのドック位置（`left` / `right` / `top` / `bottom`）。
+    #[serde(default)]
+    pub dock_position: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+pub struct ActionSpec {
+    pub id: NamespacedID,
+    pub label: String,
+    #[serde(default)]
+    pub tooltip: String,
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// エントリ関数名（素の文字列）。`open_panel` では空です。
+    pub action: String,
+    /// このアクション専用の Rhai スクリプト（プラグインディレクトリからの
+    /// 相対パス）。`run_script` では必須、`open_panel` では持ちません。
+    #[serde(default)]
+    pub script: Option<String>,
+    /// 表示場所。省略はエラー（その action だけ無効化）です。
+    pub placements: Vec<Placement>,
+    pub action_type: ActionType,
+    /// `open_panel` が開くパネル ID。
+    #[serde(default)]
+    pub panel: Option<NamespacedID>,
+    /// 既定のキー割り当て（正規化済み表記）。未指定なら割り当てなし。
+    #[serde(default)]
+    pub default_key: Option<String>,
+}
+
+/// `actions.toml` の解析結果です。無効化された action の理由は
+/// `errors` に残ります。
+#[derive(Debug, Default)]
+pub struct ParsedActions {
+    pub actions: Vec<ActionSpec>,
+    pub errors: Vec<String>,
+}
+
+impl ActionSpec {
+    pub fn parse_toml(text: &str, plugin_id: &str) -> anyhow::Result<ParsedActions> {
+        let parsed: parse::ActionsFile = toml::from_str(text)
+            .map_err(|e| anyhow::anyhow!("failed to parse actions TOML in {plugin_id}: {e}"))?;
+
+        let mut out = ParsedActions::default();
+        let mut seen: HashSet<NamespacedID> = HashSet::new();
+        for raw in parsed.actions {
+            match Self::parse_action(raw, plugin_id) {
+                Ok(spec) => {
+                    if seen.insert(spec.id.clone()) {
+                        out.actions.push(spec);
+                    } else {
+                        out.errors
+                            .push(format!("duplicate action id `{}` disabled", spec.id));
+                    }
+                }
+                Err(error) => out.errors.push(format!("{error:#}")),
+            }
+        }
+        Ok(out)
+    }
+
+    fn parse_action(raw: ActionRaw, plugin_id: &str) -> anyhow::Result<ActionSpec> {
+        let id = NamespacedID::new(plugin_id, &raw.id)?;
+        let action_type = match raw.action_type.as_deref() {
+            None => ActionType::RunScript,
+            Some(text) => ActionType::parse(text)
+                .map_err(|e| anyhow::anyhow!("action `{id}` disabled: {e}"))?,
+        };
+        let placements = raw
+            .placements
+            .ok_or_else(|| anyhow::anyhow!("action `{id}` disabled: placements is required"))?;
+        if placements.is_empty() {
+            anyhow::bail!("action `{id}` disabled: placements must not be empty");
+        }
+        let mut parsed_placements = Vec::new();
+        for text in &placements {
+            let placement = Placement::parse(text)
+                .map_err(|e| anyhow::anyhow!("action `{id}` disabled: {e}"))?;
+            if !parsed_placements.contains(&placement) {
+                parsed_placements.push(placement);
+            }
+        }
+        let (action, script, panel) = match action_type {
+            ActionType::RunScript => {
+                let action = raw.action.ok_or_else(|| {
+                    anyhow::anyhow!("action `{id}` disabled: action (entry function) is required")
+                })?;
+                let script = raw.script.ok_or_else(|| {
+                    anyhow::anyhow!("action `{id}` disabled: script is required for run_script")
+                })?;
+                (action, Some(script), None)
+            }
+            ActionType::OpenPanel => {
+                let panel = raw.panel.ok_or_else(|| {
+                    anyhow::anyhow!("action `{id}` disabled: panel is required for open_panel")
+                })?;
+                let panel = NamespacedID::new(plugin_id, &panel)
+                    .map_err(|e| anyhow::anyhow!("action `{id}` disabled: {e}"))?;
+                (String::new(), None, Some(panel))
+            }
+        };
+        let default_key = match raw.default_key.as_deref() {
+            None => None,
+            Some(text) => Some(
+                normalize_key_binding(text)
+                    .map_err(|e| anyhow::anyhow!("action `{id}` disabled: {e}"))?,
+            ),
+        };
+        Ok(ActionSpec {
+            id,
+            label: raw.label,
+            tooltip: raw.tooltip.unwrap_or_default(),
+            icon: raw.icon,
+            action,
+            script,
+            placements: parsed_placements,
+            action_type,
+            panel,
+            default_key,
+        })
+    }
+}
+
+/// キー割り当て表記を正規化します（例: `ctrl+shift+z` → `Ctrl+Shift+Z`）。
+///
+/// 修飾キーは Ctrl / Alt / Shift / Meta のみ、通常キーは1つだけです。
+/// 空文字列は「割り当てなし」として呼び出し側で扱うため、ここでは
+/// エラーにします。
+pub fn normalize_key_binding(text: &str) -> anyhow::Result<String> {
+    let mut ctrl = false;
+    let mut alt = false;
+    let mut shift = false;
+    let mut meta = false;
+    let mut key: Option<String> = None;
+    for part in text.split('+') {
+        let part = part.trim();
+        if part.is_empty() {
+            anyhow::bail!("invalid key binding `{text}`: empty component");
+        }
+        match part.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => ctrl = true,
+            "alt" => alt = true,
+            "shift" => shift = true,
+            "meta" | "cmd" | "command" | "super" | "win" => meta = true,
+            _ => {
+                if key.is_some() {
+                    anyhow::bail!("invalid key binding `{text}`: multiple keys");
+                }
+                key = Some(normalize_key_name(part).ok_or_else(|| {
+                    anyhow::anyhow!("invalid key binding `{text}`: unknown key `{part}`")
+                })?);
+            }
+        }
+    }
+    let key = key.ok_or_else(|| anyhow::anyhow!("invalid key binding `{text}`: no key"))?;
+    let mut out = String::new();
+    if ctrl {
+        out.push_str("Ctrl+");
+    }
+    if alt {
+        out.push_str("Alt+");
+    }
+    if shift {
+        out.push_str("Shift+");
+    }
+    if meta {
+        out.push_str("Meta+");
+    }
+    out.push_str(&key);
+    Ok(out)
+}
+
+fn normalize_key_name(part: &str) -> Option<String> {
+    if part.len() == 1 {
+        let c = part.chars().next()?;
+        if c.is_ascii_alphanumeric() {
+            return Some(c.to_ascii_uppercase().to_string());
+        }
+        return Some(part.to_string());
+    }
+    let lower = part.to_ascii_lowercase();
+    // F1..F24
+    if let Some(num) = lower.strip_prefix('f') {
+        if let Ok(n) = num.parse::<u32>() {
+            if (1..=24).contains(&n) {
+                return Some(format!("F{n}"));
+            }
+        }
+    }
+    let name = match lower.as_str() {
+        "space" => "Space",
+        "escape" | "esc" => "Escape",
+        "delete" | "del" => "Delete",
+        "backspace" => "Backspace",
+        "tab" => "Tab",
+        "return" | "enter" => "Return",
+        "left" => "Left",
+        "right" => "Right",
+        "up" => "Up",
+        "down" => "Down",
+        "home" => "Home",
+        "end" => "End",
+        "pageup" | "page_up" | "pgup" => "PageUp",
+        "pagedown" | "page_down" | "pgdown" => "PageDown",
+        "comma" => ",",
+        "period" => ".",
+        "slash" => "/",
+        "backslash" => "\\",
+        "minus" => "-",
+        "equal" => "=",
+        "semicolon" => ";",
+        "apostrophe" => "'",
+        "bracketleft" => "[",
+        "bracketright" => "]",
+        "grave" => "`",
+        _ => return None,
+    };
+    Some(name.to_string())
+}
+
+/// 「どんなアクションが存在しうるか」の一覧です。登録順を保持します。
+#[derive(Debug, Default)]
+pub struct ActionRegistry {
+    actions: Vec<ActionSpec>,
+    index: HashMap<NamespacedID, usize>,
+    panels: Vec<PanelSpec>,
+    panel_index: HashMap<NamespacedID, usize>,
+    /// 無効化された action / panel の理由です。
+    pub errors: Vec<String>,
+}
+
+impl ActionRegistry {
+    pub fn from_plugin_actions(
+        plugin_actions: Vec<ActionSpec>,
+        panels: Vec<PanelSpec>,
+        errors: Vec<String>,
+    ) -> Self {
+        let mut registry = Self {
+            errors,
+            ..Self::default()
+        };
+        for spec in plugin_actions {
+            if registry.index.contains_key(&spec.id) {
+                registry
+                    .errors
+                    .push(format!("duplicate action id `{}` disabled", spec.id));
+                continue;
+            }
+            registry
+                .index
+                .insert(spec.id.clone(), registry.actions.len());
+            registry.actions.push(spec);
+        }
+        for panel in panels {
+            if registry.panel_index.contains_key(&panel.id) {
+                registry
+                    .errors
+                    .push(format!("duplicate panel id `{}` disabled", panel.id));
+                continue;
+            }
+            registry
+                .panel_index
+                .insert(panel.id.clone(), registry.panels.len());
+            registry.panels.push(panel);
+        }
+        registry
+    }
+
+    pub fn actions(&self) -> &[ActionSpec] {
+        &self.actions
+    }
+
+    pub fn panels(&self) -> &[PanelSpec] {
+        &self.panels
+    }
+
+    pub fn get(&self, id: &NamespacedID) -> Option<&ActionSpec> {
+        self.index.get(id).map(|&i| &self.actions[i])
+    }
+
+    pub fn get_panel(&self, id: &NamespacedID) -> Option<&PanelSpec> {
+        self.panel_index.get(id).map(|&i| &self.panels[i])
+    }
+
+    pub fn actions_for_placement(&self, placement: Placement) -> Vec<&ActionSpec> {
+        self.actions
+            .iter()
+            .filter(|a| a.placements.contains(&placement))
+            .collect()
+    }
+
+    /// 既定キー＋ユーザー上書きから、キー → action id の表を解決します。
+    ///
+    /// 上書き値が空文字列なら割り当て解除です。未知の action id、
+    /// 不正なキー表記、同じキーへの複数割り当てはエラーにします
+    /// （黙って上書きしません）。
+    pub fn resolve_keybindings(
+        &self,
+        overrides: &BTreeMap<String, String>,
+    ) -> anyhow::Result<HashMap<String, NamespacedID>> {
+        let mut by_action: HashMap<NamespacedID, String> = HashMap::new();
+        for spec in &self.actions {
+            if let Some(key) = &spec.default_key {
+                by_action.insert(spec.id.clone(), key.clone());
+            }
+        }
+        for (id_text, key_text) in overrides {
+            let id = NamespacedID::parse(id_text)
+                .map_err(|e| anyhow::anyhow!("invalid keybinding action id `{id_text}`: {e}"))?;
+            if self.get(&id).is_none() {
+                anyhow::bail!("keybinding for unknown action `{id}`");
+            }
+            if key_text.trim().is_empty() {
+                by_action.remove(&id);
+            } else {
+                by_action.insert(id, normalize_key_binding(key_text)?);
+            }
+        }
+        let mut by_key: HashMap<String, NamespacedID> = HashMap::new();
+        for (id, key) in by_action {
+            if let Some(existing) = by_key.insert(key.clone(), id.clone()) {
+                anyhow::bail!(
+                    "keybinding conflict: `{key}` is assigned to both `{existing}` and `{id}`"
+                );
+            }
+        }
+        Ok(by_key)
+    }
+
+    /// action id → 現在のキー割り当て（未割り当ては含みません）。
+    pub fn keybinding_by_action(
+        &self,
+        overrides: &BTreeMap<String, String>,
+    ) -> anyhow::Result<HashMap<NamespacedID, String>> {
+        let by_key = self.resolve_keybindings(overrides)?;
+        Ok(by_key.into_iter().map(|(key, id)| (id, key)).collect())
+    }
+}
+
+/// レジストリ＋配置レイアウト（表示・順序）です。
+#[derive(Debug, Default)]
+pub struct ActionStore {
+    pub registry: ActionRegistry,
+    layouts: HashMap<Placement, Vec<NamespacedID>>,
+}
+
+impl ActionStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn from_plugin_actions(
+        plugin_actions: Vec<ActionSpec>,
+        panels: Vec<PanelSpec>,
+        errors: Vec<String>,
+    ) -> Self {
+        Self {
+            registry: ActionRegistry::from_plugin_actions(plugin_actions, panels, errors),
+            layouts: HashMap::new(),
+        }
+    }
+
+    /// 配置のレイアウトを返します。未設定ならレジストリ登録順のうち
+    /// その placement を宣言したもの全部です。
+    pub fn get_layout(&self, placement: Placement) -> Vec<NamespacedID> {
+        match self.layouts.get(&placement) {
+            Some(ids) => ids.clone(),
+            None => self
+                .registry
+                .actions_for_placement(placement)
+                .iter()
+                .map(|a| a.id.clone())
+                .collect(),
+        }
+    }
+
+    /// 配置のレイアウトを設定します。未知の id や、その placement を
+    /// 宣言していない action はエラーにします。
+    pub fn set_layout(
+        &mut self,
+        placement: Placement,
+        ordered_ids: Vec<NamespacedID>,
+    ) -> anyhow::Result<()> {
+        let mut seen = HashSet::new();
+        for id in &ordered_ids {
+            let spec = self
+                .registry
+                .get(id)
+                .ok_or_else(|| anyhow::anyhow!("unknown action `{id}` in layout"))?;
+            if !spec.placements.contains(&placement) {
+                anyhow::bail!(
+                    "action `{id}` does not declare placement `{}`",
+                    placement.as_str()
+                );
+            }
+            if !seen.insert(id.clone()) {
+                anyhow::bail!("duplicate action `{id}` in layout");
+            }
+        }
+        self.layouts.insert(placement, ordered_ids);
+        Ok(())
+    }
+
+    pub fn clear_layout(&mut self, placement: Placement) {
+        self.layouts.remove(&placement);
+    }
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/plugin/action/mod_tests.rs"]
+mod tests;

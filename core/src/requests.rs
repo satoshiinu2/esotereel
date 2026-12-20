@@ -6,11 +6,16 @@ use std::{
 
 use esotereel_lib::{
     StreamState,
-    decode::videostreamer::VideoStreamer,
-    plugin::{PluginLoader, clip::component::Scheduler, settings::declared},
+    decode::{
+        probe::{asset_facts, probe_media},
+        videostreamer::VideoStreamer,
+    },
+    plugin::{
+        PluginLoader, clip::component::Scheduler, property::value::FieldValue,
+        settings::{SettingsStore, declared},
+    },
     project::{
-        Project, Resolution,
-        command::CommandRequest,
+        Project, Resolution, command::CommandRequest,
         ids::{AssetRef, ClientId, TimelineId},
     },
     requests::{AddClipFromAsset, ArchivedAddClipFromAsset, ArchivedRequest},
@@ -28,7 +33,7 @@ use crate::{
     },
     save, settings,
     state::ServerState,
-    sync,
+    sync, templates,
 };
 
 pub fn on_request_receive(
@@ -165,6 +170,74 @@ pub fn on_request_receive(
                 AssetRef::from_bytes(*asset_id),
             );
         }
+        ArchivedRequest::CreateAssetFolder { folder } => {
+            assets::handle_create_asset_folder(state, client_id, folder);
+        }
+        ArchivedRequest::MoveAsset { asset_id, folder } => {
+            assets::handle_move_asset(
+                state,
+                client_id,
+                AssetRef::from_bytes(*asset_id),
+                folder,
+            );
+        }
+        ArchivedRequest::SetAssetPosition { asset_id, x, y } => {
+            assets::handle_set_asset_position(
+                state,
+                client_id,
+                AssetRef::from_bytes(*asset_id),
+                *x,
+                *y,
+            );
+        }
+        ArchivedRequest::RescanAssetTree => {
+            assets::handle_rescan_asset_tree(state, client_id);
+        }
+        ArchivedRequest::RenameAssetFolder { folder, new_name } => {
+            assets::handle_rename_asset_folder(state, client_id, folder, new_name);
+        }
+        ArchivedRequest::MoveAssetFolder {
+            folder,
+            dest_parent,
+        } => {
+            assets::handle_move_asset_folder(state, client_id, folder, dest_parent);
+        }
+        ArchivedRequest::DeleteAssetFolder { folder } => {
+            assets::handle_delete_asset_folder(state, client_id, folder);
+        }
+        ArchivedRequest::SaveClipTemplate {
+            timeline_id,
+            clip_ids,
+            name,
+            folder,
+            include_assets,
+        } => {
+            let clip_ids: Vec<u64> = deserialize_validated(clip_ids);
+            templates::handle_save_clip_template(
+                state,
+                client_id,
+                *timeline_id,
+                &clip_ids,
+                name,
+                folder,
+                *include_assets,
+            );
+        }
+        ArchivedRequest::ExpandClipTemplate {
+            asset_id,
+            timeline_id,
+            layer_id,
+            position,
+        } => {
+            templates::handle_expand_clip_template(
+                state,
+                client_id,
+                AssetRef::from_bytes(*asset_id),
+                *timeline_id,
+                *layer_id,
+                *position,
+            );
+        }
         ArchivedRequest::SearchMissingAssets { asset_id, folder } => {
             let asset_id = asset_id.as_ref().map(|bytes| AssetRef::from_bytes(*bytes));
             let folder: Option<String> = deserialize_validated(folder);
@@ -178,6 +251,7 @@ pub fn on_request_receive(
         ArchivedRequest::RegisterAssetReference {
             asset_id,
             path,
+            folder,
             add_clip,
         } => {
             // 必要な Arc はフィールドから直接取り出す（lock-order.md）
@@ -201,6 +275,9 @@ pub fn on_request_receive(
                     .as_mut()
                     .ok_or_else(|| anyhow::anyhow!("no active project"))?;
                 project.register_external_asset(asset_uuid, source_path)?;
+                // 外部素材は参照ファイルとして assets/<folder>/ へ置く。
+                // タイムラインへ直接入れた素材は folder 空＝imported。
+                assets::place_external_reference(state, project, asset_uuid, source_path, folder)?;
                 let mut clip_added = false;
                 if let Some(add_clip) = add_clip {
                     add_clip_from_asset(
@@ -208,7 +285,7 @@ pub fn on_request_receive(
                         &loader_arc,
                         &add_clip,
                         path_str,
-                        store.effective_bool(&declared::CLIP_DROP_FIT_TO_SCREEN, false),
+                        &store,
                     )?;
                     clip_added = true;
                 }
@@ -238,13 +315,27 @@ pub fn on_request_receive(
             asset_id,
             file_name,
             total_size,
+            folder,
         } => {
             let (network, uploads) = (Arc::clone(&state.network), Arc::clone(&state.uploads));
             let asset_uuid = AssetRef::from_bytes(*asset_id);
             let file_name_str: &str = file_name;
+            // 実体はプロジェクトの assets/<folder>/ へ直接書く。
+            let dest = assets::current_project_folder(state).map(|project_folder| {
+                let folder_name = if folder.is_empty() {
+                    esotereel_lib::project::asset::DEFAULT_ASSET_FOLDER.to_string()
+                } else {
+                    folder.to_string()
+                };
+                (
+                    esotereel_lib::project::asset_tree::assets_dir(&project_folder)
+                        .join(&folder_name),
+                    folder_name,
+                )
+            });
             let result = (|| -> anyhow::Result<()> {
                 let mut uploads = uploads.lock_or_err()?;
-                uploads.begin(asset_uuid, file_name_str, *total_size, client_id)
+                uploads.begin_in(asset_uuid, file_name_str, *total_size, client_id, dest)
             })();
             if let Err(error) = result {
                 send_asset_import_failed(&network, client_id, asset_uuid, &error);
@@ -280,7 +371,7 @@ pub fn on_request_receive(
                 let add_clip = deserialize_add_clip(add_clip)?;
                 // 先にアップロード側で完了を検証してセッションを閉じ、
                 // その後でプロジェクトの台帳へ登録する（ロックの保持範囲を分ける）。
-                let (name, path, hash) = {
+                let (name, path, hash, upload_folder) = {
                     let mut uploads = uploads.lock_or_err()?;
                     uploads.complete(asset_uuid)?
                 };
@@ -292,6 +383,7 @@ pub fn on_request_receive(
                 project
                     .assets_mut()
                     .set_fingerprint_hash(asset_uuid, hash)?;
+                assets::place_uploaded_asset(state, project, asset_uuid, &path, &upload_folder)?;
                 let mut clip_added = false;
                 if let Some(add_clip) = add_clip {
                     let source = path
@@ -302,7 +394,7 @@ pub fn on_request_receive(
                         &loader_arc,
                         &add_clip,
                         source,
-                        store.effective_bool(&declared::CLIP_DROP_FIT_TO_SCREEN, false),
+                        &store,
                     )?;
                     clip_added = true;
                 }
@@ -648,6 +740,10 @@ pub(crate) fn build_command_rejected_responses(
             .iter()
             .filter_map(|ctx| rejected("resize", ctx.clip_id, ctx.base_position, ctx.base_duration))
             .collect(),
+        CommandRequest::ClipsSplit { clips } => clips
+            .iter()
+            .filter_map(|ctx| rejected("split", ctx.clip_id, ctx.base_position, ctx.base_duration))
+            .collect(),
         _ => vec![],
     }
 }
@@ -675,17 +771,66 @@ fn deserialize_add_clip(
     }
 }
 
+/// ユーザー上書き設定（`core:media.kind_overrides`）を式→kind ID の列にします。
+fn kind_overrides(store: &SettingsStore) -> Vec<(String, String)> {
+    match store.effective_value(&declared::MEDIA_KIND_OVERRIDES) {
+        Some(FieldValue::Map(entries)) => entries
+            .into_iter()
+            .filter_map(|(expression, value)| match value {
+                FieldValue::String(kind_id) => Some((expression, kind_id)),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// 判別同点時の並び順設定（`core:media.kind_order`）を kind ID の列にします。
+fn kind_order(store: &SettingsStore) -> Vec<String> {
+    match store.effective_value(&declared::MEDIA_KIND_ORDER) {
+        Some(FieldValue::Array(items)) => items
+            .into_iter()
+            .filter_map(|item| match item {
+                FieldValue::String(kind_id) => Some(kind_id),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// FileDropHandler で初期プロパティを生成し、アセットを指すクリップを追加する。
+///
+/// kind が明示されていない場合は、素材をプローブして `accepts` 式で
+/// 判別します（ドロップ経路とアセットパネル経路はどちらもここを通るため、
+/// 判別は1箇所に集まります）。判別できない素材はエラーとして返し、
+/// 黙って別の kind にはしません。
 fn add_clip_from_asset(
     project: &mut Project,
     loader_arc: &Arc<RwLock<PluginLoader>>,
     add_clip: &AddClipFromAsset,
     source_path: &str,
-    fit_to_screen: bool,
+    store: &SettingsStore,
 ) -> anyhow::Result<()> {
     const FALLBACK_CLIP_DURA_SEC: f64 = 10.0;
 
     let loader_guard = loader_arc.read_or_err()?;
+    // 判別とハンドラで同じプローブ結果を使う（二重プローブ回避）。
+    let media = probe_media(Path::new(source_path));
+    let kind_id = match &add_clip.kind_id {
+        Some(kind_id) => kind_id.clone(),
+        None => {
+            let facts = asset_facts(Path::new(source_path), media.as_ref());
+            let selection =
+                loader_guard.select_clip_kind(&facts, &kind_overrides(store), &kind_order(store))?;
+            log::info!(
+                "clip kind for `{source_path}`: {} ({})",
+                selection.kind_id.full(),
+                selection.reason
+            );
+            selection.kind_id
+        }
+    };
     // ドロップ先タイムラインの解像度をキャンバスとして渡す。
     let canvas = project
         .timeline_ref(add_clip.timeline_id)
@@ -693,14 +838,15 @@ fn add_clip_from_asset(
         .unwrap_or_default();
     let outcome = Scheduler::new().file_drop_properties(
         &loader_guard,
-        &add_clip.kind_id,
+        &kind_id,
         source_path,
-        fit_to_screen,
+        media,
+        store.effective_bool(&declared::CLIP_DROP_FIT_TO_SCREEN, false),
         canvas,
     )?;
     // 文字列で渡されたアセット参照を確定させる葉は、スキーマの
     // `asset-ref` 型宣言から解決する。
-    let asset_ref_paths = assets::resolve_asset_ref_paths(&loader_guard, &add_clip.kind_id);
+    let asset_ref_paths = assets::resolve_asset_ref_paths(&loader_guard, &kind_id);
 
     let duration = {
         let timeline = project
@@ -719,8 +865,9 @@ fn add_clip_from_asset(
         add_clip.layer_id,
         add_clip.position,
         duration,
-        add_clip.kind_id.clone(),
+        kind_id,
         outcome.properties,
+        Vec::new(),
         &asset_ref_paths,
         None,
     )?;
@@ -752,3 +899,7 @@ pub fn send_failed(state: &ServerState, client_id: ClientId, context: &str, erro
         },
     );
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/requests_tests.rs"]
+mod tests;

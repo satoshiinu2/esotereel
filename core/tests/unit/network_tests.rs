@@ -451,3 +451,122 @@ async fn view_is_gone_after_the_client_disconnects() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 外部素材の登録＋クリップ追加（Add Clip / ドロップ経路）が
+/// `UpdateClip` として届き、続けて2件目も追加できること。
+///
+/// 回帰防止: fingerprint 後埋めがアセットレジストリの Mutex を
+/// 走査中に取り直して自己デッドロックし、プロジェクトの read
+/// ロックを握ったまま止まるため、クリップの差分配信も後続の
+/// リクエストも全部止まっていた（素材だけパネルに増えて
+/// クリップが出ない症状）。
+#[tokio::test]
+async fn register_asset_reference_with_add_clip_delivers_update_clip_twice() {
+    use esotereel_lib::plugin::PluginLoader;
+    use esotereel_lib::project::ids::AssetRef;
+    use esotereel_lib::requests::AddClipFromAsset;
+    use std::sync::RwLock;
+
+    // 4x4 の静止 PNG です。
+    const STILL_PNG_HEX: &str = "89504e470d0a1a0a0000000d4948445200000004000000040802000000269309290000001049444154789c63fccf80004c0c44710033d101073a843eb80000000049454e44ae426082";
+    let png_bytes: Vec<u8> = (0..STILL_PNG_HEX.len())
+        .step_by(2)
+        .map(|index| u8::from_str_radix(&STILL_PNG_HEX[index..index + 2], 16).unwrap())
+        .collect();
+
+    let working_dir = std::env::temp_dir().join(format!(
+        "esotereel-network-test-{}-add-clip",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&working_dir);
+    std::fs::create_dir_all(&working_dir).unwrap();
+
+    let mut loader = PluginLoader::new();
+    loader
+        .load_additional_plugin(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../plugins/std"
+        )))
+        .unwrap();
+    let loader = Arc::new(RwLock::new(loader));
+    let dirs = Directories::new(None, Some(working_dir.clone()));
+
+    let (tx, rx) = tokio::sync::oneshot::channel::<String>();
+    std::thread::spawn(move || {
+        tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(crate::server_network_start(
+                "127.0.0.1:0",
+                Some(move |ok: bool, addr: &str| {
+                    if ok {
+                        let _ = tx.send(addr.to_string());
+                    }
+                }),
+                dirs,
+                Some(loader),
+            ));
+    });
+    let addr = timeout(RECV_TIMEOUT, rx)
+        .await
+        .expect("server did not start")
+        .expect("server did not report an address");
+    let (mut writer, mut rx) = connect_client_with_channel(&addr).await;
+
+    send_request(&mut writer, &Request::NewProject).await;
+    let meta = wait_for_response(&mut rx, |resp| matches!(resp, Response::ProjectMeta { .. }))
+        .await;
+    let layer_ids: Vec<LayerId> = match meta {
+        Response::ProjectMeta { timelines } => timelines[0]
+            .layers
+            .iter()
+            .map(|layer| layer.id)
+            .collect(),
+        _ => unreachable!(),
+    };
+    send_request(
+        &mut writer,
+        &Request::FetchClipsInRange {
+            timeline_id: 0,
+            range: 0..10_000,
+        },
+    )
+    .await;
+    wait_for_response(&mut rx, |resp| matches!(resp, Response::UpdateClip { .. })).await;
+
+    for (index, layer_id) in layer_ids.iter().take(2).enumerate() {
+        let path = working_dir.join(format!("still-{index}.png"));
+        std::fs::write(&path, &png_bytes).unwrap();
+        send_request(
+            &mut writer,
+            &Request::RegisterAssetReference {
+                asset_id: AssetRef::new_v4(),
+                path: path.to_string_lossy().into_owned(),
+                folder: String::new(),
+                add_clip: Some(AddClipFromAsset {
+                    timeline_id: 0,
+                    layer_id: *layer_id,
+                    position: 0,
+                    duration: 50,
+                    kind_id: None,
+                }),
+            },
+        )
+        .await;
+        let delivered = wait_for_response(&mut rx, |resp| match resp {
+            Response::UpdateClip { clips, .. } => !clips.is_empty(),
+            Response::Failed { .. } => true,
+            _ => false,
+        })
+        .await;
+        match delivered {
+            Response::UpdateClip { clips, .. } => {
+                assert_eq!(clips.len(), 1, "added clip must be delivered");
+                assert_eq!(clips[0].0, *layer_id);
+            }
+            Response::Failed { error } => panic!("add clip failed: {error}"),
+            _ => unreachable!(),
+        }
+    }
+
+    let _ = std::fs::remove_dir_all(&working_dir);
+}

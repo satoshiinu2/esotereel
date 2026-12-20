@@ -13,7 +13,7 @@ use crate::{
     },
     project::{
         clip::{ClipBindingValue, ShaderStackEntry},
-        command::{ClipMoveCtx, ClipResizeCtx, CommandRequest},
+        command::{ClipMoveCtx, ClipResizeCtx, ClipSplitCtx, CommandRequest},
         ids::TimelineId,
     },
     requests::Request,
@@ -174,6 +174,28 @@ impl PluginProjectContext {
         self.push_command(CommandRequest::ClipsResize { clips: entries })
     }
 
+    /// 複数クリップの分割リクエストを発行します。
+    ///
+    /// 各要素は `#{clip_id, base_position, base_duration,
+    /// split_position}` のマップです。`split_position` は分割位置
+    /// （絶対ティック）で、クリップの内側でなければサーバー側で
+    /// 拒否されます。
+    pub fn request_clips_split(&self, clips: Array) -> Result<(), Box<rhai::EvalAltResult>> {
+        let mut entries = Vec::with_capacity(clips.len());
+        for clip in clips {
+            let map = clip
+                .try_cast::<Map>()
+                .ok_or_else(|| Box::<rhai::EvalAltResult>::from("each clip must be a map"))?;
+            entries.push(ClipSplitCtx {
+                clip_id: map_u64(&map, "clip_id")?,
+                base_position: map_i64(&map, "base_position")?,
+                base_duration: map_i64(&map, "base_duration")?,
+                split_position: map_i64(&map, "split_position")?,
+            });
+        }
+        self.push_command(CommandRequest::ClipsSplit { clips: entries })
+    }
+
     /// 新しいクリップの追加リクエストを発行します。
     ///
     /// `properties` はプロパティキー（`"std:media#media"` 形式）から値への
@@ -217,6 +239,7 @@ impl PluginProjectContext {
             duration,
             kind_id,
             properties: props,
+            shader_stack: Vec::new(),
             drop_source_path,
         })
     }
@@ -423,7 +446,7 @@ fn opt_string(value: &Dynamic, field: &str) -> Result<Option<String>, Box<rhai::
 ///
 /// `ctx.project` 自体と読み取り API は常時登録する。`request_undo` /
 /// `request_redo` は `history` 権限がある場合だけ、プロパティ書き込み系は
-/// `property_write` 権限がある場合だけ、構造変更系（移動・リサイズ・
+/// `property_write` 権限がある場合だけ、構造変更系（移動・リサイズ・分割・
 /// 追加・解像度）は `edit` 権限がある場合だけ登録する。
 pub fn register_project_api(engine: &mut rhai::Engine, manifest: &PluginManifest) {
     engine.register_type_with_name::<PluginProjectContext>("ProjectContext");
@@ -483,7 +506,7 @@ pub fn register_project_api(engine: &mut rhai::Engine, manifest: &PluginManifest
         );
     }
 
-    // 構造変更（移動・リサイズ・追加・解像度）は `edit` 権限がある
+    // 構造変更（移動・リサイズ・分割・追加・解像度）は `edit` 権限がある
     // 場合だけ登録する。サーバー側のコマンド実行と履歴記録を通るとは
     // いえ、プロジェクトの形を変える操作なので無宣言では使えない。
     if manifest.has_permission(PluginPermission::Edit) {
@@ -494,6 +517,10 @@ pub fn register_project_api(engine: &mut rhai::Engine, manifest: &PluginManifest
         engine.register_fn(
             "request_clips_resize",
             |project: &mut PluginProjectContext, clips: Array| project.request_clips_resize(clips),
+        );
+        engine.register_fn(
+            "request_clips_split",
+            |project: &mut PluginProjectContext, clips: Array| project.request_clips_split(clips),
         );
         engine.register_fn(
             "request_add_clip",

@@ -4,7 +4,9 @@
 #include <DockManager.h>
 #include <QAction>
 #include <QMainWindow>
+#include <QMap>
 #include <QTimer>
+#include <functional>
 #include <cstddef>
 
 namespace esotereel_gui_helper {
@@ -22,6 +24,7 @@ using CameraInfo = esotereel_gui_helper::CameraInfo;
 using Direction = esotereel_gui_helper::Direction;
 
 class TimelineWidget;
+class ActionToolbarWidget;
 
 class GpuPreviewWidget;
 
@@ -41,6 +44,8 @@ struct WindowGState {
     ClientState *const state;
     TimelineWidget *focusedTimeline = nullptr;
     CameraInfo *camera{};
+    // open_panel アクションの表示先（MainWindow が設定します）。
+    std::function<void(const QString &)> openPanel;
 };
 
 class MainWindow : public QMainWindow {
@@ -57,6 +62,11 @@ class MainWindow : public QMainWindow {
 
     // 異常終了検知時に復旧一覧ダイアログを出す（main.cpp の接続時処理から）。
     void showRecoveryDialog();
+
+    // actions レジストリからツールバーとアセットナビバーを作り直す。
+    // プラグイン読み込み完了通知（bootstrap スレッド）からも呼ばれるため、
+    // 実処理はメインスレッドへキューする。
+    void reloadActionToolbars();
 
   protected:
     WindowGState windowState;
@@ -78,6 +88,8 @@ class MainWindow : public QMainWindow {
     void setupWidgets(WidgetManager &widgetManager);
     void setupConnections();
     void setupMenus(WidgetManager &widgetManager);
+    void setupTopToolbar();
+    void openPanel(const QString &panelId);
 
     ads::CDockManager *dockManager;
     QTimer *asyncErrorTimer;
@@ -87,6 +99,9 @@ class MainWindow : public QMainWindow {
     ClipPropertiesPanel *clipPropertiesPanel;
     AssetsPanel *assetsPanel;
     esotereel::CommandQueue *commandQueue;
+    ActionToolbarWidget *topToolbar = nullptr;
+    // 開いている QML パネル（単一インスタンス、panel id -> widget）。
+    QMap<QString, QWidget *> openPanels;
 };
 
 } // namespace esotereel::window

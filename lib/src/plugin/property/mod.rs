@@ -35,8 +35,6 @@ pub enum CapabilityCall {
     /// `(props, delta_ticks)` で呼ばれ、戻り値のプロパティパッチがクリップに
     /// マージされる。
     ClipMoveObservable { fn_name: &'static str },
-    /// 対応する関数を持たない。プロパティのメンバー等を能力で参照するためだけに使う。
-    Marker,
 }
 
 /// `ComponentCapability` の全バリアントを1つの表から生成するマクロ。

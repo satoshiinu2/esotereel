@@ -1,6 +1,9 @@
 #include "drop.h"
 #include "TimelineCanvasWidget.h"
+#include "ffi/Actions.h"
+#include "ffi/Assets.h"
 #include "ffi/ClientState.h"
+#include "window/ActionHost.h"
 #include "ffi/project/Project.h"
 #include "ffi/project/RenderRows.h"
 #include "window/widget/assets/AssetsPanel.h"
@@ -101,6 +104,25 @@ bool handleAssetDrop(TimelineCanvasWidget *canvas, const QDropEvent *event) {
     const auto target = canvas->resolveDropTarget(event->position().toPoint());
     if (!target) {
         return false;
+    }
+
+    // テンプレートアセットはクリップ追加ではなく展開コピーになる。
+    auto assetsResult = Assets::list(canvas->windowState.state);
+    if (!assetsResult.isError()) {
+        for (const AssetEntry &entry : assetsResult.unwrap()) {
+            if (entry.id == assetId &&
+                entry.treePath.endsWith(QStringLiteral(".esotemplate"), Qt::CaseInsensitive)) {
+                ActionInvocation invocation;
+                invocation.timelineId = canvas->timelineId;
+                invocation.tick = target->first;
+                invocation.layerId = target->second;
+                invocation.assetId = assetId;
+                const bool executed = ActionHost::execute(
+                    canvas->windowState, *canvas, QStringLiteral("std:expand_clip_template"),
+                    invocation);
+                return executed;
+            }
+        }
     }
 
     auto addResult = canvas->commandQueue.addClipFromAssetAt(canvas->timelineId, target->first, target->second,

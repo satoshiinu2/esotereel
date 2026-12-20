@@ -192,6 +192,7 @@ capability はコンポーネント側で宣言するのが基本で、本体は
 
 - media コンポーネントはコンポーネント側で `frame-provider` 等を宣言し、プロパティ `media`（group）のメンバー `source`（`asset-ref` 型）と `source_offset`（`int` 型、tick 単位）には capability を宣言しません
 - `render_frame` / `prefetch` は `props[":#media"].source` と `source_offset` を読み、`ctx.clip_time() + source_offset / ctx.tps()` で素材時刻を計算して `ctx.get_texture(source, 素材時刻)` を呼びます（[スクリプト API リファレンス](script-api.md) 第 3 節）
+- image コンポーネント（`std:image`）は `source_offset` を持たず、`clip-move-observable` も宣言しません。能力関数は media と同じスクリプトを共有し、`render_frame` は `source_offset` の有無で分けて、静止画では `ctx.get_texture(source, 0.0)` と素材時刻 0 固定で取ります。目印 capability は使いません
 
 アセット参照の検出は capability ではなく `asset-ref` 型のプロパティの走査で行われ、値はアセットレジストリ経由で実パスへ解決されます。`source` が未設定・未解決の場合、`get_texture` は `-1` を返し、そのクリップは描画されません。
 
@@ -216,6 +217,7 @@ id = "video"
 components = ["media", "transform", "video"]
 render_script = "render_clip_video"
 tags = ["media"]
+accepts = ["video/*", "#animated", "#has-video-stream"]
 ```
 
 | フィールド | 型 | 必須 | 説明 |
@@ -224,6 +226,33 @@ tags = ["media"]
 | `components` | 文字列の配列 | ― | この種別を構成するコンポーネントの ID 列（第 4 節）。宣言順に実行され、プロパティは全コンポーネント分が合成されます。省略時は空で、その種別には描画もプロパティも提供されません |
 | `render_script` | 文字列 | ○ | スクリプト名を保持するフィールド（下記の注意を参照） |
 | `tags` | 文字列の配列 | ― | 種別の分類タグ。省略時は空 |
+| `accepts` | 文字列の配列 | ― | どの素材を受け付けるかの判別式（下記）。省略時は空で、素材からは選ばれません |
+| `score` | 整数 | ― | 判別の優先スコア。複数の kind が素材を受け付けたとき大きい方が勝ちます。省略時は 0 |
+
+### 素材判別（`accepts`）
+
+ファイルドロップやアセットパネルからクリップを追加するとき、サーバーが素材を判別して種別を決めます。各 kind の `accepts` の各要素が1つの式で、要素同士は OR です。式の中では `AND` / `OR` / `NOT` / 括弧が書けます。原子は3種類です。
+
+- mime: `video/*`、`image/gif`（判定はマジックバイト優先、次に拡張子表）
+- 拡張子: `.png`
+- probe 由来タグ: `#animated`（複数フレーム）、`#has-video-stream`（表紙画像と静止画を除く映像ストリーム）、`#has-audio-stream`
+
+タグの語彙は本体が決めており、未知のタグは読み込み時にエラーになります。複数の kind が同時に真になった場合は、各 kind が manifest に宣言した `score`（省略時 0）の大きい方が勝ちます。スコアはファイル定義だけで決まり、原子の種類（mime・タグ・拡張子）による重み付けはありません。同点は設定 `core:media.kind_order` の並び順（kind ID の配列で、前に書いた方が優先。設定に無い kind は後ろ）、さらに同点なら登録順（ファイル名順、ファイル内は宣言順）で決まります。どの kind も受け付けない素材はエラーになり、黙って別の kind にはなりません。選択理由はサーバーログに出ます。
+
+```toml
+# std の例
+accepts = ["video/*", "#animated", "#has-video-stream"]   # std:video
+score = 1   # アニメ GIF 等は image/* と #animated の両方に当たるため video を優先
+accepts = ["image/*", ".png", ".jpg"]                      # std:image（score 省略 = 0）
+accepts = ["audio/*", "#has-audio-stream AND (NOT #has-video-stream)"]  # 音声 kind の例
+```
+
+ユーザーは設定 `core:media.kind_overrides`（式 → kind ID の表）で判別を上書きできます。上書きは `score` 競合の前に評価され、当たれば確定します。複数の上書きが当たった場合は `core:media.kind_order` の順、次に上書きの順で決まります。設定ダイアログでは表型は読み取り専用のため、当面は `settings.toml` に手書きします。
+
+```toml
+"core:media.kind_overrides" = { "image/gif AND #animated" = "std:image" }
+"core:media.kind_order" = ["std:image", "std:video"]
+```
 
 > **注意**: 現在の実装では、描画はコンポーネントの capability に基づくスケジューラ経由で行われ、`render_script` は描画には使用されません。ただし TOML のフィールド自体は必須です。
 

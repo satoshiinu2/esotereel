@@ -244,6 +244,32 @@ impl Timeline {
         Ok(id)
     }
 
+    /// ID を指定してレイヤーを挿入します（履歴の Redo や、後続操作が
+    /// ID を参照する一括操作用）。
+    pub fn insert_layer_with_id(
+        &mut self,
+        ids: &mut IdGenerator,
+        id: LayerId,
+        name: String,
+        parent: Option<LayerFolderId>,
+        index: Option<usize>,
+    ) -> EsotereelResult<LayerId> {
+        if let Some(folder_id) = parent {
+            if !self.outline.has_folder(folder_id) {
+                return Err(EsotereelError::LayerFolderNotFound(folder_id).into());
+            }
+        }
+        if self.layers.contains_key(&id) {
+            return Err(EsotereelError::DuplicateLayerId(id).into());
+        }
+        ids.observe_layer(id);
+        self.layers.insert(id, Layer::new(id, name));
+        self.changes.mark_layer_upserted(id);
+        self.outline.insert_layer(id, parent, index);
+        self.changes.mark_outline_children_changed(parent);
+        Ok(id)
+    }
+
     pub fn insert_folder(
         &mut self,
         ids: &mut IdGenerator,

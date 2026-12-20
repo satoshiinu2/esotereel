@@ -41,6 +41,35 @@ pub const LOG_FILTERS: NamespacedID = namespaced_id!(CORE_NAMESPACE, "log.filter
 pub const CLIP_DROP_FIT_TO_SCREEN: NamespacedID =
     namespaced_id!(CORE_NAMESPACE, "clip.drop_fit_to_screen");
 
+pub const MEDIA_KIND_OVERRIDES: NamespacedID =
+    namespaced_id!(CORE_NAMESPACE, "media.kind_overrides");
+
+pub const MEDIA_KIND_ORDER: NamespacedID = namespaced_id!(CORE_NAMESPACE, "media.kind_order");
+
+pub const ACTIONS_KEYBINDINGS: NamespacedID =
+    namespaced_id!(CORE_NAMESPACE, "actions.keybindings");
+
+pub const ACTIONS_LAYOUT_TIMELINE_TOOLBAR: NamespacedID =
+    namespaced_id!(CORE_NAMESPACE, "actions.layout.timeline_toolbar");
+
+pub const ACTIONS_LAYOUT_TOP_TOOLBAR: NamespacedID =
+    namespaced_id!(CORE_NAMESPACE, "actions.layout.top_toolbar");
+
+pub const ACTIONS_LAYOUT_TIMELINE_CONTEXT: NamespacedID =
+    namespaced_id!(CORE_NAMESPACE, "actions.layout.timeline_context");
+
+pub const ACTIONS_LAYOUT_ASSETS_CONTEXT: NamespacedID =
+    namespaced_id!(CORE_NAMESPACE, "actions.layout.assets_context");
+
+pub const ACTIONS_LAYOUT_ASSETS_NAV: NamespacedID =
+    namespaced_id!(CORE_NAMESPACE, "actions.layout.assets_nav");
+
+/// placement 名から `core:actions.layout.<placement>` キーを作ります。
+pub fn actions_layout_key(placement: &str) -> NamespacedID {
+    NamespacedID::new(CORE_NAMESPACE, &format!("actions.layout.{placement}"))
+        .expect("placement names are valid id parts")
+}
+
 /// 宣言済みの全組み込みキーを返します。
 pub fn declared_keys() -> Vec<SettingKeyInfo> {
     vec![
@@ -192,6 +221,110 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             default_value: Some(FieldValue::Bool(false)),
             category: vec!["Clip".to_string()],
             label: "Fit dropped clips to screen".to_string(),
+            prebootstraped: false,
+        },
+        SettingKeyInfo {
+            // 素材判別のユーザー上書き。式（accepts と同じ言語）→ kind ID。
+            // 判別はサーバー（core）が行うため、core が読める組み込みキー
+            // として宣言し、プロジェクト層でも効く Overridable にする。
+            // GUI の設定ダイアログでは Map 型は読み取り専用表示のため、
+            // 当面は settings.toml の手書きで設定する。
+            key: MEDIA_KIND_OVERRIDES,
+            scope: SettingScope::Overridable,
+            kind: FieldTypeKind::Map {
+                value_kind: Box::new(FieldTypeKind::String),
+                known_keys: None,
+            },
+            default_value: Some(FieldValue::Map(Default::default())),
+            category: vec!["Clip".to_string()],
+            label: "Media kind overrides".to_string(),
+            prebootstraped: false,
+        },
+        SettingKeyInfo {
+            // 判別同点時の kind の並び順（kind ID の配列、前に書いた方が優先）。
+            // 設定に無い kind は設定にある kind の後ろで、さらに同点なら登録順。
+            key: MEDIA_KIND_ORDER,
+            scope: SettingScope::Overridable,
+            kind: FieldTypeKind::Array {
+                item_kind: Box::new(FieldTypeKind::String),
+            },
+            default_value: None,
+            category: vec!["Clip".to_string()],
+            label: "Media kind order".to_string(),
+            prebootstraped: false,
+        },
+        SettingKeyInfo {
+            // アクション id -> キー割り当て（空文字列で割り当て解除）。
+            // 既定キーは actions.toml 側の default_key が持ち、ここは上書きだけ。
+            key: ACTIONS_KEYBINDINGS,
+            scope: SettingScope::Overridable,
+            kind: FieldTypeKind::Map {
+                value_kind: Box::new(FieldTypeKind::String),
+                known_keys: None,
+            },
+            default_value: Some(FieldValue::Map(Default::default())),
+            category: vec!["Actions".to_string()],
+            label: "Action keybindings (action id -> key)".to_string(),
+            prebootstraped: false,
+        },
+        SettingKeyInfo {
+            // 表示するアクション id の並び。未設定なら登録順で全部表示。
+            key: ACTIONS_LAYOUT_TIMELINE_TOOLBAR,
+            scope: SettingScope::Overridable,
+            kind: FieldTypeKind::Array {
+                item_kind: Box::new(FieldTypeKind::String),
+            },
+            default_value: None,
+            category: vec!["Actions".to_string()],
+            label: "Action layout (timeline_toolbar)".to_string(),
+            prebootstraped: false,
+        },
+        SettingKeyInfo {
+            // 表示するアクション id の並び。未設定なら登録順で全部表示。
+            key: ACTIONS_LAYOUT_TOP_TOOLBAR,
+            scope: SettingScope::Overridable,
+            kind: FieldTypeKind::Array {
+                item_kind: Box::new(FieldTypeKind::String),
+            },
+            default_value: None,
+            category: vec!["Actions".to_string()],
+            label: "Action layout (top_toolbar)".to_string(),
+            prebootstraped: false,
+        },
+        SettingKeyInfo {
+            // 表示するアクション id の並び。未設定なら登録順で全部表示。
+            key: ACTIONS_LAYOUT_TIMELINE_CONTEXT,
+            scope: SettingScope::Overridable,
+            kind: FieldTypeKind::Array {
+                item_kind: Box::new(FieldTypeKind::String),
+            },
+            default_value: None,
+            category: vec!["Actions".to_string()],
+            label: "Action layout (timeline_context)".to_string(),
+            prebootstraped: false,
+        },
+        SettingKeyInfo {
+            // 表示するアクション id の並び。未設定なら登録順で全部表示。
+            key: ACTIONS_LAYOUT_ASSETS_CONTEXT,
+            scope: SettingScope::Overridable,
+            kind: FieldTypeKind::Array {
+                item_kind: Box::new(FieldTypeKind::String),
+            },
+            default_value: None,
+            category: vec!["Actions".to_string()],
+            label: "Action layout (assets_context)".to_string(),
+            prebootstraped: false,
+        },
+        SettingKeyInfo {
+            // 表示するアクション id の並び。未設定なら登録順で全部表示。
+            key: ACTIONS_LAYOUT_ASSETS_NAV,
+            scope: SettingScope::Overridable,
+            kind: FieldTypeKind::Array {
+                item_kind: Box::new(FieldTypeKind::String),
+            },
+            default_value: None,
+            category: vec!["Actions".to_string()],
+            label: "Action layout (assets_nav)".to_string(),
             prebootstraped: false,
         },
     ]

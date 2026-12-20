@@ -4,7 +4,7 @@ use anyhow::{Context, bail};
 use rhai::Dynamic;
 use serde::{Deserialize, Serialize};
 
-use crate::decode::probe::probe_media;
+use crate::decode::probe::MediaInfo;
 use crate::plugin::property::path::PropertyPath;
 pub use crate::plugin::property::{
     CapabilityCall, ComponentCapability, PropertyKey, PropertySchema,
@@ -582,8 +582,9 @@ impl Scheduler {
     /// FileDropHandler を実行し、戻り値を初期プロパティとして適用します。
     ///
     /// ハンドラにはパスだけでなく素材の寸法・長さと配置設定を持つ
-    /// `FileDropContext` を渡します。メディア情報のプローブは `media`
-    /// 権限がある場合だけ行い、無い場合は寸法・長さが `()` になります。
+    /// `FileDropContext` を渡します。`media` は呼び出し側が判別用に
+    /// プローブ済みの情報で、`media` 権限が無いプラグインには渡しません
+    /// （寸法・長さが `()` になります）。
     /// `canvas` はドロップ先タイムラインの解像度です。クリップ長は
     /// プロパティではないため、ハンドラが `ctx.set_clip_duration` で
     /// 指定した秒数を結果に含めて返します（tick への変換はタイムラインの
@@ -593,6 +594,7 @@ impl Scheduler {
         loader: &PluginLoader,
         kind_id: &NamespacedID,
         source_path: &str,
+        media: Option<MediaInfo>,
         fit_to_screen: bool,
         canvas: Resolution,
     ) -> anyhow::Result<FileDropOutcome> {
@@ -627,7 +629,6 @@ impl Scheduler {
             .plugin_engine(handler.id.plugin_id())
             .ok_or_else(|| anyhow::anyhow!("plugin `{}` not found", handler.id.plugin_id()))?;
         let media = if loader.plugin_allows(handler.id.plugin_id(), PluginPermission::Media) {
-            let media = probe_media(std::path::Path::new(source_path));
             if media.is_none() {
                 log::warn!(
                     "could not probe media info for dropped file `{source_path}`; \
@@ -718,7 +719,7 @@ impl Scheduler {
         let props = ComponentProps::build_from_properties(definition, properties, component)?;
 
         // Scheduler 呼び出しの性質を持つ能力だけを、フックタイミング順に呼び出す。
-        // FileDrop や Marker の能力は呼び出し規約が異なるため、ここでは対象外。
+        // FileDrop や ClipMoveObservable の能力は呼び出し規約が異なるため、ここでは対象外。
         let mut calls: Vec<(ComponentHook, &str)> = Vec::new();
         for cap in &component.capabilities {
             if let CapabilityCall::Scheduler { fn_name, hook } = cap.call() {

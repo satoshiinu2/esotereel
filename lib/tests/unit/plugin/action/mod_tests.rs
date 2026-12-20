@@ -1,0 +1,305 @@
+use super::*;
+use std::{collections::BTreeMap, env, fs};
+
+use crate::plugin::{CompiledScript, PluginLoader};
+
+#[test]
+fn parse_action_with_placements_and_default_key() {
+    let text = r#"
+[[actions]]
+id = "play"
+label = "Play"
+action = "play"
+script = "actions/play.rhai"
+placements = ["timeline_toolbar", "top_toolbar"]
+default_key = "ctrl+space"
+"#;
+    let parsed = ActionSpec::parse_toml(text, "std").unwrap();
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    assert_eq!(parsed.actions.len(), 1);
+    assert_eq!(parsed.actions[0].id.full(), "std:play");
+    assert_eq!(parsed.actions[0].action, "play");
+    assert_eq!(
+        parsed.actions[0].placements,
+        vec![Placement::TimelineToolbar, Placement::TopToolbar]
+    );
+    assert_eq!(parsed.actions[0].default_key.as_deref(), Some("Ctrl+Space"));
+}
+
+#[test]
+fn invalid_actions_are_disabled_individually() {
+    let text = r#"
+[[actions]]
+id = "ok"
+label = "OK"
+action = "ok"
+script = "actions/ok.rhai"
+placements = ["timeline_toolbar"]
+
+[[actions]]
+id = "no_placements"
+label = "No placements"
+action = "x"
+script = "actions/x.rhai"
+
+[[actions]]
+id = "bad_placement"
+label = "Bad placement"
+action = "x"
+script = "actions/x.rhai"
+placements = ["nowhere"]
+
+[[actions]]
+id = "no_script"
+label = "No script"
+action = "x"
+placements = ["top_toolbar"]
+"#;
+    let parsed = ActionSpec::parse_toml(text, "std").unwrap();
+    assert_eq!(parsed.actions.len(), 1);
+    assert_eq!(parsed.actions[0].id.full(), "std:ok");
+    assert_eq!(parsed.errors.len(), 3, "{:?}", parsed.errors);
+}
+
+#[test]
+fn parse_open_panel_action() {
+    let text = r#"
+[[actions]]
+id = "show_panel"
+label = "Show panel"
+action_type = "open_panel"
+panel = "about"
+placements = ["top_toolbar"]
+"#;
+    let parsed = ActionSpec::parse_toml(text, "std").unwrap();
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+    assert_eq!(parsed.actions[0].action_type, ActionType::OpenPanel);
+    assert_eq!(
+        parsed.actions[0].panel.as_ref().map(|id| id.full()),
+        Some("std:about")
+    );
+}
+
+fn registry_with_split_and_undo() -> ActionRegistry {
+    let text = r#"
+[[actions]]
+id = "split"
+label = "Split"
+action = "split"
+script = "actions/split.rhai"
+placements = ["timeline_context"]
+default_key = "S"
+
+[[actions]]
+id = "undo"
+label = "Undo"
+action = "undo"
+script = "actions/undo.rhai"
+placements = ["top_toolbar"]
+default_key = "Ctrl+Z"
+"#;
+    let parsed = ActionSpec::parse_toml(text, "std").unwrap();
+    ActionRegistry::from_plugin_actions(parsed.actions, Vec::new(), Vec::new())
+}
+
+#[test]
+fn keybindings_resolve_defaults_overrides_and_unbind() {
+    let registry = registry_with_split_and_undo();
+    let by_key = registry.resolve_keybindings(&BTreeMap::new()).unwrap();
+    assert_eq!(by_key["S"].full(), "std:split");
+    assert_eq!(by_key["Ctrl+Z"].full(), "std:undo");
+
+    let mut overrides = BTreeMap::new();
+    overrides.insert("std:split".to_string(), "b".to_string());
+    overrides.insert("std:undo".to_string(), "".to_string());
+    let by_key = registry.resolve_keybindings(&overrides).unwrap();
+    assert_eq!(by_key["B"].full(), "std:split");
+    assert!(!by_key.contains_key("Ctrl+Z"));
+}
+
+#[test]
+fn keybinding_conflict_and_unknown_action_are_errors() {
+    let registry = registry_with_split_and_undo();
+    let mut overrides = BTreeMap::new();
+    overrides.insert("std:undo".to_string(), "s".to_string());
+    assert!(registry.resolve_keybindings(&overrides).is_err());
+
+    let mut overrides = BTreeMap::new();
+    overrides.insert("std:missing".to_string(), "x".to_string());
+    assert!(registry.resolve_keybindings(&overrides).is_err());
+
+    let mut overrides = BTreeMap::new();
+    overrides.insert("std:undo".to_string(), "Ctrl+NoSuchKey".to_string());
+    assert!(registry.resolve_keybindings(&overrides).is_err());
+}
+
+#[test]
+fn layout_rejects_unknown_and_undeclared_placement() {
+    let text = r#"
+[[actions]]
+id = "a"
+label = "A"
+action = "a"
+script = "actions/a.rhai"
+placements = ["timeline_toolbar"]
+"#;
+    let parsed = ActionSpec::parse_toml(text, "std").unwrap();
+    let mut store = ActionStore::from_plugin_actions(parsed.actions, Vec::new(), Vec::new());
+    let a = NamespacedID::new("std", "a").unwrap();
+    assert_eq!(
+        store.get_layout(Placement::TimelineToolbar),
+        vec![a.clone()]
+    );
+    assert!(store.get_layout(Placement::TopToolbar).is_empty());
+    assert!(store.set_layout(Placement::TopToolbar, vec![a]).is_err());
+    assert!(
+        store
+            .set_layout(
+                Placement::TimelineToolbar,
+                vec![NamespacedID::new("std", "missing").unwrap()]
+            )
+            .is_err()
+    );
+    store
+        .set_layout(Placement::TimelineToolbar, Vec::new())
+        .unwrap();
+    assert!(store.get_layout(Placement::TimelineToolbar).is_empty());
+}
+
+#[test]
+fn action_script_loading_via_loader() {
+    let dir = env::temp_dir().join("esotereel_action_script_test");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("actions")).unwrap();
+    fs::write(
+        dir.join("manifest.toml"),
+        "id = \"action-test\"\nname = \"Action Script Test\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("actions").join("play.rhai"),
+        "fn play(ctx) { return (); }\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("actions.toml"),
+        "[[actions]]\nid = \"play\"\nlabel = \"Play\"\naction = \"play\"\nscript = \"actions/play.rhai\"\nplacements = [\"timeline_toolbar\"]\n",
+    )
+    .unwrap();
+
+    let mut loader = PluginLoader::new();
+    loader.load_additional_plugin(&dir).unwrap();
+    let id = NamespacedID::new("action-test", "play").unwrap();
+    let script: &CompiledScript = loader.get_action_script(&id).unwrap();
+    let engine = rhai::Engine::new();
+    let result: Result<(), _> = script.call::<()>(&engine, "play", ((),));
+    assert!(
+        result.is_ok(),
+        "action script should be callable: {result:?}"
+    );
+    assert_eq!(loader.get_actions().len(), 1);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn std_actions_load_and_clip_split_script_enqueues_split() {
+    use std::{
+        collections::HashMap,
+        path::PathBuf,
+        sync::{Arc, RwLock},
+    };
+
+    use crate::{
+        plugin::{
+            NamespacedID,
+            script::action::{ActionInvocation, PluginActionContext},
+        },
+        project::{Project, command::CommandRequest, size::Resolution},
+        requests::Request,
+    };
+
+    let plugin_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../plugins/std");
+    let mut loader = PluginLoader::new();
+    loader.load_additional_plugin(&plugin_dir).unwrap();
+    assert!(
+        loader.action_errors().is_empty(),
+        "{:?}",
+        loader.action_errors()
+    );
+    let ids: Vec<String> = loader
+        .collect_all_actions()
+        .iter()
+        .map(|action| action.id.full().to_owned())
+        .collect();
+    for expected in [
+        "std:undo",
+        "std:redo",
+        "std:add_layer",
+        "std:add_folder",
+        "std:add_clip",
+        "std:clip_split",
+        "std:zoom_in",
+        "std:zoom_out",
+        "std:toggle_playback",
+        "std:about",
+    ] {
+        assert!(
+            ids.iter().any(|id| id == expected),
+            "missing {expected}: {ids:?}"
+        );
+    }
+    assert_eq!(loader.collect_all_panels().len(), 1);
+
+    // 分割スクリプトを実プロジェクト文脈で実行し、分割コマンドが積まれること。
+    let mut project = Project::new();
+    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let layer_id = project
+        .insert_layer_in_timeline(timeline_id, None, None, "Layer".to_owned())
+        .unwrap();
+    let clip_id = project
+        .new_clip_in_timeline(
+            timeline_id,
+            layer_id,
+            0,
+            60,
+            NamespacedID::parse("std:video").unwrap(),
+            HashMap::new(),
+        )
+        .unwrap();
+    let context = PluginActionContext::new(
+        Arc::new(RwLock::new(Some(project))),
+        timeline_id,
+        "std".to_owned(),
+        false,
+        false,
+    )
+    .with_invocation(ActionInvocation {
+        timeline_id,
+        tick: Some(25),
+        clip_ids: vec![clip_id],
+        ..ActionInvocation::default()
+    });
+    let script = loader
+        .get_action_script(&NamespacedID::parse("std:clip_split").unwrap())
+        .unwrap()
+        .clone();
+    let manifest = loader.plugin_manifest("std").unwrap().clone();
+    let mut engine = crate::plugin::script::new_script_engine();
+    crate::plugin::script::api::register_fn_for(&mut engine, &plugin_dir, &manifest);
+    script
+        .call::<crate::plugin::script::Dynamic>(&engine, "clip_split", (context.clone(),))
+        .unwrap();
+    match context.take_packets().as_slice() {
+        [Request::Command { commands }] => {
+            let clips = match &commands[0].1 {
+                CommandRequest::ClipsSplit { clips } => clips,
+                other => panic!("unexpected command: {other:?}"),
+            };
+            assert_eq!(clips.len(), 1);
+            assert_eq!(clips[0].clip_id, clip_id);
+            assert_eq!(clips[0].split_position, 25);
+        }
+        other => panic!("unexpected packets: {other:?}"),
+    }
+}

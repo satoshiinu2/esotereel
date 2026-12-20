@@ -80,19 +80,100 @@ impl ClientState {
     /// クライアントが採番してミラーへ登録し、サーバーへは参照登録だけを
     /// 送ります（クリップは作りません）。
     pub fn req_register_asset_reference(&self, path: String) -> anyhow::Result<AssetRef> {
+        self.req_register_asset_reference_in_folder(path, String::new())
+    }
+
+    /// ファイルを指定フォルダへ新規アセットとして登録します。
+    ///
+    /// 同じ外部ファイルを複数フォルダへ入れた場合は、参照ファイル
+    /// ごとに別 AssetRef になります（同一パスでも潰しません）。
+    /// ミラーへも同じ ID・所属で登録し、サーバー側の実配置は
+    /// 同期で収束します。
+    pub fn req_register_asset_reference_in_folder(
+        &self,
+        path: String,
+        folder: String,
+    ) -> anyhow::Result<AssetRef> {
         let project_arc = self.project_arc();
         let mut project_guard = project_arc.write_or_err()?;
         let project = project_guard
             .as_mut()
             .ok_or(EsotereelError::ProjectNotFound)?;
-        let asset_ref = project.register_asset(std::path::Path::new(&path))?;
+        let asset_ref = AssetRef::new_v4();
+        project.register_external_asset(asset_ref, std::path::Path::new(&path))?;
+        let folder_name = if folder.is_empty() {
+            "imported".to_string()
+        } else {
+            folder.clone()
+        };
+        project
+            .assets_mut()
+            .set_entry_placement(asset_ref, folder_name, None)?;
         drop(project_guard);
         self.network.send(&Request::RegisterAssetReference {
             asset_id: asset_ref,
             path,
+            folder,
             add_clip: None,
         });
         Ok(asset_ref)
+    }
+
+    pub fn req_create_asset_folder(&self, folder: String) {
+        self.network.send(&Request::CreateAssetFolder { folder });
+    }
+
+    pub fn req_move_asset(&self, asset_id: AssetRef, folder: String) {
+        self.network
+            .send(&Request::MoveAsset { asset_id, folder });
+    }
+
+    pub fn req_set_asset_position(&self, asset_id: AssetRef, x: f64, y: f64) {
+        self.network.send(&Request::SetAssetPosition {
+            asset_id,
+            x,
+            y,
+        });
+    }
+
+    pub fn req_rescan_asset_tree(&self) {
+        self.network.send(&Request::RescanAssetTree);
+    }
+
+    pub fn req_rename_asset_folder(&self, folder: String, new_name: String) {
+        self.network.send(&Request::RenameAssetFolder {
+            folder,
+            new_name,
+        });
+    }
+
+    pub fn req_move_asset_folder(&self, folder: String, dest_parent: String) {
+        self.network.send(&Request::MoveAssetFolder {
+            folder,
+            dest_parent,
+        });
+    }
+
+    pub fn req_delete_asset_folder(&self, folder: String) {
+        self.network.send(&Request::DeleteAssetFolder { folder });
+    }
+
+    /// 同期されたフォルダツリーを返します。
+    pub fn synced_asset_folders(&self) -> anyhow::Result<Vec<String>> {
+        let slot = self
+            .synced_asset_folders
+            .lock()
+            .map_err(|_| anyhow::anyhow!("synced asset folders lock poisoned"))?;
+        Ok(slot.clone())
+    }
+
+    /// アセットツリーの通知を取り出します（取り出すと空になります）。
+    pub fn take_asset_tree_notices(&self) -> anyhow::Result<Vec<String>> {
+        let mut slot = self
+            .asset_tree_notices
+            .lock()
+            .map_err(|_| anyhow::anyhow!("asset tree notices lock poisoned"))?;
+        Ok(std::mem::take(&mut *slot))
     }
 
     pub fn take_project_inspection(&self) -> anyhow::Result<Option<ProjectInspection>> {

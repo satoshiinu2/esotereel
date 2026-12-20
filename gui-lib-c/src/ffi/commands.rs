@@ -1,4 +1,4 @@
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use esotereel_gui_lib::{
     AssetRef, EsotereelError, LayerFolderId, LayerId, TimelineId, TimelineTick,
@@ -166,42 +166,6 @@ pub unsafe extern "C" fn req_cmd_clip_resize_mul(
             left_edge,
             frame_delta,
         )
-    })))
-}
-
-/// be careful of deadlock
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn req_cmd_add_clip_dummy(
-    ptr_queue: *mut CommandQueue,
-    ptr_state: *const ClientStateHandle,
-    timeline_id: TimelineId,
-    position: TimelineTick,
-    layer_id: LayerId,
-) -> FfiResultVoid {
-    fn inner(
-        ptr_queue: *mut CommandQueue,
-        ptr_state: *const ClientStateHandle,
-        timeline_id: TimelineId,
-        position: TimelineTick,
-        layer_id: LayerId,
-    ) -> anyhow::Result<()> {
-        if ptr_queue.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_queue".to_string()));
-        }
-        if ptr_state.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_state".to_string()));
-        }
-
-        let state = ClientStateHandle::from_ptr(ptr_state);
-
-        let queue = unsafe { &mut *ptr_queue };
-        queue.req_cmd_add_clip_dummy(&state, timeline_id, position, layer_id)?;
-
-        Ok(())
-    }
-
-    FfiResultVoid::from_panic_result_result(catch_unwind(AssertUnwindSafe(|| {
-        inner(ptr_queue, ptr_state, timeline_id, position, layer_id)
     })))
 }
 

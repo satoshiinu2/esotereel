@@ -59,7 +59,7 @@ pub struct ServerState {
     /// 使用中フラグ）です。現在のレジストリとの差分だけを
     /// `AssetTableUpdated` で配るために使います。プロジェクトが
     /// 差し替わったら全量配信側で作り直します。
-    pub asset_sync_snapshot: Arc<Mutex<HashMap<AssetRef, (AssetEntry, bool)>>>,
+    pub asset_sync_snapshot: Arc<Mutex<(HashMap<AssetRef, (AssetEntry, bool)>, Vec<String>)>>,
 
     /// 欠落アセットの再発見検索が実行中かどうかです。同時実行を
     /// 1件に制限します（走査とハッシュは重いため）。
@@ -84,7 +84,7 @@ impl ServerState {
             project_folder: Arc::new(RwLock::new(None)),
             project_dirty: Arc::new(AtomicBool::new(false)),
             kind_sync_len: Arc::new(Mutex::new(0)),
-            asset_sync_snapshot: Arc::new(Mutex::new(HashMap::new())),
+            asset_sync_snapshot: Arc::new(Mutex::new((HashMap::new(), Vec::new()))),
             asset_search_running: AtomicBool::new(false),
         }
     }

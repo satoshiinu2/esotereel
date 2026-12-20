@@ -51,6 +51,13 @@ int main(int argc, char **argv) {
     callbacks.mark_dirty_timeline = +[](TimelineId id) { mainWindow->markDirtyTimeline(id); };
     callbacks.on_connected = +[]() { onConnectedCallBack(); };
     callbacks.on_assets_changed = +[]() { mainWindow->refreshAssets(); };
+    callbacks.on_actions_changed = +[]() {
+        // bootstrap スレッドから呼ばれる。MainWindow 構築前に届いた分は
+        // 構築直後の reloadActionToolbars で拾う。
+        if (mainWindow) {
+            mainWindow->reloadActionToolbars();
+        }
+    };
 
     // 初期化（ClientState 構築・bootstrap・MainWindow 構築）も含めて例外を拾う。
     // ここで投げられると terminate して理由が残らないため、exec だけを囲わない。
@@ -64,6 +71,8 @@ int main(int argc, char **argv) {
 
         window::MainWindow w(n);
         mainWindow = &w;
+        // bootstrap が先に終わっていた場合の取りこぼし防止。
+        w.reloadActionToolbars();
         w.show();
 
         // 正常終了時にセッションマーカーを消す（異常終了検知用）。

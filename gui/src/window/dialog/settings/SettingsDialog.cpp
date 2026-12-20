@@ -1,3 +1,4 @@
+#include "ActionsSettingsWidget.h"
 #include "SettingsDialog.h"
 #include "ffi/SettingsFiles.h"
 #include "window/MainWindow.h"
@@ -83,14 +84,18 @@ SettingsDialog::SettingsDialog(WindowGState &windowState, QWidget *parent)
     projectTable = new QTableWidget();
     tabs->addTab(userTable, tr("User"));
     tabs->addTab(projectTable, tr("Project"));
+    tabs->addTab(new ActionsSettingsWidget(windowState, this), tr("Actions"));
     mainLayout->addWidget(tabs);
 
     auto *closeButton = new QPushButton(tr("Close"));
     connect(closeButton, &QPushButton::clicked, this, &QDialog::accept);
     mainLayout->addWidget(closeButton);
 
-    connect(tabs, &QTabWidget::currentChanged, this,
-            [this](int index) { loadLayer(index == 0 ? kLayerUser : kLayerProject); });
+    connect(tabs, &QTabWidget::currentChanged, this, [this](int index) {
+        if (index == 0 || index == 1) {
+            loadLayer(index == 0 ? kLayerUser : kLayerProject);
+        }
+    });
     loadLayer(kLayerUser);
 }
 
@@ -187,6 +192,9 @@ void SettingsDialog::loadLayer(int layer) {
 void SettingsDialog::applySearchFilter() {
     const QString text = searchEdit ? searchEdit->text() : QString();
     QTableWidget *table = tabs->currentWidget() == projectTable ? projectTable : userTable;
+    if (tabs->currentWidget() != userTable && tabs->currentWidget() != projectTable) {
+        return;
+    }
     for (int row = 0; row < entries.size(); ++row) {
         const auto &entry = entries[row];
         bool visible = text.isEmpty() || entry.key.contains(text, Qt::CaseInsensitive) ||

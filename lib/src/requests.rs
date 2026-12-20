@@ -18,7 +18,10 @@ pub struct AddClipFromAsset {
     pub layer_id: LayerId,
     pub position: TimelineTick,
     pub duration: TimelineTick,
-    pub kind_id: NamespacedID,
+    /// クリップ種別。`None` ならサーバーが素材を判別して決めます
+    /// （kind の `accepts` 式＋ユーザー上書き設定）。明示指定は
+    /// 判別を経由しない追加経路のために残します。
+    pub kind_id: Option<NamespacedID>,
 }
 
 /// クライアントからサーバーへ送信されるリクエストの種類です。
@@ -44,6 +47,10 @@ pub enum Request {
         #[with(UuidAsBytes)]
         asset_id: AssetRef,
         path: String,
+        /// 参照ファイル（`.esoref`）を置くアセットフォルダ
+        /// （`assets/` からの相対パス）。空なら既定フォルダ
+        /// `imported`。既に登録済みの ID では無視されます。
+        folder: String,
         add_clip: Option<AddClipFromAsset>,
     },
     /// 管理対象 Asset のアップロードを開始します。
@@ -52,6 +59,9 @@ pub enum Request {
         asset_id: AssetRef,
         file_name: String,
         total_size: u64,
+        /// 実体を置くアセットフォルダ（`assets/` からの相対パス）。
+        /// 空なら既定フォルダ `imported`。
+        folder: String,
     },
     /// 管理対象 Asset の一部を送信します。
     AssetUploadChunk {
@@ -130,9 +140,61 @@ pub enum Request {
     /// 以前のパスのディレクトリとプロジェクトフォルダで、`folder`
     /// があればその配下も含める（サーバー側のパス）。size と hash が
     /// 完全一致したものは自動で付け替え、それ以外は候補として返す。
+    /// アセットフォルダを実ディレクトリとして作る。`folder` は
+    /// `assets/` からの相対パス。
+    CreateAssetFolder { folder: String },
+    /// アセットの実ファイル／参照ファイルを別フォルダへ移動する。
+    MoveAsset {
+        #[with(UuidAsBytes)]
+        asset_id: AssetRef,
+        folder: String,
+    },
+    /// アセットの2Dビュー配置座標を更新する。全クライアントへ
+    /// 同期され、プロジェクト保存に残ります。
+    SetAssetPosition {
+        #[with(UuidAsBytes)]
+        asset_id: AssetRef,
+        x: f64,
+        y: f64,
+    },
+    /// `assets/` を再スキャンし、ファイルマネージャー側の変更を
+    /// 取り込む。
+    RescanAssetTree,
+    /// アセットフォルダを改名する。`folder` は現在の相対パス、
+    /// `new_name` は区切りを含まない新しい名前。既定フォルダ
+    /// `imported` とルートは対象外。
+    RenameAssetFolder { folder: String, new_name: String },
+    /// アセットフォルダを別の親フォルダ配下へ移動する。
+    /// `dest_parent` が空ならルート直下。
+    MoveAssetFolder { folder: String, dest_parent: String },
+    /// アセットフォルダを中身ごと削除する。クリップが参照して
+    /// いるアセットが配下にあれば失敗する。外部素材の参照先
+    /// そのものは消さない。
+    DeleteAssetFolder { folder: String },
     SearchMissingAssets {
         #[with(Map<UuidAsBytes>)]
         asset_id: Option<AssetRef>,
         folder: Option<String>,
+    },
+    /// 選択クリップをテンプレート（`.esotemplate`）として
+    /// アセットフォルダへ保存する。`include_assets` が真なら参照
+    /// アセットの実体を付属ディレクトリへコピーし、偽なら参照の
+    /// まま記録する。
+    SaveClipTemplate {
+        timeline_id: TimelineId,
+        clip_ids: Vec<u64>,
+        name: String,
+        folder: String,
+        include_assets: bool,
+    },
+    /// テンプレートアセットをタイムラインへ展開コピーする。
+    /// 相対配置（レイヤー相対・時刻相対）を保ち、`layer_id` /
+    /// `position` を基準に置く。undo は履歴1エントリ。
+    ExpandClipTemplate {
+        #[with(UuidAsBytes)]
+        asset_id: AssetRef,
+        timeline_id: TimelineId,
+        layer_id: LayerId,
+        position: TimelineTick,
     },
 }

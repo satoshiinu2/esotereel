@@ -62,7 +62,7 @@ fn complete_requires_the_full_declared_size() {
     assert!(manager.complete(asset_id).is_err());
 
     manager.write_chunk(asset_id, 3, b"de").unwrap();
-    let (name, path, hash) = manager.complete(asset_id).unwrap();
+    let (name, path, hash, _folder) = manager.complete(asset_id).unwrap();
     assert_eq!(name, "clip.mp4");
     assert_eq!(fs::metadata(&path).unwrap().len(), 5);
     assert_eq!(hash, *blake3::hash(b"abcde").as_bytes());
@@ -82,7 +82,7 @@ fn complete_hashes_out_of_order_upload_correctly() {
     manager.begin(asset_id, "clip.mp4", 5, 0).unwrap();
     manager.write_chunk(asset_id, 3, b"de").unwrap();
     manager.write_chunk(asset_id, 0, b"abc").unwrap();
-    let (_, _, hash) = manager.complete(asset_id).unwrap();
+    let (_, _, hash, _folder) = manager.complete(asset_id).unwrap();
     assert_eq!(hash, *blake3::hash(b"abcde").as_bytes());
 
     let _ = fs::remove_dir_all(&working_dir);

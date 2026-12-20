@@ -17,6 +17,7 @@ use crate::{
         property::{path::PropertyPath, value::FieldValue},
         script::{
             action::{PluginActionContext, register_action_api},
+            assets::register_assets_api,
             project::register_project_api,
             render::register_render_api,
         },
@@ -58,6 +59,7 @@ pub fn register_fn_for(engine: &mut rhai::Engine, plugin_dir: &Path, manifest: &
 
     register_action_api(engine);
     register_project_api(engine, manifest);
+    register_assets_api(engine, manifest);
 }
 
 #[cfg(test)]

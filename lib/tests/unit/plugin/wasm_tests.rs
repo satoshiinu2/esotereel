@@ -124,6 +124,7 @@ fn rhai_api_runs_sample_job_end_to_end() {
         name: "std".to_string(),
         version: "0.0.0".to_string(),
         permissions: vec![],
+        panels: Vec::new(),
     };
     register_wasm_api(&mut engine, &manifest, &plugin_dir);
 
