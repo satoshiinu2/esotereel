@@ -85,6 +85,28 @@ void Requests::createAssetFolder(const QString &folder) {
                                                   StringView::fromQUtf8String(folderUtf8));
 }
 
+void Requests::renameAssetFolder(const QString &folder, const QString &newName) {
+    QByteArray folderUtf8 = folder.toUtf8();
+    QByteArray newNameUtf8 = newName.toUtf8();
+    esotereel_gui_helper::req_rename_asset_folder(ptr_network,
+                                                  StringView::fromQUtf8String(folderUtf8),
+                                                  StringView::fromQUtf8String(newNameUtf8));
+}
+
+void Requests::moveAssetFolder(const QString &folder, const QString &destParent) {
+    QByteArray folderUtf8 = folder.toUtf8();
+    QByteArray destParentUtf8 = destParent.toUtf8();
+    esotereel_gui_helper::req_move_asset_folder(ptr_network,
+                                                StringView::fromQUtf8String(folderUtf8),
+                                                StringView::fromQUtf8String(destParentUtf8));
+}
+
+void Requests::deleteAssetFolder(const QString &folder) {
+    QByteArray folderUtf8 = folder.toUtf8();
+    esotereel_gui_helper::req_delete_asset_folder(ptr_network,
+                                                  StringView::fromQUtf8String(folderUtf8));
+}
+
 void Requests::moveAsset(const std::array<uint8_t, 16> &assetId, const QString &folder) {
     QByteArray folderUtf8 = folder.toUtf8();
     esotereel_gui_helper::req_move_asset(ptr_network, toCAssetRef(assetId),

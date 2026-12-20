@@ -236,3 +236,106 @@ fn same_external_file_in_two_folders_is_two_assets() {
     assert!(folders.contains(&"by-member"));
     let _ = fs::remove_dir_all(&project);
 }
+
+#[test]
+fn rename_and_move_folder_keep_asset_references_and_paths() {
+    let project = temp_dir("folder-rename-move");
+    let root = ensure_asset_tree(&project).unwrap();
+    fs::create_dir_all(root.join("shoot/day1")).unwrap();
+    fs::write(root.join("shoot/day1/a.mp4"), b"aaa").unwrap();
+    let target = project.join("outside.mp4");
+    fs::write(&target, b"data").unwrap();
+    let reference_id = Uuid::new_v4();
+    create_reference_file(&project, "shoot/day1", reference_id, &target, None).unwrap();
+
+    let mut registry = AssetRegistry::default();
+    scan_asset_tree(&project, &mut registry).unwrap();
+    let managed_id = registry
+        .iter()
+        .find(|entry| entry.name == "a.mp4")
+        .unwrap()
+        .id;
+
+    let renamed = rename_asset_folder(&project, &mut registry, "shoot", "sorted").unwrap();
+    assert_eq!(renamed, "sorted");
+    assert!(root.join("sorted/day1/a.mp4").is_file());
+    let entry = registry.get(managed_id).unwrap();
+    assert_eq!(entry.folder, "sorted/day1");
+    assert_eq!(entry.tree_path.as_deref(), Some("sorted/day1/a.mp4"));
+    assert_eq!(
+        registry.resolve(managed_id).unwrap(),
+        root.join("sorted/day1/a.mp4").as_path()
+    );
+    let entry = registry.get(reference_id).unwrap();
+    assert_eq!(entry.folder, "sorted/day1");
+    assert_eq!(
+        registry.resolve(reference_id).unwrap(),
+        target.as_path()
+    );
+    assert!(registry.folders().contains(&"sorted/day1".to_string()));
+    assert!(!registry.folders().contains(&"shoot".to_string()));
+
+    create_asset_folder(&project, &mut registry, "archive").unwrap();
+    let moved = move_asset_folder(&project, &mut registry, "sorted/day1", "archive").unwrap();
+    assert_eq!(moved, "archive/day1");
+    assert!(root.join("archive/day1/a.mp4").is_file());
+    assert_eq!(registry.get(managed_id).unwrap().folder, "archive/day1");
+
+    // 自分の中への移動と同名衝突は黙って混ぜず失敗する。
+    assert!(move_asset_folder(&project, &mut registry, "archive", "archive/day1").is_err());
+    create_asset_folder(&project, &mut registry, "archive2/day1").unwrap();
+    assert!(move_asset_folder(&project, &mut registry, "archive/day1", "archive2").is_err());
+    let _ = fs::remove_dir_all(&project);
+}
+
+#[test]
+fn delete_folder_removes_subtree_but_refuses_assets_in_use() {
+    let project = temp_dir("folder-delete");
+    let root = ensure_asset_tree(&project).unwrap();
+    fs::create_dir_all(root.join("trash/sub")).unwrap();
+    fs::write(root.join("trash/a.mp4"), b"aaa").unwrap();
+    fs::write(root.join("trash/sub/b.mp4"), b"bbb").unwrap();
+    let target = project.join("outside.mp4");
+    fs::write(&target, b"data").unwrap();
+    create_reference_file(&project, "trash", Uuid::new_v4(), &target, None).unwrap();
+
+    let mut registry = AssetRegistry::default();
+    scan_asset_tree(&project, &mut registry).unwrap();
+    assert_eq!(registry.iter().count(), 3);
+    let used_id = registry
+        .iter()
+        .find(|entry| entry.name == "a.mp4")
+        .unwrap()
+        .id;
+
+    let used: HashSet<AssetRef> = [used_id].into_iter().collect();
+    assert!(delete_asset_folder(&project, &mut registry, "trash", &used).is_err());
+    assert!(root.join("trash/a.mp4").is_file());
+    assert_eq!(registry.iter().count(), 3);
+
+    let removed =
+        delete_asset_folder(&project, &mut registry, "trash", &HashSet::new()).unwrap();
+    assert_eq!(removed.len(), 3);
+    assert!(!root.join("trash").exists());
+    assert_eq!(registry.iter().count(), 0);
+    assert!(!registry.folders().contains(&"trash".to_string()));
+    // 外部素材の参照先そのものは消えない。
+    assert!(target.is_file());
+    let _ = fs::remove_dir_all(&project);
+}
+
+#[test]
+fn default_folder_cannot_be_renamed_moved_or_deleted() {
+    let project = temp_dir("folder-default-protected");
+    ensure_asset_tree(&project).unwrap();
+    let mut registry = AssetRegistry::default();
+    scan_asset_tree(&project, &mut registry).unwrap();
+
+    assert!(rename_asset_folder(&project, &mut registry, "imported", "inbox").is_err());
+    assert!(move_asset_folder(&project, &mut registry, "imported", "archive").is_err());
+    assert!(
+        delete_asset_folder(&project, &mut registry, "imported", &HashSet::new()).is_err()
+    );
+    assert!(delete_asset_folder(&project, &mut registry, "", &HashSet::new()).is_err());
+    let _ = fs::remove_dir_all(&project);
+}

@@ -35,6 +35,10 @@ class Requests {
     std::optional<std::array<uint8_t, 16>> registerAssetReferenceInFolder(const QString &path,
                                                                           const QString &folder);
     void createAssetFolder(const QString &folder);
+    void renameAssetFolder(const QString &folder, const QString &newName);
+    // destParent が空ならルート直下へ移動する。
+    void moveAssetFolder(const QString &folder, const QString &destParent);
+    void deleteAssetFolder(const QString &folder);
     void moveAsset(const std::array<uint8_t, 16> &assetId, const QString &folder);
     void setAssetPosition(const std::array<uint8_t, 16> &assetId, double x, double y);
     void rescanAssetTree();

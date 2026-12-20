@@ -268,6 +268,138 @@ pub fn create_asset_folder(
     registry.ensure_folder(&folder)
 }
 
+/// フォルダ操作の対象として受け付けられるか検証します。
+/// ルートと既定フォルダ `imported` は、インポート先としての意味が
+/// 固定されているため改名・移動・削除できません。
+fn validate_operable_folder(folder: &str) -> anyhow::Result<String> {
+    let folder = validate_asset_folder(folder)?;
+    if folder.is_empty() {
+        anyhow::bail!("the assets root cannot be renamed, moved, or deleted");
+    }
+    if folder == DEFAULT_ASSET_FOLDER {
+        anyhow::bail!("the default asset folder `{DEFAULT_ASSET_FOLDER}` cannot be renamed, moved, or deleted");
+    }
+    Ok(folder)
+}
+
+fn validate_folder_leaf_name(name: &str) -> anyhow::Result<String> {
+    let name = name.trim();
+    if name.is_empty() || name.contains('/') || name.contains('\\') || name == "." || name == ".." {
+        anyhow::bail!("invalid asset folder name `{name}`");
+    }
+    Ok(name.to_string())
+}
+
+fn is_in_folder_subtree(folder: &str, candidate: &str) -> bool {
+    candidate == folder
+        || candidate
+            .strip_prefix(folder)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// フォルダの実ディレクトリを移動し、レジストリ側の接頭辞も
+/// 追随させます。移動先に同名があれば失敗します（黙って混ぜません）。
+fn relocate_asset_folder(
+    project_dir: &Path,
+    registry: &mut AssetRegistry,
+    folder: &str,
+    new_folder: &str,
+) -> anyhow::Result<String> {
+    let root = ensure_asset_tree(project_dir)?;
+    let source = root.join(folder);
+    if !source.is_dir() {
+        anyhow::bail!("asset folder `{folder}` does not exist");
+    }
+    let dest = root.join(new_folder);
+    if dest.exists() {
+        anyhow::bail!("asset folder `{new_folder}` already exists");
+    }
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::rename(&source, &dest)?;
+    registry.rename_folder_prefix(&root, folder, new_folder);
+    registry.ensure_folder(new_folder)?;
+    Ok(new_folder.to_string())
+}
+
+/// アセットフォルダを改名します。新しい相対パスを返します。
+/// 配下アセットの参照（AssetRef）は変わりません。
+pub fn rename_asset_folder(
+    project_dir: &Path,
+    registry: &mut AssetRegistry,
+    folder: &str,
+    new_name: &str,
+) -> anyhow::Result<String> {
+    let folder = validate_operable_folder(folder)?;
+    let new_name = validate_folder_leaf_name(new_name)?;
+    let parent = asset_folder_parent(&folder);
+    let new_folder = join_tree_path(parent, &new_name);
+    if new_folder == folder {
+        return Ok(folder);
+    }
+    relocate_asset_folder(project_dir, registry, &folder, &new_folder)
+}
+
+/// アセットフォルダを別の親フォルダ配下へ移動します。
+/// `dest_parent` が空ならルート直下です。新しい相対パスを返します。
+pub fn move_asset_folder(
+    project_dir: &Path,
+    registry: &mut AssetRegistry,
+    folder: &str,
+    dest_parent: &str,
+) -> anyhow::Result<String> {
+    let folder = validate_operable_folder(folder)?;
+    let dest_parent = validate_asset_folder(dest_parent)?;
+    if is_in_folder_subtree(&folder, &dest_parent) {
+        anyhow::bail!("asset folder `{folder}` cannot be moved into itself");
+    }
+    let leaf = folder
+        .rsplit('/')
+        .next()
+        .ok_or_else(|| anyhow::anyhow!("invalid asset folder `{folder}`"))?;
+    let new_folder = join_tree_path(&dest_parent, leaf);
+    if new_folder == folder {
+        return Ok(folder);
+    }
+    relocate_asset_folder(project_dir, registry, &folder, &new_folder)
+}
+
+/// アセットフォルダを中身ごと削除します。
+///
+/// 配下アセットの実配置（実体・参照ファイル）と実ディレクトリを
+/// 消します。外部素材の参照先そのものは消しません。クリップが
+/// 参照しているアセットが配下にあれば、黙って消さず失敗します
+/// （単体 Remove と同じ作法）。取り除いたエントリを返します。
+pub fn delete_asset_folder(
+    project_dir: &Path,
+    registry: &mut AssetRegistry,
+    folder: &str,
+    used: &HashSet<AssetRef>,
+) -> anyhow::Result<Vec<AssetEntry>> {
+    let folder = validate_operable_folder(folder)?;
+    let root = ensure_asset_tree(project_dir)?;
+    let dir = root.join(&folder);
+    if !dir.is_dir() {
+        anyhow::bail!("asset folder `{folder}` does not exist");
+    }
+    let in_use: Vec<String> = registry
+        .iter()
+        .filter(|entry| is_in_folder_subtree(&folder, &entry.folder))
+        .filter(|entry| used.contains(&entry.id))
+        .map(|entry| entry.name.clone())
+        .collect();
+    if !in_use.is_empty() {
+        anyhow::bail!(
+            "asset folder `{folder}` contains assets still referenced by clips: {}",
+            in_use.join(", ")
+        );
+    }
+    let removed = registry.remove_folder_subtree(&folder);
+    fs::remove_dir_all(&dir)?;
+    Ok(removed)
+}
+
 /// 外部素材の参照ファイルをフォルダ内へ作り、実配置の相対パスを
 /// 返します。同じ外部ファイルを複数フォルダへ入れると、参照ファイル
 /// ごとに別アセットになります。

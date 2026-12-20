@@ -193,6 +193,18 @@ pub fn on_request_receive(
         ArchivedRequest::RescanAssetTree => {
             assets::handle_rescan_asset_tree(state, client_id);
         }
+        ArchivedRequest::RenameAssetFolder { folder, new_name } => {
+            assets::handle_rename_asset_folder(state, client_id, folder, new_name);
+        }
+        ArchivedRequest::MoveAssetFolder {
+            folder,
+            dest_parent,
+        } => {
+            assets::handle_move_asset_folder(state, client_id, folder, dest_parent);
+        }
+        ArchivedRequest::DeleteAssetFolder { folder } => {
+            assets::handle_delete_asset_folder(state, client_id, folder);
+        }
         ArchivedRequest::SearchMissingAssets { asset_id, folder } => {
             let asset_id = asset_id.as_ref().map(|bytes| AssetRef::from_bytes(*bytes));
             let folder: Option<String> = deserialize_validated(folder);

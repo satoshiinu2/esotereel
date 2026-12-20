@@ -784,3 +784,70 @@ pub extern "C" fn req_rescan_asset_tree(
         Err(panic) => FfiResultVoid::err_panic(panic),
     }
 }
+
+/// アセットフォルダを改名します。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn req_rename_asset_folder(
+    ptr_state: *const ClientStateHandle,
+    folder: FfiStringView,
+    new_name: FfiStringView,
+) -> FfiResultVoid {
+    fn inner(
+        ptr_state: *const ClientStateHandle,
+        folder: FfiStringView,
+        new_name: FfiStringView,
+    ) -> anyhow::Result<()> {
+        check_ptr(ptr_state)?;
+        state_of(ptr_state).req_rename_asset_folder(
+            folder.as_str()?.to_string(),
+            new_name.as_str()?.to_string(),
+        );
+        Ok(())
+    }
+    match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, folder, new_name))) {
+        Ok(r) => FfiResultVoid::from_result(r),
+        Err(panic) => FfiResultVoid::err_panic(panic),
+    }
+}
+
+/// アセットフォルダを別の親フォルダ配下へ移動します。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn req_move_asset_folder(
+    ptr_state: *const ClientStateHandle,
+    folder: FfiStringView,
+    dest_parent: FfiStringView,
+) -> FfiResultVoid {
+    fn inner(
+        ptr_state: *const ClientStateHandle,
+        folder: FfiStringView,
+        dest_parent: FfiStringView,
+    ) -> anyhow::Result<()> {
+        check_ptr(ptr_state)?;
+        state_of(ptr_state).req_move_asset_folder(
+            folder.as_str()?.to_string(),
+            dest_parent.as_str()?.to_string(),
+        );
+        Ok(())
+    }
+    match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, folder, dest_parent))) {
+        Ok(r) => FfiResultVoid::from_result(r),
+        Err(panic) => FfiResultVoid::err_panic(panic),
+    }
+}
+
+/// アセットフォルダを中身ごと削除します。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn req_delete_asset_folder(
+    ptr_state: *const ClientStateHandle,
+    folder: FfiStringView,
+) -> FfiResultVoid {
+    fn inner(ptr_state: *const ClientStateHandle, folder: FfiStringView) -> anyhow::Result<()> {
+        check_ptr(ptr_state)?;
+        state_of(ptr_state).req_delete_asset_folder(folder.as_str()?.to_string());
+        Ok(())
+    }
+    match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, folder))) {
+        Ok(r) => FfiResultVoid::from_result(r),
+        Err(panic) => FfiResultVoid::err_panic(panic),
+    }
+}

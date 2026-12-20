@@ -656,6 +656,73 @@ impl AssetRegistry {
         Ok(())
     }
 
+    /// フォルダの改名・移動に合わせて、フォルダツリーと配下エントリの
+    /// 所属・実配置・管理下パスの接頭辞を書き換えます。
+    ///
+    /// 実ディレクトリ側の移動は呼び出し側（`asset_tree`）が済ませて
+    /// いる前提です。`assets_root` は管理下パスの接頭辞判定に使います。
+    pub fn rename_folder_prefix(&mut self, assets_root: &Path, old: &str, new: &str) {
+        fn rewrite_prefix(path: &str, old: &str, new: &str) -> Option<String> {
+            if path == old {
+                return Some(new.to_string());
+            }
+            path.strip_prefix(old)
+                .and_then(|rest| rest.strip_prefix('/'))
+                .map(|rest| format!("{new}/{rest}"))
+        }
+        for folder in &mut self.folders {
+            if let Some(renamed) = rewrite_prefix(folder, old, new) {
+                *folder = renamed;
+            }
+        }
+        self.folders.sort();
+        self.folders.dedup();
+        let old_dir = assets_root.join(old);
+        let new_dir = assets_root.join(new);
+        for entry in self.entries.values_mut() {
+            if let Some(renamed) = rewrite_prefix(&entry.folder, old, new) {
+                entry.folder = renamed;
+            }
+            if let Some(tree_path) = &entry.tree_path {
+                if let Some(renamed) = rewrite_prefix(tree_path, old, new) {
+                    entry.tree_path = Some(renamed);
+                }
+            }
+            if let AssetAvailability::Available(AssetLocation::Managed { path }) =
+                &mut entry.source
+            {
+                if let Ok(rest) = path.strip_prefix(&old_dir) {
+                    *path = new_dir.join(rest);
+                }
+            }
+        }
+    }
+
+    /// フォルダ配下（自身を含む）のエントリを全部取り除き、フォルダ
+    /// ツリーからも配下を消します。取り除いたエントリを返します。
+    /// 実ファイルの削除は呼び出し側の責務です。
+    pub fn remove_folder_subtree(&mut self, folder: &str) -> Vec<AssetEntry> {
+        let in_subtree = |candidate: &str| {
+            candidate == folder
+                || candidate
+                    .strip_prefix(folder)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        };
+        let removed_ids: Vec<AssetRef> = self
+            .iter()
+            .filter(|entry| in_subtree(&entry.folder))
+            .map(|entry| entry.id)
+            .collect();
+        let mut removed = Vec::new();
+        for id in removed_ids {
+            if let Ok(entry) = self.remove(id) {
+                removed.push(entry);
+            }
+        }
+        self.folders.retain(|candidate| !in_subtree(candidate));
+        removed
+    }
+
     /// 実配置（`tree_path`）からエントリを逆引きします。
     pub fn get_by_tree_path(&self, tree_path: &str) -> Option<&AssetEntry> {
         self.iter()

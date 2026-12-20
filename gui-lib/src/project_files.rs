@@ -140,6 +140,24 @@ impl ClientState {
         self.network.send(&Request::RescanAssetTree);
     }
 
+    pub fn req_rename_asset_folder(&self, folder: String, new_name: String) {
+        self.network.send(&Request::RenameAssetFolder {
+            folder,
+            new_name,
+        });
+    }
+
+    pub fn req_move_asset_folder(&self, folder: String, dest_parent: String) {
+        self.network.send(&Request::MoveAssetFolder {
+            folder,
+            dest_parent,
+        });
+    }
+
+    pub fn req_delete_asset_folder(&self, folder: String) {
+        self.network.send(&Request::DeleteAssetFolder { folder });
+    }
+
     /// 同期されたフォルダツリーを返します。
     pub fn synced_asset_folders(&self) -> anyhow::Result<Vec<String>> {
         let slot = self

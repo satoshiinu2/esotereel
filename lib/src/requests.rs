@@ -160,6 +160,17 @@ pub enum Request {
     /// `assets/` を再スキャンし、ファイルマネージャー側の変更を
     /// 取り込む。
     RescanAssetTree,
+    /// アセットフォルダを改名する。`folder` は現在の相対パス、
+    /// `new_name` は区切りを含まない新しい名前。既定フォルダ
+    /// `imported` とルートは対象外。
+    RenameAssetFolder { folder: String, new_name: String },
+    /// アセットフォルダを別の親フォルダ配下へ移動する。
+    /// `dest_parent` が空ならルート直下。
+    MoveAssetFolder { folder: String, dest_parent: String },
+    /// アセットフォルダを中身ごと削除する。クリップが参照して
+    /// いるアセットが配下にあれば失敗する。外部素材の参照先
+    /// そのものは消さない。
+    DeleteAssetFolder { folder: String },
     SearchMissingAssets {
         #[with(Map<UuidAsBytes>)]
         asset_id: Option<AssetRef>,

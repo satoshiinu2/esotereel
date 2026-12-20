@@ -25,8 +25,9 @@ use esotereel_lib::{
         },
         asset_tree::{
             AssetTreeReport, assets_dir, create_asset_folder, create_reference_file,
-            delete_tree_file, ensure_asset_tree, materialize_asset_tree, move_asset_in_tree,
-            scan_asset_tree, tree_rel_string, unique_file_name, update_reference_target,
+            delete_asset_folder, delete_tree_file, ensure_asset_tree, materialize_asset_tree,
+            move_asset_folder, move_asset_in_tree, rename_asset_folder, scan_asset_tree,
+            tree_rel_string, unique_file_name, update_reference_target,
         },
         ids::{AssetRef, ClientId},
     },
@@ -788,6 +789,106 @@ pub fn handle_move_asset(state: &ServerState, client_id: ClientId, id: AssetRef,
             broadcast_asset_tree_notices(state, &notices);
         }
         Err(error) => send_failed(state, client_id, "move asset", &error),
+    }
+}
+
+/// アセットフォルダを改名します。配下アセットの参照は変わりません。
+pub fn handle_rename_asset_folder(
+    state: &ServerState,
+    client_id: ClientId,
+    folder: &str,
+    new_name: &str,
+) {
+    let result = (|| -> anyhow::Result<Vec<String>> {
+        let project_folder = current_project_folder(state)
+            .ok_or_else(|| anyhow::anyhow!("project has no folder yet"))?;
+        let mut project_guard = state.project.write_or_err()?;
+        let project = project_guard
+            .as_mut()
+            .ok_or(EsotereelError::ProjectNotFound)?;
+        let report = materialize_and_scan(&project_folder, project);
+        rename_asset_folder(
+            &project_folder,
+            &mut project.assets_mut(),
+            folder,
+            new_name,
+        )?;
+        Ok(report.notices)
+    })();
+    match result {
+        Ok(notices) => {
+            state.project_dirty.store(true, Ordering::SeqCst);
+            broadcast_asset_updates(state);
+            broadcast_asset_tree_notices(state, &notices);
+        }
+        Err(error) => send_failed(state, client_id, "rename asset folder", &error),
+    }
+}
+
+/// アセットフォルダを別の親フォルダ配下へ移動します。
+pub fn handle_move_asset_folder(
+    state: &ServerState,
+    client_id: ClientId,
+    folder: &str,
+    dest_parent: &str,
+) {
+    let result = (|| -> anyhow::Result<Vec<String>> {
+        let project_folder = current_project_folder(state)
+            .ok_or_else(|| anyhow::anyhow!("project has no folder yet"))?;
+        let mut project_guard = state.project.write_or_err()?;
+        let project = project_guard
+            .as_mut()
+            .ok_or(EsotereelError::ProjectNotFound)?;
+        let report = materialize_and_scan(&project_folder, project);
+        move_asset_folder(
+            &project_folder,
+            &mut project.assets_mut(),
+            folder,
+            dest_parent,
+        )?;
+        Ok(report.notices)
+    })();
+    match result {
+        Ok(notices) => {
+            state.project_dirty.store(true, Ordering::SeqCst);
+            broadcast_asset_updates(state);
+            broadcast_asset_tree_notices(state, &notices);
+        }
+        Err(error) => send_failed(state, client_id, "move asset folder", &error),
+    }
+}
+
+/// アセットフォルダを中身ごと削除します。
+///
+/// 未登録ファイルも含めて中身を把握するため、先に再スキャンして
+/// 取り込み、クリップ参照の判定は全チャンクを読み込んで正確に
+/// 行います（単体 Remove と同じ作法）。
+pub fn handle_delete_asset_folder(state: &ServerState, client_id: ClientId, folder: &str) {
+    let result = (|| -> anyhow::Result<Vec<String>> {
+        let project_folder = current_project_folder(state)
+            .ok_or_else(|| anyhow::anyhow!("project has no folder yet"))?;
+        let mut project_guard = state.project.write_or_err()?;
+        let project = project_guard
+            .as_mut()
+            .ok_or(EsotereelError::ProjectNotFound)?;
+        let report = materialize_and_scan(&project_folder, project);
+        project.ensure_all_chunks_loaded()?;
+        let used = used_asset_refs(project);
+        delete_asset_folder(
+            &project_folder,
+            &mut project.assets_mut(),
+            folder,
+            &used,
+        )?;
+        Ok(report.notices)
+    })();
+    match result {
+        Ok(notices) => {
+            state.project_dirty.store(true, Ordering::SeqCst);
+            broadcast_asset_updates(state);
+            broadcast_asset_tree_notices(state, &notices);
+        }
+        Err(error) => send_failed(state, client_id, "delete asset folder", &error),
     }
 }
 
