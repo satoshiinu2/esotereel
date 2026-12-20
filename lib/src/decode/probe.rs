@@ -104,10 +104,14 @@ pub fn probe_media(path: &Path) -> Option<MediaInfo> {
                 if animated {
                     info.animated = true;
                 }
-                // 静止画ストリーム（PNG 等）と、image2 系パイプ形式の
-                // 単一フレーム（JPEG 等）は映像ストリームに数えない。
-                let still_image =
-                    !animated && (is_still_image_codec(codec) || format_name.ends_with("_pipe"));
+                // 静止画ストリーム（PNG 等）と、image2 系形式の単一
+                // フレーム（JPEG は format 名が "image2"、PNG は
+                // "png_pipe"）は映像ストリームに数えない。MJPEG 動画
+                // （mov / avi 等）は format 名が違うため数える。
+                let still_image = !animated
+                    && (is_still_image_codec(codec)
+                        || format_name == "image2"
+                        || format_name.ends_with("_pipe"));
                 if !still_image {
                     info.has_video_stream = true;
                 }

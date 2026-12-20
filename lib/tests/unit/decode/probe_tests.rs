@@ -60,6 +60,8 @@ fn write_temp(name: &str, bytes: &[u8]) -> std::path::PathBuf {
 const ANIMATED_GIF_HEX: &str = "47494638396104000400810000ff000000000000000000000021ff0b4e45545343415045322e30030100000021f904000a0000002c00000000040004000008090001081c48b02080800021f904010a0001002c00000000040004008100ff0000000000000000000008090001081c48b0208080003b";
 /// 4x4 の静止 PNG です。
 const STILL_PNG_HEX: &str = "89504e470d0a1a0a0000000d4948445200000004000000040802000000269309290000001049444154789c63fccf80004c0c44710033d101073a843eb80000000049454e44ae426082";
+/// 4x4 の静止 JPEG です（format 名は "image2"、コーデックは MJPEG）。
+const STILL_JPEG_HEX: &str = "ffd8ffe000104a46494600010200000100010000fffe00104c61766336332e32342e31303000ffdb0043000804040404040505050505050606060606060606060606060607070708080807070706060707080808080909090808080809090a0a0a0c0c0b0b0e0e0e111114ffc4004c0001010000000000000000000000000000000601010100000000000000000000000000000607100100000000000000000000000000000000110100000000000000000000000000000000ffc00011080004000403012200021100031100ffda000c03010002110311003f008b004d7f7fffd9";
 
 #[test]
 fn probe_marks_animated_gif() {
@@ -85,6 +87,21 @@ fn probe_still_image_has_no_video_stream_tag() {
 
     let facts = asset_facts(&path, Some(&info));
     assert_eq!(facts.mime.as_deref(), Some("image/png"));
+    assert!(facts.tags.is_empty());
+    std::fs::remove_file(&path).unwrap();
+}
+
+#[test]
+fn probe_still_jpeg_has_no_video_stream_tag() {
+    // JPEG は MJPEG コーデック + image2 形式で来る。静止画として
+    // 除外しないと #has-video-stream が付き、video 側へ判別される。
+    let path = write_temp("still.jpg", &hex_bytes(STILL_JPEG_HEX));
+    let info = probe_media(&path).expect("probe should open a JPEG");
+    assert!(!info.animated);
+    assert!(!info.has_video_stream);
+
+    let facts = asset_facts(&path, Some(&info));
+    assert_eq!(facts.mime.as_deref(), Some("image/jpeg"));
     assert!(facts.tags.is_empty());
     std::fs::remove_file(&path).unwrap();
 }
