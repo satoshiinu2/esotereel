@@ -324,5 +324,27 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             label: "Action layout (timeline_context)".to_string(),
             core_backed: false,
         },
+        SettingKeyInfo {
+            key: "core:actions.layout.assets_context".to_string(),
+            scope: SettingScope::Overridable,
+            kind: FieldTypeKind::Array {
+                item_kind: Box::new(FieldTypeKind::String),
+            },
+            default_value: None,
+            category: vec!["Actions".to_string()],
+            label: "Action layout (assets_context)".to_string(),
+            core_backed: false,
+        },
+        SettingKeyInfo {
+            key: "core:actions.layout.assets_nav".to_string(),
+            scope: SettingScope::Overridable,
+            kind: FieldTypeKind::Array {
+                item_kind: Box::new(FieldTypeKind::String),
+            },
+            default_value: None,
+            category: vec!["Actions".to_string()],
+            label: "Action layout (assets_nav)".to_string(),
+            core_backed: false,
+        },
     ]
 }

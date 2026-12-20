@@ -62,6 +62,8 @@ pub enum GuiHostEffect {
         layer_id: u64,
         position: i64,
     },
+    /// アセットパネルの表示移動（"back" / "forward" / "up" / "toggle_view"）。
+    AssetPanelNav(String),
 }
 
 const KEYBINDINGS_KEY: &str = "core:actions.keybindings";
@@ -318,6 +320,9 @@ impl ClientState {
                         layer_id,
                         position,
                     });
+                }
+                HostEffect::AssetPanelNav(kind) => {
+                    gui_effects.push(GuiHostEffect::AssetPanelNav(kind.as_str().to_string()));
                 }
             }
         }

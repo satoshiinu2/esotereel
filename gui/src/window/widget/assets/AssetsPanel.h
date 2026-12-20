@@ -19,9 +19,15 @@ class QStackedWidget;
 class QTreeWidget;
 class QTreeWidgetItem;
 
+namespace esotereel {
+struct ActionInvocation;
+struct HostEffect;
+} // namespace esotereel
+
 namespace esotereel::window {
 
 class AssetCanvasWidget;
+struct WindowGState;
 
 // Assets パネルからタイムラインへのドラッグで使う MIME 型。
 // ペイロードは CAssetRef の16バイトを文字列化せずそのまま載せる。
@@ -45,7 +51,7 @@ class AssetsPanel : public QWidget {
     Q_OBJECT
 
   public:
-    explicit AssetsPanel(ClientState *state, QWidget *parent = nullptr);
+    explicit AssetsPanel(WindowGState &windowState, QWidget *parent = nullptr);
 
     // 同期済みアセット表とフォルダツリーを読み直して表示を更新する。
     void reload();
@@ -65,6 +71,11 @@ class AssetsPanel : public QWidget {
     // 選択中アセットの所属、2Dビューの現在フォルダの順で決める。
     QString targetFolder() const;
     void setCurrentFolder(const QString &folder);
+    // フォルダ移動（履歴に積む）。戻る・進む・上へは applyNavEffect。
+    void navigateTo(const QString &folder);
+    void applyNavEffect(const QString &kind);
+    // actions レジストリ経由でアセット操作を実行する。
+    bool executeAssetAction(const QString &actionId, ActionInvocation invocation);
     // 改名・移動・削除のあと、開いているフォルダ表示を追随させる。
     void followFolderRelocation(const QString &oldFolder, const QString &newFolder);
     bool anyMissing() const;
@@ -76,14 +87,9 @@ class AssetsPanel : public QWidget {
     // assetIndex >= 0 ならアセット、folder が空でなければフォルダ、
     // どちらでもなければ空き領域のメニュー。
     void showContextMenu(int assetIndex, const QString &folder, const QPoint &globalPos);
-    void renameAsset(const AssetEntry &entry);
-    void removeAsset(const AssetEntry &entry);
-    void relinkAsset(const AssetEntry &entry);
-    void convertAsset(const AssetEntry &entry);
-    void findMissing();
-    void renameFolder(const QString &folder);
-    void moveFolder(const QString &folder);
-    void deleteFolder(const QString &folder);
+    // メニュー項目の実行前に入力（名前・パス・確認等）を受け付け、
+    // invocation を組み立ててアクションを実行する。
+    void runContextAction(const QString &actionId, int assetIndex, const QString &folder);
     // 再発見検索の結果が届いていたら取り出して表示する。
     void consumeSearchResult();
     // ツリーのスキャン通知（UUID重複の振り直し等）を表示する。
@@ -102,11 +108,15 @@ class AssetsPanel : public QWidget {
     void registerDroppedFiles(const QStringList &paths, const QString &folder);
     void setDropHighlighted(bool highlighted);
 
+    WindowGState &windowState;
     ClientState *state;
     QVector<AssetEntry> entries;
     QStringList folders;
     // 2Dビューで開いているフォルダ（相対パス、ルートは空）。
     QString currentFolder;
+    // フォルダ移動の履歴（GUI ローカル状態、プロジェクト同期しない）。
+    QStringList backStack;
+    QStringList forwardStack;
     // 2Dビューで選択中のアセット（entries の添字、無ければ -1）。
     int canvasSelectedIndex = -1;
 

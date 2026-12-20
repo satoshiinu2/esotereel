@@ -38,6 +38,8 @@ ActionsSettingsWidget::ActionsSettingsWidget(WindowGState &windowState, QWidget 
     placementCombo->addItem(tr("Timeline toolbar"), QStringLiteral("timeline_toolbar"));
     placementCombo->addItem(tr("Top toolbar"), QStringLiteral("top_toolbar"));
     placementCombo->addItem(tr("Timeline context menu"), QStringLiteral("timeline_context"));
+    placementCombo->addItem(tr("Assets context menu"), QStringLiteral("assets_context"));
+    placementCombo->addItem(tr("Assets navigation bar"), QStringLiteral("assets_nav"));
     placementLayout->addWidget(placementCombo);
     placementLayout->addStretch(1);
     mainLayout->addLayout(placementLayout);

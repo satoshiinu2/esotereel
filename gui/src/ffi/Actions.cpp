@@ -55,6 +55,9 @@ HostEffect convertEffect(FfiHostEffect ffi) {
     case esotereel_gui_helper::FfiHostEffectKind::AddClipFromFile:
         effect.kind = HostEffect::Kind::AddClipFromFile;
         break;
+    case esotereel_gui_helper::FfiHostEffectKind::AssetPanelNav:
+        effect.kind = HostEffect::Kind::AssetPanelNav;
+        break;
     }
     effect.value = ffi.value;
     effect.id = takeString(ffi.id);
@@ -77,7 +80,24 @@ auto convertArray(FfiArrayT &array, Convert convert) -> QVector<decltype(convert
 
 struct InvocationArgs {
     QByteArray nameUtf8;
+    QByteArray assetFolderUtf8;
+    QByteArray pathUtf8;
+    QByteArray destFolderUtf8;
+    esotereel_gui_helper::CAssetRef assetId{};
 };
+
+InvocationArgs packInvocation(const ActionInvocation &invocation) {
+    InvocationArgs args;
+    args.nameUtf8 = invocation.name.value_or(QString()).toUtf8();
+    args.assetFolderUtf8 = invocation.assetFolder.value_or(QString()).toUtf8();
+    args.pathUtf8 = invocation.path.value_or(QString()).toUtf8();
+    args.destFolderUtf8 = invocation.destFolder.value_or(QString()).toUtf8();
+    if (invocation.assetId.has_value()) {
+        std::copy(invocation.assetId->begin(), invocation.assetId->end(),
+                  std::begin(args.assetId.bytes));
+    }
+    return args;
+}
 
 } // namespace
 
@@ -130,14 +150,18 @@ Result<QVector<HostEffect>> Actions::execute(ClientState *state, const QString &
         return Result<QVector<HostEffect>>::err("State is null");
     }
     QByteArray idUtf8 = actionId.toUtf8();
-    QByteArray nameUtf8 = invocation.name.value_or(QString()).toUtf8();
+    InvocationArgs args = packInvocation(invocation);
     auto result = esotereel_gui_helper::actions_execute(
         *state, StringView::fromQUtf8String(idUtf8), invocation.timelineId,
         invocation.tick.value_or(0), invocation.tick.has_value(), invocation.clipIds.data(),
         invocation.clipIds.size(), invocation.layerId.value_or(0), invocation.layerId.has_value(),
         invocation.parentFolderId.value_or(0), invocation.parentFolderId.has_value(),
         invocation.insertIndex.value_or(0), invocation.insertIndex.has_value(),
-        StringView::fromQUtf8String(nameUtf8), invocation.name.has_value());
+        StringView::fromQUtf8String(args.nameUtf8), invocation.name.has_value(), args.assetId,
+        invocation.assetId.has_value(), StringView::fromQUtf8String(args.assetFolderUtf8),
+        invocation.assetFolder.has_value(), StringView::fromQUtf8String(args.pathUtf8),
+        invocation.path.has_value(), StringView::fromQUtf8String(args.destFolderUtf8),
+        invocation.destFolder.has_value());
     if (!result.is_ok) {
         return Result<QVector<HostEffect>>::err(OwnedString::intoStdString(result.value.err));
     }
@@ -151,14 +175,18 @@ Actions::executeKey(ClientState *state, const QString &key, const ActionInvocati
         return Result<std::optional<QVector<HostEffect>>>::err("State is null");
     }
     QByteArray keyUtf8 = key.toUtf8();
-    QByteArray nameUtf8 = invocation.name.value_or(QString()).toUtf8();
+    InvocationArgs args = packInvocation(invocation);
     auto result = esotereel_gui_helper::actions_execute_key(
         *state, StringView::fromQUtf8String(keyUtf8), invocation.timelineId,
         invocation.tick.value_or(0), invocation.tick.has_value(), invocation.clipIds.data(),
         invocation.clipIds.size(), invocation.layerId.value_or(0), invocation.layerId.has_value(),
         invocation.parentFolderId.value_or(0), invocation.parentFolderId.has_value(),
         invocation.insertIndex.value_or(0), invocation.insertIndex.has_value(),
-        StringView::fromQUtf8String(nameUtf8), invocation.name.has_value());
+        StringView::fromQUtf8String(args.nameUtf8), invocation.name.has_value(), args.assetId,
+        invocation.assetId.has_value(), StringView::fromQUtf8String(args.assetFolderUtf8),
+        invocation.assetFolder.has_value(), StringView::fromQUtf8String(args.pathUtf8),
+        invocation.path.has_value(), StringView::fromQUtf8String(args.destFolderUtf8),
+        invocation.destFolder.has_value());
     if (!result.is_ok) {
         return Result<std::optional<QVector<HostEffect>>>::err(
             OwnedString::intoStdString(result.value.err));

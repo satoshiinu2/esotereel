@@ -2,7 +2,10 @@ use std::sync::{Arc, Mutex, RwLock};
 
 use crate::{
     plugin::{NamespacedID, property::PropertyPath},
-    project::{Project, ids::TimelineId},
+    project::{
+        Project,
+        ids::{AssetRef, TimelineId},
+    },
     requests::Request,
     util::result::{LockExt, MutexExt},
 };
@@ -24,6 +27,16 @@ pub struct ActionInvocation {
     pub insert_index: Option<u64>,
     /// GUI が入力を受け付けた名前（レイヤー追加等）。無ければ None。
     pub name: Option<String>,
+    /// アセットパネルで対象になったアセット。スクリプトへは直接渡さず、
+    /// `ctx.assets` の操作対象として使います。
+    pub asset_id: Option<AssetRef>,
+    /// アセットパネルで対象になったフォルダー（プロジェクト相対。
+    /// 空文字列はルート）。
+    pub asset_folder: Option<String>,
+    /// GUI が選択を受け付けたファイルパス（relink 等）。
+    pub path: Option<String>,
+    /// GUI が選択を受け付けた移動先フォルダー（フォルダー移動等）。
+    pub dest_folder: Option<String>,
 }
 
 /// スクリプトがホスト（GUI）へ依頼する効果です。実行後に GUI が適用します。
@@ -38,6 +51,41 @@ pub enum HostEffect {
         layer_id: u64,
         position: i64,
     },
+    /// アセットパネルの表示移動（戻る・進む・上へ・表示切替）。
+    /// 履歴は GUI ローカル状態なので、適用は GUI 側で行います。
+    AssetPanelNav(AssetNavKind),
+}
+
+/// アセットパネルの表示移動の種別です。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssetNavKind {
+    Back,
+    Forward,
+    Up,
+    ToggleView,
+}
+
+impl AssetNavKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AssetNavKind::Back => "back",
+            AssetNavKind::Forward => "forward",
+            AssetNavKind::Up => "up",
+            AssetNavKind::ToggleView => "toggle_view",
+        }
+    }
+
+    pub fn parse(text: &str) -> anyhow::Result<Self> {
+        match text {
+            "back" => Ok(AssetNavKind::Back),
+            "forward" => Ok(AssetNavKind::Forward),
+            "up" => Ok(AssetNavKind::Up),
+            "toggle_view" => Ok(AssetNavKind::ToggleView),
+            other => anyhow::bail!(
+                "unknown asset navigation `{other}`: expected back, forward, up or toggle_view"
+            ),
+        }
+    }
 }
 
 /// `ctx.actions(id)` の呼び出し先です。実体は gui-lib のアクション
@@ -53,7 +101,7 @@ pub trait ActionInvoker: Send + Sync {
 /// `ctx.actions` の再帰深度上限です。
 pub const MAX_ACTION_DEPTH: usize = 16;
 
-use super::project::PluginProjectContext;
+use super::{assets::PluginAssetContext, project::PluginProjectContext};
 
 /// プラグインスクリプトからアクションを呼び出すためのコンテキスト
 pub struct PluginActionContext {
@@ -227,6 +275,16 @@ impl PluginActionContext {
         )
     }
 
+    /// アセット操作リクエスト発行用のサブコンテキストを返します。
+    /// 対象アセット・フォルダーは実行文脈から引き継ぎます。
+    pub fn assets(&self) -> PluginAssetContext {
+        PluginAssetContext::new(
+            Arc::clone(&self.packets),
+            self.invocation.asset_id,
+            self.invocation.asset_folder.clone(),
+        )
+    }
+
     pub fn take_packets(&self) -> Vec<Request> {
         match self.packets.lock_or_err() {
             Ok(mut guard) => std::mem::take(&mut *guard),
@@ -343,6 +401,27 @@ pub(super) fn register_action_api(engine: &mut rhai::Engine) {
             .map(rhai::Dynamic::from)
             .unwrap_or(rhai::Dynamic::UNIT)
     });
+    engine.register_fn("asset_folder", |ctx: &mut PluginActionContext| {
+        ctx.invocation
+            .asset_folder
+            .clone()
+            .map(rhai::Dynamic::from)
+            .unwrap_or(rhai::Dynamic::UNIT)
+    });
+    engine.register_fn("path", |ctx: &mut PluginActionContext| {
+        ctx.invocation
+            .path
+            .clone()
+            .map(rhai::Dynamic::from)
+            .unwrap_or(rhai::Dynamic::UNIT)
+    });
+    engine.register_fn("dest_folder", |ctx: &mut PluginActionContext| {
+        ctx.invocation
+            .dest_folder
+            .clone()
+            .map(rhai::Dynamic::from)
+            .unwrap_or(rhai::Dynamic::UNIT)
+    });
 
     // 他アクションの呼び出し（呼び出し専用、動的登録はしません）。
     engine.register_fn(
@@ -374,6 +453,15 @@ pub(super) fn register_action_api(engine: &mut rhai::Engine) {
             let layer_id = u64::try_from(layer_id)
                 .map_err(|_| Box::<rhai::EvalAltResult>::from("layer_id must not be negative"))?;
             ctx.push_effect(HostEffect::AddClipFromFile { layer_id, position })
+        },
+    );
+    engine.register_fn(
+        "host_asset_nav",
+        |ctx: &mut PluginActionContext, kind: &str| {
+            let kind = AssetNavKind::parse(kind).map_err(|e| {
+                Box::<rhai::EvalAltResult>::from(format!("invalid asset navigation `{kind}`: {e}"))
+            })?;
+            ctx.push_effect(HostEffect::AssetPanelNav(kind))
         },
     );
     engine.register_fn(

@@ -11,6 +11,7 @@ use esotereel_gui_lib::{
 
 use crate::ffi::{
     array::FfiArray,
+    project_files::CAssetRef,
     result::{FfiResult, FfiResultVoid},
     state::ClientStateHandle,
     stringview::{FfiOwnedString, FfiStringView},
@@ -64,6 +65,7 @@ pub enum FfiHostEffectKind {
     TogglePlayback = 1,
     OpenPanel = 2,
     AddClipFromFile = 3,
+    AssetPanelNav = 4,
 }
 
 #[repr(C)]
@@ -117,6 +119,14 @@ impl From<&GuiHostEffect> for FfiHostEffect {
                 layer_id: *layer_id,
                 position: *position,
             },
+            GuiHostEffect::AssetPanelNav(kind) => Self {
+                kind: FfiHostEffectKind::AssetPanelNav,
+                value: 0.0,
+                id: FfiOwnedString::from_string(kind.clone()),
+                timeline_id: 0,
+                layer_id: 0,
+                position: 0,
+            },
         }
     }
 }
@@ -161,6 +171,14 @@ fn invocation(
     has_insert_index: bool,
     name: FfiStringView,
     has_name: bool,
+    asset_id: CAssetRef,
+    has_asset_id: bool,
+    asset_folder: FfiStringView,
+    has_asset_folder: bool,
+    path: FfiStringView,
+    has_path: bool,
+    dest_folder: FfiStringView,
+    has_dest_folder: bool,
 ) -> anyhow::Result<esotereel_gui_lib::actions::ActionInvocationExport> {
     let clip_ids = if clip_ids.is_null() || clip_ids_len == 0 {
         Vec::new()
@@ -176,6 +194,22 @@ fn invocation(
         insert_index: has_insert_index.then_some(insert_index),
         name: if has_name {
             Some(name.as_str()?.to_string())
+        } else {
+            None
+        },
+        asset_id: has_asset_id.then(|| asset_id.into()),
+        asset_folder: if has_asset_folder {
+            Some(asset_folder.as_str()?.to_string())
+        } else {
+            None
+        },
+        path: if has_path {
+            Some(path.as_str()?.to_string())
+        } else {
+            None
+        },
+        dest_folder: if has_dest_folder {
+            Some(dest_folder.as_str()?.to_string())
         } else {
             None
         },
@@ -286,6 +320,14 @@ pub unsafe extern "C" fn actions_execute(
     has_insert_index: bool,
     name: FfiStringView,
     has_name: bool,
+    asset_id: CAssetRef,
+    has_asset_id: bool,
+    asset_folder: FfiStringView,
+    has_asset_folder: bool,
+    path: FfiStringView,
+    has_path: bool,
+    dest_folder: FfiStringView,
+    has_dest_folder: bool,
 ) -> FfiResult<FfiArray<FfiHostEffect>> {
     fn inner(
         ptr_state: *const ClientStateHandle,
@@ -313,6 +355,14 @@ pub unsafe extern "C" fn actions_execute(
         has_insert_index,
         name,
         has_name,
+        asset_id,
+        has_asset_id,
+        asset_folder,
+        has_asset_folder,
+        path,
+        has_path,
+        dest_folder,
+        has_dest_folder,
     ) {
         Ok(invocation) => invocation,
         Err(e) => return FfiResult::err(e),
@@ -342,6 +392,14 @@ pub unsafe extern "C" fn actions_execute_key(
     has_insert_index: bool,
     name: FfiStringView,
     has_name: bool,
+    asset_id: CAssetRef,
+    has_asset_id: bool,
+    asset_folder: FfiStringView,
+    has_asset_folder: bool,
+    path: FfiStringView,
+    has_path: bool,
+    dest_folder: FfiStringView,
+    has_dest_folder: bool,
 ) -> FfiResult<FfiKeyExecution> {
     fn inner(
         ptr_state: *const ClientStateHandle,
@@ -375,6 +433,14 @@ pub unsafe extern "C" fn actions_execute_key(
         has_insert_index,
         name,
         has_name,
+        asset_id,
+        has_asset_id,
+        asset_folder,
+        has_asset_folder,
+        path,
+        has_path,
+        dest_folder,
+        has_dest_folder,
     ) {
         Ok(invocation) => invocation,
         Err(e) => return FfiResult::err(e),

@@ -32,9 +32,8 @@ bool ActionHost::promptNameIfNeeded(QWidget *parent, const QString &actionId,
     return true;
 }
 
-void ActionHost::applyEffects(WindowGState &windowState, TimelineCanvasWidget &canvas,
-                              const QVector<HostEffect> &effects) {
-    for (const HostEffect &effect : effects) {
+void ActionHost::applyTimelineEffect(WindowGState &windowState, TimelineCanvasWidget &canvas,
+                                     const HostEffect &effect) {
         switch (effect.kind) {
         case HostEffect::Kind::ZoomBy:
             canvas.zoomBy(static_cast<float_t>(effect.value));
@@ -68,15 +67,16 @@ void ActionHost::applyEffects(WindowGState &windowState, TimelineCanvasWidget &c
                 qWarning() << "ActionHost: no panel host for" << effect.id;
             }
             break;
+        case HostEffect::Kind::AssetPanelNav:
+            // アセットパネル側の効果。タイムライン経由では適用先が無い。
+            qWarning() << "ActionHost: asset panel navigation from timeline:" << effect.id;
+            break;
         }
-    }
-    canvas.markRowsDirty();
-    canvas.update();
 }
 
-bool ActionHost::execute(WindowGState &windowState, TimelineCanvasWidget &canvas,
-                         const QString &actionId, ActionInvocation invocation) {
-    if (!promptNameIfNeeded(&canvas, actionId, invocation)) {
+bool ActionHost::execute(WindowGState &windowState, QWidget *parent, const QString &actionId,
+                         ActionInvocation invocation, const EffectHandler &onEffect) {
+    if (!promptNameIfNeeded(parent, actionId, invocation)) {
         return false;
     }
     auto result = Actions::execute(windowState.state, actionId, invocation);
@@ -85,8 +85,24 @@ bool ActionHost::execute(WindowGState &windowState, TimelineCanvasWidget &canvas
                    << QString::fromStdString(*result.getError());
         return false;
     }
-    applyEffects(windowState, canvas, result.unwrap());
+    for (const HostEffect &effect : result.unwrap()) {
+        if (onEffect) {
+            onEffect(effect);
+        }
+    }
     return true;
+}
+
+bool ActionHost::execute(WindowGState &windowState, TimelineCanvasWidget &canvas,
+                         const QString &actionId, ActionInvocation invocation) {
+    const bool executed = execute(
+        windowState, &canvas, actionId, invocation,
+        [&windowState, &canvas](const HostEffect &effect) {
+            applyTimelineEffect(windowState, canvas, effect);
+        });
+    canvas.markRowsDirty();
+    canvas.update();
+    return executed;
 }
 
 bool ActionHost::executeKey(WindowGState &windowState, TimelineCanvasWidget &canvas,
@@ -113,7 +129,11 @@ bool ActionHost::executeKey(WindowGState &windowState, TimelineCanvasWidget &can
     if (!effects.has_value()) {
         return false;
     }
-    applyEffects(windowState, canvas, *effects);
+    for (const HostEffect &effect : *effects) {
+        applyTimelineEffect(windowState, canvas, effect);
+    }
+    canvas.markRowsDirty();
+    canvas.update();
     return true;
 }
 

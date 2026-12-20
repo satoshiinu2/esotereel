@@ -121,7 +121,7 @@ void MainWindow::setupWidgets(WidgetManager &widgetManager) {
                              widgetManager.getDock("Preview"));
 
     // Assets panel (synced asset table from the server)（左）
-    this->assetsPanel = new AssetsPanel(windowState.state);
+    this->assetsPanel = new AssetsPanel(windowState);
     widgetManager.createDock(assetsPanel, "Assets", ads::LeftDockWidgetArea,
                              widgetManager.getDock("Preview"));
 

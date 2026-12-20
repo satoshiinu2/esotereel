@@ -8,6 +8,7 @@ use log::warn;
 use crate::{plugin::registry::PluginDefinitionRegistry, util::result::EsotereelError};
 
 pub mod action;
+pub mod assets;
 pub use rhai::{Dynamic, EvalAltResult};
 pub mod api;
 pub mod bridge;

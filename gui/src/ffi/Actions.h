@@ -5,6 +5,7 @@
 #include <QString>
 #include <QStringList>
 #include <QVector>
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -34,7 +35,7 @@ struct PanelInfo {
 };
 
 struct HostEffect {
-    enum class Kind { ZoomBy, TogglePlayback, OpenPanel, AddClipFromFile };
+    enum class Kind { ZoomBy, TogglePlayback, OpenPanel, AddClipFromFile, AssetPanelNav };
     Kind kind;
     double value = 0.0;
     QString id;
@@ -52,6 +53,13 @@ struct ActionInvocation {
     std::optional<uint64_t> parentFolderId;
     std::optional<uint64_t> insertIndex;
     std::optional<QString> name;
+    // アセットパネルの対象（UUID 16バイト / フォルダー相対パス）。
+    std::optional<std::array<uint8_t, 16>> assetId;
+    std::optional<QString> assetFolder;
+    // GUI が選択を受け付けたファイルパス（relink 等）。
+    std::optional<QString> path;
+    // GUI が選択を受け付けた移動先フォルダー。
+    std::optional<QString> destFolder;
 };
 
 class Actions {
