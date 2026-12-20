@@ -227,6 +227,7 @@ accepts = ["video/*", "#animated", "#has-video-stream"]
 | `render_script` | 文字列 | ○ | スクリプト名を保持するフィールド（下記の注意を参照） |
 | `tags` | 文字列の配列 | ― | 種別の分類タグ。省略時は空 |
 | `accepts` | 文字列の配列 | ― | どの素材を受け付けるかの判別式（下記）。省略時は空で、素材からは選ばれません |
+| `score` | 整数 | ― | 判別の優先スコア。複数の kind が素材を受け付けたとき大きい方が勝ちます。省略時は 0 |
 
 ### 素材判別（`accepts`）
 
@@ -236,19 +237,21 @@ accepts = ["video/*", "#animated", "#has-video-stream"]
 - 拡張子: `.png`
 - probe 由来タグ: `#animated`（複数フレーム）、`#has-video-stream`（表紙画像と静止画を除く映像ストリーム）、`#has-audio-stream`
 
-タグの語彙は本体が決めており、未知のタグは読み込み時にエラーになります。複数の kind が同時に真になった場合はスコアで競ります。当たった正の原子の具体度を mime 完全一致 > `#`タグ > mime ワイルドカード > 拡張子の順に比べ、`NOT` の中身は数えません。同点の場合や、どの kind も受け付けない素材はエラーになり、黙って別の kind にはなりません。選択理由はサーバーログに出ます。
+タグの語彙は本体が決めており、未知のタグは読み込み時にエラーになります。複数の kind が同時に真になった場合は、各 kind が manifest に宣言した `score`（省略時 0）の大きい方が勝ちます。スコアはファイル定義だけで決まり、原子の種類（mime・タグ・拡張子）による重み付けはありません。同点は設定 `core:media.kind_order` の並び順（kind ID の配列で、前に書いた方が優先。設定に無い kind は後ろ）、さらに同点なら登録順（ファイル名順、ファイル内は宣言順）で決まります。どの kind も受け付けない素材はエラーになり、黙って別の kind にはなりません。選択理由はサーバーログに出ます。
 
 ```toml
 # std の例
 accepts = ["video/*", "#animated", "#has-video-stream"]   # std:video
-accepts = ["image/*", ".png", ".jpg"]                      # std:image
+score = 1   # アニメ GIF 等は image/* と #animated の両方に当たるため video を優先
+accepts = ["image/*", ".png", ".jpg"]                      # std:image（score 省略 = 0）
 accepts = ["audio/*", "#has-audio-stream AND (NOT #has-video-stream)"]  # 音声 kind の例
 ```
 
-ユーザーは設定 `core:media.kind_overrides`（式 → kind ID の表）で判別を上書きできます。上書きはスコア競合の前に評価され、当たれば確定します。設定ダイアログでは表型は読み取り専用のため、当面は `settings.toml` に手書きします。
+ユーザーは設定 `core:media.kind_overrides`（式 → kind ID の表）で判別を上書きできます。上書きは `score` 競合の前に評価され、当たれば確定します。複数の上書きが当たった場合は `core:media.kind_order` の順、次に上書きの順で決まります。設定ダイアログでは表型は読み取り専用のため、当面は `settings.toml` に手書きします。
 
 ```toml
 "core:media.kind_overrides" = { "image/gif AND #animated" = "std:image" }
+"core:media.kind_order" = ["std:image", "std:video"]
 ```
 
 > **注意**: 現在の実装では、描画はコンポーネントの capability に基づくスケジューラ経由で行われ、`render_script` は描画には使用されません。ただし TOML のフィールド自体は必須です。
