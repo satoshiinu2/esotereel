@@ -281,7 +281,7 @@ class AssetCanvasWidget : public QWidget {
         if (event->button() != Qt::LeftButton) {
             return;
         }
-        const int index = boxAt(event->position());
+        const int index = boxAt(event->pos());
         if (index < 0) {
             selectedAssetIndex = -1;
             if (assetSelected) {
@@ -378,7 +378,7 @@ class AssetCanvasWidget : public QWidget {
         if (!contextMenuRequested) {
             return;
         }
-        const int index = boxAt(event->position());
+        const int index = boxAt(event->pos());
         if (index < 0) {
             contextMenuRequested(-1, QString(), event->globalPos());
             return;
@@ -392,7 +392,7 @@ class AssetCanvasWidget : public QWidget {
     }
 
     void mouseDoubleClickEvent(QMouseEvent *event) override {
-        const int index = boxAt(event->position());
+        const int index = boxAt(event->pos());
         if (index < 0) {
             return;
         }

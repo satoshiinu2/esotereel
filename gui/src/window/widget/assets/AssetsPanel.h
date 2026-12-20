@@ -9,6 +9,7 @@
 #include "ffi/Assets.h"
 
 class QDragEnterEvent;
+class QHBoxLayout;
 class QDragLeaveEvent;
 class QDragMoveEvent;
 class QDropEvent;
@@ -70,7 +71,7 @@ class AssetsPanel : public QWidget {
     void rebuildCanvas();
     void updateButtonStates();
     // ナビゲーションバー（assets_nav 配置のアクションから作る）。
-    void buildNavBar(class QHBoxLayout *layout);
+    void buildNavBar(QHBoxLayout *layout);
     void refreshNavIcons();
     // ドロップ／新規フォルダの対象フォルダ。選択中のフォルダ、
     // 選択中アセットの所属、2Dビューの現在フォルダの順で決める。
