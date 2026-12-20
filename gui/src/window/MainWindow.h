@@ -63,6 +63,11 @@ class MainWindow : public QMainWindow {
     // 異常終了検知時に復旧一覧ダイアログを出す（main.cpp の接続時処理から）。
     void showRecoveryDialog();
 
+    // actions レジストリからツールバーとアセットナビバーを作り直す。
+    // プラグイン読み込み完了通知（bootstrap スレッド）からも呼ばれるため、
+    // 実処理はメインスレッドへキューする。
+    void reloadActionToolbars();
+
   protected:
     WindowGState windowState;
 
@@ -85,7 +90,6 @@ class MainWindow : public QMainWindow {
     void setupMenus(WidgetManager &widgetManager);
     void setupTopToolbar();
     void openPanel(const QString &panelId);
-    void reloadActionToolbars();
 
     ads::CDockManager *dockManager;
     QTimer *asyncErrorTimer;

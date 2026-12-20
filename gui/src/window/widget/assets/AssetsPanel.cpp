@@ -444,12 +444,12 @@ AssetsPanel::AssetsPanel(WindowGState &windowState, QWidget *parent)
     auto *mainLayout = new QVBoxLayout(this);
     mainLayout->setContentsMargins(4, 4, 4, 4);
 
-    auto *navRow = new QHBoxLayout();
-    navRow->setSpacing(2);
-    buildNavBar(navRow);
+    navLayout = new QHBoxLayout();
+    navLayout->setSpacing(2);
     folderLabel = new QLabel(QStringLiteral("assets/"), this);
-    navRow->addWidget(folderLabel, 1);
-    mainLayout->addLayout(navRow);
+    navLayout->addWidget(folderLabel, 1);
+    mainLayout->addLayout(navLayout);
+    buildNavBar();
 
     viewStack = new QStackedWidget(this);
 
@@ -949,15 +949,27 @@ void AssetsPanel::updateButtonStates() {
     }
 }
 
-void AssetsPanel::buildNavBar(QHBoxLayout *layout) {
+void AssetsPanel::reloadNavBar() {
+    buildNavBar();
+    updateButtonStates();
+}
+
+void AssetsPanel::buildNavBar() {
     // ボタンは actions レジストリ（assets_nav 配置）のレイアウト順。
     // std アクションはアイコン、未知のものはラベルで出す。
+    // フォルダラベルの前に並べるため、既存ボタンを消してから先頭へ挿す。
+    for (QPushButton *button : navButtons) {
+        navLayout->removeWidget(button);
+        button->deleteLater();
+    }
+    navButtons.clear();
     auto actionsResult = Actions::list(state, QStringLiteral("assets_nav"));
     if (actionsResult.isError()) {
         qWarning() << "AssetsPanel: failed to load navigation actions:"
                    << QString::fromStdString(*actionsResult.getError());
         return;
     }
+    int insertPos = 0;
     for (const ActionInfo &action : actionsResult.unwrap()) {
         auto *button = new QPushButton(this);
         button->setFlat(true);
@@ -971,7 +983,7 @@ void AssetsPanel::buildNavBar(QHBoxLayout *layout) {
         connect(button, &QPushButton::clicked, this,
                 [this, actionId]() { executeAssetAction(actionId, ActionInvocation{}); });
         navButtons.insert(actionId, button);
-        layout->addWidget(button);
+        navLayout->insertWidget(insertPos++, button);
     }
     refreshNavIcons();
 }

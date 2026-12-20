@@ -36,6 +36,10 @@ pub struct ClientCallbacks {
     pub mark_dirty_timeline: Arc<dyn Fn(TimelineId) + Send + Sync>,
     pub on_connected: Arc<dyn Fn() + Send + Sync>,
     pub on_assets_changed: Arc<dyn Fn() + Send + Sync>,
+    /// プラグイン読み込みで actions レジストリが差し替わった通知。
+    /// bootstrap スレッドから呼ばれるため、GUI 側でメインスレッドへ
+    /// キューしてツールバー等を作り直す。
+    pub on_actions_changed: Arc<dyn Fn() + Send + Sync>,
 }
 
 pub struct ClientState {
@@ -511,6 +515,9 @@ impl HostState for ClientState {
             let mut actions = self.actions.write_or_err()?;
             *actions = ActionStore::from_plugin_actions(plugin_actions, panels, action_errors);
         }
+        // GUI は bootstrap と並行して構築されるため、構築時点では
+        // レジストリが空のことがある。差し替え後に通知して作り直させる。
+        (self.gui_callbacks.on_actions_changed)();
 
         merge_result
     }

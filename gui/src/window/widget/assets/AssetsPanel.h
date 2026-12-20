@@ -57,6 +57,9 @@ class AssetsPanel : public QWidget {
 
     // 同期済みアセット表とフォルダツリーを読み直して表示を更新する。
     void reload();
+    // ナビゲーションバーのボタンを actions レジストリから作り直す。
+    // 起動直後はレジストリが空のことがあるため、後から呼べる形にする。
+    void reloadNavBar();
 
   protected:
     void dragEnterEvent(QDragEnterEvent *event) override;
@@ -71,7 +74,7 @@ class AssetsPanel : public QWidget {
     void rebuildCanvas();
     void updateButtonStates();
     // ナビゲーションバー（assets_nav 配置のアクションから作る）。
-    void buildNavBar(QHBoxLayout *layout);
+    void buildNavBar();
     void refreshNavIcons();
     // ドロップ／新規フォルダの対象フォルダ。選択中のフォルダ、
     // 選択中アセットの所属、2Dビューの現在フォルダの順で決める。
@@ -133,6 +136,7 @@ class AssetsPanel : public QWidget {
     QLabel *folderLabel;
     QLabel *emptyHintLabel;
     QPushButton *newFolderButton;
+    QHBoxLayout *navLayout = nullptr;
     QMap<QString, QPushButton *> navButtons;
     bool dropHighlighted = false;
     bool showingSearchResult = false;

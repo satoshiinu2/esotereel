@@ -375,15 +375,20 @@ void MainWindow::setupTopToolbar() {
 }
 
 void MainWindow::reloadActionToolbars() {
-    if (!timelineWidget) {
-        return;
-    }
-    timelineWidget->toolbar->loadActions(windowState, QStringLiteral("timeline_toolbar"),
-                                         *timelineWidget->canvas);
-    if (topToolbar) {
-        topToolbar->loadActions(windowState, QStringLiteral("top_toolbar"),
-                                *timelineWidget->canvas);
-    }
+    QTimer::singleShot(0, this, [this]() {
+        if (!timelineWidget) {
+            return;
+        }
+        timelineWidget->toolbar->loadActions(windowState, QStringLiteral("timeline_toolbar"),
+                                             *timelineWidget->canvas);
+        if (topToolbar) {
+            topToolbar->loadActions(windowState, QStringLiteral("top_toolbar"),
+                                    *timelineWidget->canvas);
+        }
+        if (assetsPanel) {
+            assetsPanel->reloadNavBar();
+        }
+    });
 }
 
 void MainWindow::openPanel(const QString &panelId) {
