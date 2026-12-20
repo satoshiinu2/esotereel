@@ -1,0 +1,9 @@
+<RCC>
+    <qresource prefix="/icons">
+        <file alias="lucide/chevron-left.svg">lucide/chevron-left.svg</file>
+        <file alias="lucide/chevron-right.svg">lucide/chevron-right.svg</file>
+        <file alias="lucide/chevron-up.svg">lucide/chevron-up.svg</file>
+        <file alias="lucide/layout-grid.svg">lucide/layout-grid.svg</file>
+        <file alias="lucide/list.svg">lucide/list.svg</file>
+    </qresource>
+</RCC>

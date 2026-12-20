@@ -62,7 +62,7 @@ else()
 endif()
 
 # Qt6 components - Wayland is platform-specific
-set(QT_COMPONENTS Widgets Network Gui Core LinguistTools Qml Quick QuickWidgets)
+set(QT_COMPONENTS Widgets Network Gui Core LinguistTools Qml Quick QuickWidgets Svg)
 
 find_package(Qt6 REQUIRED COMPONENTS ${QT_COMPONENTS})
 
@@ -164,7 +164,7 @@ if(NOT ESOTEREEL_ENABLE_GPU_PREVIEW)
         "${CMAKE_SOURCE_DIR}/gui/src/window/widget/preview/GpuRenderWorker.h"
     )
 endif()
-add_executable(esotereel_gui ${SRC_FILES})
+add_executable(esotereel_gui ${SRC_FILES} gui/icons/icons.qrc)
 
 # ライブラリリンク
 target_include_directories(esotereel_gui PRIVATE "${CMAKE_SOURCE_DIR}/${ESOTEREEL_GUI_HELPER_HEADER}" "${CMAKE_SOURCE_DIR}/gui/src")
@@ -174,6 +174,7 @@ target_link_libraries(esotereel_gui PRIVATE
     Qt6::Qml
     Qt6::Quick
     Qt6::QuickWidgets
+    Qt6::Svg
     qtadvanceddocking-qt6
     ${GUI_HLP_LINK_LIB}
 )
