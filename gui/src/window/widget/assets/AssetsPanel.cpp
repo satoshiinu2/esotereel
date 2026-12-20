@@ -8,6 +8,7 @@
 #include "window/widget/timeline/drop.h"
 
 #include <QContextMenuEvent>
+#include <QDrag>
 #include <QDebug>
 #include <QDragEnterEvent>
 #include <QDragLeaveEvent>
@@ -232,6 +233,10 @@ class AssetCanvasWidget : public QWidget {
     // 空き領域なら assetIndex = -1 かつ folder 空。
     std::function<void(int assetIndex, const QString &folder, const QPoint &globalPos)>
         contextMenuRequested;
+    // タイムラインへのドラッグ用。アセット ID と、ドラッグアウト判定に
+    // 使うスクロール表示領域をパネル側から渡す。
+    std::function<std::optional<std::array<uint8_t, 16>>(int assetIndex)> assetRefForIndex;
+    QWidget *dragOutViewport = nullptr;
 
     void setBoxes(QVector<Box> newBoxes, int selectedIndex) {
         boxes = std::move(newBoxes);
@@ -291,6 +296,7 @@ class AssetCanvasWidget : public QWidget {
             dragBoxIndex = index;
             dragOffset = event->position() - box.position;
             dragStart = event->position();
+            dragStartBoxPosition = box.position;
             dragging = false;
             if (assetSelected) {
                 assetSelected(box.assetIndex);
@@ -307,6 +313,31 @@ class AssetCanvasWidget : public QWidget {
             return;
         }
         dragging = true;
+        // 表示領域の外へ出たら、内部の自由配置ではなくタイムライン等
+        // へのドラッグ（アセット参照 MIME）に切り替える。欠落アセット
+        // はドラッグアウトしない（ツリーと同じ扱い）。
+        const Box &dragBox = boxes[dragBoxIndex];
+        if (dragOutViewport && assetRefForIndex && !dragBox.missing &&
+            !dragOutViewport->rect().contains(
+                dragOutViewport->mapFromGlobal(event->globalPosition().toPoint()))) {
+            const auto ref = assetRefForIndex(dragBox.assetIndex);
+            if (ref.has_value()) {
+                auto *mime = new QMimeData;
+                mime->setData(QString::fromLatin1(kAssetRefMimeType),
+                              QByteArray(reinterpret_cast<const char *>(ref->data()),
+                                         static_cast<qsizetype>(ref->size())));
+                auto *drag = new QDrag(this);
+                drag->setMimeData(mime);
+                // 内部配置は保存せず元の位置へ戻す。
+                boxes[dragBoxIndex].position = dragStartBoxPosition;
+                dragBoxIndex = -1;
+                dragging = false;
+                resizeToContent();
+                update();
+                drag->exec(Qt::CopyAction);
+                return;
+            }
+        }
         Box &box = boxes[dragBoxIndex];
         box.position = event->position() - dragOffset;
         box.position.setX(std::max(0.0, box.position.x()));
@@ -402,6 +433,7 @@ class AssetCanvasWidget : public QWidget {
     bool dragging = false;
     QPointF dragOffset;
     QPointF dragStart;
+    QPointF dragStartBoxPosition;
 };
 
 AssetsPanel::AssetsPanel(WindowGState &windowState, QWidget *parent)
@@ -501,6 +533,14 @@ AssetsPanel::AssetsPanel(WindowGState &windowState, QWidget *parent)
     canvas->contextMenuRequested = [this](int assetIndex, const QString &folder,
                                           const QPoint &globalPos) {
         showContextMenu(assetIndex, folder, globalPos);
+    };
+    canvas->dragOutViewport = canvasScroll->viewport();
+    canvas->assetRefForIndex =
+        [this](int assetIndex) -> std::optional<std::array<uint8_t, 16>> {
+        if (assetIndex < 0 || assetIndex >= entries.size()) {
+            return std::nullopt;
+        }
+        return entries[assetIndex].id;
     };
 
     emptyHintLabel = new QLabel(tr("Drop files here to register them as assets"), this);
