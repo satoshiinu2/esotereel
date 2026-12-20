@@ -128,6 +128,8 @@ fn undo(ctx) {
 | `ctx.layer_id()` | 対象レイヤー ID |
 | `ctx.parent_folder_id()` / `ctx.insert_index()` | レイヤー追加先の親フォルダーと挿入位置 |
 | `ctx.name()` | GUI が入力した名前 |
+| `ctx.asset_folder()` / `ctx.path()` / `ctx.dest_folder()` / `ctx.include_assets()` | アセットパネル操作の対象フォルダー、GUI が選択したパス・移動先、テンプレート保存の素材込み選択 |
+| `ctx.host_asset_nav(kind)` | アセットパネルの表示移動（`"back"` / `"forward"` / `"up"` / `"toggle_view"`）を GUI へ依頼します |
 | `ctx.actions(id)` | 他アクション（組み込み含む）を ID で実行し、戻り値を返します。再帰には深さ上限があります。権限チェックは直接実行と同じです |
 
 ### 4.1 ctx.project
@@ -152,7 +154,19 @@ fn undo(ctx) {
 
 `request_clips_move` の各要素は `#{clip_id, base_position, base_duration, new_position, new_duration, new_layer_id}`、`request_clips_resize` の各要素は `#{clip_id, left_edge, base_position, base_duration, new_position, new_duration}`、`request_clips_split` の各要素は `#{clip_id, base_position, base_duration, split_position}` のマップです。`split_position` は分割位置（絶対ティック）で、クリップの内側でなければサーバー側で拒否されます。`base_*` はクライアントが認識している現在値で、サーバー側のステールネス検出に使います。`request_add_clip` の `properties` はプロパティキー（`"std:media#media"` 形式）から値へのマップ、`drop_source_path` は unit（なし）か文字列です。`request_add_layer` / `request_add_folder` の `parent_folder_id` と `insert_index` は unit（なし）か整数です。`request_set_clip_shader_stack` の各要素は `#{shader_id, properties}` のマップで、`properties` は省略すると空になります。
 
-### 4.2 ctx.project.request_set_clip_property_value
+### 4.2 ctx.assets
+
+アセット操作は `ctx.assets.request_*` 経由で発行します（`edit` 権限が必要）。対象アセット・フォルダーは実行文脈（右クリック対象等）から引き継ぎ、スクリプトへ ID そのものは渡しません。
+
+| メソッド | 説明 |
+|----------|------|
+| `ctx.assets.request_rename_asset(name)` / `request_remove_asset()` / `request_relink_asset(path)` / `request_convert_asset_to_managed()` | 対象アセットの改名・削除・付け替え・Managed 化 |
+| `ctx.assets.request_find_missing_assets()` / `request_rescan_asset_tree()` | 欠落アセットの再発見検索（対象アセット／フォルダーがあればその範囲）、ツリー再スキャン |
+| `ctx.assets.request_create_asset_folder(name)` / `request_rename_asset_folder(new_name)` / `request_move_asset_folder(dest_parent)` / `request_delete_asset_folder()` | 対象フォルダー配下への作成、改名、移動、削除 |
+| `ctx.assets.request_save_clip_template(name, folder, include_assets)` | 選択クリップをテンプレートとして保存 |
+| `ctx.assets.request_expand_clip_template(layer_id, position)` | 対象アセット（テンプレート）を展開 |
+
+### 4.3 ctx.project.request_set_clip_property_value
 
 マニフェストの `property_write` 権限を宣言したプラグインでのみ使えます。書き込み対象は自プラグインのコンポーネントが所有するプロパティに限られ、他プラグインのプロパティを書くには `cross_plugin` 権限も必要です（権限が無い場合はエラーになります）。旧 `ctx.set_property` の直接書き込みは廃止され、このリクエスト経由でのみ書けます。実際の適用・履歴記録・変更通知はサーバー側のコマンド実行で行います。
 
@@ -241,7 +255,7 @@ placements = ["top_toolbar"]
 | `action` | 文字列 | run_script 時 ○ | 呼ぶ関数名 |
 | `script` | 文字列 | run_script 時 ○ | このアクション専用のスクリプト（1 action = 1 ファイル）。プラグインルートからの相対パス。同一プラグイン内の他 `.rhai` の関数は共通スクリプトとして呼べます |
 | `panel` | 文字列 | open_panel 時 ○ | 開くパネルのローカル ID |
-| `placements` | 文字列配列 | ○ | 配置先。`timeline_toolbar` / `top_toolbar` / `timeline_context` のいずれか。省略はエラー |
+| `placements` | 文字列配列 | ○ | 配置先。`timeline_toolbar` / `top_toolbar` / `timeline_context` / `assets_context`（アセットパネル右クリック）/ `assets_nav`（アセットパネル ナビゲーションバー）のいずれか。省略はエラー |
 | `default_key` | 文字列 | ― | 既定キー（例: `"Ctrl+Z"`, `"S"`, `"Space"`） |
 | `tooltip` | 文字列 | ― | ツールチップ。省略時は空 |
 | `icon` | 文字列 | ― | アイコンの指定（任意） |
