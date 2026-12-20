@@ -21,6 +21,9 @@ use crate::project::asset::{
     DEFAULT_ASSET_FOLDER, asset_folder_parent, hash_file_blake3, validate_asset_folder,
 };
 use crate::project::ids::AssetRef;
+use crate::project::template::{
+    is_template_assets_dir_name, is_template_file_name, template_assets_dir_name,
+};
 
 /// プロジェクトフォルダ直下のアセット実ディレクトリ名です。
 pub const ASSETS_DIR: &str = "assets";
@@ -492,7 +495,29 @@ pub fn move_asset_in_tree(
         .ok_or_else(|| anyhow::anyhow!("asset file {} has no name", source.display()))?;
     let dest_name = unique_file_name(&dest_dir, file_name);
     let dest = dest_dir.join(&dest_name);
+    // テンプレートは付属素材ディレクトリも一緒に移動する。
+    let companion = if is_template_file_name(file_name) {
+        let source_companion = source.with_file_name(template_assets_dir_name(file_name));
+        if source_companion.is_dir() {
+            let dest_companion =
+                dest_dir.join(template_assets_dir_name(&dest_name));
+            if dest_companion.exists() {
+                anyhow::bail!(
+                    "template assets folder {} already exists",
+                    dest_companion.display()
+                );
+            }
+            Some((source_companion, dest_companion))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     fs::rename(&source, &dest)?;
+    if let Some((source_companion, dest_companion)) = companion {
+        fs::rename(&source_companion, &dest_companion)?;
+    }
     let new_tree_path = join_tree_path(&dest_folder, &dest_name);
     if matches!(
         entry.source,
@@ -513,6 +538,15 @@ pub fn delete_tree_file(project_dir: &Path, entry: &AssetEntry) -> anyhow::Resul
     let path = assets_dir(project_dir).join(tree_path);
     if path.is_file() {
         fs::remove_file(&path)?;
+    }
+    // テンプレートの付属素材も一緒に消す。
+    if let Some(file_name) = path.file_name().and_then(|name| name.to_str()) {
+        if is_template_file_name(file_name) {
+            let companion = path.with_file_name(template_assets_dir_name(file_name));
+            if companion.is_dir() {
+                fs::remove_dir_all(&companion)?;
+            }
+        }
     }
     Ok(())
 }
@@ -697,6 +731,12 @@ pub fn scan_asset_tree(
                 continue;
             }
             if file_type.is_dir() {
+                // テンプレートの付属素材ディレクトリはテンプレートの
+                // 一部であり、フォルダ・アセットとして取り込まない。
+                let dir_name = item.file_name().to_string_lossy().into_owned();
+                if is_template_assets_dir_name(&dir_name) {
+                    continue;
+                }
                 if let Some(relative) = tree_rel_string(&root, &path) {
                     folders.push(relative);
                 }

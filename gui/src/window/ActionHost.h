@@ -34,6 +34,9 @@ class ActionHost {
     // レイヤー/フォルダー追加は名前入力を GUI 側で受け付けます。
     static bool promptNameIfNeeded(QWidget *parent, const QString &actionId,
                                    ActionInvocation &invocation);
+    // テンプレート保存の名前・フォルダ・素材込み選択を受け付けます。
+    static bool promptSaveTemplate(WindowGState &windowState, QWidget *parent,
+                                   ActionInvocation &invocation);
 };
 
 } // namespace esotereel::window

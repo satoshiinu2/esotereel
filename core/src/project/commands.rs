@@ -412,12 +412,22 @@ pub fn execute_command(
             let parent_layer_id = parent_layer_id.as_ref().copied();
             let insert_index = insert_index.as_ref().map(|x| *x as usize);
 
-            let actual_layer_id = project.insert_layer_in_timeline(
-                timeline_id,
-                parent_layer_id,
-                insert_index,
-                name.to_string(),
-            )?;
+            // ID が確定済み（Redo・一括操作）ならその ID で再挿入する。
+            let actual_layer_id = match *layer_id {
+                Some(layer_id) => project.insert_layer_with_id_in_timeline(
+                    timeline_id,
+                    layer_id,
+                    parent_layer_id,
+                    insert_index,
+                    name.to_string(),
+                )?,
+                None => project.insert_layer_in_timeline(
+                    timeline_id,
+                    parent_layer_id,
+                    insert_index,
+                    name.to_string(),
+                )?,
+            };
             // 履歴のIDを実際のIDで更新
             *layer_id = Some(actual_layer_id);
         }

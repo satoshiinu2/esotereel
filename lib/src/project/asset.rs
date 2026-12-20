@@ -327,6 +327,28 @@ impl AssetRegistry {
         })
     }
 
+    /// 指定 ID で欠落アセットを登録します（テンプレート展開で参照先が
+    /// 無い場合等）。relink で復帰できます。
+    pub fn add_missing(
+        &mut self,
+        id: AssetRef,
+        name: String,
+        previous_path: PathBuf,
+        fingerprint: Option<AssetFingerprint>,
+    ) -> anyhow::Result<AssetRef> {
+        self.add(AssetEntry {
+            id,
+            name,
+            source: AssetAvailability::Missing { previous_path },
+            fingerprint,
+            folder: default_asset_folder(),
+            tree_path: None,
+            position: None,
+            derived_missing: false,
+            size_mismatch: false,
+        })
+    }
+
     pub fn remove(&mut self, id: AssetRef) -> anyhow::Result<AssetEntry> {
         let entry = self
             .entries

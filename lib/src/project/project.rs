@@ -261,6 +261,22 @@ impl Project {
         timeline.insert_layer(&mut self.ids, name, parent, index)
     }
 
+    /// ID を指定して指定タイムラインにレイヤーを新規挿入します。
+    pub fn insert_layer_with_id_in_timeline(
+        &mut self,
+        timeline_id: TimelineId,
+        layer_id: LayerId,
+        parent: Option<LayerFolderId>,
+        index: Option<usize>,
+        name: String,
+    ) -> anyhow::Result<LayerId> {
+        let timeline = self
+            .timelines
+            .get_mut(&timeline_id)
+            .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+        Ok(timeline.insert_layer_with_id(&mut self.ids, layer_id, name, parent, index)?)
+    }
+
     pub fn insert_folder_in_timeline(
         &mut self,
         timeline_id: TimelineId,

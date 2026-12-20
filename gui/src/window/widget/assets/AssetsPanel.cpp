@@ -995,6 +995,11 @@ void AssetsPanel::showContextMenu(int assetIndex, const QString &folder,
             id == QStringLiteral("std:asset_convert_to_managed")) {
             return hasAsset;
         }
+        if (id == QStringLiteral("std:expand_clip_template")) {
+            // 展開先（レイヤー・位置）が要るため、入口はタイムライン
+            // へのドロップだけにする。
+            return false;
+        }
         if (id == QStringLiteral("std:asset_folder_rename") ||
             id == QStringLiteral("std:asset_folder_move") ||
             id == QStringLiteral("std:asset_folder_delete")) {

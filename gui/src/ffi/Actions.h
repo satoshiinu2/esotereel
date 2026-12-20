@@ -60,6 +60,8 @@ struct ActionInvocation {
     std::optional<QString> path;
     // GUI が選択を受け付けた移動先フォルダー。
     std::optional<QString> destFolder;
+    // テンプレート保存で素材を含めるかどうか。
+    std::optional<bool> includeAssets;
 };
 
 class Actions {

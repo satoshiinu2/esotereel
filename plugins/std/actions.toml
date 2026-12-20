@@ -181,3 +181,17 @@ tooltip = "Toggle View"
 action = "assets_toggle_view"
 script = "actions/assets_toggle_view.rhai"
 placements = ["assets_nav"]
+
+[[actions]]
+id = "save_clip_template"
+label = "Save Selected Clips as Template..."
+action = "save_clip_template"
+script = "actions/save_clip_template.rhai"
+placements = ["timeline_context"]
+
+[[actions]]
+id = "expand_clip_template"
+label = "Expand Template"
+action = "expand_clip_template"
+script = "actions/expand_clip_template.rhai"
+placements = ["assets_context"]

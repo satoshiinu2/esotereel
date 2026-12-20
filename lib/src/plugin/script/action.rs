@@ -37,6 +37,8 @@ pub struct ActionInvocation {
     pub path: Option<String>,
     /// GUI が選択を受け付けた移動先フォルダー（フォルダー移動等）。
     pub dest_folder: Option<String>,
+    /// テンプレート保存で素材を含めるかどうか（GUI が選択）。
+    pub include_assets: Option<bool>,
 }
 
 /// スクリプトがホスト（GUI）へ依頼する効果です。実行後に GUI が適用します。
@@ -280,6 +282,8 @@ impl PluginActionContext {
     pub fn assets(&self) -> PluginAssetContext {
         PluginAssetContext::new(
             Arc::clone(&self.packets),
+            self.timeline_id,
+            self.invocation.clip_ids.clone(),
             self.invocation.asset_id,
             self.invocation.asset_folder.clone(),
         )
@@ -412,6 +416,12 @@ pub(super) fn register_action_api(engine: &mut rhai::Engine) {
         ctx.invocation
             .path
             .clone()
+            .map(rhai::Dynamic::from)
+            .unwrap_or(rhai::Dynamic::UNIT)
+    });
+    engine.register_fn("include_assets", |ctx: &mut PluginActionContext| {
+        ctx.invocation
+            .include_assets
             .map(rhai::Dynamic::from)
             .unwrap_or(rhai::Dynamic::UNIT)
     });

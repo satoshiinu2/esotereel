@@ -1,11 +1,18 @@
 #include "ActionHost.h"
 #include "MainWindow.h"
+#include "ffi/Assets.h"
 #include "widget/timeline/TimelineCanvasWidget.h"
 
+#include <QCheckBox>
+#include <QComboBox>
 #include <QDebug>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QFileDialog>
+#include <QFormLayout>
 #include <QInputDialog>
 #include <QLineEdit>
+#include <QMessageBox>
 
 namespace esotereel::window {
 
@@ -29,6 +36,49 @@ bool ActionHost::promptNameIfNeeded(QWidget *parent, const QString &actionId,
         return false;
     }
     invocation.name = name;
+    return true;
+}
+
+bool ActionHost::promptSaveTemplate(WindowGState &windowState, QWidget *parent,
+                                    ActionInvocation &invocation) {
+    QDialog dialog(parent);
+    dialog.setWindowTitle(QStringLiteral("Save Selected Clips as Template"));
+    auto *layout = new QFormLayout(&dialog);
+    auto *nameEdit = new QLineEdit(&dialog);
+    layout->addRow(QStringLiteral("Name:"), nameEdit);
+    auto *folderCombo = new QComboBox(&dialog);
+    folderCombo->addItem(QStringLiteral("(assets root)"), QString());
+    auto foldersResult = Assets::folders(windowState.state);
+    if (!foldersResult.isError()) {
+        for (const QString &folder : foldersResult.unwrap()) {
+            folderCombo->addItem(folder, folder);
+        }
+    }
+    const int importedIndex = folderCombo->findData(QStringLiteral("imported"));
+    if (importedIndex >= 0) {
+        folderCombo->setCurrentIndex(importedIndex);
+    }
+    layout->addRow(QStringLiteral("Folder:"), folderCombo);
+    auto *includeCheck =
+        new QCheckBox(QStringLiteral("Include asset files in the template"), &dialog);
+    layout->addRow(QString(), includeCheck);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addRow(buttons);
+    if (dialog.exec() != QDialog::Accepted) {
+        return false;
+    }
+    const QString name = nameEdit->text().trimmed();
+    if (name.isEmpty() || name.contains(QLatin1Char('/')) || name.contains(QLatin1Char('\\'))) {
+        QMessageBox::warning(parent, QStringLiteral("Save Template"),
+                             QStringLiteral("Template name must not be empty or contain path "
+                                            "separators."));
+        return false;
+    }
+    invocation.name = name;
+    invocation.assetFolder = folderCombo->currentData().toString();
+    invocation.includeAssets = includeCheck->isChecked();
     return true;
 }
 
@@ -76,6 +126,17 @@ void ActionHost::applyTimelineEffect(WindowGState &windowState, TimelineCanvasWi
 
 bool ActionHost::execute(WindowGState &windowState, QWidget *parent, const QString &actionId,
                          ActionInvocation invocation, const EffectHandler &onEffect) {
+    if (actionId == QStringLiteral("std:save_clip_template") &&
+        !invocation.name.has_value()) {
+        if (invocation.clipIds.empty()) {
+            QMessageBox::information(parent, QStringLiteral("Save Template"),
+                                     QStringLiteral("Select clips to save as a template first."));
+            return false;
+        }
+        if (!promptSaveTemplate(windowState, parent, invocation)) {
+            return false;
+        }
+    }
     if (!promptNameIfNeeded(parent, actionId, invocation)) {
         return false;
     }

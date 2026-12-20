@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::{
     plugin::{PluginManifest, PluginPermission, script::action::PluginActionContext},
-    project::ids::AssetRef,
+    project::ids::{AssetRef, TimelineId},
     requests::Request,
     util::result::MutexExt,
 };
@@ -16,6 +16,8 @@ use crate::{
 #[derive(Clone)]
 pub struct PluginAssetContext {
     packets: Arc<Mutex<Vec<Request>>>,
+    timeline_id: TimelineId,
+    clip_ids: Vec<u64>,
     asset_id: Option<AssetRef>,
     asset_folder: Option<String>,
 }
@@ -23,11 +25,15 @@ pub struct PluginAssetContext {
 impl PluginAssetContext {
     pub(crate) fn new(
         packets: Arc<Mutex<Vec<Request>>>,
+        timeline_id: TimelineId,
+        clip_ids: Vec<u64>,
         asset_id: Option<AssetRef>,
         asset_folder: Option<String>,
     ) -> Self {
         Self {
             packets,
+            timeline_id,
+            clip_ids,
             asset_id,
             asset_folder,
         }
@@ -130,6 +136,41 @@ impl PluginAssetContext {
         })
     }
 
+    /// 選択クリップをテンプレートとして保存します。対象クリップと
+    /// タイムラインは実行文脈から引き継ぎます。
+    pub fn request_save_clip_template(
+        &self,
+        name: &str,
+        folder: &str,
+        include_assets: bool,
+    ) -> Result<(), Box<rhai::EvalAltResult>> {
+        if self.clip_ids.is_empty() {
+            return Err("no clips in invocation".into());
+        }
+        self.push(Request::SaveClipTemplate {
+            timeline_id: self.timeline_id,
+            clip_ids: self.clip_ids.clone(),
+            name: name.to_string(),
+            folder: folder.to_string(),
+            include_assets,
+        })
+    }
+
+    /// 文脈のアセット（テンプレート）をタイムラインへ展開します。
+    pub fn request_expand_clip_template(
+        &self,
+        layer_id: i64,
+        position: i64,
+    ) -> Result<(), Box<rhai::EvalAltResult>> {
+        let layer_id = u64::try_from(layer_id)
+            .map_err(|_| Box::<rhai::EvalAltResult>::from("layer_id must not be negative"))?;
+        self.push(Request::ExpandClipTemplate {
+            asset_id: self.require_asset()?,
+            timeline_id: self.timeline_id,
+            layer_id,
+            position,
+        })
+    }
 }
 
 /// `ctx.assets` のゲッターと `request_*` をエンジンへ登録する。
@@ -185,5 +226,17 @@ pub fn register_assets_api(engine: &mut rhai::Engine, manifest: &PluginManifest)
     engine.register_fn(
         "request_delete_asset_folder",
         |assets: &mut PluginAssetContext| assets.request_delete_asset_folder(),
+    );
+    engine.register_fn(
+        "request_save_clip_template",
+        |assets: &mut PluginAssetContext, name: &str, folder: &str, include_assets: bool| {
+            assets.request_save_clip_template(name, folder, include_assets)
+        },
+    );
+    engine.register_fn(
+        "request_expand_clip_template",
+        |assets: &mut PluginAssetContext, layer_id: i64, position: i64| {
+            assets.request_expand_clip_template(layer_id, position)
+        },
     );
 }

@@ -176,4 +176,25 @@ pub enum Request {
         asset_id: Option<AssetRef>,
         folder: Option<String>,
     },
+    /// 選択クリップをテンプレート（`.esotemplate`）として
+    /// アセットフォルダへ保存する。`include_assets` が真なら参照
+    /// アセットの実体を付属ディレクトリへコピーし、偽なら参照の
+    /// まま記録する。
+    SaveClipTemplate {
+        timeline_id: TimelineId,
+        clip_ids: Vec<u64>,
+        name: String,
+        folder: String,
+        include_assets: bool,
+    },
+    /// テンプレートアセットをタイムラインへ展開コピーする。
+    /// 相対配置（レイヤー相対・時刻相対）を保ち、`layer_id` /
+    /// `position` を基準に置く。undo は履歴1エントリ。
+    ExpandClipTemplate {
+        #[with(UuidAsBytes)]
+        asset_id: AssetRef,
+        timeline_id: TimelineId,
+        layer_id: LayerId,
+        position: TimelineTick,
+    },
 }

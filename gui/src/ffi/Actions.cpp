@@ -161,7 +161,8 @@ Result<QVector<HostEffect>> Actions::execute(ClientState *state, const QString &
         invocation.assetId.has_value(), StringView::fromQUtf8String(args.assetFolderUtf8),
         invocation.assetFolder.has_value(), StringView::fromQUtf8String(args.pathUtf8),
         invocation.path.has_value(), StringView::fromQUtf8String(args.destFolderUtf8),
-        invocation.destFolder.has_value());
+        invocation.destFolder.has_value(), invocation.includeAssets.value_or(false),
+        invocation.includeAssets.has_value());
     if (!result.is_ok) {
         return Result<QVector<HostEffect>>::err(OwnedString::intoStdString(result.value.err));
     }
@@ -186,7 +187,8 @@ Actions::executeKey(ClientState *state, const QString &key, const ActionInvocati
         invocation.assetId.has_value(), StringView::fromQUtf8String(args.assetFolderUtf8),
         invocation.assetFolder.has_value(), StringView::fromQUtf8String(args.pathUtf8),
         invocation.path.has_value(), StringView::fromQUtf8String(args.destFolderUtf8),
-        invocation.destFolder.has_value());
+        invocation.destFolder.has_value(), invocation.includeAssets.value_or(false),
+        invocation.includeAssets.has_value());
     if (!result.is_ok) {
         return Result<std::optional<QVector<HostEffect>>>::err(
             OwnedString::intoStdString(result.value.err));

@@ -33,7 +33,7 @@ use crate::{
     },
     save, settings,
     state::ServerState,
-    sync,
+    sync, templates,
 };
 
 pub fn on_request_receive(
@@ -204,6 +204,39 @@ pub fn on_request_receive(
         }
         ArchivedRequest::DeleteAssetFolder { folder } => {
             assets::handle_delete_asset_folder(state, client_id, folder);
+        }
+        ArchivedRequest::SaveClipTemplate {
+            timeline_id,
+            clip_ids,
+            name,
+            folder,
+            include_assets,
+        } => {
+            let clip_ids: Vec<u64> = deserialize_validated(clip_ids);
+            templates::handle_save_clip_template(
+                state,
+                client_id,
+                *timeline_id,
+                &clip_ids,
+                name,
+                folder,
+                *include_assets,
+            );
+        }
+        ArchivedRequest::ExpandClipTemplate {
+            asset_id,
+            timeline_id,
+            layer_id,
+            position,
+        } => {
+            templates::handle_expand_clip_template(
+                state,
+                client_id,
+                AssetRef::from_bytes(*asset_id),
+                *timeline_id,
+                *layer_id,
+                *position,
+            );
         }
         ArchivedRequest::SearchMissingAssets { asset_id, folder } => {
             let asset_id = asset_id.as_ref().map(|bytes| AssetRef::from_bytes(*bytes));

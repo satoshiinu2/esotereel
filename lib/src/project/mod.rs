@@ -40,6 +40,7 @@ pub mod layer_outline;
 pub mod project;
 pub mod save;
 pub mod size;
+pub mod template;
 pub mod timeline;
 pub mod util;
 pub mod value;
