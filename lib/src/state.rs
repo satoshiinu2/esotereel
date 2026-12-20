@@ -38,8 +38,13 @@ pub struct CommonState {
     /// プラグインごとのアクション用エンジンのキャッシュ。
     /// 値は (構築時の権限スナップショット, エンジン) で、権限が変わって
     /// いたら再構築します。
-    action_engines: RwLock<HashMap<String, (Vec<PluginPermission>, Arc<rhai::Engine>)>>,
+    action_engines: ActionEngineCache,
 }
+
+/// アクション用エンジンのキャッシュです。`ctx.actions` の再帰実行器と
+/// 共有できるよう `Arc` で持ちます。
+pub type ActionEngineCache =
+    Arc<RwLock<HashMap<String, (Vec<PluginPermission>, Arc<rhai::Engine>)>>>;
 
 impl CommonState {
     /// 新しい `CommonState` を作成します。
@@ -58,7 +63,7 @@ impl CommonState {
             dir: dirs_def,
             stream_state_map: Arc::new(DashMap::new()),
             plugin_loader,
-            action_engines: RwLock::new(HashMap::new()),
+            action_engines: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -70,8 +75,23 @@ impl CommonState {
         &self,
         plugin_id: &str,
     ) -> anyhow::Result<Arc<rhai::Engine>> {
+        Self::script_engine_from(&self.plugin_loader, &self.action_engines, plugin_id)
+    }
+
+    /// エンジンキャッシュの共有ハンドルを返します。
+    pub fn action_engine_cache(&self) -> ActionEngineCache {
+        Arc::clone(&self.action_engines)
+    }
+
+    /// ローダーとキャッシュだけからアクション用エンジンを解決します。
+    /// `ctx.actions` の再帰実行器（状態全体を持てない）が使います。
+    pub fn script_engine_from(
+        plugin_loader: &Arc<RwLock<PluginLoader>>,
+        action_engines: &ActionEngineCache,
+        plugin_id: &str,
+    ) -> anyhow::Result<Arc<rhai::Engine>> {
         let (manifest, plugin_dir) = {
-            let loader = self.plugin_loader.read_or_err()?;
+            let loader = plugin_loader.read_or_err()?;
             let manifest = loader
                 .plugin_manifest(plugin_id)
                 .cloned()
@@ -82,8 +102,7 @@ impl CommonState {
             drop(loader);
             (manifest, plugin_dir)
         };
-        if let Some(engine) = self
-            .action_engines
+        if let Some(engine) = action_engines
             .read_or_err()?
             .get(plugin_id)
             .filter(|(cached, _)| *cached == manifest.permissions)
@@ -94,7 +113,7 @@ impl CommonState {
         let mut engine = new_script_engine();
         register_fn_for(&mut engine, &plugin_dir, &manifest);
         let engine = Arc::new(engine);
-        self.action_engines.write_or_err()?.insert(
+        action_engines.write_or_err()?.insert(
             plugin_id.to_string(),
             (manifest.permissions.clone(), Arc::clone(&engine)),
         );

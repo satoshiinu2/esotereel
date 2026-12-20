@@ -7,23 +7,23 @@ use std::{
 
 use dashmap::DashMap;
 use esotereel_lib::{
+    HostRole,
     decode::streamplayer::StreamPlayer,
     dirs::Directories,
     plugin::{
-        PluginLoader, property::value::FieldValue, settings::SettingsStore, toolbar::ToolbarStore,
+        PluginLoader, action::ActionStore, property::value::FieldValue, settings::SettingsStore,
     },
     prebootstrap::PreBootstrapSettings,
     project::{
+        MediaSec, Project, TimelineTick,
         asset::AssetEntry,
         autosave::AutosaveGeneration,
         ids::{AssetRef, ResourceId, TimelineId},
         save::VersionStatus,
-        MediaSec, Project, TimelineTick,
     },
     render::video::MediaFetchCache,
     state::{CommonState, HostState},
     util::result::{LockExt, MutexExt},
-    HostRole,
 };
 
 use crate::network::ClientNetworkHandler;
@@ -61,8 +61,8 @@ pub struct ClientState {
     /// 設定ストア。読み取りが支配的で書き込みは設定変更時のみのため、
     /// ストア単位の `RwLock` で保護し、ClientState 全体のロックは持たない。
     pub settings: Arc<RwLock<SettingsStore>>,
-    /// ツールバーストア。settings と同じくストア単位の `RwLock` で保護する。
-    pub toolbar: Arc<RwLock<ToolbarStore>>,
+    /// アクションストア。settings と同じくストア単位の `RwLock` で保護する。
+    pub actions: Arc<RwLock<ActionStore>>,
 
     pub gui_callbacks: ClientCallbacks,
 
@@ -101,8 +101,7 @@ pub struct ClientState {
 
     /// 欠落アセット再発見検索の直近の結果。GUI が取り出して
     /// 候補確認ダイアログに使う（取り出すと空になる）。
-    pub asset_search_result:
-        Arc<Mutex<Option<Vec<esotereel_lib::responces::AssetSearchOutcome>>>>,
+    pub asset_search_result: Arc<Mutex<Option<Vec<esotereel_lib::responces::AssetSearchOutcome>>>>,
 
     /// サーバーが現在開いているプロジェクトフォルダ（開く／保存の
     /// 応答で更新される）。プロジェクト設定タブの編集先に使う。
@@ -167,7 +166,10 @@ impl ClientState {
 
         // 異常終了の検知: 正常終了マーカーが残っていれば前回は異常終了。
         // 検知したら今回分のマーカーを置き直す（正常終了時に消す）。
-        let session_marker = dirs_def.data_dir().ok().map(|dir| dir.join("session.marker"));
+        let session_marker = dirs_def
+            .data_dir()
+            .ok()
+            .map(|dir| dir.join("session.marker"));
         let previous_session_abnormal = session_marker
             .as_ref()
             .is_some_and(|marker| marker.exists());
@@ -179,7 +181,10 @@ impl ClientState {
                 let _ = std::fs::create_dir_all(parent);
             }
             if let Err(error) = std::fs::write(marker, b"running") {
-                log::warn!("failed to write session marker {}: {error}", marker.display());
+                log::warn!(
+                    "failed to write session marker {}: {error}",
+                    marker.display()
+                );
             }
         }
 
@@ -190,7 +195,7 @@ impl ClientState {
             last_clips_fetch: DashMap::new(),
             last_stream_fetch: DashMap::new(),
             settings: Arc::new(RwLock::new(settings)),
-            toolbar: Arc::new(RwLock::new(ToolbarStore::default())),
+            actions: Arc::new(RwLock::new(ActionStore::default())),
             media_fetch_cache: Arc::new(MediaFetchCache::default()),
             gui_callbacks,
             async_error: Arc::new(Mutex::new(None)),
@@ -265,7 +270,7 @@ impl ClientState {
                         Err(e) => log::error!("Failed to load plugins: {:?}", e),
                     }
 
-                    // Phase 3: プラグインフィールド適用（settings / toolbar の
+                    // Phase 3: プラグインフィールド適用（settings / actions の
                     // ストア単位ロックだけで行う）
                     if let Err(e) = state_arc.apply_extra_plugin_fields() {
                         log::error!("Failed to apply settings: {:?}", e);
@@ -338,7 +343,10 @@ impl ClientState {
     /// ガードの寿命を延ばす場合に一緒に保持します）。
     pub fn project_read_lock(
         &self,
-    ) -> anyhow::Result<(Arc<RwLock<Option<Project>>>, RwLockReadGuard<'_, Option<Project>>)> {
+    ) -> anyhow::Result<(
+        Arc<RwLock<Option<Project>>>,
+        RwLockReadGuard<'_, Option<Project>>,
+    )> {
         let project_arc = self.project_arc();
         let guard = self.common.project.read_or_err()?;
         Ok((project_arc, guard))
@@ -451,8 +459,8 @@ impl ClientState {
         Arc::clone(&self.settings)
     }
 
-    pub fn toolbar_arc(&self) -> Arc<RwLock<ToolbarStore>> {
-        Arc::clone(&self.toolbar)
+    pub fn actions_arc(&self) -> Arc<RwLock<ActionStore>> {
+        Arc::clone(&self.actions)
     }
 
     pub fn async_error_arc(&self) -> Arc<Mutex<Option<String>>> {
@@ -465,17 +473,19 @@ impl HostState for ClientState {
     type NetworkHandler = ClientNetworkHandler;
 
     fn apply_extra_plugin_fields(&self) -> anyhow::Result<()> {
-        let (schemas, toolbar_buttons) = {
+        let (schemas, plugin_actions, panels, action_errors) = {
             let loader = self.plugin_loader.read_or_err()?;
             (
                 loader.get_settings_schemas().to_vec(),
-                loader.get_toolbar_buttons().to_vec(),
+                loader.get_actions().to_vec(),
+                loader.get_panels().to_vec(),
+                loader.action_errors().to_vec(),
             )
         };
 
         // 先に層ファイルを読み込む。merge が失敗しても読み込みは
-        // 継続し、ツールバーの構築も行う。merge の失敗は、設定の
-        // 読み込みとツールバーの構築が済んでから呼び出し側へ返す
+        // 継続し、アクションの構築も行う。merge の失敗は、設定の
+        // 読み込みとアクションの構築が済んでから呼び出し側へ返す
         // （bootstrap がログに残す）。
         let merge_result = {
             let mut settings = self.settings.write_or_err()?;
@@ -498,9 +508,8 @@ impl HostState for ClientState {
         self.apply_logging_settings();
 
         {
-            let mut toolbar = self.toolbar.write_or_err()?;
-            *toolbar = ToolbarStore::from_plugin_buttons(toolbar_buttons);
-            toolbar.fill_missing_from_registry();
+            let mut actions = self.actions.write_or_err()?;
+            *actions = ActionStore::from_plugin_actions(plugin_actions, panels, action_errors);
         }
 
         merge_result

@@ -707,6 +707,10 @@ pub(crate) fn build_command_rejected_responses(
             .iter()
             .filter_map(|ctx| rejected("resize", ctx.clip_id, ctx.base_position, ctx.base_duration))
             .collect(),
+        CommandRequest::ClipsSplit { clips } => clips
+            .iter()
+            .filter_map(|ctx| rejected("split", ctx.clip_id, ctx.base_position, ctx.base_duration))
+            .collect(),
         _ => vec![],
     }
 }

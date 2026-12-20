@@ -62,7 +62,7 @@ else()
 endif()
 
 # Qt6 components - Wayland is platform-specific
-set(QT_COMPONENTS Widgets Network Gui Core LinguistTools)
+set(QT_COMPONENTS Widgets Network Gui Core LinguistTools Qml Quick QuickWidgets)
 
 find_package(Qt6 REQUIRED COMPONENTS ${QT_COMPONENTS})
 
@@ -171,6 +171,9 @@ target_include_directories(esotereel_gui PRIVATE "${CMAKE_SOURCE_DIR}/${ESOTEREE
 target_link_libraries(esotereel_gui PRIVATE
     Qt6::Widgets
     Qt6::Network
+    Qt6::Qml
+    Qt6::Quick
+    Qt6::QuickWidgets
     qtadvanceddocking-qt6
     ${GUI_HLP_LINK_LIB}
 )

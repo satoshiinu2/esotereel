@@ -100,19 +100,17 @@ class TimelineCanvasWidget : public QWidget {
     Timeline getTimeline(Project &project);
     void markRowsDirty();
 
-    // ツールバー(Builtinボタン)から呼ぶための薄いラッパー。
-    void addLayerAtRoot() {
-        this->addLayer(std::nullopt, std::nullopt);
-    }
-    void addFolderAtRoot() {
-        this->addFolder(std::nullopt, std::nullopt);
-    }
+    // アクションのホスト効果から呼ぶための薄いラッパー。
     void zoomBy(float_t factor) {
         this->zoom = std::clamp(this->zoom * factor, 0.1f, 10.0f);
         update();
     }
     void togglePlaybackPublic() {
         this->togglePlayback();
+    }
+    Result<void> addClipFromFile(TimelineId timelineId, TimelineTick position, uint64_t layerId,
+                                 const std::string &sourcePath) {
+        return this->commandQueue.addVideoClipAt(timelineId, position, layerId, sourcePath);
     }
 
   signals:
@@ -238,12 +236,7 @@ class TimelineCanvasWidget : public QWidget {
     void checkEdgeScroll(const QPoint &mousePos, const QRect &r);
 
     // context menu (context.cpp)
-    void buildLayerContextMenu(const Project &project, QMenu &menu, const QPoint &local);
-    void addLayer(std::optional<uint64_t> parentLayerId, std::optional<uint32_t> insertIndex);
-    void addFolder(std::optional<uint64_t> parentLayerId, std::optional<uint32_t> insertIndex);
-    void addClipFromFileAt(const QPoint &local);
     void setTimelineResolution();
-    void debugProjectLog();
     bool handleFolderLabelClick(const Project &project, const QPoint &local);
 
     // other functions (TimelineCanvasWidget.cpp)

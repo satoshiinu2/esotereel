@@ -274,5 +274,55 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             label: "Fit dropped clips to screen".to_string(),
             core_backed: false,
         },
+        SettingKeyInfo {
+            key: "core:actions.keybindings".to_string(),
+            // アクション id -> キー割り当て（空文字列で割り当て解除）。
+            // 既定キーは actions.toml 側の default_key が持ち、ここは上書きだけ。
+            scope: SettingScope::Overridable,
+            kind: FieldTypeKind::Map {
+                value_kind: Box::new(FieldTypeKind::String),
+                known_keys: None,
+            },
+            default_value: Some(FieldValue::Map(Default::default())),
+            category: vec!["Actions".to_string()],
+            label: "Action keybindings (action id -> key)".to_string(),
+            core_backed: false,
+        },
+        SettingKeyInfo {
+            key: "core:actions.layout.timeline_toolbar".to_string(),
+            // 表示するアクション id の並び。未設定なら登録順で全部表示。
+            scope: SettingScope::Overridable,
+            kind: FieldTypeKind::Array {
+                item_kind: Box::new(FieldTypeKind::String),
+            },
+            default_value: None,
+            category: vec!["Actions".to_string()],
+            label: "Action layout (timeline_toolbar)".to_string(),
+            core_backed: false,
+        },
+        SettingKeyInfo {
+            key: "core:actions.layout.top_toolbar".to_string(),
+            // 表示するアクション id の並び。未設定なら登録順で全部表示。
+            scope: SettingScope::Overridable,
+            kind: FieldTypeKind::Array {
+                item_kind: Box::new(FieldTypeKind::String),
+            },
+            default_value: None,
+            category: vec!["Actions".to_string()],
+            label: "Action layout (top_toolbar)".to_string(),
+            core_backed: false,
+        },
+        SettingKeyInfo {
+            key: "core:actions.layout.timeline_context".to_string(),
+            // 表示するアクション id の並び。未設定なら登録順で全部表示。
+            scope: SettingScope::Overridable,
+            kind: FieldTypeKind::Array {
+                item_kind: Box::new(FieldTypeKind::String),
+            },
+            default_value: None,
+            category: vec!["Actions".to_string()],
+            label: "Action layout (timeline_context)".to_string(),
+            core_backed: false,
+        },
     ]
 }

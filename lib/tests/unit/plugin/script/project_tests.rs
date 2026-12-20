@@ -97,10 +97,7 @@ fn request_set_clip_property_value_enqueues_command() {
                     value,
                 } => {
                     assert_eq!(*clip_id, 5);
-                    assert_eq!(
-                        key,
-                        &PropertyPath::parse("test:comp#volume").unwrap()
-                    );
+                    assert_eq!(key, &PropertyPath::parse("test:comp#volume").unwrap());
                     assert!(matches!(
                         value,
                         ClipBindingValue::Static(FieldValue::Int(100))
@@ -223,6 +220,30 @@ fn request_clips_resize_enqueues_command() {
 }
 
 #[test]
+fn request_clips_split_enqueues_command() {
+    let context = context();
+    let mut map = rhai::Map::new();
+    map.insert("clip_id".into(), Dynamic::from(1_i64));
+    map.insert("base_position".into(), Dynamic::from(0_i64));
+    map.insert("base_duration".into(), Dynamic::from(60_i64));
+    map.insert("split_position".into(), Dynamic::from(25_i64));
+    context
+        .project()
+        .request_clips_split(vec![Dynamic::from_map(map)])
+        .unwrap();
+    match command_of(&context.take_packets()) {
+        CommandRequest::ClipsSplit { clips } => {
+            assert_eq!(clips.len(), 1);
+            assert_eq!(clips[0].clip_id, 1);
+            assert_eq!(clips[0].base_position, 0);
+            assert_eq!(clips[0].base_duration, 60);
+            assert_eq!(clips[0].split_position, 25);
+        }
+        other => panic!("unexpected command: {other:?}"),
+    }
+}
+
+#[test]
 fn request_clips_move_rejects_negative_clip_id() {
     let context = context();
     let mut map = move_map();
@@ -252,10 +273,7 @@ fn request_clips_resize_rejects_missing_field() {
 fn request_add_clip_enqueues_command() {
     let context = context();
     let mut properties = rhai::Map::new();
-    properties.insert(
-        "test:comp#volume".into(),
-        Dynamic::from(7_i64),
-    );
+    properties.insert("test:comp#volume".into(), Dynamic::from(7_i64));
     context
         .project()
         .request_add_clip(2, 0, 60, "test:video", properties, Dynamic::UNIT)
@@ -415,10 +433,7 @@ fn request_set_clip_shader_stack_enqueues_command() {
         .project()
         .request_set_clip_shader_stack(
             5,
-            vec![
-                Dynamic::from_map(entry),
-                Dynamic::from_map(bare_entry),
-            ],
+            vec![Dynamic::from_map(entry), Dynamic::from_map(bare_entry)],
         )
         .unwrap();
     match command_of(&context.take_packets()) {
@@ -491,6 +506,7 @@ fn structural_requests_are_registered_only_with_edit_permission() {
             name: "test".to_string(),
             version: "0.0.0".to_string(),
             permissions,
+            panels: Vec::new(),
         }
     }
     fn probe(engine: &rhai::Engine) -> crate::plugin::script::CompiledScript {

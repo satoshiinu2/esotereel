@@ -109,13 +109,26 @@ fn render_frame(ctx, props) {
 
 ## 4. アクションコンテキスト（ActionContext）
 
-ツールバーボタンスクリプトとプラグイン共通スクリプトでは、描画用とは別のコンテキストが渡されます。エントリ関数は `ctx` の 1 引数で呼ばれます（標準プラグインの `buttons/undo.rhai`）。
+アクションスクリプトとプラグイン共通スクリプトでは、描画用とは別のコンテキストが渡されます。エントリ関数は `ctx` の 1 引数で呼ばれます（標準プラグインの `actions/undo.rhai`）。
 
 ```rhai
-fn toolbar_undo(ctx) {
+fn undo(ctx) {
     ctx.project.request_undo();
 }
 ```
+
+呼び出し文脈は次のメソッドで取得できます（値が無い場合は `()`）。
+
+| メソッド | 説明 |
+|----------|------|
+| `ctx.timeline_id()` | 対象タイムライン ID |
+| `ctx.tick()` | 再生位置または右クリック位置（tick） |
+| `ctx.clip_ids()` | 対象クリップ ID 群 |
+| `ctx.clips()` | 対象クリップの配置（`clip_id` / `position` / `duration` / `layer_id` のマップ配列） |
+| `ctx.layer_id()` | 対象レイヤー ID |
+| `ctx.parent_folder_id()` / `ctx.insert_index()` | レイヤー追加先の親フォルダーと挿入位置 |
+| `ctx.name()` | GUI が入力した名前 |
+| `ctx.actions(id)` | 他アクション（組み込み含む）を ID で実行し、戻り値を返します。再帰には深さ上限があります。権限チェックは直接実行と同じです |
 
 ### 4.1 ctx.project
 
@@ -129,6 +142,7 @@ fn toolbar_undo(ctx) {
 | `ctx.project.request_redo(timeline_id)` | `history` | タイムライン ID（整数）を明示する形式。負の値はエラーになります |
 | `ctx.project.request_clips_move(clips)` | `edit` | 複数クリップの移動リクエストを発行します |
 | `ctx.project.request_clips_resize(clips)` | `edit` | 複数クリップのリサイズリクエストを発行します |
+| `ctx.project.request_clips_split(clips)` | `edit` | 複数クリップの分割リクエストを発行します |
 | `ctx.project.request_add_clip(layer_id, position, duration, kind_id, properties, drop_source_path)` | `edit` | 新しいクリップの追加リクエストを発行します |
 | `ctx.project.request_add_layer(parent_folder_id, insert_index, name)` | `edit` | 新しいレイヤーの追加リクエストを発行します |
 | `ctx.project.request_add_folder(parent_folder_id, insert_index, name)` | `edit` | 新しいフォルダーの追加リクエストを発行します |
@@ -136,7 +150,7 @@ fn toolbar_undo(ctx) {
 | `ctx.project.request_set_clip_shader_stack(clip_id, stack)` | `property_write` | クリップのシェーダスタックを丸ごと差し替えるリクエストを発行します |
 | `ctx.project.request_set_timeline_resolution(width, height)` | `edit` | タイムラインの解像度を設定するリクエストを発行します。幅・高さは両方とも 0 より大きい必要があります |
 
-`request_clips_move` の各要素は `#{clip_id, base_position, base_duration, new_position, new_duration, new_layer_id}`、`request_clips_resize` の各要素は `#{clip_id, left_edge, base_position, base_duration, new_position, new_duration}` のマップです。`base_*` はクライアントが認識している現在値で、サーバー側のステールネス検出に使います。`request_add_clip` の `properties` はプロパティキー（`"std:media#media"` 形式）から値へのマップ、`drop_source_path` は unit（なし）か文字列です。`request_add_layer` / `request_add_folder` の `parent_folder_id` と `insert_index` は unit（なし）か整数です。`request_set_clip_shader_stack` の各要素は `#{shader_id, properties}` のマップで、`properties` は省略すると空になります。
+`request_clips_move` の各要素は `#{clip_id, base_position, base_duration, new_position, new_duration, new_layer_id}`、`request_clips_resize` の各要素は `#{clip_id, left_edge, base_position, base_duration, new_position, new_duration}`、`request_clips_split` の各要素は `#{clip_id, base_position, base_duration, split_position}` のマップです。`split_position` は分割位置（絶対ティック）で、クリップの内側でなければサーバー側で拒否されます。`base_*` はクライアントが認識している現在値で、サーバー側のステールネス検出に使います。`request_add_clip` の `properties` はプロパティキー（`"std:media#media"` 形式）から値へのマップ、`drop_source_path` は unit（なし）か文字列です。`request_add_layer` / `request_add_folder` の `parent_folder_id` と `insert_index` は unit（なし）か整数です。`request_set_clip_shader_stack` の各要素は `#{shader_id, properties}` のマップで、`properties` は省略すると空になります。
 
 ### 4.2 ctx.project.request_set_clip_property_value
 
@@ -163,7 +177,7 @@ ctx.project.request_set_clip_property_value(clip_id, "std:media#media/source_off
 | 権限 | 登録される `request_*` |
 |------|------------------------|
 | なし（`ctx.project` 自体は常時登録） | （なし） |
-| `edit` | `request_clips_move` / `request_clips_resize` / `request_add_clip` / `request_add_layer` / `request_add_folder` / `request_set_timeline_resolution` |
+| `edit` | `request_clips_move` / `request_clips_resize` / `request_clips_split` / `request_add_clip` / `request_add_layer` / `request_add_folder` / `request_set_timeline_resolution` |
 | `history` | `request_undo` / `request_redo` |
 | `property_write` | `request_set_clip_property_value` / `request_set_shader_stack_property_value` / `request_set_clip_shader_stack` |
 | `cross_plugin` | `property_write` 系の対象を他プラグインのプロパティまで広げます（`request_set_clip_property_value` と `request_add_clip` の発行時に所有者を検査します） |
@@ -197,29 +211,54 @@ scope = "user_only"
 - 設定値は、スコープに応じてユーザーの設定ファイルかプロジェクトフォルダの `settings.toml` に、名前空間付き ID をキーとして保存されます（`user_only` はユーザー設定のみ、`project_only` はプロジェクト設定のみ、`overridable` はどちらの層にも保存できます）
 - プラグインが読み込まれる前に設定ファイルに書かれていた値は保持され、プラグインの読み込み後に適用されます
 
-### 5.2 toolbars.toml と buttons
+### 5.2 actions.toml と actions / panels
 
-ツールバーボタンは `toolbars.toml` に `[[buttons]]` として宣言します。
+アクションは `actions.toml` に `[[actions]]` として宣言します。ツールバー・コンテキストメニュー・キー入力は、すべて同じアクション実行経路を通ります。実行場所は常にクライアントです。
 
 ```toml
-[[buttons]]
+[[actions]]
 id = "undo"
 label = "Undo"
 tooltip = "Undo"
-action = { entry = "toolbar_undo" }
-script = "buttons/undo.rhai"
+action = "undo"
+script = "actions/undo.rhai"
+placements = ["top_toolbar", "timeline_toolbar"]
+default_key = "Ctrl+Z"
+
+[[actions]]
+id = "about"
+label = "About"
+action_type = "open_panel"
+panel = "about"
+placements = ["top_toolbar"]
 ```
 
 | フィールド | 型 | 必須 | 説明 |
 |------------|------|------|------|
-| `id` | 文字列 | ○ | ボタンのローカル ID |
-| `label` | 文字列 | ○ | ボタンの表示ラベル |
-| `script` | 文字列 | ○ | このボタン専用のスクリプト。プラグインルートからの相対パス |
-| `action` | テーブル | ○ | `entry`（呼ぶ関数名、必須  |
-| `target` | 文字列 | ― | 属するツールバーの名前。省略時は `"timeline"` |
+| `id` | 文字列 | ○ | アクションのローカル ID（名前空間付き ID になります） |
+| `label` | 文字列 | ○ | 表示ラベル |
+| `action_type` | 文字列 | ― | `"run_script"`（既定）または `"open_panel"` |
+| `action` | 文字列 | run_script 時 ○ | 呼ぶ関数名 |
+| `script` | 文字列 | run_script 時 ○ | このアクション専用のスクリプト（1 action = 1 ファイル）。プラグインルートからの相対パス。同一プラグイン内の他 `.rhai` の関数は共通スクリプトとして呼べます |
+| `panel` | 文字列 | open_panel 時 ○ | 開くパネルのローカル ID |
+| `placements` | 文字列配列 | ○ | 配置先。`timeline_toolbar` / `top_toolbar` / `timeline_context` のいずれか。省略はエラー |
+| `default_key` | 文字列 | ― | 既定キー（例: `"Ctrl+Z"`, `"S"`, `"Space"`） |
 | `tooltip` | 文字列 | ― | ツールチップ。省略時は空 |
 | `icon` | 文字列 | ― | アイコンの指定（任意） |
 
-実行場所は常にクライアントです。GUI 側で、そのボタンの `script` でコンパイルされたスクリプトから `entry` 関数を実行し、スクリプトが発行したリクエストはサーバーへ送信されて処理されます。サーバー側でツールバースクリプトを実行することは廃止されました。
+不正なアクション（placements 省略・未知の配置・スクリプト欠落・コンパイル失敗など）は、そのアクションだけが無効化され、エラーとして通知されます。プラグイン全体は読み込まれます。
 
-エントリ関数は `ctx`（ActionContext）を 1 引数で受け取ります。`script` ファイルが存在しない場合、そのボタンのスクリプトは登録されず、実行時にエラーになります。
+キー割り当てと配置の表示・並び順は、設定ダイアログの Actions タブで User / Project 層ごとに編集できます（Project が User を上書き）。保存先は設定キー `core:actions.keybindings`（アクション ID → キー、空文字で無効化）と `core:actions.layout.<placement>`（表示するアクション ID の順序付きリスト）です。割り当て競合や不正なキー表記はエラーとして表示され、黙って上書きされません。
+
+QML パネルは manifest.toml の `[[panels]]` で宣言します。
+
+```toml
+[[panels]]
+id = "about"
+title = "About Esotereel"
+qml = "panels/about.qml"
+kind = "window"
+# kind = "dock" の場合は dock_position = "left" | "right" | "top" | "bottom"（既定 right）
+```
+
+パネルは単一インスタンスで、再度開くと前面化されます。スクリプトと QML の橋渡しは現時点では開く/閉じるまでです。

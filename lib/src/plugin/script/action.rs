@@ -1,11 +1,57 @@
 use std::sync::{Arc, Mutex, RwLock};
 
 use crate::{
-    plugin::property::PropertyPath,
+    plugin::{NamespacedID, property::PropertyPath},
     project::{Project, ids::TimelineId},
     requests::Request,
     util::result::{LockExt, MutexExt},
 };
+
+/// アクション実行時の文脈です。右クリック・キー・ツールバーの
+/// どの経路でも同じ形で渡します。
+#[derive(Debug, Clone, Default)]
+pub struct ActionInvocation {
+    pub timeline_id: TimelineId,
+    /// 右クリック位置または再生位置（tick）。
+    pub tick: Option<i64>,
+    /// 対象クリップ（選択中、または右クリックしたもの）。
+    pub clip_ids: Vec<u64>,
+    /// 対象レイヤー。
+    pub layer_id: Option<u64>,
+    /// レイヤー/フォルダー追加先の親フォルダー。
+    pub parent_folder_id: Option<u64>,
+    /// レイヤー/フォルダーの挿入位置。
+    pub insert_index: Option<u64>,
+    /// GUI が入力を受け付けた名前（レイヤー追加等）。無ければ None。
+    pub name: Option<String>,
+}
+
+/// スクリプトがホスト（GUI）へ依頼する効果です。実行後に GUI が適用します。
+#[derive(Debug, Clone, PartialEq)]
+pub enum HostEffect {
+    ZoomBy(f64),
+    TogglePlayback,
+    OpenPanel(NamespacedID),
+    /// ファイル選択ダイアログを開き、選んだ素材をクリップとして追加します。
+    /// 判別とアセット登録は素材あり追加経路（ドロップと同じ）に乗ります。
+    AddClipFromFile {
+        layer_id: u64,
+        position: i64,
+    },
+}
+
+/// `ctx.actions(id)` の呼び出し先です。実体は gui-lib のアクション
+/// 実行器で、権限チェックと再帰深度の管理を含みます。
+pub trait ActionInvoker: Send + Sync {
+    fn invoke(
+        &self,
+        action_id: &str,
+        ctx: &PluginActionContext,
+    ) -> Result<rhai::Dynamic, Box<rhai::EvalAltResult>>;
+}
+
+/// `ctx.actions` の再帰深度上限です。
+pub const MAX_ACTION_DEPTH: usize = 16;
 
 use super::project::PluginProjectContext;
 
@@ -13,7 +59,11 @@ use super::project::PluginProjectContext;
 pub struct PluginActionContext {
     project: Arc<RwLock<Option<Project>>>,
     pub timeline_id: TimelineId,
+    invocation: ActionInvocation,
     packets: Arc<Mutex<Vec<Request>>>,
+    effects: Arc<Mutex<Vec<HostEffect>>>,
+    invoker: Option<Arc<dyn ActionInvoker>>,
+    depth: usize,
     /// スクリプトを実行しているプラグインの ID（権限チェック用）。
     plugin_id: String,
     /// `cross_plugin` 権限の有無。他プラグイン所有のプロパティへの
@@ -29,7 +79,11 @@ impl Clone for PluginActionContext {
         Self {
             project: Arc::clone(&self.project),
             timeline_id: self.timeline_id,
+            invocation: self.invocation.clone(),
             packets: Arc::clone(&self.packets),
+            effects: Arc::clone(&self.effects),
+            invoker: self.invoker.clone(),
+            depth: self.depth,
             plugin_id: self.plugin_id.clone(),
             allow_cross_plugin: self.allow_cross_plugin,
             allow_property_read: self.allow_property_read,
@@ -48,11 +102,116 @@ impl PluginActionContext {
         Self {
             project,
             timeline_id,
+            invocation: ActionInvocation {
+                timeline_id,
+                ..ActionInvocation::default()
+            },
             packets: Arc::new(Mutex::new(Vec::new())),
+            effects: Arc::new(Mutex::new(Vec::new())),
+            invoker: None,
+            depth: 0,
             plugin_id,
             allow_cross_plugin,
             allow_property_read,
         }
+    }
+
+    pub fn with_invocation(mut self, invocation: ActionInvocation) -> Self {
+        self.timeline_id = invocation.timeline_id;
+        self.invocation = invocation;
+        self
+    }
+
+    pub fn with_invoker(mut self, invoker: Arc<dyn ActionInvoker>) -> Self {
+        self.invoker = Some(invoker);
+        self
+    }
+
+    pub fn invocation(&self) -> &ActionInvocation {
+        &self.invocation
+    }
+
+    pub fn depth(&self) -> usize {
+        self.depth
+    }
+
+    /// `ctx.actions(id)` 用に、深度を1つ進めた子コンテキストを作ります。
+    /// パケットとホスト効果の回収先は親と共有します。
+    pub fn child_for_action(
+        &self,
+        plugin_id: String,
+        allow_cross_plugin: bool,
+        allow_property_read: bool,
+    ) -> Self {
+        Self {
+            project: Arc::clone(&self.project),
+            timeline_id: self.timeline_id,
+            invocation: self.invocation.clone(),
+            packets: Arc::clone(&self.packets),
+            effects: Arc::clone(&self.effects),
+            invoker: self.invoker.clone(),
+            depth: self.depth + 1,
+            plugin_id,
+            allow_cross_plugin,
+            allow_property_read,
+        }
+    }
+
+    pub fn take_effects(&self) -> Vec<HostEffect> {
+        match self.effects.lock_or_err() {
+            Ok(mut guard) => std::mem::take(&mut *guard),
+            Err(_) => {
+                log::warn!("effects lock poisoned");
+                Vec::new()
+            }
+        }
+    }
+
+    /// open_panel アクションの実行としてパネル表示効果を積みます。
+    pub fn push_open_panel(&self, panel: NamespacedID) {
+        if let Err(error) = self.push_effect(HostEffect::OpenPanel(panel)) {
+            log::warn!("failed to queue open-panel effect: {error}");
+        }
+    }
+
+    fn push_effect(&self, effect: HostEffect) -> Result<(), Box<rhai::EvalAltResult>> {
+        match self.effects.lock_or_err() {
+            Ok(mut guard) => {
+                guard.push(effect);
+                Ok(())
+            }
+            Err(_) => Err("effects lock poisoned".into()),
+        }
+    }
+
+    /// 対象クリップの配置一覧を返します（分割の base 取得等）。
+    pub fn invocation_clips(&self) -> Result<rhai::Array, Box<rhai::EvalAltResult>> {
+        let project_guard = self
+            .project
+            .read_or_err()
+            .map_err(|_| Box::<rhai::EvalAltResult>::from("project lock poisoned"))?;
+        let project = project_guard
+            .as_ref()
+            .ok_or_else(|| Box::<rhai::EvalAltResult>::from("project not found"))?;
+        let timeline = project
+            .timeline_ref(self.timeline_id)
+            .ok_or_else(|| Box::<rhai::EvalAltResult>::from("timeline not found"))?;
+        let mut out = rhai::Array::new();
+        for clip_id in &self.invocation.clip_ids {
+            let Some(placement) = timeline.get_placement(*clip_id) else {
+                continue;
+            };
+            let mut map = rhai::Map::new();
+            map.insert("clip_id".into(), rhai::Dynamic::from(*clip_id as i64));
+            map.insert("position".into(), rhai::Dynamic::from(placement.position));
+            map.insert("duration".into(), rhai::Dynamic::from(placement.duration));
+            map.insert(
+                "layer_id".into(),
+                rhai::Dynamic::from(placement.layer_id as i64),
+            );
+            out.push(rhai::Dynamic::from_map(map));
+        }
+        Ok(out)
     }
 
     /// 書き込みリクエスト発行用のサブコンテキストを返します。
@@ -136,6 +295,94 @@ pub(super) fn register_action_api(engine: &mut rhai::Engine) {
         "get_property",
         |ctx: &mut PluginActionContext, clip_id: u64, path: &str| {
             ctx.get_clip_property(clip_id, path)
+        },
+    );
+
+    // 実行文脈の読み取り。無い値は unit を返します。
+    engine.register_fn("timeline_id", |ctx: &mut PluginActionContext| {
+        ctx.timeline_id as i64
+    });
+    engine.register_fn("tick", |ctx: &mut PluginActionContext| {
+        ctx.invocation
+            .tick
+            .map(rhai::Dynamic::from)
+            .unwrap_or(rhai::Dynamic::UNIT)
+    });
+    engine.register_fn("clip_ids", |ctx: &mut PluginActionContext| {
+        ctx.invocation
+            .clip_ids
+            .iter()
+            .map(|id| rhai::Dynamic::from(*id as i64))
+            .collect::<rhai::Array>()
+    });
+    engine.register_fn("clips", |ctx: &mut PluginActionContext| {
+        ctx.invocation_clips()
+    });
+    engine.register_fn("layer_id", |ctx: &mut PluginActionContext| {
+        ctx.invocation
+            .layer_id
+            .map(|id| rhai::Dynamic::from(id as i64))
+            .unwrap_or(rhai::Dynamic::UNIT)
+    });
+    engine.register_fn("parent_folder_id", |ctx: &mut PluginActionContext| {
+        ctx.invocation
+            .parent_folder_id
+            .map(|id| rhai::Dynamic::from(id as i64))
+            .unwrap_or(rhai::Dynamic::UNIT)
+    });
+    engine.register_fn("insert_index", |ctx: &mut PluginActionContext| {
+        ctx.invocation
+            .insert_index
+            .map(|id| rhai::Dynamic::from(id as i64))
+            .unwrap_or(rhai::Dynamic::UNIT)
+    });
+    engine.register_fn("name", |ctx: &mut PluginActionContext| {
+        ctx.invocation
+            .name
+            .clone()
+            .map(rhai::Dynamic::from)
+            .unwrap_or(rhai::Dynamic::UNIT)
+    });
+
+    // 他アクションの呼び出し（呼び出し専用、動的登録はしません）。
+    engine.register_fn(
+        "actions",
+        |ctx: &mut PluginActionContext, action_id: &str| {
+            let invoker = ctx.invoker.clone().ok_or_else(|| {
+                Box::<rhai::EvalAltResult>::from("ctx.actions is not available in this context")
+            })?;
+            if ctx.depth >= MAX_ACTION_DEPTH {
+                return Err(Box::<rhai::EvalAltResult>::from(format!(
+                    "ctx.actions recursion depth limit ({MAX_ACTION_DEPTH}) exceeded"
+                )));
+            }
+            invoker.invoke(action_id, ctx)
+        },
+    );
+
+    // ホスト（GUI）への効果依頼。適用は実行後に GUI 側で行います。
+    engine.register_fn(
+        "host_zoom_by",
+        |ctx: &mut PluginActionContext, factor: f64| ctx.push_effect(HostEffect::ZoomBy(factor)),
+    );
+    engine.register_fn("host_toggle_playback", |ctx: &mut PluginActionContext| {
+        ctx.push_effect(HostEffect::TogglePlayback)
+    });
+    engine.register_fn(
+        "host_add_clip_from_file",
+        |ctx: &mut PluginActionContext, layer_id: i64, position: i64| {
+            let layer_id = u64::try_from(layer_id)
+                .map_err(|_| Box::<rhai::EvalAltResult>::from("layer_id must not be negative"))?;
+            ctx.push_effect(HostEffect::AddClipFromFile { layer_id, position })
+        },
+    );
+    engine.register_fn(
+        "host_open_panel",
+        |ctx: &mut PluginActionContext, panel_id: &str| {
+            let panel_id = NamespacedID::parse(panel_id).map_err(|e| {
+                Box::<rhai::EvalAltResult>::from(format!("invalid panel id `{panel_id}`: {e}"))
+            })?;
+            ctx.push_effect(HostEffect::OpenPanel(panel_id))
         },
     );
 }

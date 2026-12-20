@@ -1,7 +1,7 @@
 //! プラグインシステムのモジュールです。
 //!
 //! プラグインは `manifest.toml`、`settings.toml`、`clips/`、`components/`、`shaders/`、
-//! `toolbars.toml`、`script.rhai` で構成され、`PluginLoader` によりディスクから読み込まれます。
+//! `actions.toml`、`script.rhai` で構成され、`PluginLoader` によりディスクから読み込まれます。
 //! 各プラグインは `ClipKind`（クリップ種別）、`ComponentDefinition`（コンポーネント定義）、
 //! `PropertySchema`（プロパティスキーマ）、Rhai スクリプトを登録します。
 //!
@@ -13,7 +13,6 @@
 
 use std::{
     collections::HashMap,
-    hash::{Hash, Hasher},
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, RwLock},
 };
@@ -26,6 +25,7 @@ use rkyv::{Archive, CheckBytes, bytecheck};
 use crate::{
     dirs::Directories,
     plugin::{
+        action::{ActionSpec, ActionType, PanelKind, PanelRaw, PanelSpec, ParsedActions},
         clip::{
             ClipKindStore,
             component::{
@@ -39,18 +39,17 @@ use crate::{
             ShaderDefinition, ShaderKind, ShaderRegistry, compile_and_validate, module_path_for,
             parse_shader_definition,
         },
-        toolbar::ToolbarButtonSpec,
     },
     project::clip::ClipKind,
 };
 
+pub mod action;
 pub mod clip;
 pub mod property;
 pub mod registry;
 pub mod script;
 pub mod settings;
 pub mod shader;
-pub mod toolbar;
 pub mod wasm;
 
 /// プラグインスコープ下の識別子を表す名前空間付き ID です。
@@ -204,6 +203,9 @@ pub struct PluginManifest {
     /// 要求する権限。省略時は空（何も許可されない）。
     #[serde(default)]
     pub permissions: Vec<PluginPermission>,
+    /// QML パネル宣言（`[[panels]]`）。
+    #[serde(default)]
+    pub panels: Vec<PanelRaw>,
 }
 
 impl PluginManifest {
@@ -216,7 +218,7 @@ impl PluginManifest {
 /// 読み込まれたプラグインの実体です。
 ///
 /// プラグインディレクトリからマニフェスト・設定スキーマ・クリップ種別・
-/// コンポーネント定義・シェーダ定義・ツールバーボタン・スクリプトをすべて読み込み、保持します。
+/// コンポーネント定義・シェーダ定義・アクション・スクリプトをすべて読み込み、保持します。
 /// `PluginLoader` が所有し、他モジュールからは `PluginLoader` のアクセサ経由で
 /// 間接的に参照することを前提とします。
 pub struct Plugin {
@@ -228,8 +230,11 @@ pub struct Plugin {
     pub component_scripts: HashMap<NamespacedID, CompiledScript>,
     pub shader_definitions: HashMap<NamespacedID, Arc<ShaderDefinition>>,
     pub shader_scripts: HashMap<NamespacedID, CompiledScript>,
-    pub toolbar_buttons: Vec<ToolbarButtonSpec>,
-    pub toolbar_button_scripts: HashMap<NamespacedID, CompiledScript>,
+    pub actions: Vec<ActionSpec>,
+    pub action_scripts: HashMap<NamespacedID, CompiledScript>,
+    pub panels: Vec<PanelSpec>,
+    /// 無効化された action / panel の理由です。
+    pub action_errors: Vec<String>,
     pub script: Option<CompiledScript>,
     pub dir: PathBuf,
     pub engine: rhai::Engine,
@@ -243,7 +248,7 @@ impl Plugin {
 
         let setting_schemas = Self::load_settings(&manifest, &dir.join("settings.toml"))?;
         let clip_kinds = Self::load_clip_kinds(&manifest, &dir.join("clips"))?;
-        let (component_definitions, mut component_scripts) =
+        let (component_definitions, component_scripts) =
             Self::load_components(&manifest, &dir.join("components"))?;
         let (shader_definitions, shader_scripts) = Self::load_shaders(
             &manifest,
@@ -251,24 +256,40 @@ impl Plugin {
             &component_definitions,
             &component_scripts,
         )?;
-        let toolbar_buttons = Self::load_toolbar(&manifest, &dir.join("toolbars.toml"))?;
-        let mut toolbar_button_scripts = HashMap::new();
-        for button in &toolbar_buttons {
-            let path = dir.join(&button.script);
-            if path.exists() {
+        let parsed_actions = Self::load_actions(&manifest, &dir.join("actions.toml"))?;
+        let mut action_errors = parsed_actions.errors;
+        let mut actions = Vec::new();
+        let mut action_scripts = HashMap::new();
+        for action in parsed_actions.actions {
+            if action.action_type == ActionType::RunScript {
+                let Some(script_rel) = &action.script else {
+                    action_errors.push(format!(
+                        "action `{}` disabled: script is required",
+                        action.id
+                    ));
+                    continue;
+                };
+                let path = dir.join(script_rel);
                 match CompiledScript::compile(dir, &path) {
                     Ok(compiled) => {
-                        toolbar_button_scripts.insert(button.id.clone(), compiled);
+                        action_scripts.insert(action.id.clone(), compiled);
                     }
                     Err(error) => {
-                        log::error!(
-                            "failed to compile toolbar script `{}` for plugin `{}`: {error:#}",
-                            path.display(),
-                            manifest.id
-                        );
+                        action_errors.push(format!(
+                            "action `{}` disabled: failed to compile script `{}`: {error:#}",
+                            action.id,
+                            path.display()
+                        ));
+                        continue;
                     }
                 }
             }
+            actions.push(action);
+        }
+        let (panels, panel_errors) = Self::load_panels(&manifest, dir);
+        action_errors.extend(panel_errors);
+        for error in &action_errors {
+            log::error!("plugin `{}`: {error}", manifest.id);
         }
         let script = Self::load_script(&manifest, &dir, &dir.join("script.rhai"))?;
 
@@ -289,8 +310,10 @@ impl Plugin {
             component_scripts,
             shader_definitions,
             shader_scripts,
-            toolbar_buttons,
-            toolbar_button_scripts,
+            actions,
+            action_scripts,
+            panels,
+            action_errors,
             script,
             dir: dir.to_path_buf(),
             engine,
@@ -326,24 +349,55 @@ impl Plugin {
         Ok(schema)
     }
 
-    fn load_toolbar(
+    fn load_actions(
         manifest: &PluginManifest,
-        toolbars_path: &Path,
-    ) -> anyhow::Result<Vec<ToolbarButtonSpec>> {
-        let toolbar_buttons = if toolbars_path.exists() {
-            let text = std::fs::read_to_string(&toolbars_path).with_context(|| {
-                format!(
-                    "failed to read toolbars schema at {}",
-                    toolbars_path.display()
-                )
-            })?;
-            ToolbarButtonSpec::parse_toml(&text, &manifest.id)
-                .with_context(|| format!("invalid toolbars schema for plugin `{}`", manifest.id))?
-        } else {
-            Vec::new()
-        };
+        actions_path: &Path,
+    ) -> anyhow::Result<ParsedActions> {
+        if !actions_path.exists() {
+            return Ok(ParsedActions::default());
+        }
+        let text = std::fs::read_to_string(actions_path).with_context(|| {
+            format!(
+                "failed to read actions schema at {}",
+                actions_path.display()
+            )
+        })?;
+        ActionSpec::parse_toml(&text, &manifest.id)
+            .with_context(|| format!("invalid actions schema for plugin `{}`", manifest.id))
+    }
 
-        Ok(toolbar_buttons)
+    /// manifest の `[[panels]]` を解決します。不正なパネルはその
+    /// パネルだけ無効化し、理由をエラー一覧へ残します。
+    fn load_panels(manifest: &PluginManifest, dir: &Path) -> (Vec<PanelSpec>, Vec<String>) {
+        let mut panels = Vec::new();
+        let mut errors = Vec::new();
+        for raw in &manifest.panels {
+            let resolved = (|| -> anyhow::Result<PanelSpec> {
+                let id = NamespacedID::new(&manifest.id, &raw.id)?;
+                let kind = PanelKind::parse(&raw.kind)?;
+                if let Some(position) = &raw.dock_position {
+                    if !matches!(position.as_str(), "left" | "right" | "top" | "bottom") {
+                        anyhow::bail!("unknown dock_position `{position}`");
+                    }
+                }
+                let qml_path = dir.join(&raw.qml);
+                if !qml_path.exists() {
+                    anyhow::bail!("qml file not found: {}", qml_path.display());
+                }
+                Ok(PanelSpec {
+                    id,
+                    title: raw.title.clone(),
+                    qml: qml_path.to_string_lossy().into_owned(),
+                    kind,
+                    dock_position: raw.dock_position.clone(),
+                })
+            })();
+            match resolved {
+                Ok(panel) => panels.push(panel),
+                Err(error) => errors.push(format!("panel `{}` disabled: {error:#}", raw.id)),
+            }
+        }
+        (panels, errors)
     }
 
     fn load_script(
@@ -737,7 +791,7 @@ pub struct PluginLoadedResult {
 /// 全プラグインの読み込み・インデックス構築・アクセスを管理するローダーです。
 ///
 /// `load_from_disk` で全プラグインを並列読み込みし、`rebuild_indices` で
-/// `clip_kinds`・`component_definitions`・スクリプト・スキーマ・ツールバーを
+/// `clip_kinds`・`component_definitions`・スクリプト・スキーマ・アクションを
 /// マージ・インデックス化します。
 ///
 /// ## スレッドモデル
@@ -759,9 +813,11 @@ pub struct PluginLoader {
     scripts_index: HashMap<String, CompiledScript>,
     component_scripts_index: HashMap<NamespacedID, CompiledScript>,
     shader_scripts_index: HashMap<NamespacedID, CompiledScript>,
-    toolbar_button_scripts_index: HashMap<NamespacedID, CompiledScript>,
+    action_scripts_index: HashMap<NamespacedID, CompiledScript>,
     schemas_index: Vec<PropertySchema>,
-    toolbars_index: Vec<(String, ToolbarButtonSpec)>,
+    actions_index: Vec<ActionSpec>,
+    panels_index: Vec<PanelSpec>,
+    action_errors_index: Vec<String>,
 }
 
 impl PluginLoader {
@@ -776,9 +832,11 @@ impl PluginLoader {
             scripts_index: HashMap::new(),
             component_scripts_index: HashMap::new(),
             shader_scripts_index: HashMap::new(),
-            toolbar_button_scripts_index: HashMap::new(),
+            action_scripts_index: HashMap::new(),
             schemas_index: Vec::new(),
-            toolbars_index: Vec::new(),
+            actions_index: Vec::new(),
+            panels_index: Vec::new(),
+            action_errors_index: Vec::new(),
         }
     }
 
@@ -987,10 +1045,11 @@ impl PluginLoader {
         let mut scripts_index: HashMap<String, CompiledScript> = HashMap::new();
         let mut component_scripts_index: HashMap<NamespacedID, CompiledScript> = HashMap::new();
         let mut shader_scripts_index: HashMap<NamespacedID, CompiledScript> = HashMap::new();
-        let mut toolbar_button_scripts_index: HashMap<NamespacedID, CompiledScript> =
-            HashMap::new();
+        let mut action_scripts_index: HashMap<NamespacedID, CompiledScript> = HashMap::new();
         let mut schemas_index: Vec<PropertySchema> = Vec::new();
-        let mut toolbars_index: Vec<(String, ToolbarButtonSpec)> = Vec::new();
+        let mut actions_index: Vec<ActionSpec> = Vec::new();
+        let mut panels_index: Vec<PanelSpec> = Vec::new();
+        let mut action_errors_index: Vec<String> = Vec::new();
 
         for (_, plugin) in &self.plugins {
             // scripts index (プラグイン共通 script.rhai)
@@ -1009,10 +1068,10 @@ impl PluginLoader {
                     shader_scripts_index.insert(id.clone(), script.clone());
                 }
             }
-            // ツールバーボタンごとの個別スクリプト
-            for (id, script) in &plugin.toolbar_button_scripts {
-                if !toolbar_button_scripts_index.contains_key(id) {
-                    toolbar_button_scripts_index.insert(id.clone(), script.clone());
+            // アクションごとの個別スクリプト
+            for (id, script) in &plugin.action_scripts {
+                if !action_scripts_index.contains_key(id) {
+                    action_scripts_index.insert(id.clone(), script.clone());
                 }
             }
 
@@ -1021,10 +1080,9 @@ impl PluginLoader {
                 schemas_index.push(schema.clone());
             }
 
-            // toolbars index
-            for button in plugin.toolbar_buttons.iter() {
-                toolbars_index.push((plugin.manifest.id.clone(), button.clone()));
-            }
+            actions_index.extend(plugin.actions.iter().cloned());
+            panels_index.extend(plugin.panels.iter().cloned());
+            action_errors_index.extend(plugin.action_errors.iter().cloned());
         }
 
         // 全部成功した場合にだけ、現在のインデックスと差し替える
@@ -1034,19 +1092,21 @@ impl PluginLoader {
         self.scripts_index = scripts_index;
         self.component_scripts_index = component_scripts_index;
         self.shader_scripts_index = shader_scripts_index;
-        self.toolbar_button_scripts_index = toolbar_button_scripts_index;
+        self.action_scripts_index = action_scripts_index;
         self.schemas_index = schemas_index;
-        self.toolbars_index = toolbars_index;
+        self.actions_index = actions_index;
+        self.panels_index = panels_index;
+        self.action_errors_index = action_errors_index;
         if let Ok(mut cache) = self.resolved_definitions.write() {
             cache.clear();
         }
 
         log::info!(
-            "Plugin indices rebuilt: clip_kinds={}, scripts={}, schemas={}, toolbars={}, shaders={}",
+            "Plugin indices rebuilt: clip_kinds={}, scripts={}, schemas={}, actions={}, shaders={}",
             self.clip_kinds.registry.iter().count(),
             self.scripts_index.len(),
             self.schemas_index.len(),
-            self.toolbars_index.len(),
+            self.actions_index.len(),
             self.shader_registry.len()
         );
         if self.clip_kinds.registry.iter().count() == 0 {
@@ -1133,9 +1193,19 @@ impl PluginLoader {
         self.schemas_index.clone()
     }
 
-    /// 全ツールバーボタン仕様のコピーを返します。
-    pub fn collect_all_toolbars(&self) -> Vec<(String, ToolbarButtonSpec)> {
-        self.toolbars_index.clone()
+    /// 全アクション仕様のコピーを返します。
+    pub fn collect_all_actions(&self) -> Vec<ActionSpec> {
+        self.actions_index.clone()
+    }
+
+    /// 全パネル仕様のコピーを返します。
+    pub fn collect_all_panels(&self) -> Vec<PanelSpec> {
+        self.panels_index.clone()
+    }
+
+    /// 無効化された action / panel の理由一覧を返します。
+    pub fn action_errors(&self) -> &[String] {
+        &self.action_errors_index
     }
 
     // ホットパス用の直接アクセスメソッド
@@ -1249,9 +1319,14 @@ impl PluginLoader {
         &self.schemas_index
     }
 
-    /// 全ツールバーボタン仕様へのスライス参照を返します。
-    pub fn get_toolbar_buttons(&self) -> &[(String, ToolbarButtonSpec)] {
-        &self.toolbars_index
+    /// 全アクション仕様へのスライス参照を返します。
+    pub fn get_actions(&self) -> &[ActionSpec] {
+        &self.actions_index
+    }
+
+    /// 全パネル仕様へのスライス参照を返します。
+    pub fn get_panels(&self) -> &[PanelSpec] {
+        &self.panels_index
     }
 
     /// プラグイン共通の Rhai スクリプトを返します。
@@ -1269,9 +1344,9 @@ impl PluginLoader {
         self.shader_scripts_index.get(id)
     }
 
-    /// ツールバーボタンごとの個別 Rhai スクリプトを返します。
-    pub fn get_toolbar_button_script(&self, id: &NamespacedID) -> Option<&CompiledScript> {
-        self.toolbar_button_scripts_index.get(id)
+    /// アクションごとの個別 Rhai スクリプトを返します。
+    pub fn get_action_script(&self, id: &NamespacedID) -> Option<&CompiledScript> {
+        self.action_scripts_index.get(id)
     }
 
     /// プラグイン共通スクリプトの関数を呼び出します。

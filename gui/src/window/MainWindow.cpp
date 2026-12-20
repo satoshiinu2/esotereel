@@ -4,6 +4,7 @@
 #include "dialog/project/RecoveryDialog.h"
 #include "dialog/settings/SettingsDialog.h"
 #include "esotereel_gui_helper.h"
+#include "ffi/Actions.h"
 #include "ffi/ProjectFiles.h"
 #include "ffi/Requests.h"
 #include "ffi/project/CommandQueue.h"
@@ -13,6 +14,7 @@
 #include "widget/preview/GpuPreviewWidget.h"
 #endif
 #include "widget/timeline/TimelineCanvasWidget.h"
+#include "widget/timeline/ActionToolbarWidget.h"
 #include "widget/timeline/TimelineWidget.h"
 #include <DockAreaWidget.h>
 #include <DockManager.h>
@@ -27,6 +29,10 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QQuickWidget>
+#include <QToolBar>
+#include <QUrl>
+#include <QVBoxLayout>
 #include <QStatusBar>
 #include <QTimer>
 #include <QVector3D>
@@ -178,6 +184,7 @@ MainWindow::MainWindow(ClientState &network, QWidget *parent) : QMainWindow(pare
 
     WidgetManager widgetManager(dockManager);
     setupWidgets(widgetManager);
+    setupTopToolbar();
     setupConnections();
     setupMenus(widgetManager);
 
@@ -211,6 +218,7 @@ void MainWindow::refreshAssets() {
 void MainWindow::openSettingsDialog() {
     dialog::SettingsDialog settingsDialog(windowState, this);
     settingsDialog.exec();
+    reloadActionToolbars();
     // 画質設定が変わっていたらプレビューの描画サイズを作り直す。
     if (previewWidget) {
         previewWidget->refreshPreviewQuality();
@@ -344,6 +352,96 @@ void MainWindow::saveProjectAs() {
         overwrite = true;
     }
     windowState.state->requests().saveProjectAs(dir, overwrite);
+}
+
+void MainWindow::setupTopToolbar() {
+    windowState.openPanel = [this](const QString &panelId) { openPanel(panelId); };
+    auto *bar = new QToolBar(this);
+    bar->setMovable(false);
+    topToolbar = new ActionToolbarWidget(bar);
+    bar->addWidget(topToolbar);
+    addToolBar(Qt::TopToolBarArea, bar);
+    if (timelineWidget) {
+        topToolbar->loadActions(windowState, QStringLiteral("top_toolbar"),
+                                *timelineWidget->canvas);
+    }
+    auto errors = Actions::errors(windowState.state);
+    if (errors.isOk()) {
+        for (const QString &error : errors.unwrap()) {
+            qWarning() << "MainWindow: disabled action/panel:" << error;
+            statusBar()->showMessage(error, 10000);
+        }
+    }
+}
+
+void MainWindow::reloadActionToolbars() {
+    if (!timelineWidget) {
+        return;
+    }
+    timelineWidget->toolbar->loadActions(windowState, QStringLiteral("timeline_toolbar"),
+                                         *timelineWidget->canvas);
+    if (topToolbar) {
+        topToolbar->loadActions(windowState, QStringLiteral("top_toolbar"),
+                                *timelineWidget->canvas);
+    }
+}
+
+void MainWindow::openPanel(const QString &panelId) {
+    if (QWidget *existing = openPanels.value(panelId, nullptr)) {
+        existing->show();
+        existing->raise();
+        existing->activateWindow();
+        return;
+    }
+    auto panels = Actions::panels(windowState.state);
+    if (panels.isError()) {
+        qWarning() << "MainWindow: failed to list panels:"
+                   << QString::fromStdString(*panels.getError());
+        return;
+    }
+    for (const PanelInfo &panel : panels.unwrap()) {
+        if (panel.id != panelId) {
+            continue;
+        }
+        auto *quick = new QQuickWidget();
+        quick->setResizeMode(QQuickWidget::SizeRootObjectToView);
+        quick->setSource(QUrl::fromLocalFile(panel.qmlPath));
+        if (quick->status() == QQuickWidget::Error) {
+            qWarning() << "MainWindow: QML panel" << panelId << "failed to load:"
+                       << quick->errors();
+            delete quick;
+            return;
+        }
+        if (panel.kind == QStringLiteral("dock")) {
+            ads::DockWidgetArea area = ads::RightDockWidgetArea;
+            if (panel.dockPosition == QStringLiteral("left")) {
+                area = ads::LeftDockWidgetArea;
+            } else if (panel.dockPosition == QStringLiteral("top")) {
+                area = ads::TopDockWidgetArea;
+            } else if (panel.dockPosition == QStringLiteral("bottom")) {
+                area = ads::BottomDockWidgetArea;
+            }
+            auto *dock = new ads::CDockWidget(dockManager, panel.title);
+            dock->setWidget(quick);
+            dockManager->addDockWidget(area, dock);
+            openPanels.insert(panelId, dock);
+            connect(dock, &QObject::destroyed, this,
+                    [this, panelId]() { openPanels.remove(panelId); });
+        } else {
+            auto *dialog = new QDialog(this);
+            dialog->setWindowTitle(panel.title);
+            auto *layout = new QVBoxLayout(dialog);
+            layout->setContentsMargins(0, 0, 0, 0);
+            layout->addWidget(quick);
+            dialog->resize(420, 300);
+            openPanels.insert(panelId, dialog);
+            connect(dialog, &QObject::destroyed, this,
+                    [this, panelId]() { openPanels.remove(panelId); });
+            dialog->show();
+        }
+        return;
+    }
+    qWarning() << "MainWindow: panel not found:" << panelId;
 }
 
 void MainWindow::checkAsyncError() {

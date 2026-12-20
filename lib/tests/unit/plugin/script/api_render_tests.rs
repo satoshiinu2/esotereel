@@ -308,6 +308,7 @@ fn media_api_is_registered_only_with_media_permission() {
         name: "test".to_string(),
         version: "0.0.0".to_string(),
         permissions: vec![],
+        panels: Vec::new(),
     };
     register_render_api(&mut denied_engine, &denied_manifest);
     let script = compile_probe(&denied_engine);
@@ -324,10 +325,15 @@ fn media_api_is_registered_only_with_media_permission() {
         name: "test".to_string(),
         version: "0.0.0".to_string(),
         permissions: vec![PluginPermission::Media],
+        panels: Vec::new(),
     };
     register_render_api(&mut allowed_engine, &allowed_manifest);
     let script = compile_probe(&allowed_engine);
-    let allowed = script.call::<i64>(&allowed_engine, "probe", (make_context(), uuid::Uuid::nil()));
+    let allowed = script.call::<i64>(
+        &allowed_engine,
+        "probe",
+        (make_context(), uuid::Uuid::nil()),
+    );
     assert_eq!(allowed.unwrap(), -1);
 }
 
