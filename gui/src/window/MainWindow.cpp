@@ -8,6 +8,7 @@
 #include "ffi/ProjectFiles.h"
 #include "ffi/Requests.h"
 #include "ffi/project/CommandQueue.h"
+#include "theme/ThemeSettings.h"
 #include "widget/assets/AssetsPanel.h"
 #include "widget/clip_property/ClipPropertiesPanel.h"
 #ifdef ESOTEREEL_ENABLE_GPU_PREVIEW
@@ -219,6 +220,8 @@ void MainWindow::openSettingsDialog() {
     dialog::SettingsDialog settingsDialog(windowState, this);
     settingsDialog.exec();
     reloadActionToolbars();
+    // テーマ設定が変わっていたら再起動なしで適用し直す。
+    theme::applyThemeFromSettings(windowState.state);
     // 画質設定が変わっていたらプレビューの描画サイズを作り直す。
     if (previewWidget) {
         previewWidget->refreshPreviewQuality();

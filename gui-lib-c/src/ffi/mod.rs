@@ -19,6 +19,7 @@ pub mod result;
 pub mod settings;
 pub mod state;
 pub mod stringview;
+pub mod theme;
 pub mod wgpuutil;
 
 pub type OnServerReadyFn = extern "C" fn(bool);

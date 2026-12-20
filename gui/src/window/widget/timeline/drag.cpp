@@ -4,6 +4,7 @@
 #include "ffi/project/Clip.h"
 #include "ffi/project/CommandQueue.h"
 #include "ffi/project/Timeline.h"
+#include "theme/Theme.h"
 
 using ClipId = esotereel_gui_helper::ClipId;
 using TimelineTick = esotereel_gui_helper::TimelineTick;
@@ -177,8 +178,11 @@ void TimelineCanvasWidget::drawDragGhost(const Project &project, QPainter &p, co
 
     frameMoved = this->snapFrameMoved(timeline, frameMoved, layerMoved, this->selectedClipIds);
 
-    QColor bgColor = drag->isWrong ? QColor(180, 70, 70, 180) : QColor(70, 130, 180, 180);
-    QColor strokeColor = drag->isWrong ? QColor(255, 120, 120) : QColor(150, 200, 255);
+    QColor bgColor = drag->isWrong ? theme::Theme::instance().color(QStringLiteral("timeline.dragWrong"))
+                                   : theme::Theme::instance().color(QStringLiteral("timeline.clipGhost"));
+    QColor strokeColor = drag->isWrong
+                             ? theme::Theme::instance().color(QStringLiteral("timeline.dragWrongBorder"))
+                             : theme::Theme::instance().color(QStringLiteral("timeline.clipSelectedBorder"));
 
     for (ClipId clipId : this->selectedClipIds) {
         if (!this->cachedRows) {

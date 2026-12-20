@@ -1,0 +1,28 @@
+name = "Dark"
+type = "dark"
+
+# Base tokens: the ones a theme author normally edits. Every semantic
+# token below derives from these while it stays "auto".
+[colors]
+background = "#1e1e1e"
+surface = "#252526"
+foreground = "#cccccc"
+muted = "#6e6e6e"
+accent = "#007acc"
+error = "#f44747"
+
+# Semantic tokens: "auto" (or omitting the key) derives the color from the
+# base tokens in code; a hex value pins that token. See README.md.
+[colors.timeline]
+clip = "auto"
+clipBorder = "auto"
+clipSelected = "auto"
+clipSelectedBorder = "auto"
+clipDragging = "auto"
+clipDraggingBorder = "auto"
+clipGhost = "auto"
+selection = "auto"
+selectionBorder = "auto"
+playhead = "auto"
+dragWrong = "auto"
+dragWrongBorder = "auto"

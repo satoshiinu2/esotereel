@@ -7,7 +7,7 @@
 //!
 //! 値はクリッププロパティと同じ `CFieldValue` で受け渡しします。
 //! `core:log.level`／`core:log.filters` は層ファイルではなく
-//! PreBootstrapSettings で永続化します（`core_backed`）。
+//! PreBootstrapSettings で永続化します（`prebootstraped`）。
 //!
 //! 実装は `esotereel_gui_lib::settings`（`ClientState` のメソッド）に
 //! あり、ここは C 構造体への詰め替えだけを行います。

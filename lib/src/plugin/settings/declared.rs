@@ -38,6 +38,8 @@ pub const LOG_LEVEL: NamespacedID = namespaced_id!(CORE_NAMESPACE, "log.level");
 
 pub const LOG_FILTERS: NamespacedID = namespaced_id!(CORE_NAMESPACE, "log.filters");
 
+pub const UI_THEME: NamespacedID = namespaced_id!(CORE_NAMESPACE, "ui.theme");
+
 pub const CLIP_DROP_FIT_TO_SCREEN: NamespacedID =
     namespaced_id!(CORE_NAMESPACE, "clip.drop_fit_to_screen");
 
@@ -215,6 +217,17 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             prebootstraped: true,
         },
         SettingKeyInfo {
+            // テーマ選択は起動前に読む必要があるため、層ファイルではなく
+            // PreBootstrapSettings（prebootstrap.toml）で永続化する。
+            key: UI_THEME,
+            scope: SettingScope::UserOnly,
+            kind: theme_kind(),
+            default_value: Some(FieldValue::Enum("System".to_string())),
+            category: vec!["Core".to_string(), "Appearance".to_string()],
+            label: "Theme".to_string(),
+            prebootstraped: true,
+        },
+        SettingKeyInfo {
             key: CLIP_DROP_FIT_TO_SCREEN,
             scope: SettingScope::Overridable,
             kind: FieldTypeKind::Bool,
@@ -333,6 +346,15 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
 fn preview_quality_kind() -> FieldTypeKind {
     FieldTypeKind::Enum {
         options: ["Full", "Half", "Quarter"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+    }
+}
+
+fn theme_kind() -> FieldTypeKind {
+    FieldTypeKind::Enum {
+        options: ["Light", "Dark", "System"]
             .iter()
             .map(|s| s.to_string())
             .collect(),

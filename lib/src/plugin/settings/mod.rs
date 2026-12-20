@@ -8,7 +8,7 @@
 //! として読み書きします。
 //!
 //! `core:log.level`／`core:log.filters` は起動前に要るため、層ファイル
-//! ではなく PreBootstrapSettings で永続化します（`core_backed`）。
+//! ではなく PreBootstrapSettings で永続化します（`prebootstraped`）。
 //! このストアはメモリ上の値を保持し、FFI 側が prebootstrap ファイルへの
 //! 保存を行います。
 

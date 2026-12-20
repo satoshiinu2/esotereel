@@ -83,6 +83,60 @@ impl Default for LoggingSettings {
     }
 }
 
+/// UI テーマの選択です。
+///
+/// 設定ファイル（TOML）から小文字でデシリアライズされます。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeChoice {
+    /// 明るいテーマ
+    Light,
+    /// 暗いテーマ
+    Dark,
+    /// OS の配色に従う（既定値）
+    #[default]
+    System,
+}
+
+impl ThemeChoice {
+    /// 文字列から `ThemeChoice` をパースします。大文字小文字は区別しません。
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.to_ascii_lowercase().as_str() {
+            "light" => Some(Self::Light),
+            "dark" => Some(Self::Dark),
+            "system" => Some(Self::System),
+            _ => None,
+        }
+    }
+
+    /// 表示用の静的な文字列名を返します。
+    pub fn as_name(self) -> &'static str {
+        match self {
+            Self::Light => "Light",
+            Self::Dark => "Dark",
+            Self::System => "System",
+        }
+    }
+}
+
+/// UI 設定です。
+///
+/// `#[serde(default)]` を付与し、未指定のフィールドは既定値で補完されます。
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct UiSettings {
+    /// UI テーマの選択
+    pub theme: ThemeChoice,
+}
+
+impl Default for UiSettings {
+    fn default() -> Self {
+        Self {
+            theme: ThemeChoice::System,
+        }
+    }
+}
+
 /// 起動時に読み込まれる小さな設定ファイルです。
 ///
 /// 設定ファイルが存在しない場合は既定値が使用されます。
@@ -91,6 +145,8 @@ impl Default for LoggingSettings {
 pub struct PreBootstrapSettings {
     /// ログ設定
     pub logging: LoggingSettings,
+    /// UI 設定
+    pub ui: UiSettings,
 }
 
 impl PreBootstrapSettings {
@@ -116,5 +172,32 @@ impl PreBootstrapSettings {
         let text = toml::to_string_pretty(self)?;
         fs::write(path, text)
             .with_context(|| format!("failed to write prebootstrap settings {}", path.display()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn theme_choice_parses_case_insensitively() {
+        assert_eq!(ThemeChoice::parse("dark"), Some(ThemeChoice::Dark));
+        assert_eq!(ThemeChoice::parse("LIGHT"), Some(ThemeChoice::Light));
+        assert_eq!(ThemeChoice::parse("System"), Some(ThemeChoice::System));
+        assert_eq!(ThemeChoice::parse("sepia"), None);
+    }
+
+    #[test]
+    fn theme_choice_round_trips_through_prebootstrap_toml() {
+        let mut settings = PreBootstrapSettings::default();
+        settings.ui.theme = ThemeChoice::Dark;
+        let text = toml::to_string_pretty(&settings).expect("serializes");
+        let loaded: PreBootstrapSettings = toml::from_str(&text).expect("parses");
+        assert_eq!(loaded.ui.theme, ThemeChoice::Dark);
+        // 既定値は System（未指定の古い prebootstrap.toml でも読める）。
+        assert_eq!(
+            PreBootstrapSettings::default().ui.theme,
+            ThemeChoice::System
+        );
     }
 }
