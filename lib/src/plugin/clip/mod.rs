@@ -1,9 +1,6 @@
 use std::collections::HashMap;
 
-use crate::{
-    plugin::{NamespacedID, registry::PluginDefinitionRegistry},
-    project::clip::ClipKind,
-};
+use crate::{plugin::NamespacedID, project::clip::ClipKind};
 
 pub mod accepts;
 pub mod component;
@@ -16,32 +13,45 @@ pub mod parse;
 /// ここで重複チェック付きでマージします。
 #[derive(Debug, Default)]
 pub struct ClipKindRegistry {
-    inner: PluginDefinitionRegistry<NamespacedID, ClipKind>,
+    entries: HashMap<NamespacedID, ClipKind>,
+    /// 登録順（判別の同点時に使うため保持します）。
+    order: Vec<NamespacedID>,
 }
 
 impl ClipKindRegistry {
     /// 指定 ID の `ClipKind` への参照を返します。存在しなければ `None`。
     pub fn get(&self, id: &NamespacedID) -> Option<&ClipKind> {
-        self.inner.get(id)
+        self.entries.get(id)
     }
 
-    /// 全エントリへのイテレータを返します。
+    /// 全エントリへのイテレータを登録順で返します。
     pub fn iter(&self) -> impl Iterator<Item = (&NamespacedID, &ClipKind)> {
-        self.inner.iter()
+        self.order
+            .iter()
+            .filter_map(|id| self.entries.get(id).map(|kind| (id, kind)))
     }
 
     /// 指定 ID のエントリが存在するかを返します。
     pub fn contains(&self, id: &NamespacedID) -> bool {
-        self.inner.contains(id)
+        self.entries.contains_key(id)
     }
 
-    /// プラグインが宣言するクリップ種別をマージします。
+    /// プラグインが宣言するクリップ種別を宣言順にマージします。
     /// ID 衝突があればエラーとなります。
     pub fn merge_plugin_kinds(
         &mut self,
-        plugin_kinds: HashMap<NamespacedID, ClipKind>,
+        plugin_kinds: Vec<(NamespacedID, ClipKind)>,
     ) -> anyhow::Result<()> {
-        self.inner.merge(plugin_kinds)
+        for (id, _) in &plugin_kinds {
+            if self.entries.contains_key(id) {
+                anyhow::bail!("duplicate id `{id}`");
+            }
+        }
+        for (id, kind) in plugin_kinds {
+            self.order.push(id.clone());
+            self.entries.insert(id, kind);
+        }
+        Ok(())
     }
 }
 
@@ -64,7 +74,7 @@ impl ClipKindStore {
     /// プラグインが宣言するクリップ種別をマージします。
     pub fn merge_plugin_kinds(
         &mut self,
-        plugin_kinds: HashMap<NamespacedID, ClipKind>,
+        plugin_kinds: Vec<(NamespacedID, ClipKind)>,
     ) -> anyhow::Result<()> {
         self.registry.merge_plugin_kinds(plugin_kinds)
     }

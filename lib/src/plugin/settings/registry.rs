@@ -266,6 +266,19 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             core_backed: false,
         },
         SettingKeyInfo {
+            // 判別同点時の kind の並び順（kind ID の配列、前に書いた方が優先）。
+            // 設定に無い kind は設定にある kind の後ろで、さらに同点なら登録順。
+            key: "core:media.kind_order".to_string(),
+            scope: SettingScope::Overridable,
+            kind: FieldTypeKind::Array {
+                item_kind: Box::new(FieldTypeKind::String),
+            },
+            default_value: None,
+            category: vec!["Clip".to_string()],
+            label: "Media kind order".to_string(),
+            core_backed: false,
+        },
+        SettingKeyInfo {
             key: "clip.drop_fit_to_screen".to_string(),
             scope: SettingScope::Overridable,
             kind: FieldTypeKind::Bool,

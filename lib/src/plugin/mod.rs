@@ -225,7 +225,8 @@ pub struct Plugin {
     /// PluginLoaderのロック時間を減らすため　[`crate::state::script_engine_for`]　Arcで所有権の拡張
     pub manifest: Arc<PluginManifest>,
     pub setting_schemas: Vec<PropertySchema>,
-    pub clip_kinds: HashMap<NamespacedID, ClipKind>,
+    /// 宣言順（ファイル名順、ファイル内は宣言順）のクリップ種別です。
+    pub clip_kinds: Vec<(NamespacedID, ClipKind)>,
     pub component_definitions: HashMap<NamespacedID, ComponentDefinition>,
     pub component_scripts: HashMap<NamespacedID, CompiledScript>,
     pub shader_definitions: HashMap<NamespacedID, Arc<ShaderDefinition>>,
@@ -421,9 +422,9 @@ impl Plugin {
     fn load_clip_kinds(
         manifest: &PluginManifest,
         clips_dir: &Path,
-    ) -> anyhow::Result<HashMap<NamespacedID, ClipKind>> {
+    ) -> anyhow::Result<Vec<(NamespacedID, ClipKind)>> {
         if !clips_dir.exists() {
-            return Ok(HashMap::new());
+            return Ok(Vec::new());
         }
 
         let mut toml_paths: Vec<PathBuf> = std::fs::read_dir(clips_dir)
@@ -435,7 +436,7 @@ impl Plugin {
 
         toml_paths.sort();
 
-        let mut all_kinds = HashMap::new();
+        let mut all_kinds: Vec<(NamespacedID, ClipKind)> = Vec::new();
         for path in toml_paths {
             // 1ファイルの失敗でプラグイン全体を落とさない。壊れたファイルは
             // ログに残して読み飛ばす。
@@ -462,12 +463,14 @@ impl Plugin {
             };
 
             for (id, kind) in kinds {
-                if all_kinds.insert(id.clone(), kind).is_some() {
+                if all_kinds.iter().any(|(existing, _)| existing == &id) {
                     log::error!(
                         "duplicate clip kind id `{id}` across files in `{}`; keeping the first",
                         manifest.id
                     );
+                    continue;
                 }
+                all_kinds.push((id, kind));
             }
         }
 
@@ -987,17 +990,17 @@ impl PluginLoader {
         // 1段階目: 全プラグインのkindsをマージ
         // ID が衝突した場合は先勝ちとし、衝突した側だけを落とす。
         // 1つの衝突で全プラグインが使えなくなる事態を避けるため。
-        let mut merged_kinds: HashMap<NamespacedID, ClipKind> = HashMap::new();
+        let mut merged_kinds: Vec<(NamespacedID, ClipKind)> = Vec::new();
         for (_, plugin) in &self.plugins {
             for (id, kind) in &plugin.clip_kinds {
-                if merged_kinds.contains_key(id) {
+                if merged_kinds.iter().any(|(existing, _)| existing == id) {
                     log::error!(
                         "duplicate clip kind id `{id}` from plugin `{}`; keeping the first",
                         plugin.manifest.id
                     );
                     continue;
                 }
-                merged_kinds.insert(id.clone(), kind.clone());
+                merged_kinds.push((id.clone(), kind.clone()));
             }
         }
 
@@ -1303,15 +1306,22 @@ impl PluginLoader {
 
     /// 素材の事実からクリップ種別を判別します。
     ///
-    /// 各 kind の `accepts` 式を評価し、スコアで競ります。ユーザー上書き
-    /// （式文字列 → kind ID 文字列）はスコア競合の前に評価します。
-    /// 同点・不一致・上書きの不備はエラーです（辞書順では決めません）。
+    /// 各 kind の `accepts` 式を評価し、manifest 宣言の `score` で競ります。
+    /// 同点は設定上の並び順（`kind_order`）、次に登録順で決めます。
+    /// ユーザー上書き（式文字列 → kind ID 文字列）はその前に評価します。
+    /// 不一致・上書きの不備はエラーです。
     pub fn select_clip_kind(
         &self,
         facts: &crate::plugin::clip::accepts::AssetFacts,
         overrides: &[(String, String)],
+        kind_order: &[String],
     ) -> anyhow::Result<crate::plugin::clip::accepts::KindSelection> {
-        crate::plugin::clip::accepts::select_clip_kind(self.clip_kinds.iter(), facts, overrides)
+        crate::plugin::clip::accepts::select_clip_kind(
+            self.clip_kinds.iter(),
+            facts,
+            overrides,
+            kind_order,
+        )
     }
 
     /// 全設定スキーマへのスライス参照を返します。

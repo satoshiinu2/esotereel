@@ -10,11 +10,12 @@
 //! - 拡張子: `.png`
 //! - probe 由来タグ: `#animated`、`#has-video-stream`、`#has-audio-stream`
 //!
-//! 複数の kind が同時に真になった場合はスコアで競ります。真になった式について
-//! 当たった正の原子の具体度を数え、mime 完全一致 > `#`タグ >
-//! mime ワイルドカード > 拡張子の順に比べます。`NOT` の中身は数えません
-//! （「無いこと」は積極的な証拠ではないため）。同点は辞書順などで黙って
-//! 決めず、エラーとして可視化します。
+//! 複数の kind が同時に真になった場合は、manifest（`clips/*.toml`）に
+//! 宣言された `score`（省略時 0）の大きい方が勝ちます。スコアはファイル
+//! 定義だけで決まり、原子の種類による重み付けはしません。同点は設定
+//! `core:media.kind_order` の並び順（前に書いた方が優先、設定に無い kind
+//! は後ろ）、さらに同点なら登録順で決めます。どの kind も真にならない
+//! 素材はエラーとして可視化します。
 //!
 //! タグの語彙は core（このモジュール）が決めます。未知のタグはパース時点で
 //! エラーにし、typo が「常に偽」として黙殺されるのを防ぎます。
@@ -34,8 +35,7 @@ pub enum MediaTag {
     /// 複数フレームを持つ（アニメ GIF / APNG / アニメ WebP 等）。
     Animated,
     /// 表紙画像（attached_pic）と静止画ストリームを除く映像ストリームを持つ。
-    /// 静止画（PNG 等）にも付けてしまうと、タグのスコアが `image/*` の
-    /// ワイルドカードに勝って静止画が video 側へ行くため、probe 側で除く。
+    /// 静止画（PNG / JPEG 等）には付けない（probe 側で除く）。
     HasVideoStream,
     /// 音声ストリームを持つ。
     HasAudioStream,
@@ -121,16 +121,6 @@ enum Atom {
 }
 
 impl Atom {
-    /// スコアの段です。小さいほど具体的です。
-    fn tier(&self) -> usize {
-        match self {
-            Atom::MimeExact(_) => 0,
-            Atom::Tag(_) => 1,
-            Atom::MimeWildcard(_) => 2,
-            Atom::Extension(_) => 3,
-        }
-    }
-
     fn matches(&self, facts: &AssetFacts) -> bool {
         match self {
             Atom::MimeExact(mime) => facts.mime.as_deref() == Some(mime.as_str()),
@@ -154,12 +144,10 @@ impl Atom {
     }
 }
 
-/// 式が真になったときの一致情報です。スコアと比較理由（当たった原子）を持ちます。
+/// 式が真になったときの一致情報です。当たった原子の記録だけを持ち、
+/// 勝者決定には使いません（スコアは manifest 宣言、並びは設定と登録順）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcceptMatch {
-    /// 段ごとの一致数（mime 完全一致、タグ、mime ワイルドカード、拡張子）。
-    /// 辞書式に比べることで、具体度の高い段の一致が常に勝ちます。
-    counts: [u32; 4],
     /// 当たった正の原子の表記（選択理由の表示用）。
     pub matched_atoms: Vec<String>,
 }
@@ -167,46 +155,19 @@ pub struct AcceptMatch {
 impl AcceptMatch {
     fn zero() -> Self {
         Self {
-            counts: [0; 4],
             matched_atoms: Vec::new(),
         }
     }
 
     fn of_atom(atom: &Atom) -> Self {
-        let mut counts = [0; 4];
-        counts[atom.tier()] = 1;
         Self {
-            counts,
             matched_atoms: vec![atom.describe()],
         }
     }
 
     fn combine(mut self, other: AcceptMatch) -> Self {
-        for (count, other_count) in self.counts.iter_mut().zip(other.counts) {
-            *count += other_count;
-        }
         self.matched_atoms.extend(other.matched_atoms);
         self
-    }
-
-    /// スコアの要約です（同点エラーの表示用）。
-    pub fn describe_score(&self) -> String {
-        format!(
-            "exact-mime {}, tag {}, wildcard-mime {}, extension {}",
-            self.counts[0], self.counts[1], self.counts[2], self.counts[3]
-        )
-    }
-}
-
-impl Ord for AcceptMatch {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.counts.cmp(&other.counts)
-    }
-}
-
-impl PartialOrd for AcceptMatch {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
     }
 }
 
@@ -259,7 +220,7 @@ impl Node {
     fn evaluate(&self, facts: &AssetFacts) -> Option<AcceptMatch> {
         match self {
             Node::Atom(atom) => atom.matches(facts).then(|| AcceptMatch::of_atom(atom)),
-            // NOT はスコアに数えない。当たった原子も残さない。
+            // NOT は当たった原子を残さない（理由表示は正の一致だけ）。
             Node::Not(inner) => inner.evaluate(facts).is_none().then(AcceptMatch::zero),
             Node::And(left, right) => {
                 let left_match = left.evaluate(facts)?;
@@ -267,11 +228,7 @@ impl Node {
                 Some(left_match.combine(right_match))
             }
             Node::Or(left, right) => match (left.evaluate(facts), right.evaluate(facts)) {
-                (Some(left_match), Some(right_match)) => Some(if right_match > left_match {
-                    right_match
-                } else {
-                    left_match
-                }),
+                (Some(left_match), Some(right_match)) => Some(left_match.combine(right_match)),
                 (Some(only), None) | (None, Some(only)) => Some(only),
                 (None, None) => None,
             },
@@ -458,21 +415,30 @@ pub struct KindSelection {
 
 /// 事実に対して kind を選びます。
 ///
-/// ユーザー上書き（式文字列 → kind ID 文字列の列）をスコア競合の前に評価し、
-/// 当たれば確定します。複数の上書きが当たった場合は上書き同士でスコアを
-/// 比べ、同点ならエラーです。上書きが無ければ各 kind の `accepts` を評価し、
-/// 最高スコアの kind を選びます。同点・不一致はエラーです。
+/// ユーザー上書き（式文字列 → kind ID 文字列の列）を先に評価し、当たれば
+/// 確定します。複数の上書きが当たった場合は、対象 kind の `kind_order`
+/// 順、次に上書き列の順で決めます。上書きが無ければ各 kind の `accepts`
+/// を評価し、宣言 `score` が最大の kind を選びます。同点は `kind_order`
+/// の並び順（前に書いた方が優先、設定に無い kind は後ろ）、さらに同点
+/// なら登録順（`kinds` の順）で決めます。どの kind も受け付けない素材と
+/// 上書きの不備（未知の kind・不正な式）はエラーです。
 pub fn select_clip_kind<'a>(
     kinds: impl Iterator<Item = (&'a NamespacedID, &'a ClipKind)>,
     facts: &AssetFacts,
     overrides: &[(String, String)],
+    kind_order: &[String],
 ) -> anyhow::Result<KindSelection> {
     let kinds: Vec<(&NamespacedID, &ClipKind)> = kinds.collect();
+    let rank = |kind_id: &NamespacedID| {
+        kind_order
+            .iter()
+            .position(|ordered| ordered.as_str() == kind_id.full())
+            .unwrap_or(usize::MAX)
+    };
 
     if !overrides.is_empty() {
-        let mut best: Option<(AcceptMatch, NamespacedID, String)> = None;
-        let mut tied: Vec<String> = Vec::new();
-        for (source, kind_id_text) in overrides {
+        let mut hits: Vec<(usize, AcceptMatch, NamespacedID, String)> = Vec::new();
+        for (index, (source, kind_id_text)) in overrides.iter().enumerate() {
             let expr = AcceptExpr::parse(source)
                 .map_err(|error| anyhow::anyhow!("invalid kind override expression: {error:#}"))?;
             let kind_id = NamespacedID::parse(kind_id_text).map_err(|error| {
@@ -485,36 +451,12 @@ pub fn select_clip_kind<'a>(
                     "kind override `{source}` points at unknown clip kind `{kind_id_text}`"
                 );
             }
-            let Some(matched) = expr.evaluate(facts) else {
-                continue;
-            };
-            match &best {
-                None => {
-                    best = Some((matched, kind_id, source.clone()));
-                    tied.clear();
-                }
-                Some((best_match, best_kind, _)) if matched > *best_match => {
-                    best = Some((matched, kind_id, source.clone()));
-                    tied.clear();
-                }
-                Some((best_match, best_kind, _))
-                    if matched == *best_match && kind_id != *best_kind =>
-                {
-                    tied.push(kind_id.full().to_string());
-                }
-                _ => {}
+            if let Some(matched) = expr.evaluate(facts) {
+                hits.push((index, matched, kind_id, source.clone()));
             }
         }
-        if let Some((matched, kind_id, source)) = best {
-            if !tied.is_empty() {
-                anyhow::bail!(
-                    "kind overrides tie for asset ({}) at score ({}): {} vs {}",
-                    facts.describe(),
-                    matched.describe_score(),
-                    kind_id.full(),
-                    tied.join(", ")
-                );
-            }
+        hits.sort_by_key(|(index, _, kind_id, _)| (rank(kind_id), *index));
+        if let Some((_, matched, kind_id, source)) = hits.into_iter().next() {
             return Ok(KindSelection {
                 reason: format!(
                     "user override `{source}` matched [{}] for asset ({})",
@@ -526,49 +468,30 @@ pub fn select_clip_kind<'a>(
         }
     }
 
-    let mut best: Option<(AcceptMatch, &NamespacedID, &str)> = None;
-    let mut tied: Vec<String> = Vec::new();
-    for (kind_id, kind) in &kinds {
+    let mut candidates: Vec<(usize, AcceptMatch, &NamespacedID, &ClipKind, &str)> = Vec::new();
+    for (index, (kind_id, kind)) in kinds.iter().enumerate() {
         for expr in &kind.accepts {
-            let Some(matched) = expr.evaluate(facts) else {
-                continue;
-            };
-            match &best {
-                None => {
-                    best = Some((matched, kind_id, expr.source()));
-                    tied.clear();
-                }
-                Some((best_match, _, _)) if matched > *best_match => {
-                    best = Some((matched, kind_id, expr.source()));
-                    tied.clear();
-                }
-                Some((best_match, best_kind, _))
-                    if matched == *best_match && *kind_id != *best_kind =>
-                {
-                    tied.push(kind_id.full().to_string());
-                }
-                _ => {}
+            if let Some(matched) = expr.evaluate(facts) {
+                candidates.push((index, matched, kind_id, kind, expr.source()));
+                break;
             }
         }
     }
-
-    let Some((matched, kind_id, source)) = best else {
+    candidates.sort_by(|a, b| {
+        b.3.score
+            .cmp(&a.3.score)
+            .then_with(|| rank(a.2).cmp(&rank(b.2)))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    let Some((_, matched, kind_id, kind, source)) = candidates.into_iter().next() else {
         anyhow::bail!("no clip kind accepts asset ({})", facts.describe());
     };
-    if !tied.is_empty() {
-        anyhow::bail!(
-            "clip kinds tie for asset ({}) at score ({}): {} vs {}",
-            facts.describe(),
-            matched.describe_score(),
-            kind_id.full(),
-            tied.join(", ")
-        );
-    }
     Ok(KindSelection {
         reason: format!(
-            "matched [{}] in accepts `{source}` of {} for asset ({})",
+            "matched [{}] in accepts `{source}` of {} (score {}) for asset ({})",
             matched.matched_atoms.join(", "),
             kind_id.full(),
+            kind.score,
             facts.describe()
         ),
         kind_id: kind_id.clone(),
