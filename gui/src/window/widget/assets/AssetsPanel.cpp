@@ -4,6 +4,7 @@
 #include "window/FlowLayout.h"
 #include "window/widget/timeline/drop.h"
 
+#include <QContextMenuEvent>
 #include <QDragEnterEvent>
 #include <QDragLeaveEvent>
 #include <QDragMoveEvent>
@@ -13,6 +14,7 @@
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QLabel>
+#include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
 #include <QMouseEvent>
@@ -82,13 +84,29 @@ class AssetTreeWidget : public QTreeWidget {
         }
     }
 
-    QStringList mimeTypes() const override { return {QString::fromLatin1(kAssetRefMimeType)}; }
+    QStringList mimeTypes() const override {
+        return {QString::fromLatin1(kAssetRefMimeType),
+                QString::fromLatin1(kAssetFolderMimeType)};
+    }
 
     QMimeData *mimeData(const QList<QTreeWidgetItem *> &items) const override {
-        if (items.isEmpty() || !assetRefForItem) {
+        if (items.isEmpty()) {
             return nullptr;
         }
-        const auto ref = assetRefForItem(items.first());
+        QTreeWidgetItem *item = items.first();
+        if (item->data(0, kRoleKind).toInt() == kKindFolder) {
+            const QString folder = item->data(0, kRoleFolder).toString();
+            if (folder.isEmpty() || folder == QStringLiteral("imported")) {
+                return nullptr;
+            }
+            auto *mime = new QMimeData;
+            mime->setData(QString::fromLatin1(kAssetFolderMimeType), folder.toUtf8());
+            return mime;
+        }
+        if (!assetRefForItem) {
+            return nullptr;
+        }
+        const auto ref = assetRefForItem(item);
         if (!ref.has_value()) {
             return nullptr;
         }
@@ -179,6 +197,10 @@ class AssetCanvasWidget : public QWidget {
     std::function<void(int assetIndex, double x, double y)> assetPositionChanged;
     std::function<void(int assetIndex, const QString &folder)> assetDroppedOnFolder;
     std::function<void(const QString &folder)> folderOpened;
+    // 右クリック。アセットなら assetIndex、フォルダなら folder、
+    // 空き領域なら assetIndex = -1 かつ folder 空。
+    std::function<void(int assetIndex, const QString &folder, const QPoint &globalPos)>
+        contextMenuRequested;
 
     void setBoxes(QVector<Box> newBoxes, int selectedIndex) {
         boxes = std::move(newBoxes);
@@ -290,6 +312,23 @@ class AssetCanvasWidget : public QWidget {
         }
     }
 
+    void contextMenuEvent(QContextMenuEvent *event) override {
+        if (!contextMenuRequested) {
+            return;
+        }
+        const int index = boxAt(event->position());
+        if (index < 0) {
+            contextMenuRequested(-1, QString(), event->globalPos());
+            return;
+        }
+        const Box &box = boxes[index];
+        if (box.isFolder) {
+            contextMenuRequested(-1, box.folderPath, event->globalPos());
+        } else {
+            contextMenuRequested(box.assetIndex, QString(), event->globalPos());
+        }
+    }
+
     void mouseDoubleClickEvent(QMouseEvent *event) override {
         const int index = boxAt(event->position());
         if (index < 0) {
@@ -360,8 +399,12 @@ AssetsPanel::AssetsPanel(ClientState *state, QWidget *parent) : QWidget(parent),
     tree->setAcceptDrops(true);
     tree->setDragDropMode(QAbstractItemView::DragDrop);
     tree->viewport()->setAcceptDrops(true);
-    assetTree->dragEnterHandler = [this](QDragEnterEvent *event) { handleDragEnter(event); };
-    assetTree->dragMoveHandler = [this](QDragMoveEvent *event) { handleDragMove(event); };
+    assetTree->dragEnterHandler = [this](QDragEnterEvent *event) {
+        handleDragEnter(event, true);
+    };
+    assetTree->dragMoveHandler = [this](QDragMoveEvent *event) {
+        handleDragMove(event, true);
+    };
     assetTree->dragLeaveHandler = [this](QDragLeaveEvent *event) { handleDragLeave(event); };
     assetTree->dropHandler = [this](QDropEvent *event, QTreeWidgetItem *item) {
         handleDrop(event, item);
@@ -377,6 +420,21 @@ AssetsPanel::AssetsPanel(ClientState *state, QWidget *parent) : QWidget(parent),
         }
         return entries[index].id;
     };
+    tree->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(tree, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
+        QTreeWidgetItem *item = tree->itemAt(pos);
+        if (!item) {
+            showContextMenu(-1, QString(), tree->viewport()->mapToGlobal(pos));
+            return;
+        }
+        if (item->data(0, kRoleKind).toInt() == kKindFolder) {
+            showContextMenu(-1, item->data(0, kRoleFolder).toString(),
+                            tree->viewport()->mapToGlobal(pos));
+        } else {
+            showContextMenu(item->data(0, kRoleAssetIndex).toInt(), QString(),
+                            tree->viewport()->mapToGlobal(pos));
+        }
+    });
     tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     for (int column = 1; column < tree->columnCount(); ++column) {
         tree->header()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
@@ -408,6 +466,10 @@ AssetsPanel::AssetsPanel(ClientState *state, QWidget *parent) : QWidget(parent),
         this->state->requests().moveAsset(entries[assetIndex].id, folder);
     };
     canvas->folderOpened = [this](const QString &folder) { setCurrentFolder(folder); };
+    canvas->contextMenuRequested = [this](int assetIndex, const QString &folder,
+                                          const QPoint &globalPos) {
+        showContextMenu(assetIndex, folder, globalPos);
+    };
 
     emptyHintLabel = new QLabel(tr("Drop files here to register them as assets"), this);
     emptyHintLabel->setAlignment(Qt::AlignCenter);
@@ -416,22 +478,10 @@ AssetsPanel::AssetsPanel(ClientState *state, QWidget *parent) : QWidget(parent),
 
     auto *buttonLayout = new FlowLayout();
     newFolderButton = new QPushButton(tr("New Folder"));
-    rescanButton = new QPushButton(tr("Rescan"));
     viewToggleButton = new QPushButton(tr("2D View"));
     viewToggleButton->setCheckable(true);
-    renameButton = new QPushButton(tr("Rename"));
-    removeButton = new QPushButton(tr("Remove"));
-    relinkButton = new QPushButton(tr("Relink..."));
-    convertButton = new QPushButton(tr("Convert to Managed"));
-    findMissingButton = new QPushButton(tr("Find Missing..."));
     buttonLayout->addWidget(newFolderButton);
-    buttonLayout->addWidget(rescanButton);
     buttonLayout->addWidget(viewToggleButton);
-    buttonLayout->addWidget(renameButton);
-    buttonLayout->addWidget(removeButton);
-    buttonLayout->addWidget(relinkButton);
-    buttonLayout->addWidget(convertButton);
-    buttonLayout->addWidget(findMissingButton);
     mainLayout->addLayout(buttonLayout);
 
     connect(tree, &QTreeWidget::itemSelectionChanged, this, &AssetsPanel::updateButtonStates);
@@ -443,13 +493,7 @@ AssetsPanel::AssetsPanel(ClientState *state, QWidget *parent) : QWidget(parent),
     connect(upButton, &QPushButton::clicked, this,
             [this]() { setCurrentFolder(parentFolderOf(currentFolder)); });
     connect(newFolderButton, &QPushButton::clicked, this, &AssetsPanel::onNewFolderClicked);
-    connect(rescanButton, &QPushButton::clicked, this, &AssetsPanel::onRescanClicked);
     connect(viewToggleButton, &QPushButton::toggled, this, &AssetsPanel::onViewToggled);
-    connect(renameButton, &QPushButton::clicked, this, &AssetsPanel::onRenameClicked);
-    connect(removeButton, &QPushButton::clicked, this, &AssetsPanel::onRemoveClicked);
-    connect(relinkButton, &QPushButton::clicked, this, &AssetsPanel::onRelinkClicked);
-    connect(convertButton, &QPushButton::clicked, this, &AssetsPanel::onConvertClicked);
-    connect(findMissingButton, &QPushButton::clicked, this, &AssetsPanel::onFindMissingClicked);
 
     updateButtonStates();
     reload();
@@ -479,6 +523,14 @@ void AssetsPanel::reload() {
         folders.append(QStringLiteral("imported"));
     }
     folders.sort();
+    // 開いているフォルダが改名・移動・削除（他クライアント含む）で
+    // 消えていたら、実在する祖先まで戻す。
+    while (!currentFolder.isEmpty() && !folders.contains(currentFolder)) {
+        currentFolder = parentFolderOf(currentFolder);
+    }
+    folderLabel->setText(currentFolder.isEmpty()
+                             ? QStringLiteral("assets/")
+                             : QStringLiteral("assets/") + currentFolder + QStringLiteral("/"));
     emptyHintLabel->setVisible(entries.isEmpty());
     rebuildTree();
     rebuildCanvas();
@@ -592,11 +644,15 @@ void AssetsPanel::rebuildCanvas() {
 }
 
 void AssetsPanel::dragEnterEvent(QDragEnterEvent *event) {
-    handleDragEnter(event);
+    handleDragEnter(event, false);
 }
 
 void AssetsPanel::dragMoveEvent(QDragMoveEvent *event) {
-    handleDragMove(event);
+    handleDragMove(event, false);
+}
+
+void AssetsPanel::contextMenuEvent(QContextMenuEvent *event) {
+    showContextMenu(-1, QString(), event->globalPos());
 }
 
 void AssetsPanel::dragLeaveEvent(QDragLeaveEvent *event) {
@@ -608,18 +664,21 @@ void AssetsPanel::dropEvent(QDropEvent *event) {
     handleDrop(event, nullptr);
 }
 
-bool AssetsPanel::canRegisterDrop(const QMimeData *mimeData) const {
+bool AssetsPanel::canRegisterDrop(const QMimeData *mimeData, bool allowFolderDrag) const {
     if (!mimeData) {
         return false;
     }
     if (mimeData->hasFormat(QString::fromLatin1(kAssetRefMimeType))) {
         return true;
     }
+    if (allowFolderDrag && mimeData->hasFormat(QString::fromLatin1(kAssetFolderMimeType))) {
+        return true;
+    }
     return !extractDropFilePaths(mimeData).isEmpty();
 }
 
-void AssetsPanel::handleDragEnter(QDragEnterEvent *event) {
-    if (canRegisterDrop(event->mimeData())) {
+void AssetsPanel::handleDragEnter(QDragEnterEvent *event, bool allowFolderDrag) {
+    if (canRegisterDrop(event->mimeData(), allowFolderDrag)) {
         setDropHighlighted(true);
         event->acceptProposedAction();
     } else {
@@ -627,8 +686,8 @@ void AssetsPanel::handleDragEnter(QDragEnterEvent *event) {
     }
 }
 
-void AssetsPanel::handleDragMove(QDragMoveEvent *event) {
-    if (canRegisterDrop(event->mimeData())) {
+void AssetsPanel::handleDragMove(QDragMoveEvent *event, bool allowFolderDrag) {
+    if (canRegisterDrop(event->mimeData(), allowFolderDrag)) {
         setDropHighlighted(true);
         event->acceptProposedAction();
     } else {
@@ -651,6 +710,29 @@ void AssetsPanel::handleDrop(QDropEvent *event, QTreeWidgetItem *targetItem) {
     QString folder = currentFolder;
     if (targetItem) {
         folder = targetItem->data(0, kRoleFolder).toString();
+    }
+    if (mimeData->hasFormat(QString::fromLatin1(kAssetFolderMimeType))) {
+        // フォルダドラッグはツリー上だけ受ける。落とした先の
+        // フォルダ（アセット行ならその所属、空き領域ならルート）が
+        // 新しい親になる。
+        if (!targetItem && viewStack->currentWidget() != tree) {
+            event->ignore();
+            return;
+        }
+        const QString dragged =
+            QString::fromUtf8(mimeData->data(QString::fromLatin1(kAssetFolderMimeType)));
+        const QString destParent = targetItem ? folder : QString();
+        if (dragged.isEmpty() || destParent == dragged ||
+            destParent.startsWith(dragged + QStringLiteral("/"))) {
+            event->ignore();
+            return;
+        }
+        event->acceptProposedAction();
+        state->requests().moveAssetFolder(dragged, destParent);
+        const QString leaf = folderLeafName(dragged);
+        followFolderRelocation(
+            dragged, destParent.isEmpty() ? leaf : destParent + QStringLiteral("/") + leaf);
+        return;
     }
     if (mimeData->hasFormat(QString::fromLatin1(kAssetRefMimeType))) {
         // パネル内ドラッグはフォルダへの移動。実ファイル／参照
@@ -705,22 +787,21 @@ void AssetsPanel::setDropHighlighted(bool highlighted) {
     }
 }
 
-const AssetEntry *AssetsPanel::selectedEntry() const {
-    if (viewStack->currentWidget() == canvasScroll) {
-        if (canvasSelectedIndex < 0 || canvasSelectedIndex >= entries.size()) {
-            return nullptr;
+bool AssetsPanel::anyMissing() const {
+    for (const AssetEntry &candidate : entries) {
+        if (candidate.availability == 2) {
+            return true;
         }
-        return &entries[canvasSelectedIndex];
     }
-    QTreeWidgetItem *item = tree->currentItem();
-    if (!item || item->data(0, kRoleKind).toInt() != kKindAsset) {
-        return nullptr;
+    return false;
+}
+
+void AssetsPanel::followFolderRelocation(const QString &oldFolder, const QString &newFolder) {
+    if (currentFolder == oldFolder) {
+        setCurrentFolder(newFolder);
+    } else if (currentFolder.startsWith(oldFolder + QStringLiteral("/"))) {
+        setCurrentFolder(newFolder + currentFolder.mid(oldFolder.size()));
     }
-    const int index = item->data(0, kRoleAssetIndex).toInt();
-    if (index < 0 || index >= entries.size()) {
-        return nullptr;
-    }
-    return &entries[index];
 }
 
 QString AssetsPanel::targetFolder() const {
@@ -735,23 +816,14 @@ QString AssetsPanel::targetFolder() const {
 }
 
 void AssetsPanel::updateButtonStates() {
-    const AssetEntry *entry = selectedEntry();
-    renameButton->setEnabled(entry != nullptr);
-    removeButton->setEnabled(entry != nullptr);
-    relinkButton->setEnabled(entry != nullptr);
-    convertButton->setEnabled(entry != nullptr && entry->availability == 0);
-    bool anyMissing = false;
-    for (const AssetEntry &candidate : entries) {
-        if (candidate.availability == 2) {
-            anyMissing = true;
-        }
-    }
-    findMissingButton->setEnabled(anyMissing);
     upButton->setEnabled(!currentFolder.isEmpty());
 }
 
 void AssetsPanel::onNewFolderClicked() {
-    const QString parent = targetFolder();
+    onNewFolderIn(targetFolder());
+}
+
+void AssetsPanel::onNewFolderIn(const QString &parent) {
     bool ok = false;
     const QString name = QInputDialog::getText(
         this, tr("New Asset Folder"),
@@ -770,10 +842,6 @@ void AssetsPanel::onNewFolderClicked() {
     state->requests().createAssetFolder(folder);
 }
 
-void AssetsPanel::onRescanClicked() {
-    state->requests().rescanAssetTree();
-}
-
 void AssetsPanel::onViewToggled(bool canvasView) {
     viewStack->setCurrentWidget(canvasView ? static_cast<QWidget *>(canvasScroll)
                                            : static_cast<QWidget *>(tree));
@@ -783,26 +851,68 @@ void AssetsPanel::onViewToggled(bool canvasView) {
     updateButtonStates();
 }
 
-void AssetsPanel::onRenameClicked() {
-    const AssetEntry *entry = selectedEntry();
-    if (!entry) {
-        return;
+void AssetsPanel::showContextMenu(int assetIndex, const QString &folder,
+                                  const QPoint &globalPos) {
+    QMenu menu(this);
+    if (assetIndex >= 0 && assetIndex < entries.size()) {
+        const AssetEntry entry = entries[assetIndex];
+        QAction *renameAction = menu.addAction(tr("Rename"));
+        connect(renameAction, &QAction::triggered, this,
+                [this, entry]() { renameAsset(entry); });
+        QAction *removeAction = menu.addAction(tr("Remove"));
+        connect(removeAction, &QAction::triggered, this,
+                [this, entry]() { removeAsset(entry); });
+        QAction *relinkAction = menu.addAction(tr("Relink..."));
+        connect(relinkAction, &QAction::triggered, this,
+                [this, entry]() { relinkAsset(entry); });
+        QAction *convertAction = menu.addAction(tr("Convert to Managed"));
+        convertAction->setEnabled(entry.availability == 0);
+        connect(convertAction, &QAction::triggered, this,
+                [this, entry]() { convertAsset(entry); });
+    } else if (!folder.isEmpty()) {
+        const bool operable = folder != QStringLiteral("imported");
+        QAction *newFolderAction = menu.addAction(tr("New Folder"));
+        connect(newFolderAction, &QAction::triggered, this,
+                [this, folder]() { onNewFolderIn(folder); });
+        QAction *renameAction = menu.addAction(tr("Rename Folder..."));
+        renameAction->setEnabled(operable);
+        connect(renameAction, &QAction::triggered, this,
+                [this, folder]() { renameFolder(folder); });
+        QAction *moveAction = menu.addAction(tr("Move Folder..."));
+        moveAction->setEnabled(operable);
+        connect(moveAction, &QAction::triggered, this,
+                [this, folder]() { moveFolder(folder); });
+        QAction *deleteAction = menu.addAction(tr("Delete Folder"));
+        deleteAction->setEnabled(operable);
+        connect(deleteAction, &QAction::triggered, this,
+                [this, folder]() { deleteFolder(folder); });
+    } else {
+        QAction *newFolderAction = menu.addAction(tr("New Folder"));
+        connect(newFolderAction, &QAction::triggered, this,
+                [this]() { onNewFolderIn(targetFolder()); });
     }
-    bool ok = false;
-    const QString name = QInputDialog::getText(this, tr("Rename Asset"), tr("Name:"),
-                                               QLineEdit::Normal, entry->name, &ok);
-    if (!ok || name.isEmpty() || name == entry->name) {
-        return;
-    }
-    state->requests().renameAsset(entry->id, name);
+    menu.addSeparator();
+    QAction *findMissingAction = menu.addAction(tr("Find Missing..."));
+    findMissingAction->setEnabled(anyMissing());
+    connect(findMissingAction, &QAction::triggered, this, [this]() { findMissing(); });
+    QAction *rescanAction = menu.addAction(tr("Rescan"));
+    connect(rescanAction, &QAction::triggered, this,
+            [this]() { state->requests().rescanAssetTree(); });
+    menu.exec(globalPos);
 }
 
-void AssetsPanel::onRemoveClicked() {
-    const AssetEntry *entry = selectedEntry();
-    if (!entry) {
+void AssetsPanel::renameAsset(const AssetEntry &entry) {
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, tr("Rename Asset"), tr("Name:"),
+                                               QLineEdit::Normal, entry.name, &ok);
+    if (!ok || name.isEmpty() || name == entry.name) {
         return;
     }
-    if (entry->inUse) {
+    state->requests().renameAsset(entry.id, name);
+}
+
+void AssetsPanel::removeAsset(const AssetEntry &entry) {
+    if (entry.inUse) {
         QMessageBox::warning(this, tr("Remove Asset"),
                              tr("This asset is used by one or more clips and cannot be removed."));
         return;
@@ -811,59 +921,117 @@ void AssetsPanel::onRemoveClicked() {
         this, tr("Remove Asset"),
         tr("Remove \"%1\" from the project? Its file in the assets folder is deleted; "
            "an external source file itself is not.")
-            .arg(entry->name),
+            .arg(entry.name),
         QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
     if (answer != QMessageBox::Yes) {
         return;
     }
-    state->requests().removeAsset(entry->id);
+    state->requests().removeAsset(entry.id);
 }
 
-void AssetsPanel::onRelinkClicked() {
-    const AssetEntry *entry = selectedEntry();
-    if (!entry) {
-        return;
-    }
-    const QString startDir = QFileInfo(entry->path).absolutePath();
+void AssetsPanel::relinkAsset(const AssetEntry &entry) {
+    const QString startDir = QFileInfo(entry.path).absolutePath();
     const QString title =
-        entry->availability == 2 ? tr("Relink Asset") : tr("Replace Asset File");
+        entry.availability == 2 ? tr("Relink Asset") : tr("Replace Asset File");
     const QString path = QFileDialog::getOpenFileName(this, title, startDir);
     if (path.isEmpty()) {
         return;
     }
-    state->requests().relinkAsset(entry->id, path);
+    state->requests().relinkAsset(entry.id, path);
 }
 
-void AssetsPanel::onConvertClicked() {
-    const AssetEntry *entry = selectedEntry();
-    if (!entry || entry->availability != 0) {
+void AssetsPanel::convertAsset(const AssetEntry &entry) {
+    if (entry.availability != 0) {
         return;
     }
-    state->requests().convertAssetToManaged(entry->id);
+    state->requests().convertAssetToManaged(entry.id);
 }
 
-void AssetsPanel::onFindMissingClicked() {
-    QMessageBox box(this);
-    box.setWindowTitle(tr("Find Missing Assets"));
-    box.setText(tr("Search the server's filesystem for the missing asset files?\n"
-                   "The folders the files used to be in and the project folder are "
-                   "searched. Files whose size and hash match exactly are relinked "
-                   "automatically."));
-    QPushButton *searchButton = box.addButton(tr("Search"), QMessageBox::AcceptRole);
-    QPushButton *folderButton = box.addButton(tr("Choose Folder..."), QMessageBox::ActionRole);
-    box.addButton(QMessageBox::Cancel);
-    box.exec();
-    if (box.clickedButton() == searchButton) {
-        state->requests().searchMissingAssets(QString());
-    } else if (box.clickedButton() == folderButton) {
-        const QString folder = QFileDialog::getExistingDirectory(
-            this, tr("Folder to Search (on the Server)"));
-        if (!folder.isEmpty()) {
-            state->requests().searchMissingAssets(folder);
+void AssetsPanel::renameFolder(const QString &folder) {
+    bool ok = false;
+    const QString name = QInputDialog::getText(
+        this, tr("Rename Asset Folder"), tr("Folder name:"), QLineEdit::Normal,
+        folderLeafName(folder), &ok);
+    const QString trimmed = name.trimmed();
+    if (!ok || trimmed.isEmpty() || trimmed == folderLeafName(folder)) {
+        return;
+    }
+    if (trimmed.contains(QLatin1Char('/')) || trimmed.contains(QLatin1Char('\\')) ||
+        trimmed == QStringLiteral(".") || trimmed == QStringLiteral("..")) {
+        QMessageBox::warning(this, tr("Rename Asset Folder"),
+                             tr("Folder name must not contain path separators."));
+        return;
+    }
+    state->requests().renameAssetFolder(folder, trimmed);
+    const QString parent = parentFolderOf(folder);
+    followFolderRelocation(
+        folder, parent.isEmpty() ? trimmed : parent + QStringLiteral("/") + trimmed);
+}
+
+void AssetsPanel::moveFolder(const QString &folder) {
+    const QString currentParent = parentFolderOf(folder);
+    QStringList labels;
+    QStringList parents;
+    if (!currentParent.isEmpty()) {
+        labels.append(tr("(assets root)"));
+        parents.append(QString());
+    }
+    for (const QString &candidate : folders) {
+        if (candidate == folder || candidate.startsWith(folder + QStringLiteral("/")) ||
+            candidate == currentParent) {
+            continue;
         }
+        labels.append(candidate);
+        parents.append(candidate);
+    }
+    if (labels.isEmpty()) {
+        QMessageBox::information(this, tr("Move Asset Folder"),
+                                 tr("There is no folder to move \"%1\" into.").arg(folder));
+        return;
+    }
+    bool ok = false;
+    const QString chosen = QInputDialog::getItem(
+        this, tr("Move Asset Folder"),
+        tr("Move \"%1\" into:").arg(folder), labels, 0, false, &ok);
+    if (!ok) {
+        return;
+    }
+    const int index = labels.indexOf(chosen);
+    if (index < 0) {
+        return;
+    }
+    const QString destParent = parents[index];
+    state->requests().moveAssetFolder(folder, destParent);
+    const QString leaf = folderLeafName(folder);
+    followFolderRelocation(
+        folder, destParent.isEmpty() ? leaf : destParent + QStringLiteral("/") + leaf);
+}
+
+void AssetsPanel::deleteFolder(const QString &folder) {
+    int assetCount = 0;
+    for (const AssetEntry &entry : entries) {
+        if (entry.folder == folder || entry.folder.startsWith(folder + QStringLiteral("/"))) {
+            ++assetCount;
+        }
+    }
+    const auto answer = QMessageBox::question(
+        this, tr("Delete Asset Folder"),
+        tr("Delete folder \"%1\" and everything in it (%2 asset(s))? Files in the "
+           "assets folder are deleted; external source files themselves are not. "
+           "Assets still used by clips cannot be deleted.")
+            .arg(folder)
+            .arg(assetCount),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+    if (answer != QMessageBox::Yes) {
+        return;
+    }
+    state->requests().deleteAssetFolder(folder);
+    if (currentFolder == folder || currentFolder.startsWith(folder + QStringLiteral("/"))) {
+        setCurrentFolder(parentFolderOf(folder));
     }
 }
 
+void AssetsPanel::findMissing() {
 void AssetsPanel::consumeTreeNotices() {
     if (showingTreeNotices) {
         return;
