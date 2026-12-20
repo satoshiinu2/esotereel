@@ -9,7 +9,10 @@ use esotereel_lib::{
     project::{
         Clip, Project, TimelineTick,
         asset::AssetRegistry,
-        clip::{ClipBindingValue, get_property_path_from_map, set_property_path_in_map},
+        clip::{
+            ClipBindingValue, ShaderStackEntry, get_property_path_from_map,
+            set_property_path_in_map,
+        },
         command::{ClipMoveHistoryCtx, ClipResizeHistoryCtx},
         ids::{AssetRef, ClipId, LayerId, TimelineId, parse_asset_ref},
     },
@@ -263,6 +266,7 @@ pub(crate) fn clip_add_core(
     duration: TimelineTick,
     kind_id: NamespacedID,
     mut properties: HashMap<PropertyKey, ClipBindingValue>,
+    shader_stack: Vec<ShaderStackEntry>,
     // クリップ種別のスキーマで `asset-ref` 型として宣言された葉へのパス一覧。
     // 空の場合はアセット登録をスキップする。
     asset_ref_paths: &[PropertyPath],
@@ -279,7 +283,8 @@ pub(crate) fn clip_add_core(
         let timeline = project
             .timeline_mut(timeline_id)
             .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
-        let clip = Clip::new(existing, position, duration, kind_id, properties);
+        let mut clip = Clip::new(existing, position, duration, kind_id, properties);
+        clip.set_shader_stack(shader_stack);
         timeline.place_clip(layer_id, clip)?;
         return Ok(existing);
     }
@@ -292,6 +297,17 @@ pub(crate) fn clip_add_core(
         kind_id,
         properties,
     )?;
+    if !shader_stack.is_empty() {
+        let timeline = project
+            .timeline_mut(timeline_id)
+            .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+        timeline.ensure_clip_loaded(clip_id)?;
+        let clip = timeline
+            .get_clip_mut(clip_id)
+            .ok_or(EsotereelError::ClipNotFound(clip_id))?;
+        clip.set_shader_stack(shader_stack);
+        timeline.touch_upsert(clip_id);
+    }
 
     Ok(clip_id)
 }

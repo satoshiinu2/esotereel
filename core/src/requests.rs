@@ -819,6 +819,7 @@ fn add_clip_from_asset(
         duration,
         kind_id,
         outcome.properties,
+        Vec::new(),
         &asset_ref_paths,
         None,
     )?;

@@ -285,6 +285,7 @@ fn request_add_clip_enqueues_command() {
             duration,
             kind_id,
             properties,
+            shader_stack,
             drop_source_path,
         } => {
             assert_eq!(*layer_id, 2);
@@ -298,6 +299,7 @@ fn request_add_clip_enqueues_command() {
                     .unwrap(),
                 ClipBindingValue::Static(FieldValue::Int(7))
             ));
+            assert!(shader_stack.is_empty());
             assert_eq!(*drop_source_path, None);
         }
         other => panic!("unexpected command: {other:?}"),

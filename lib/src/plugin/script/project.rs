@@ -239,6 +239,7 @@ impl PluginProjectContext {
             duration,
             kind_id,
             properties: props,
+            shader_stack: Vec::new(),
             drop_source_path,
         })
     }

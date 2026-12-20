@@ -203,6 +203,7 @@ fn add_then_move_undo_redo_maintains_move_target() {
         duration: 30,
         kind_id: kind_id.clone(),
         properties: HashMap::new(),
+        shader_stack: Vec::new(),
         drop_source_path: None,
     };
 
@@ -369,6 +370,7 @@ fn clip_add_rewrites_media_source_to_asset_ref() {
         50,
         kind_id,
         properties,
+        Vec::new(),
         std::slice::from_ref(&source_path),
         None,
     )

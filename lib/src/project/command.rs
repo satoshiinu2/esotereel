@@ -138,6 +138,7 @@ pub enum CommandRequest {
 
         kind_id: NamespacedID,
         properties: HashMap<PropertyKey, ClipBindingValue>,
+        shader_stack: Vec<ShaderStackEntry>,
         drop_source_path: Option<String>,
     },
     /// 新しいレイヤーを追加します。
@@ -177,7 +178,16 @@ pub enum CommandRequest {
 
 /// コマンドの履歴エントリです。Undo/Redo で使用します。
 #[derive(Archive, Deserialize, Serialize, Debug, Clone)]
-#[archive_attr(derive(CheckBytes))]
+#[archive_attr(
+    derive(CheckBytes),
+    check_bytes(
+        bound = "__C: rkyv::validation::ArchiveContext, <__C as rkyv::Fallible>::Error: std::error::Error"
+    )
+)]
+#[archive(bound(
+    serialize = "__S: rkyv::ser::Serializer + rkyv::ser::ScratchSpace",
+    deserialize = "__D: rkyv::Fallible"
+))]
 pub enum CommandHistory {
     /// クリップ移動の履歴。
     ClipsMove { clips: Vec<ClipMoveHistoryCtx> },
@@ -194,7 +204,15 @@ pub enum CommandHistory {
 
         kind_id: NamespacedID,
         properties: HashMap<PropertyKey, ClipBindingValue>,
+        shader_stack: Vec<ShaderStackEntry>,
         drop_source_path: Option<String>,
+    },
+    /// 複数操作を履歴1エントリにまとめたもの（テンプレート展開等）。
+    /// 実行は先頭から、Undo は末尾から逆順に適用します。
+    Batch {
+        #[omit_bounds]
+        #[archive_attr(omit_bounds)]
+        entries: Vec<CommandHistory>,
     },
     /// レイヤー追加の履歴。
     AddLayer {

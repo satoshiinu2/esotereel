@@ -199,6 +199,7 @@ pub fn command_to_history(
             duration,
             kind_id,
             properties,
+            shader_stack,
             drop_source_path,
         } => {
             CommandHistory::AddClip {
@@ -208,6 +209,7 @@ pub fn command_to_history(
                 duration,
                 kind_id,
                 properties,
+                shader_stack,
                 drop_source_path,
             }
         }
@@ -374,7 +376,8 @@ pub fn execute_command(
             duration,
             kind_id,
             properties,
-            drop_source_path,
+            shader_stack,
+            drop_source_path: _,
         } => {
             // 文字列で渡されたアセット参照を確定させる葉は、スキーマの
             // `asset-ref` 型宣言から解決する。定義が解決できなくても
@@ -388,11 +391,17 @@ pub fn execute_command(
                 *duration,
                 kind_id.clone(),
                 properties.clone(),
+                shader_stack.clone(),
                 &asset_ref_paths,
                 *clip_id,
             )?;
             // 履歴のIDを実際のIDで更新
             *clip_id = Some(actual_clip_id);
+        }
+        CommandHistory::Batch { entries } => {
+            for entry in entries.iter_mut() {
+                execute_command(project, timeline_id, entry, loader)?;
+            }
         }
         CommandHistory::AddLayer {
             layer_id,
@@ -570,6 +579,11 @@ pub fn execute_command_undo(
                 .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
             if let Some(id) = clip_id {
                 timeline.remove_clip_by_id(id);
+            }
+        }
+        CommandHistory::Batch { entries } => {
+            for entry in entries.into_iter().rev() {
+                execute_command_undo(project, timeline_id, entry, loader)?;
             }
         }
         CommandHistory::AddLayer {
@@ -802,6 +816,7 @@ pub fn history_entry_applicable(
             duration,
             kind_id,
             properties,
+            shader_stack,
             ..
         } => {
             let Some(clip_id) = clip_id else {
@@ -835,7 +850,7 @@ pub fn history_entry_applicable(
             let Some(clip) = load_clip_body(project, timeline_id, *clip_id) else {
                 return false;
             };
-            if clip.kind_id != *kind_id || !clip.shader_stack.is_empty() {
+            if clip.kind_id != *kind_id || clip.shader_stack() != shader_stack.as_slice() {
                 return false;
             }
             // 追加時にアセット参照の葉が文字列から AssetRef へ書き換わる
@@ -843,6 +858,9 @@ pub fn history_entry_applicable(
             // スキーマ型ベースの解決を使う）。
             let asset_ref_paths = resolve_asset_ref_paths(loader, kind_id);
             properties_unchanged(&clip.properties, properties, &asset_ref_paths)
+        }
+        CommandHistory::Batch { entries } => {
+            batch_history_applicable(project, timeline_id, entries, direction, loader)
         }
         CommandHistory::AddLayer { layer_id, name, .. } => {
             let Some(layer_id) = layer_id else {
@@ -925,6 +943,61 @@ pub fn history_entry_applicable(
             })
         }
     }
+}
+
+/// Batch 履歴が現在の状態に適用できるか照合します。
+///
+/// 各エントリの照合に加え、Undo では Batch 自身が追加したレイヤーに
+/// Batch 自身のクリップだけが入っている場合を許容します（単体の
+/// AddLayer 照合では「中身が増えた」として弾かれるため）。
+fn batch_history_applicable(
+    project: &mut Project,
+    timeline_id: TimelineId,
+    entries: &[CommandHistory],
+    direction: HistoryDirection,
+    loader: &PluginLoader,
+) -> bool {
+    for entry in entries {
+        if direction == HistoryDirection::Undo {
+            if let CommandHistory::AddLayer {
+                layer_id: Some(layer_id),
+                name,
+                ..
+            } = entry
+            {
+                let batch_clip_ids: HashSet<ClipId> = entries
+                    .iter()
+                    .filter_map(|candidate| match candidate {
+                        CommandHistory::AddClip {
+                            clip_id: Some(clip_id),
+                            layer_id: clip_layer_id,
+                            ..
+                        } if clip_layer_id == layer_id => Some(*clip_id),
+                        _ => None,
+                    })
+                    .collect();
+                let Some(timeline) = project.timeline_ref(timeline_id) else {
+                    return false;
+                };
+                let Some(layer) = timeline.get_layer(*layer_id) else {
+                    return false;
+                };
+                if layer.name != *name
+                    || !layer
+                        .clips
+                        .values()
+                        .all(|clip_id| batch_clip_ids.contains(clip_id))
+                {
+                    return false;
+                }
+                continue;
+            }
+        }
+        if !history_entry_applicable(project, timeline_id, entry, direction, loader) {
+            return false;
+        }
+    }
+    true
 }
 
 /// 照合のためにクリップ実体を読み込んで返します。配置が無い・読み込みに

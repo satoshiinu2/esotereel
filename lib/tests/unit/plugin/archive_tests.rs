@@ -71,6 +71,7 @@ fn add_clip_properties_survive_network_validation_and_lookup() {
                     duration: 60,
                     kind_id: NamespacedID::new("std", "video").unwrap(),
                     properties,
+                    shader_stack: Vec::new(),
                     drop_source_path: None,
                 },
             )]),
