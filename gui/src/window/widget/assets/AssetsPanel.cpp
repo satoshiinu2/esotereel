@@ -25,7 +25,9 @@
 #include <QPainter>
 #include <QPalette>
 #include <QPushButton>
+#include <QFile>
 #include <QScrollArea>
+#include <QSvgRenderer>
 #include <QStackedWidget>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -157,6 +159,31 @@ QString sizeText(const std::optional<uint64_t> &size) {
         ++unit;
     } while (value >= 1024.0 && unit < std::size(units));
     return QStringLiteral("%1 %2").arg(value, 0, 'f', 1).arg(units[unit - 1]);
+}
+
+// 同梱 SVG（currentColor）をテーマ色で tint してアイコンにする。
+// Light / Dark のどちらでも palette の文字色で見える形。
+QIcon tintedIcon(const QString &resourcePath, const QPalette &palette) {
+    QFile file(resourcePath);
+    if (!file.open(QIODevice::ReadOnly)) {
+        qWarning() << "AssetsPanel: icon not found:" << resourcePath;
+        return QIcon();
+    }
+    const QString svg = QString::fromUtf8(file.readAll());
+    auto render = [&svg](const QColor &color) {
+        QString tinted = svg;
+        tinted.replace(QStringLiteral("currentColor"), color.name());
+        QSvgRenderer renderer(tinted.toUtf8());
+        QPixmap pixmap(32, 32);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        renderer.render(&painter);
+        return pixmap;
+    };
+    QIcon icon;
+    icon.addPixmap(render(palette.color(QPalette::Text)), QIcon::Normal);
+    icon.addPixmap(render(palette.color(QPalette::Disabled, QPalette::Text)), QIcon::Disabled);
+    return icon;
 }
 
 QString parentFolderOf(const QString &folder) {
@@ -385,12 +412,12 @@ AssetsPanel::AssetsPanel(WindowGState &windowState, QWidget *parent)
     auto *mainLayout = new QVBoxLayout(this);
     mainLayout->setContentsMargins(4, 4, 4, 4);
 
-    auto *folderRow = new QHBoxLayout();
-    upButton = new QPushButton(tr("Up"), this);
+    auto *navRow = new QHBoxLayout();
+    navRow->setSpacing(2);
+    buildNavBar(navRow);
     folderLabel = new QLabel(QStringLiteral("assets/"), this);
-    folderRow->addWidget(upButton);
-    folderRow->addWidget(folderLabel, 1);
-    mainLayout->addLayout(folderRow);
+    navRow->addWidget(folderLabel, 1);
+    mainLayout->addLayout(navRow);
 
     viewStack = new QStackedWidget(this);
 
@@ -483,10 +510,7 @@ AssetsPanel::AssetsPanel(WindowGState &windowState, QWidget *parent)
 
     auto *buttonLayout = new FlowLayout();
     newFolderButton = new QPushButton(tr("New Folder"));
-    viewToggleButton = new QPushButton(tr("2D View"));
-    viewToggleButton->setCheckable(true);
     buttonLayout->addWidget(newFolderButton);
-    buttonLayout->addWidget(viewToggleButton);
     mainLayout->addLayout(buttonLayout);
 
     connect(tree, &QTreeWidget::itemSelectionChanged, this, &AssetsPanel::updateButtonStates);
@@ -495,13 +519,7 @@ AssetsPanel::AssetsPanel(WindowGState &windowState, QWidget *parent)
             navigateTo(item->data(0, kRoleFolder).toString());
         }
     });
-    connect(upButton, &QPushButton::clicked, this, [this]() {
-        executeAssetAction(QStringLiteral("std:assets_up"), ActionInvocation{});
-    });
     connect(newFolderButton, &QPushButton::clicked, this, &AssetsPanel::onNewFolderClicked);
-    connect(viewToggleButton, &QPushButton::clicked, this, [this]() {
-        executeAssetAction(QStringLiteral("std:assets_toggle_view"), ActionInvocation{});
-    });
 
     updateButtonStates();
     reload();
@@ -541,9 +559,8 @@ void AssetsPanel::applyNavEffect(const QString &kind) {
     } else if (kind == QStringLiteral("up")) {
         navigateTo(parentFolderOf(currentFolder));
     } else if (kind == QStringLiteral("toggle_view")) {
-        const bool canvasView = viewStack->currentWidget() != canvasScroll;
-        viewToggleButton->setChecked(canvasView);
-        onViewToggled(canvasView);
+        onViewToggled(viewStack->currentWidget() != canvasScroll);
+        refreshNavIcons();
     } else {
         qWarning() << "AssetsPanel: unknown navigation effect" << kind;
     }
@@ -881,7 +898,70 @@ QString AssetsPanel::targetFolder() const {
 }
 
 void AssetsPanel::updateButtonStates() {
-    upButton->setEnabled(!currentFolder.isEmpty());
+    if (QPushButton *button = navButtons.value(QStringLiteral("std:assets_back"))) {
+        button->setEnabled(!backStack.isEmpty());
+    }
+    if (QPushButton *button = navButtons.value(QStringLiteral("std:assets_forward"))) {
+        button->setEnabled(!forwardStack.isEmpty());
+    }
+    if (QPushButton *button = navButtons.value(QStringLiteral("std:assets_up"))) {
+        button->setEnabled(!currentFolder.isEmpty());
+    }
+}
+
+void AssetsPanel::buildNavBar(QHBoxLayout *layout) {
+    // ボタンは actions レジストリ（assets_nav 配置）のレイアウト順。
+    // std アクションはアイコン、未知のものはラベルで出す。
+    auto actionsResult = Actions::list(state, QStringLiteral("assets_nav"));
+    if (actionsResult.isError()) {
+        qWarning() << "AssetsPanel: failed to load navigation actions:"
+                   << QString::fromStdString(*actionsResult.getError());
+        return;
+    }
+    for (const ActionInfo &action : actionsResult.unwrap()) {
+        auto *button = new QPushButton(this);
+        button->setFlat(true);
+        button->setIconSize(QSize(18, 18));
+        QString tooltip = action.tooltip.isEmpty() ? action.label : action.tooltip;
+        if (!action.key.isEmpty()) {
+            tooltip += QStringLiteral(" (%1)").arg(action.key);
+        }
+        button->setToolTip(tooltip);
+        const QString actionId = action.id;
+        connect(button, &QPushButton::clicked, this,
+                [this, actionId]() { executeAssetAction(actionId, ActionInvocation{}); });
+        navButtons.insert(actionId, button);
+        layout->addWidget(button);
+    }
+    refreshNavIcons();
+}
+
+void AssetsPanel::refreshNavIcons() {
+    const bool canvasView = viewStack && viewStack->currentWidget() == canvasScroll;
+    const QMap<QString, QString> iconPaths = {
+        {QStringLiteral("std:assets_back"), QStringLiteral(":/icons/lucide/chevron-left.svg")},
+        {QStringLiteral("std:assets_forward"),
+         QStringLiteral(":/icons/lucide/chevron-right.svg")},
+        {QStringLiteral("std:assets_up"), QStringLiteral(":/icons/lucide/chevron-up.svg")},
+        {QStringLiteral("std:assets_toggle_view"),
+         canvasView ? QStringLiteral(":/icons/lucide/list.svg")
+                    : QStringLiteral(":/icons/lucide/layout-grid.svg")},
+    };
+    for (auto it = navButtons.begin(); it != navButtons.end(); ++it) {
+        const QString path = iconPaths.value(it.key());
+        if (path.isEmpty()) {
+            it.value()->setText(it.key().section(QLatin1Char(':'), 1));
+        } else {
+            it.value()->setIcon(tintedIcon(path, palette()));
+        }
+    }
+}
+
+void AssetsPanel::changeEvent(QEvent *event) {
+    QWidget::changeEvent(event);
+    if (event->type() == QEvent::PaletteChange) {
+        refreshNavIcons();
+    }
 }
 
 void AssetsPanel::onNewFolderClicked() {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QMap>
 #include <QPoint>
 #include <QStringList>
 #include <QVector>
@@ -62,11 +63,15 @@ class AssetsPanel : public QWidget {
     void dragLeaveEvent(QDragLeaveEvent *event) override;
     void dropEvent(QDropEvent *event) override;
     void contextMenuEvent(QContextMenuEvent *event) override;
+    void changeEvent(QEvent *event) override;
 
   private:
     void rebuildTree();
     void rebuildCanvas();
     void updateButtonStates();
+    // ナビゲーションバー（assets_nav 配置のアクションから作る）。
+    void buildNavBar(class QHBoxLayout *layout);
+    void refreshNavIcons();
     // ドロップ／新規フォルダの対象フォルダ。選択中のフォルダ、
     // 選択中アセットの所属、2Dビューの現在フォルダの順で決める。
     QString targetFolder() const;
@@ -120,15 +125,14 @@ class AssetsPanel : public QWidget {
     // 2Dビューで選択中のアセット（entries の添字、無ければ -1）。
     int canvasSelectedIndex = -1;
 
-    QStackedWidget *viewStack;
+    QStackedWidget *viewStack = nullptr;
     QTreeWidget *tree;
     QScrollArea *canvasScroll;
     AssetCanvasWidget *canvas;
     QLabel *folderLabel;
     QLabel *emptyHintLabel;
     QPushButton *newFolderButton;
-    QPushButton *viewToggleButton;
-    QPushButton *upButton;
+    QMap<QString, QPushButton *> navButtons;
     bool dropHighlighted = false;
     bool showingSearchResult = false;
     bool showingTreeNotices = false;
