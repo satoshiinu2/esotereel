@@ -39,7 +39,8 @@ placements = ["timeline_context"]
 
 [[actions]]
 id = "clip_split"
-label = "Split at playhead"
+label = "Split"
+tooltip = "Split at playhead"
 action = "clip_split"
 script = "actions/clip_split.rhai"
 placements = ["timeline_toolbar", "timeline_context"]
