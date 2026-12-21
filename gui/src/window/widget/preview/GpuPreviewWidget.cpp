@@ -14,6 +14,8 @@
 #include <QMetaObject>
 #include <QPainter>
 #include <QPalette>
+#include <QMainWindow>
+#include <QStatusBar>
 #include <QThread>
 #include <QtGlobal>
 #include <iterator>
@@ -459,6 +461,16 @@ void GpuPreviewWidget::onInitFailed(QString reason) {
 
 void GpuPreviewWidget::onFrameFailed(QString reason) {
     qWarning() << "GpuPreviewWidget: frame failed:" << reason;
-    // m_initializedはいじらない。単発失敗は次フレームで自然にリトライ
+    // m_initializedはいじらない。単発失敗は次フレームで自然にリトライ。
+    // ただし無言にはせず、同じ失敗は5秒に1回だけステータスバーへ出す。
+    const bool same = (reason == m_lastFrameFailure);
+    if (same && m_frameFailTimer.isValid() && m_frameFailTimer.elapsed() < 5000) {
+        return;
+    }
+    m_lastFrameFailure = reason;
+    m_frameFailTimer.restart();
+    if (auto *mainWindow = qobject_cast<QMainWindow *>(window())) {
+        mainWindow->statusBar()->showMessage(tr("Preview render failed: %1").arg(reason), 5000);
+    }
 }
 } // namespace esotereel::window

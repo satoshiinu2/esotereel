@@ -219,7 +219,7 @@ impl Project {
                     return Ok(id);
                 }
             }
-            anyhow::bail!("asset ID `{id}` is already registered to another file");
+            anyhow::bail!(EsotereelError::InvalidInput(format!("asset ID `{id}` is already registered to another file")));
         }
         assets.add_external(id, path)
     }
@@ -238,7 +238,7 @@ impl Project {
                     return Ok(id);
                 }
             }
-            anyhow::bail!("asset ID `{id}` is already registered to another file");
+            anyhow::bail!(EsotereelError::InvalidInput(format!("asset ID `{id}` is already registered to another file")));
         }
         assets.add_managed(id, name, path)
     }

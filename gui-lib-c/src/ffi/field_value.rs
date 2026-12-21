@@ -1,3 +1,4 @@
+use esotereel_gui_lib::EsotereelError;
 use esotereel_gui_lib::{AssetRef, FieldValue, RgbaColor};
 
 use crate::ffi::stringview::FfiOwnedStringArray;
@@ -245,7 +246,7 @@ impl CFieldValue {
 
                     if array.ptr.is_null() {
                         if array.len != 0 {
-                            anyhow::bail!("Path array has null pointer with non-zero length")
+                            anyhow::bail!(EsotereelError::NullPointer("path array".to_string()))
                         }
 
                         return Ok(FieldValue::Path(Vec::new()));
@@ -270,7 +271,7 @@ impl CFieldValue {
 
                     if array.ptr.is_null() {
                         if array.len != 0 {
-                            anyhow::bail!("CFieldValue array has null pointer with non-zero length")
+                            anyhow::bail!(EsotereelError::NullPointer("field value array".to_string()))
                         }
 
                         return Ok(FieldValue::Array(Vec::new()));

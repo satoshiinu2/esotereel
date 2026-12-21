@@ -64,7 +64,7 @@ pub fn on_request_receive(
             let timeline_key = new_project.insert_timeline(placeholder_fps, initial_resolution);
 
             if timeline_key != 0 {
-                anyhow::bail!("main timeline should be first, got key {timeline_key}");
+                anyhow::bail!(EsotereelError::InternalInvariant(format!("main timeline should be first, got key {timeline_key}")));
             }
 
             // Timeline::new()ですでに4つのデフォルトレイヤーを作成しているので、
@@ -263,13 +263,13 @@ pub fn on_request_receive(
             let result = (|| -> anyhow::Result<bool> {
                 let source_path = std::path::Path::new(path_str);
                 if !source_path.is_file() {
-                    anyhow::bail!("asset source `{path_str}` is not an existing file");
+                    anyhow::bail!(EsotereelError::AssetSourceNotFound(path_str.to_string()));
                 }
                 let add_clip = deserialize_add_clip(add_clip)?;
                 let mut project_guard = project_arc.write_or_err()?;
                 let project = project_guard
                     .as_mut()
-                    .ok_or_else(|| anyhow::anyhow!("no active project"))?;
+                    .ok_or_else(|| anyhow::anyhow!(EsotereelError::ProjectNotFound))?;
                 project.register_external_asset(asset_uuid, source_path)?;
                 // 外部素材は参照ファイルとして assets/<folder>/ へ置く。
                 // タイムラインへ直接入れた素材は folder 空＝imported。
@@ -392,7 +392,7 @@ pub fn on_request_receive(
                 let mut project_guard = project_arc.write_or_err()?;
                 let project = project_guard
                     .as_mut()
-                    .ok_or_else(|| anyhow::anyhow!("no active project"))?;
+                    .ok_or_else(|| anyhow::anyhow!(EsotereelError::ProjectNotFound))?;
                 project.register_managed_asset(asset_uuid, name, path.clone())?;
                 project
                     .assets_mut()
@@ -402,7 +402,7 @@ pub fn on_request_receive(
                 if let Some(add_clip) = add_clip {
                     let source = path
                         .to_str()
-                        .ok_or_else(|| anyhow::anyhow!("asset path is not valid UTF-8"))?;
+                        .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput("asset path is not valid UTF-8".to_string())))?;
                     add_clip_from_asset(
                         project,
                         &loader_arc,

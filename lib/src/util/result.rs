@@ -51,6 +51,7 @@ pub enum FailedOperation {
     SaveProject,
     SaveClipTemplate,
     ExpandClipTemplate,
+    Autosave,
 }
 
 impl FailedOperation {
@@ -78,6 +79,7 @@ impl FailedOperation {
             FailedOperation::SaveProject => "save project",
             FailedOperation::SaveClipTemplate => "save clip template",
             FailedOperation::ExpandClipTemplate => "expand clip template",
+            FailedOperation::Autosave => "autosave",
         }
     }
 }
@@ -192,6 +194,37 @@ pub enum EsotereelError {
         add_clip: AddClipFromAsset,
         candidates: Vec<NamespacedID>,
     },
+    /// セッション（接続・プロジェクト）を終了する。再同期でも
+    /// 取り返せない不整合や接続断など、続けると状態を悪化させる
+    /// 場合に使う。理由は型のまま入れ子で保持する。
+    SessionEnded {
+        #[omit_bounds]
+        #[archive_attr(omit_bounds)]
+        reason: Box<EsotereelError>,
+    },
+    /// 入力値・要求内容の検証失敗。詳細は検証メッセージ文字列だが、
+    /// 種別としては型で区別できる（`Unclassified` との違い）。
+    InvalidInput(String),
+    ClipAlreadyExists(ClipId),
+    /// プロパティパスが定義に無い。クライアントとサーバーの
+    /// プラグイン定義の食い違いを示す。
+    PropertyNotFound(String),
+    /// プロジェクトフォルダが未設定で保存先が決まらない。
+    ProjectFolderNotSet,
+    AssetSourceNotFound(String),
+    InvalidPath(String),
+    /// ロック毒性。状態を信用できない。
+    LockPoisoned(String),
+    ActionNotFound(String),
+    SettingScopeViolation(String),
+    /// プラグイン定義（manifest 等）の検証失敗。
+    PluginDefinitionInvalid(String),
+    /// プロトコルのシリアライズ失敗。相手と話が合わない。
+    SerializationFailed(String),
+    /// 内部不変条件の破れ（プログラミングエラー）。
+    InternalInvariant(String),
+    /// クライアントの認識が古い（ステール）要求。再同期で取り返せる。
+    StaleRequest(String),
 }
 
 /// エラーをユーザーへどう扱わせるかの分類です（5段階）。
@@ -212,11 +245,12 @@ pub enum EsotereelError {
 /// 5. `EndClient`: クライアント自体を終了する最下段。GUI 起動失敗など、
 ///    プロセスが続行できない場面。
 ///
-/// 現状、プロトコル（`Response::Failed`）で届くエラーは原則
-/// `StatusBar` で、`Prompt` は `ClipKindSelectionRequired` のみです。
-/// `Resync` は `CommandRejected` 応答として別経路で表現されており、
-/// `EndSession` / `EndClient` はプロトコル上はまだ表現されていません
-/// （`EndClient` 相当は GUI の `main` がローカルに処理しています）。
+/// 分類の割り当ては `EsotereelError::handling()` に集約します。
+/// `Resync` の代表経路は `Response::CommandRejected`（現在値を送って
+/// クライアントが合わせ直す）と、型付き失敗を受けたクライアントが
+/// `Request::ProjectAll` で全量を取り直す経路です。`EndSession` は
+/// `Response::SessionEnded` とクライアント側のセッション状態で表現し、
+/// `EndClient` は GUI の `main` 等がローカルに処理します。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorHandling {
     StatusBar,
@@ -231,13 +265,59 @@ impl EsotereelError {
     /// 理由側の分類を引き継ぎます。
     pub fn handling(&self) -> ErrorHandling {
         match self {
+            // ユーザーの選択で回復できる。
             EsotereelError::ClipKindSelectionRequired { .. } => ErrorHandling::Prompt,
+            // 入れ子は理由側の分類を引き継ぐ（操作名は文脈であって
+            // 深刻さを変えない）。
             EsotereelError::OperationFailed { reason, .. }
             | EsotereelError::AssetImportFailed { reason, .. } => reason.handling(),
+            // サーバー（権威）とクライアントのミラーの不整合。
+            // 対象が片側にしか無い・重複している類は、再同期で
+            // 現在値を取り直せば取り返せる。
+            EsotereelError::TimelineNotFound(_)
+            | EsotereelError::ClipNotFound(_)
+            | EsotereelError::ClipNotFoundAt(_)
+            | EsotereelError::LayerNotFound(_)
+            | EsotereelError::DuplicateLayerId(_)
+            | EsotereelError::LayerFolderNotFound(_)
+            | EsotereelError::AssetNotFound(_)
+            | EsotereelError::ClipAlreadyExists(_)
+            | EsotereelError::StaleRequest(_)
+            | EsotereelError::StreamNotFound(_) => ErrorHandling::Resync,
+            // プロジェクトやプラグイン定義そのものが相手と食い違う。
+            // 再同期しても同じ定義で失敗し続けるため、セッションを
+            // 終了して開き直し・再接続に委ねる。
+            EsotereelError::SessionEnded { .. }
+            | EsotereelError::ProjectNotFound
+            | EsotereelError::PluginNotFound(_)
+            | EsotereelError::ClipKindNotFound(_)
+            | EsotereelError::ShaderNotFound(_)
+            | EsotereelError::PropertyNotFound(_)
+            | EsotereelError::SerializationFailed(_)
+            | EsotereelError::InternalInvariant(_)
+            | EsotereelError::PropertyRootNotFound(_) => ErrorHandling::EndSession,
             // FFI の null ポインターとパニックはプログラミングエラーで、
             // 状態を信用して続行できない。
-            EsotereelError::NullPointer(_) | EsotereelError::Panic(_) => ErrorHandling::EndClient,
-            _ => ErrorHandling::StatusBar,
+            EsotereelError::NullPointer(_) | EsotereelError::Panic(_) | EsotereelError::LockPoisoned(_) => ErrorHandling::EndClient,
+            // 操作の失敗だが状態は壊れていないもの。入力値の不正、
+            // 配置規則違反、外部ライブラリ由来の失敗はここ。
+            EsotereelError::IoError { .. }
+            | EsotereelError::DecodeError(_)
+            | EsotereelError::RenderError(_)
+            | EsotereelError::InvalidAssetName
+            | EsotereelError::InvalidCommand
+            | EsotereelError::ClipOverlap
+            | EsotereelError::InvalidLayerMove
+            | EsotereelError::AssetAlreadyExists(_)
+            | EsotereelError::InvalidAssetId(_)
+            | EsotereelError::InvalidInput(_)
+            | EsotereelError::ProjectFolderNotSet
+            | EsotereelError::AssetSourceNotFound(_)
+            | EsotereelError::InvalidPath(_)
+            | EsotereelError::ActionNotFound(_)
+            | EsotereelError::SettingScopeViolation(_)
+            | EsotereelError::PluginDefinitionInvalid(_)
+            | EsotereelError::Unclassified(_) => ErrorHandling::StatusBar,
         }
     }
 
@@ -273,6 +353,20 @@ impl EsotereelError {
             EsotereelError::Unclassified(_) => 26,
             EsotereelError::Panic(_) => 27,
             EsotereelError::ClipKindSelectionRequired { .. } => 28,
+            EsotereelError::SessionEnded { .. } => 29,
+            EsotereelError::InvalidInput(_) => 30,
+            EsotereelError::ClipAlreadyExists(_) => 31,
+            EsotereelError::PropertyNotFound(_) => 32,
+            EsotereelError::ProjectFolderNotSet => 33,
+            EsotereelError::AssetSourceNotFound(_) => 34,
+            EsotereelError::InvalidPath(_) => 35,
+            EsotereelError::LockPoisoned(_) => 36,
+            EsotereelError::ActionNotFound(_) => 37,
+            EsotereelError::SettingScopeViolation(_) => 38,
+            EsotereelError::PluginDefinitionInvalid(_) => 39,
+            EsotereelError::SerializationFailed(_) => 40,
+            EsotereelError::InternalInvariant(_) => 41,
+            EsotereelError::StaleRequest(_) => 42,
         }
     }
 
@@ -379,6 +473,32 @@ impl fmt::Display for EsotereelError {
             EsotereelError::ClipKindSelectionRequired { path, .. } => {
                 write!(f, "no clip kind matched asset `{path}`; selection required")
             }
+            EsotereelError::SessionEnded { reason } => {
+                write!(f, "session ended: {reason}")
+            }
+            EsotereelError::InvalidInput(message) => write!(f, "{message}"),
+            EsotereelError::ClipAlreadyExists(id) => write!(f, "Clip '{}' already exists", id),
+            EsotereelError::PropertyNotFound(path) => {
+                write!(f, "property path `{path}` not found")
+            }
+            EsotereelError::ProjectFolderNotSet => {
+                write!(f, "project has no folder yet; use save-as")
+            }
+            EsotereelError::AssetSourceNotFound(path) => {
+                write!(f, "asset source `{path}` is not an existing file")
+            }
+            EsotereelError::InvalidPath(message) => write!(f, "{message}"),
+            EsotereelError::LockPoisoned(name) => write!(f, "{name} lock poisoned"),
+            EsotereelError::ActionNotFound(id) => write!(f, "action `{id}` not found"),
+            EsotereelError::SettingScopeViolation(message) => write!(f, "{message}"),
+            EsotereelError::PluginDefinitionInvalid(message) => write!(f, "{message}"),
+            EsotereelError::SerializationFailed(message) => {
+                write!(f, "serialization error: {message}")
+            }
+            EsotereelError::InternalInvariant(message) => {
+                write!(f, "internal invariant violated: {message}")
+            }
+            EsotereelError::StaleRequest(message) => write!(f, "{message}"),
         }
     }
 }

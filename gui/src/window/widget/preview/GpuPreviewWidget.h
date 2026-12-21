@@ -100,5 +100,8 @@ class GpuPreviewWidget : public QWidget {
     bool m_panning = false;                 // 左ドラッグでパンの最中
     QPoint m_panLastPos;                    // パン中の前回のマウス位置
     QSize m_logicalFrameSize; // 枠の論理サイズ（プロジェクト解像度）。空なら未取得
+    // 描画失敗の表示抑制用（同じ失敗を毎フレーム出さない）。
+    QElapsedTimer m_frameFailTimer;
+    QString m_lastFrameFailure;
 };
 } // namespace esotereel::window

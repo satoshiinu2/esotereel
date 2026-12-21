@@ -1,3 +1,4 @@
+use crate::util::result::EsotereelError;
 use rkyv::{Archive, CheckBytes, bytecheck};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -138,16 +139,16 @@ impl Clip {
         let target = self
             .properties
             .get_mut(path.root())
-            .ok_or_else(|| anyhow::anyhow!("property group `{}` not found", path.root()))?;
+            .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("property group `{}` not found", path.root()))))?;
         let ClipBindingValue::Static(target_value) = target;
         let mut current = target_value;
         for member in path.members() {
             let FieldValue::Map(values) = current else {
-                anyhow::bail!("property path `{path}` traverses a non-group");
+                anyhow::bail!(EsotereelError::InvalidInput(format!("property path `{path}` traverses a non-group")));
             };
             current = values
                 .get_mut(member)
-                .ok_or_else(|| anyhow::anyhow!("property path `{path}` not found"))?;
+                .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("property path `{path}` not found"))))?;
         }
         let ClipBindingValue::Static(value) = value;
         *current = value;
@@ -262,16 +263,16 @@ pub fn set_property_path_in_map(
     }
     let target = properties
         .get_mut(path.root())
-        .ok_or_else(|| anyhow::anyhow!("property group `{}` not found", path.root()))?;
+        .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("property group `{}` not found", path.root()))))?;
     let ClipBindingValue::Static(target_value) = target;
     let mut current = target_value;
     for member in path.members() {
         let FieldValue::Map(values) = current else {
-            anyhow::bail!("property path `{path}` traverses a non-group");
+            anyhow::bail!(EsotereelError::InvalidInput(format!("property path `{path}` traverses a non-group")));
         };
         current = values
             .get_mut(member)
-            .ok_or_else(|| anyhow::anyhow!("property path `{path}` not found"))?;
+            .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("property path `{path}` not found"))))?;
     }
     let ClipBindingValue::Static(value) = value;
     *current = value;

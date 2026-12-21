@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     ops::Range,
     path::PathBuf,
     sync::{Arc, Mutex, RwLock, RwLockReadGuard},
@@ -26,7 +26,7 @@ use esotereel_lib::{
     },
     render::video::MediaFetchCache,
     state::{CommonState, HostState},
-    util::result::{EsotereelError, LockExt, MutexExt, format_panic_payload},
+    util::result::{ErrorHandling, EsotereelError, LockExt, MutexExt, format_panic_payload},
 };
 
 use crate::network::ClientNetworkHandler;
@@ -73,9 +73,21 @@ pub struct ClientState {
 
     pub gui_callbacks: ClientCallbacks,
 
-    /// バックグラウンドスレッド（bootstrap / network_run）で発生した非同期エラーを格納。
-    /// C++ 側は `client_state_take_error` で取得・クリアできる。
-    pub async_error: Arc<Mutex<Option<EsotereelError>>>,
+    /// バックグラウンドスレッドや応答処理で発生した非同期エラーの列。
+    /// C++ 側は `client_state_take_error` で1件ずつ取得する。単一
+    /// スロットだと連続した失敗が上書きで消えるため列にし、同じ失敗の
+    /// 連打は `report_async_error` 側で抑制する。
+    pub async_error: Arc<Mutex<VecDeque<EsotereelError>>>,
+
+    /// セッション状態。終了後は送信を止め、GUI は操作を受け付けない
+    /// 状態にして理由を表示する。再接続は新しいセッションとして
+    /// `network_run` を呼び直す形（既存の接続導線）で、`begin_session`
+    /// が状態を戻す。
+    session: Arc<Mutex<SessionState>>,
+
+    /// 直近に報告したエラーのキーと時刻。描画ループ等から同じ失敗が
+    /// 繰り返し報告されても、表示が連打にならないよう抑制に使う。
+    reported_errors: Arc<Mutex<HashMap<String, std::time::Instant>>>,
 
     /// プロジェクトフォルダの事前確認（バージョン判定）結果。
     /// C++ 側は FFI で取り出して段階表示に使う。
@@ -124,6 +136,13 @@ pub struct ClientState {
 
     /// 正常終了マーカーのパス。正常終了時に消す。
     session_marker: Option<std::path::PathBuf>,
+}
+
+/// クライアントのセッション状態です。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionState {
+    Active,
+    Ended { reason: String },
 }
 
 /// kind 選択プロンプト1件分です。選んだ kind で明示指定の追加を
@@ -232,7 +251,9 @@ impl ClientState {
             actions: Arc::new(RwLock::new(ActionStore::default())),
             media_fetch_cache: Arc::new(MediaFetchCache::default()),
             gui_callbacks,
-            async_error: Arc::new(Mutex::new(None)),
+            async_error: Arc::new(Mutex::new(VecDeque::new())),
+            reported_errors: Arc::new(Mutex::new(HashMap::new())),
+            session: Arc::new(Mutex::new(SessionState::Active)),
             project_inspection: Arc::new(Mutex::new(None)),
             project_opened: Arc::new(Mutex::new(None)),
             project_saved: Arc::new(Mutex::new(None)),
@@ -277,12 +298,10 @@ impl ClientState {
                 let runtime = match tokio::runtime::Runtime::new() {
                     Ok(rt) => rt,
                     Err(e) => {
-                        let _ = async_error_inner.lock_or_err().map(|mut g| {
-                            *g = Some(EsotereelError::IoError {
+                        let _ = async_error_inner.lock_or_err().map(|mut g| g.push_back(EsotereelError::IoError {
                                 kind: e.kind().into(),
                                 message: format!("Failed to create tokio runtime: {e}"),
-                            })
-                        });
+                            }));
                         return;
                     }
                 };
@@ -303,15 +322,26 @@ impl ClientState {
                     match plugin_loader.write_or_err() {
                         Ok(mut loader) => match loader.load_from_disk(&dir).await {
                             Ok(_) => log::info!("Plugins loaded successfully"),
-                            Err(e) => log::error!("Failed to load plugins: {:?}", e),
+                            Err(e) => {
+                                log::error!("Failed to load plugins: {:?}", e);
+                                state_arc.report_async_error(
+                                    EsotereelError::PluginDefinitionInvalid(format!(
+                                        "failed to load plugins: {e:#}"
+                                    )),
+                                );
+                            }
                         },
-                        Err(e) => log::error!("Failed to load plugins: {:?}", e),
+                        Err(e) => {
+                            log::error!("Failed to load plugins: {:?}", e);
+                            state_arc.report_async_error(EsotereelError::from_anyhow(&e));
+                        }
                     }
 
                     // Phase 3: プラグインフィールド適用（settings / actions の
                     // ストア単位ロックだけで行う）
                     if let Err(e) = state_arc.apply_extra_plugin_fields() {
                         log::error!("Failed to apply settings: {:?}", e);
+                        state_arc.report_async_error(EsotereelError::from_anyhow(&e));
                     } else {
                         log::info!("Settings applied successfully");
                     }
@@ -320,10 +350,10 @@ impl ClientState {
 
             if let Err(ref panic) = result {
                 let _ = async_error.lock_or_err().map(|mut g| {
-                    *g = Some(EsotereelError::Panic(format!(
+                    g.push_back(EsotereelError::Panic(format!(
                         "bootstrap thread panicked: {}",
                         format_panic_payload(&**panic)
-                    )))
+                    )));
                 });
             }
             crate::logger::log_if_panicked(result, "Client bootstrap thread");
@@ -333,6 +363,7 @@ impl ClientState {
     /// サーバーへの接続と送受信をバックグラウンドスレッドで開始します。
     /// 失敗は `async_error` へ格納されます。
     pub fn network_run(self: &Arc<Self>, addr: String) {
+        self.begin_session();
         let state_clone = Arc::clone(self);
         let network = self.network_arc();
         let async_error = self.async_error_arc();
@@ -343,33 +374,29 @@ impl ClientState {
                 let runtime = match tokio::runtime::Runtime::new() {
                     Ok(rt) => rt,
                     Err(e) => {
-                        let _ = async_error_inner.lock_or_err().map(|mut g| {
-                            *g = Some(EsotereelError::IoError {
+                        let _ = async_error_inner.lock_or_err().map(|mut g| g.push_back(EsotereelError::IoError {
                                 kind: e.kind().into(),
                                 message: format!("Failed to create tokio runtime: {e}"),
-                            })
-                        });
+                            }));
                         return;
                     }
                 };
                 runtime.block_on(async {
                     log::info!("Client worker thread started for: {}", addr);
-                    if let Err(e) = network.run(state_clone, &addr).await {
-                        let _ = async_error_inner.lock_or_err().map(|mut g| {
-                            *g = Some(EsotereelError::Unclassified(format!(
-                                "network run error: {e}"
-                            )))
-                        });
+                    if let Err(e) = network.run(Arc::clone(&state_clone), &addr).await {
+                        state_clone.end_session(EsotereelError::Unclassified(format!(
+                            "network run error: {e}"
+                        )));
                     }
                 });
             }));
 
             if let Err(ref panic) = result {
                 let _ = async_error.lock_or_err().map(|mut g| {
-                    *g = Some(EsotereelError::Panic(format!(
+                    g.push_back(EsotereelError::Panic(format!(
                         "network thread panicked: {}",
                         format_panic_payload(&**panic)
-                    )))
+                    )));
                 });
             }
             crate::logger::log_if_panicked(result, "Client worker thread");
@@ -380,11 +407,87 @@ impl ClientState {
 
     /// バックグラウンドスレッドで発生した非同期エラーを取得・クリアします。
     pub fn take_async_error(&self) -> anyhow::Result<()> {
-        let mut error = self.async_error.lock_or_err()?;
-        if let Some(error) = error.take() {
+        for error in self.network.take_send_errors() {
+            self.report_async_error(error);
+        }
+        let mut queue = self.async_error.lock_or_err()?;
+        if let Some(error) = queue.pop_front() {
             return Err(error.into());
         }
         Ok(())
+    }
+
+    /// 非同期エラーを GUI 表示用に報告します。同じ失敗（種別＋文面）が
+    /// 短時間に繰り返されても表示は連打にせず、一定間隔で抑制します。
+    /// プロンプト・セッション終了・クライアント終了分類は抑制しません。
+    pub fn report_async_error(&self, error: EsotereelError) {
+        let key = format!("{}:{error}", error.code());
+        if error.handling() == ErrorHandling::StatusBar
+            || error.handling() == ErrorHandling::Resync
+        {
+            if let Ok(mut reported) = self.reported_errors.lock() {
+                let now = std::time::Instant::now();
+                if let Some(last) = reported.get(&key) {
+                    if now.duration_since(*last) < std::time::Duration::from_secs(5) {
+                        return;
+                    }
+                }
+                reported.insert(key, now);
+                // 古い記録を溜め込まない。
+                reported.retain(|_, at| now.duration_since(*at) < std::time::Duration::from_secs(60));
+            }
+        }
+        if let Ok(mut queue) = self.async_error.lock() {
+            // 列の中に同じ失敗が既にあれば重ねない。
+            if queue
+                .iter()
+                .any(|queued| queued.code() == error.code() && queued.to_string() == error.to_string())
+            {
+                return;
+            }
+            queue.push_back(error);
+        }
+    }
+
+    /// セッションを終了状態にし、理由を GUI へ報告します。
+    /// 既に終了している場合は最初の理由を保ち、二重に報告しません。
+    pub fn end_session(&self, error: EsotereelError) {
+        let reason = error.to_string();
+        if let Ok(mut session) = self.session.lock() {
+            if matches!(*session, SessionState::Ended { .. }) {
+                return;
+            }
+            *session = SessionState::Ended { reason };
+        }
+        self.network.set_session_active(false);
+        let wrapped = match error {
+            EsotereelError::SessionEnded { .. } => error,
+            other => EsotereelError::SessionEnded {
+                reason: Box::new(other),
+            },
+        };
+        self.report_async_error(wrapped);
+    }
+
+    /// 新しいセッションを開始状態へ戻します（再接続時）。
+    pub fn begin_session(&self) {
+        if let Ok(mut session) = self.session.lock() {
+            *session = SessionState::Active;
+        }
+        self.network.set_session_active(true);
+    }
+
+    pub fn session_state(&self) -> SessionState {
+        self.session
+            .lock()
+            .map(|session| session.clone())
+            .unwrap_or(SessionState::Ended {
+                reason: "session state lock poisoned".to_string(),
+            })
+    }
+
+    pub fn is_session_active(&self) -> bool {
+        matches!(self.session_state(), SessionState::Active)
     }
 
     /// kind 選択プロンプトを1件取り出します（無ければ `None`）。
@@ -525,7 +628,7 @@ impl ClientState {
         Arc::clone(&self.actions)
     }
 
-    pub fn async_error_arc(&self) -> Arc<Mutex<Option<EsotereelError>>> {
+    pub fn async_error_arc(&self) -> Arc<Mutex<VecDeque<EsotereelError>>> {
         Arc::clone(&self.async_error)
     }
 }

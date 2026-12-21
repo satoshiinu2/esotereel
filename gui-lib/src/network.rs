@@ -3,7 +3,7 @@ use std::sync::{Arc, RwLock};
 use esotereel_lib::network::{NetworkHandler, MAX_FRAME_SIZE};
 use esotereel_lib::requests::Request;
 use esotereel_lib::responces::Response;
-use esotereel_lib::util::result::LockExt;
+use esotereel_lib::util::result::{EsotereelError, LockExt};
 use rkyv::ser::serializers::AllocSerializer;
 use rkyv::ser::Serializer;
 use rkyv::{check_archived_root, AlignedVec};
@@ -18,6 +18,12 @@ type ClientSender = mpsc::UnboundedSender<AlignedVec>;
 
 pub struct ClientNetworkHandler {
     tx: RwLock<Option<ClientSender>>,
+    /// セッション終了後は送信を止めるための旗。`ClientState` の
+    /// セッション状態と同期させる（終了時に false になる）。
+    session_active: std::sync::atomic::AtomicBool,
+    /// 送信失敗の置き場。GUI のエラー回収（take_async_error）が
+    /// ここから取り出して表示する。同じ失敗は重ねない。
+    send_errors: RwLock<std::collections::VecDeque<EsotereelError>>,
 }
 
 impl NetworkHandler for ClientNetworkHandler {
@@ -30,6 +36,8 @@ impl ClientNetworkHandler {
     pub fn new() -> Self {
         Self {
             tx: RwLock::new(None),
+            session_active: std::sync::atomic::AtomicBool::new(true),
+            send_errors: RwLock::new(std::collections::VecDeque::new()),
         }
     }
     pub async fn run(
@@ -75,6 +83,9 @@ impl ClientNetworkHandler {
                 log::error!(
                     "Client: frame size {size} exceeds limit {MAX_FRAME_SIZE}, disconnecting"
                 );
+                state.end_session(EsotereelError::Unclassified(format!(
+                    "server frame size {size} exceeds limit {MAX_FRAME_SIZE}"
+                )));
                 break;
             }
             let mut buf = vec![0u8; size];
@@ -85,8 +96,13 @@ impl ClientNetworkHandler {
             self.parse_and_handle_responce(&state, &buf);
         }
 
-        // クリーンアップ
+        // クリーンアップ。切断はセッション終了として明示し、GUI が
+        // 操作できない状態と理由を表示できるようにする（既に終了
+        // 理由が入っている場合は最初の理由が保たれる）。
         log::info!("Client: Server disconnected");
+        state.end_session(EsotereelError::Unclassified(
+            "disconnected from server".to_string(),
+        ));
         send_task.abort(); // 送信ループを強制終了
         if let Ok(mut guard) = instance.tx.write_or_err() {
             *guard = None; // 送信チャンネルをクリア
@@ -104,11 +120,25 @@ impl ClientNetworkHandler {
                 }));
                 match result {
                     Ok(Ok(())) => {}
-                    Ok(Err(e)) => log::error!("Handler Error: {:?}", e),
-                    Err(e) => log::error!("Response handler panicked: {:?}", e),
+                    Ok(Err(e)) => {
+                        log::error!("Handler Error: {:?}", e);
+                        state.report_async_error(EsotereelError::from_anyhow(&e));
+                    }
+                    Err(e) => {
+                        log::error!("Response handler panicked: {:?}", e);
+                        state.end_session(EsotereelError::Panic(format!(
+                            "response handler panicked: {}",
+                            esotereel_lib::util::result::format_panic_payload(&*e)
+                        )));
+                    }
                 }
             }
-            Err(e) => log::error!("Invalid data format: {:?}", e),
+            Err(e) => {
+                log::error!("Invalid data format: {:?}", e);
+                state.end_session(EsotereelError::Unclassified(format!(
+                    "invalid data from server: {e:?}"
+                )));
+            }
         }
     }
 
@@ -117,14 +147,50 @@ impl ClientNetworkHandler {
         let mut serializer = AllocSerializer::<1024>::default();
         serializer
             .serialize_value(request)
-            .map_err(|e| anyhow::anyhow!("Serialization error: {:?}", e))?;
+            .map_err(|e| anyhow::anyhow!(EsotereelError::SerializationFailed(format!("Serialization error: {:?}", e))))?;
         Ok(serializer.into_serializer().into_inner())
     }
 
+    pub fn set_session_active(&self, active: bool) {
+        self.session_active
+            .store(active, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn record_send_error(&self, error: EsotereelError) {
+        if let Ok(mut queue) = self.send_errors.write() {
+            if queue
+                .iter()
+                .any(|queued| queued.to_string() == error.to_string())
+            {
+                return;
+            }
+            queue.push_back(error);
+        }
+    }
+
+    pub fn take_send_errors(&self) -> Vec<EsotereelError> {
+        self.send_errors
+            .write()
+            .map(|mut queue| queue.drain(..).collect())
+            .unwrap_or_default()
+    }
+
     pub fn send(&self, request: &Request) {
+        if !self
+            .session_active
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            // セッション終了後の送信は落とす。理由は終了時に表示済みで、
+            // ここで毎回報告すると連打になるためログのみに留める。
+            log::warn!("Dropped request: session has ended");
+            return;
+        }
         match Self::serialize_response(request) {
             Ok(bytes) => self.send_bytes(bytes),
-            Err(e) => log::error!("Failed to serialize response: {}", e),
+            Err(e) => {
+                log::error!("Failed to serialize response: {}", e);
+                self.record_send_error(EsotereelError::from_anyhow(&e));
+            }
         }
     }
 
@@ -133,11 +199,17 @@ impl ClientNetworkHandler {
             if let Some(tx) = guard.as_ref() {
                 if let Err(_) = tx.send(bytes) {
                     log::error!("Failed to send to server: channel closed");
+                    self.record_send_error(EsotereelError::Unclassified(
+                        "failed to send to server: channel closed".to_string(),
+                    ));
                 }
             } else {
                 log::warn!(
                     "Dropped request: Client transmitter is not ready. (Connection might not be established yet)"
                 );
+                self.record_send_error(EsotereelError::Unclassified(
+                    "request dropped: not connected to server yet".to_string(),
+                ));
             }
         }
     }

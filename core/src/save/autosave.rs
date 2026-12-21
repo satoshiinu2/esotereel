@@ -29,7 +29,7 @@ use esotereel_lib::{
         save::save_project,
     },
     responces::Response,
-    util::result::{FailedOperation, LockExt},
+    util::result::{EsotereelError, FailedOperation, LockExt},
 };
 
 use super::{
@@ -100,6 +100,12 @@ fn unload_idle_chunks(state: &ServerState, store: &SettingsStore) {
                 log::error!(
                     "autosave tick: failed to unload idle chunks of timeline {timeline_id}: {error:#}"
                 );
+                state.network.send_all(&Response::Failed {
+                    error: EsotereelError::operation_failed(
+                        FailedOperation::Autosave,
+                        &error,
+                    ),
+                });
             }
         }
     }
@@ -139,6 +145,11 @@ fn write_generation_if_dirty(state: &ServerState, store: &SettingsStore) {
     })();
     if let Err(error) = result {
         log::error!("autosave failed: {error:#}");
+        // 無言で失敗し続けると保存できていないことに気付けないため、
+        // 全クライアントへ出す（同じ失敗の連打はクライアント側で抑制）。
+        state.network.send_all(&Response::Failed {
+            error: EsotereelError::operation_failed(FailedOperation::Autosave, &error),
+        });
         state.project_dirty.store(true, Ordering::SeqCst);
     }
 }

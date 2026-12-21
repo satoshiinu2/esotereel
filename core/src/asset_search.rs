@@ -41,7 +41,7 @@ pub fn handle_search_missing_assets(
             state,
             client_id,
             FailedOperation::SearchMissingAssets,
-            &anyhow::anyhow!("an asset search is already running"),
+            &anyhow::anyhow!(EsotereelError::InvalidInput("an asset search is already running".to_string())),
         );
         return;
     }
@@ -76,7 +76,7 @@ async fn run_search(
             Some(id) => {
                 let entry = assets.get(id).ok_or(EsotereelError::AssetNotFound(id))?;
                 if !entry.is_missing() {
-                    anyhow::bail!("asset {id} is not missing");
+                    anyhow::bail!(EsotereelError::InvalidInput(format!("asset {id} is not missing")));
                 }
                 vec![entry.clone()]
             }
@@ -118,7 +118,7 @@ async fn run_search(
             .as_mut()
             .ok_or(EsotereelError::ProjectNotFound)?;
         if project.id() != project_id {
-            anyhow::bail!("project changed while searching");
+            anyhow::bail!(EsotereelError::StaleRequest("project changed while searching".to_string()));
         }
         for (target, found) in targets.iter().zip(matches.iter()) {
             let exact = found.exact();

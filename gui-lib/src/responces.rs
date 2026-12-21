@@ -203,8 +203,7 @@ pub fn on_responce_recveve(
             clip_id,
             current_position,
             current_duration,
-            current_layer_id: _,
-            ..
+            current_layer_id,
         } => {
             let (project_arc, fn_ptr) = project_and_callback(state);
             let mut project_guard = project_arc.write_or_err()?;
@@ -220,11 +219,24 @@ pub fn on_responce_recveve(
             // 次の操作でステールネスエラーが再発しないようにする。
             // 配置（レイヤー索引・チャンク所有）ごと更新するため、
             // 実体だけを書き換えず set_clip_placement を経由する。
-            if !timeline.set_clip_placement(*clip_id, *current_position, *current_duration) {
+            if !timeline.set_clip_placement(
+                *clip_id,
+                *current_layer_id,
+                *current_position,
+                *current_duration,
+            ) {
+                // クリップか移動先レイヤーがミラーに無い場合は、この
+                // 応答だけでは寄せられない。再同期分類として全量を
+                // 取り直し、失敗自体もユーザーへ出す。
                 log::warn!(
-                    "CommandRejected: clip {} not found in local timeline",
-                    *clip_id
+                    "CommandRejected: clip {} could not be resynced to layer {}",
+                    *clip_id,
+                    *current_layer_id
                 );
+                state.report_async_error(EsotereelError::ClipNotFound(*clip_id));
+                state
+                    .network
+                    .send(&esotereel_lib::requests::Request::ProjectAll);
             }
 
             drop(project_guard);
@@ -444,6 +456,10 @@ pub fn on_responce_recveve(
                 AssetRef::from_bytes(*asset_id)
             );
         }
+        ArchivedResponse::SessionEnded { error } => {
+            let error: EsotereelError = deserialize_validated(error);
+            state.end_session(error);
+        }
         ArchivedResponse::Failed { error } => {
             let error: EsotereelError = deserialize_validated(error);
             // プロンプト分類の例外は失敗表示ではなく、ユーザー選択待ちの
@@ -472,8 +488,19 @@ pub fn on_responce_recveve(
             }
             // ログだけでなく GUI が回収する非同期エラー置き場にも残し、
             // ステータスバーで失敗が見えるようにする。
-            if let Ok(mut slot) = state.async_error.lock() {
-                *slot = Some(error.clone());
+            match error.handling() {
+                ErrorHandling::Resync => {
+                    // 不整合は再同期で取り返す。全量を取り直しつつ、
+                    // 失敗自体も下部に表示する。
+                    state.report_async_error(error.clone());
+                    state
+                        .network
+                        .send(&esotereel_lib::requests::Request::ProjectAll);
+                }
+                ErrorHandling::EndSession => {
+                    state.end_session(error.clone());
+                }
+                _ => state.report_async_error(error.clone()),
             }
             // FetchClipsInRange の失敗なら、同じ表示範囲でも後で再試行
             // できるよう送信記録に失敗時刻を付ける（記録を消すだけだと
@@ -574,6 +601,14 @@ pub fn on_responce_recveve(
                     log::error!(
                         "kind table append from server disagrees with the local mirror (start {start}); keeping local table"
                     );
+                    drop(project_guard);
+                    state.report_async_error(EsotereelError::Unclassified(format!(
+                        "kind table from server disagrees with local mirror (start {start}); resyncing"
+                    )));
+                    state
+                        .network
+                        .send(&esotereel_lib::requests::Request::ProjectAll);
+                    return Ok(());
                 }
             }
         }

@@ -163,7 +163,7 @@ impl ClientState {
         let slot = self
             .synced_asset_folders
             .lock()
-            .map_err(|_| anyhow::anyhow!("synced asset folders lock poisoned"))?;
+            .map_err(|_| anyhow::anyhow!(EsotereelError::LockPoisoned("synced asset folders".to_string())))?;
         Ok(slot.clone())
     }
 
@@ -172,7 +172,7 @@ impl ClientState {
         let mut slot = self
             .asset_tree_notices
             .lock()
-            .map_err(|_| anyhow::anyhow!("asset tree notices lock poisoned"))?;
+            .map_err(|_| anyhow::anyhow!(EsotereelError::LockPoisoned("asset tree notices".to_string())))?;
         Ok(std::mem::take(&mut *slot))
     }
 
@@ -180,7 +180,7 @@ impl ClientState {
         let mut slot = self
             .project_inspection
             .lock()
-            .map_err(|_| anyhow::anyhow!("project inspection lock poisoned"))?;
+            .map_err(|_| anyhow::anyhow!(EsotereelError::LockPoisoned("project inspection".to_string())))?;
         Ok(slot.take())
     }
 
@@ -188,7 +188,7 @@ impl ClientState {
         let mut slot = self
             .project_opened
             .lock()
-            .map_err(|_| anyhow::anyhow!("project opened lock poisoned"))?;
+            .map_err(|_| anyhow::anyhow!(EsotereelError::LockPoisoned("project opened".to_string())))?;
         Ok(slot.take())
     }
 
@@ -196,7 +196,7 @@ impl ClientState {
         let mut slot = self
             .project_saved
             .lock()
-            .map_err(|_| anyhow::anyhow!("project saved lock poisoned"))?;
+            .map_err(|_| anyhow::anyhow!(EsotereelError::LockPoisoned("project saved".to_string())))?;
         Ok(slot.take())
     }
 
@@ -204,7 +204,7 @@ impl ClientState {
         let mut slot = self
             .autosave_generations
             .lock()
-            .map_err(|_| anyhow::anyhow!("autosave generations lock poisoned"))?;
+            .map_err(|_| anyhow::anyhow!(EsotereelError::LockPoisoned("autosave generations".to_string())))?;
         Ok(slot.drain(..).collect())
     }
 
@@ -218,7 +218,7 @@ impl ClientState {
         let folder = self
             .current_project_folder
             .read()
-            .map_err(|_| anyhow::anyhow!("current project folder lock poisoned"))?;
+            .map_err(|_| anyhow::anyhow!(EsotereelError::LockPoisoned("current project folder".to_string())))?;
         Ok(folder.clone())
     }
 
@@ -227,12 +227,12 @@ impl ClientState {
         let in_use = self
             .synced_assets_in_use
             .lock()
-            .map_err(|_| anyhow::anyhow!("synced assets in use lock poisoned"))?
+            .map_err(|_| anyhow::anyhow!(EsotereelError::LockPoisoned("synced assets in use".to_string())))?
             .clone();
         let slot = self
             .synced_assets
             .lock()
-            .map_err(|_| anyhow::anyhow!("synced assets lock poisoned"))?;
+            .map_err(|_| anyhow::anyhow!(EsotereelError::LockPoisoned("synced assets".to_string())))?;
         Ok(slot
             .iter()
             .map(|entry| SyncedAsset {
@@ -260,7 +260,7 @@ impl ClientState {
         let outcomes = self
             .asset_search_result
             .lock()
-            .map_err(|_| anyhow::anyhow!("asset search result lock poisoned"))?
+            .map_err(|_| anyhow::anyhow!(EsotereelError::LockPoisoned("asset search result".to_string())))?
             .take();
         Ok(outcomes)
     }

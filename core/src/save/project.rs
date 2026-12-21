@@ -191,7 +191,7 @@ pub fn handle_save_project(state: &ServerState, client_id: ClientId, overwrite: 
             .project_folder
             .read_or_err()?
             .clone()
-            .ok_or_else(|| anyhow::anyhow!("project has no folder yet; use save-as"))?;
+            .ok_or_else(|| anyhow::anyhow!(EsotereelError::ProjectFolderNotSet))?;
         let mut project_guard = state.project.write_or_err()?;
         let project = project_guard
             .as_mut()
@@ -304,10 +304,8 @@ fn guard_foreign_project(
     }
     let (_, _, existing_id) = inspect_project(folder)?;
     if existing_id != project_id {
-        anyhow::bail!(
-            "folder {} contains a different project ({existing_id}); refusing to overwrite without confirmation",
-            folder.display()
-        );
+        anyhow::bail!(EsotereelError::InvalidInput(format!("folder {} contains a different project ({existing_id}); refusing to overwrite without confirmation",
+            folder.display())));
     }
     Ok(())
 }
@@ -328,10 +326,8 @@ fn prepare_save_target(
         return Ok(());
     }
     if !overwrite {
-        anyhow::bail!(
-            "folder {} is not empty; refusing to save without overwrite confirmation",
-            target.display()
-        );
+        anyhow::bail!(EsotereelError::InvalidInput(format!("folder {} is not empty; refusing to save without overwrite confirmation",
+            target.display())));
     }
     if target.join("project.json").exists() {
         let (_, _, existing_id) = inspect_project(target)?;

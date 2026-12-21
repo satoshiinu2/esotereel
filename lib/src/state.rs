@@ -1,3 +1,4 @@
+use crate::util::result::EsotereelError;
 use std::{
     collections::HashMap,
     sync::{Arc, RwLock},
@@ -95,10 +96,10 @@ impl CommonState {
             let manifest = loader
                 .plugin_manifest(plugin_id)
                 .cloned()
-                .ok_or_else(|| anyhow::anyhow!("Plugin '{}' not found", plugin_id))?;
+                .ok_or_else(|| anyhow::anyhow!(EsotereelError::PluginNotFound(plugin_id.to_string())))?;
             let plugin_dir = loader
                 .plugin_dir(plugin_id)
-                .ok_or_else(|| anyhow::anyhow!("Plugin '{}' not found", plugin_id))?;
+                .ok_or_else(|| anyhow::anyhow!(EsotereelError::PluginNotFound(plugin_id.to_string())))?;
             drop(loader);
             (manifest, plugin_dir)
         };
@@ -135,7 +136,7 @@ impl CommonState {
             let loader = self.plugin_loader.read_or_err()?;
             loader
                 .get_plugin_script(plugin_id)
-                .ok_or_else(|| anyhow::anyhow!("Plugin '{}' not found", plugin_id))?
+                .ok_or_else(|| anyhow::anyhow!(EsotereelError::PluginNotFound(plugin_id.to_string())))?
         };
         let engine = self.script_engine_for::<T>(plugin_id)?;
         script.call::<R>(&engine, fn_name, args)

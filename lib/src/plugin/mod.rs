@@ -11,6 +11,7 @@
 //! - プラグイン読み込みは `tokio::task::spawn_blocking` で並列実行され、
 //!   1 つのプラグインの失敗が全体を止めません（`load_from_disk`）。
 
+use crate::util::result::EsotereelError;
 use std::{
     borrow::Cow,
     collections::HashMap,
@@ -1182,7 +1183,7 @@ impl PluginLoader {
             .plugins
             .get(plugin_id)
             .map(|p| p.dir.clone())
-            .ok_or_else(|| anyhow::anyhow!("Plugin `{}` not found in loaded plugins", plugin_id))?;
+            .ok_or_else(|| anyhow::anyhow!(EsotereelError::PluginNotFound(plugin_id.to_string())))?;
 
         // ディレクトリから再度読み込み (マニフェスト・設定の再パース)
         let reloaded_plugin = Plugin::load(&dir)
@@ -1212,7 +1213,7 @@ impl PluginLoader {
     /// 指定 ID のプラグインをアンロードし、インデックスを再構築します。
     pub fn unload_plugin_by_id(&mut self, plugin_id: &str) -> anyhow::Result<()> {
         let Some(removed) = self.plugins.remove(plugin_id) else {
-            anyhow::bail!("Plugin `{}` not found in loaded plugins", plugin_id);
+            anyhow::bail!(EsotereelError::PluginNotFound(plugin_id.to_string()));
         };
         // 再構築に失敗したら元に戻す
         if let Err(error) = self.rebuild_indices() {
@@ -1412,7 +1413,7 @@ impl PluginLoader {
     ) -> anyhow::Result<R> {
         let script = self
             .get_plugin_script(plugin_id)
-            .ok_or_else(|| anyhow::anyhow!("Plugin '{}' not found", plugin_id))?;
+            .ok_or_else(|| anyhow::anyhow!(EsotereelError::PluginNotFound(plugin_id.to_string())))?;
 
         script.call(engine, fn_name, args)
     }

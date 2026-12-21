@@ -173,7 +173,7 @@ impl UploadManager {
             .file_name()
             .and_then(|name| name.to_str())
             .ok_or_else(|| {
-                anyhow::anyhow!("asset source `{}` has no file name", source.display())
+                anyhow::anyhow!(EsotereelError::InvalidInput(format!("asset source `{}` has no file name", source.display())))
             })?;
         let file_name = validate_file_name(file_name)?;
         let dir = match dest_dir {
@@ -236,17 +236,15 @@ impl UploadManager {
         let session = self
             .sessions
             .get_mut(&asset_id)
-            .ok_or_else(|| anyhow::anyhow!("asset `{asset_id}` has no active upload"))?;
+            .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("asset `{asset_id}` has no active upload"))))?;
 
         let end = offset
             .checked_add(data.len() as u64)
-            .ok_or_else(|| anyhow::anyhow!("upload offset overflow for asset `{asset_id}`"))?;
+            .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("upload offset overflow for asset `{asset_id}`"))))?;
         if end > session.total_size {
-            anyhow::bail!(
-                "chunk for asset `{asset_id}` exceeds the declared total size ({} > {})",
+            anyhow::bail!(EsotereelError::InvalidInput(format!("chunk for asset `{asset_id}` exceeds the declared total size ({} > {})",
                 end,
-                session.total_size
-            );
+                session.total_size)));
         }
 
         let mut file = fs::OpenOptions::new().write(true).open(&session.path)?;
@@ -290,26 +288,22 @@ impl UploadManager {
         let session = self
             .sessions
             .get(&asset_id)
-            .ok_or_else(|| anyhow::anyhow!("asset `{asset_id}` has no active upload"))?;
+            .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("asset `{asset_id}` has no active upload"))))?;
 
         // 受信済み範囲の末尾ではなく、先頭から連続して届いた長さで判定する。
         // 末尾だけ届いた場合、ファイル長は total_size と一致しても
         // 途中がゼロ埋めのまま完了扱いになってしまう。
         let received = session.progress.prefix_len();
         if received != session.total_size {
-            anyhow::bail!(
-                "upload for asset `{asset_id}` is incomplete: {} of {} bytes received",
+            anyhow::bail!(EsotereelError::InvalidInput(format!("upload for asset `{asset_id}` is incomplete: {} of {} bytes received",
                 received,
-                session.total_size
-            );
+                session.total_size)));
         }
         let actual_size = fs::metadata(&session.path)?.len();
         if actual_size != session.total_size {
-            anyhow::bail!(
-                "upload for asset `{asset_id}` is incomplete: file holds {} of {} bytes",
+            anyhow::bail!(EsotereelError::InvalidInput(format!("upload for asset `{asset_id}` is incomplete: file holds {} of {} bytes",
                 actual_size,
-                session.total_size
-            );
+                session.total_size)));
         }
 
         session.progress.finish();
@@ -322,7 +316,7 @@ impl UploadManager {
         let session = self
             .sessions
             .remove(&asset_id)
-            .ok_or_else(|| anyhow::anyhow!("asset `{asset_id}` has no active upload"))?;
+            .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("asset `{asset_id}` has no active upload"))))?;
         Ok((
             session.file_name.clone(),
             session.path.clone(),
@@ -338,9 +332,9 @@ fn validate_file_name(file_name: &str) -> anyhow::Result<String> {
     let name = Path::new(file_name)
         .file_name()
         .and_then(|name| name.to_str())
-        .ok_or_else(|| anyhow::anyhow!("invalid file name `{file_name}`"))?;
+        .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidPath(format!("invalid file name `{file_name}`"))))?;
     if name != file_name {
-        anyhow::bail!("invalid file name `{file_name}`");
+        anyhow::bail!(EsotereelError::InvalidPath(format!("invalid file name `{file_name}`")));
     }
     Ok(name.to_string())
 }
@@ -588,7 +582,7 @@ pub fn handle_remove_asset(state: &ServerState, client_id: ClientId, id: AssetRe
             .ok_or(EsotereelError::ProjectNotFound)?;
         project.ensure_all_chunks_loaded()?;
         if used_asset_refs(project).contains(&id) {
-            anyhow::bail!("asset {id} is still referenced by one or more clips");
+            anyhow::bail!(EsotereelError::InvalidInput(format!("asset {id} is still referenced by one or more clips")));
         }
         let entry = project.assets_mut().remove(id)?;
         // 実配置（実体または参照ファイル）を残すと再スキャンで
@@ -621,7 +615,7 @@ pub fn handle_relink_asset(
     let result = (|| -> anyhow::Result<()> {
         let new_path = Path::new(path);
         if !new_path.is_file() {
-            anyhow::bail!("asset source `{path}` is not an existing file");
+            anyhow::bail!(EsotereelError::AssetSourceNotFound(path.to_string()));
         }
         let mut project_guard = state.project.write_or_err()?;
         let project = project_guard
@@ -669,18 +663,16 @@ pub fn handle_convert_asset_to_managed(state: &ServerState, client_id: ClientId,
             match &entry.source {
                 AssetAvailability::Available(AssetLocation::External { path }) => path.clone(),
                 AssetAvailability::Available(AssetLocation::Managed { .. }) => {
-                    anyhow::bail!("asset {id} is already managed")
+                    anyhow::bail!(EsotereelError::InvalidInput(format!("asset {id} is already managed")))
                 }
                 AssetAvailability::Missing { previous_path } => {
-                    anyhow::bail!("asset {id} is missing (previous path: {previous_path:?})")
+                    anyhow::bail!(EsotereelError::InvalidInput(format!("asset {id} is missing (previous path: {previous_path:?})")))
                 }
             }
         };
         if !source_path.is_file() {
-            anyhow::bail!(
-                "asset source `{}` is not an existing file",
-                source_path.display()
-            );
+            anyhow::bail!(EsotereelError::InvalidInput(format!("asset source `{}` is not an existing file",
+                source_path.display())));
         }
         let project_folder = current_project_folder(state);
         let entry_folder = {
@@ -715,7 +707,7 @@ pub fn handle_convert_asset_to_managed(state: &ServerState, client_id: ClientId,
         match &entry.source {
             AssetAvailability::Available(AssetLocation::External { path })
                 if *path == source_path => {}
-            _ => anyhow::bail!("asset {id} changed while it was being converted"),
+            _ => anyhow::bail!(EsotereelError::StaleRequest(format!("asset {id} changed while it was being converted"))),
         }
         let old_entry = entry.clone();
         drop(assets);
@@ -752,7 +744,7 @@ pub fn handle_convert_asset_to_managed(state: &ServerState, client_id: ClientId,
 pub fn handle_create_asset_folder(state: &ServerState, client_id: ClientId, folder: &str) {
     let result = (|| -> anyhow::Result<()> {
         let project_folder = current_project_folder(state)
-            .ok_or_else(|| anyhow::anyhow!("project has no folder yet"))?;
+            .ok_or_else(|| anyhow::anyhow!(EsotereelError::ProjectFolderNotSet))?;
         let mut project_guard = state.project.write_or_err()?;
         let project = project_guard
             .as_mut()
@@ -772,7 +764,7 @@ pub fn handle_create_asset_folder(state: &ServerState, client_id: ClientId, fold
 pub fn handle_move_asset(state: &ServerState, client_id: ClientId, id: AssetRef, folder: &str) {
     let result = (|| -> anyhow::Result<Vec<String>> {
         let project_folder = current_project_folder(state)
-            .ok_or_else(|| anyhow::anyhow!("project has no folder yet"))?;
+            .ok_or_else(|| anyhow::anyhow!(EsotereelError::ProjectFolderNotSet))?;
         let mut project_guard = state.project.write_or_err()?;
         let project = project_guard
             .as_mut()
@@ -801,7 +793,7 @@ pub fn handle_rename_asset_folder(
 ) {
     let result = (|| -> anyhow::Result<Vec<String>> {
         let project_folder = current_project_folder(state)
-            .ok_or_else(|| anyhow::anyhow!("project has no folder yet"))?;
+            .ok_or_else(|| anyhow::anyhow!(EsotereelError::ProjectFolderNotSet))?;
         let mut project_guard = state.project.write_or_err()?;
         let project = project_guard
             .as_mut()
@@ -834,7 +826,7 @@ pub fn handle_move_asset_folder(
 ) {
     let result = (|| -> anyhow::Result<Vec<String>> {
         let project_folder = current_project_folder(state)
-            .ok_or_else(|| anyhow::anyhow!("project has no folder yet"))?;
+            .ok_or_else(|| anyhow::anyhow!(EsotereelError::ProjectFolderNotSet))?;
         let mut project_guard = state.project.write_or_err()?;
         let project = project_guard
             .as_mut()
@@ -866,7 +858,7 @@ pub fn handle_move_asset_folder(
 pub fn handle_delete_asset_folder(state: &ServerState, client_id: ClientId, folder: &str) {
     let result = (|| -> anyhow::Result<Vec<String>> {
         let project_folder = current_project_folder(state)
-            .ok_or_else(|| anyhow::anyhow!("project has no folder yet"))?;
+            .ok_or_else(|| anyhow::anyhow!(EsotereelError::ProjectFolderNotSet))?;
         let mut project_guard = state.project.write_or_err()?;
         let project = project_guard
             .as_mut()
@@ -925,7 +917,7 @@ pub fn handle_set_asset_position(
 pub fn handle_rescan_asset_tree(state: &Arc<ServerState>, client_id: ClientId) {
     let result = (|| -> anyhow::Result<AssetTreeReport> {
         let project_folder = current_project_folder(state)
-            .ok_or_else(|| anyhow::anyhow!("project has no folder yet"))?;
+            .ok_or_else(|| anyhow::anyhow!(EsotereelError::ProjectFolderNotSet))?;
         let mut project_guard = state.project.write_or_err()?;
         let project = project_guard
             .as_mut()

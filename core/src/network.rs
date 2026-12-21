@@ -2,7 +2,7 @@ use esotereel_lib::network::{NetworkHandler, MAX_FRAME_SIZE};
 use esotereel_lib::project::ids::{ClientId, TimelineId};
 use esotereel_lib::requests::Request;
 use esotereel_lib::responces::Response;
-use esotereel_lib::util::result::{LockExt, MutexExt};
+use esotereel_lib::util::result::{ErrorHandling, EsotereelError, LockExt, MutexExt};
 use rkyv::ser::serializers::AllocSerializer;
 use rkyv::ser::Serializer;
 use rkyv::{check_archived_root, AlignedVec};
@@ -120,6 +120,12 @@ impl ServerNetworkHandler {
                             log::error!(
                                 "Client {client_id}: frame size {size} exceeds limit {MAX_FRAME_SIZE}, disconnecting"
                             );
+                            instance.send_session_ended(
+                                client_id,
+                                EsotereelError::Unclassified(format!(
+                                    "frame size {size} exceeds limit {MAX_FRAME_SIZE}"
+                                )),
+                            );
                             break;
                         }
                         let mut buf = vec![0u8; size];
@@ -127,7 +133,9 @@ impl ServerNetworkHandler {
                             break;
                         }
 
-                        instance.parse_and_handle_request(&state, &buf, client_id);
+                        if !instance.parse_and_handle_request(&state, &buf, client_id) {
+                            break;
+                        }
                     }
 
                     // クリーンアップ
@@ -153,14 +161,46 @@ impl ServerNetworkHandler {
         }
     }
 
-    fn parse_and_handle_request(&self, state: &Arc<ServerState>, bytes: &Vec<u8>, client_id: ClientId) {
+    /// セッション終了を通知します。送信後に呼び出し側が切断します。
+    pub fn send_session_ended(&self, client_id: ClientId, reason: EsotereelError) {
+        let error = match reason {
+            EsotereelError::SessionEnded { .. } => reason,
+            other => EsotereelError::SessionEnded {
+                reason: Box::new(other),
+            },
+        };
+        self.send(client_id, &Response::SessionEnded { error });
+    }
+
+    /// リクエストを処理します。`false` はセッション終了のため
+    /// 切断すべきことを示します。
+    fn parse_and_handle_request(
+        &self,
+        state: &Arc<ServerState>,
+        bytes: &Vec<u8>,
+        client_id: ClientId,
+    ) -> bool {
         match check_archived_root::<Request>(bytes) {
             Ok(archived_req) => {
                 if let Err(e) = on_request_receive(archived_req, client_id, state) {
                     log::error!("Handler Error: {:?}", e);
+                    let typed = EsotereelError::from_anyhow(&e);
+                    if typed.handling() == ErrorHandling::EndSession {
+                        self.send_session_ended(client_id, typed);
+                        return false;
+                    }
                 }
+                true
             }
-            Err(e) => log::error!("Invalid data format: {:?}", e),
+            Err(e) => {
+                // プロトコル違反は再同期では取り返せない。
+                log::error!("Invalid data format: {:?}", e);
+                self.send_session_ended(
+                    client_id,
+                    EsotereelError::Unclassified(format!("invalid data format: {e:?}")),
+                );
+                false
+            }
         }
     }
 
@@ -223,7 +263,7 @@ impl ServerNetworkHandler {
 
         serializer
             .serialize_value(response)
-            .map_err(|e| anyhow::anyhow!("Serialization error: {:?}", e))?;
+            .map_err(|e| anyhow::anyhow!(EsotereelError::SerializationFailed(format!("Serialization error: {:?}", e))))?;
 
         Ok(serializer.into_serializer().into_inner())
     }
