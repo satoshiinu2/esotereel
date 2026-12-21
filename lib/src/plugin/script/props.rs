@@ -10,7 +10,6 @@ use crate::plugin::property::PropertyKey;
 use crate::plugin::NamespacedID;
 use crate::project::{clip::ClipBindingValue, ids::AssetRef};
 
-use super::bridge::binding_value_to_dynamic;
 
 /// スクリプトへ渡す props のハンドル。
 ///
@@ -38,7 +37,7 @@ enum PropsValue {
 impl PropsValue {
     fn to_dynamic(&self) -> Dynamic {
         match self {
-            PropsValue::Binding(value) => binding_value_to_dynamic(value),
+            PropsValue::Binding(value) => value.to_dynamic(),
             PropsValue::Map(values) => {
                 let mut map = rhai::Map::new();
                 for (name, value) in values {

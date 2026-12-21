@@ -1,11 +1,11 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::MutexGuard;
 
 use uuid::Uuid;
 
 use crate::plugin::{NamespacedID, property::PropertyKey};
-use crate::project::asset::{AssetRegistry, SharedAssetRegistry};
+use crate::project::asset::{AssetEntry, AssetRegistry, SharedAssetRegistry};
 use crate::project::change::ChangeSet;
 use crate::project::chunk::ChunkBodyLoadHook;
 use crate::project::clip::ClipBindingValue;
@@ -71,6 +71,45 @@ impl Project {
     /// プロジェクト共有の intern テーブルへのハンドルを返します。
     pub fn shared_kind_table(&self) -> SharedKindTable {
         self.kind_table.clone()
+    }
+
+    /// 全タイムラインの全クリップのプロパティが参照しているアセットの
+    /// 集合を返します。
+    ///
+    /// プロパティ値を再帰走査して `AssetRef` 型の値を全部拾います
+    /// （map / array の中も）。アセット参照かどうかは型が語るため、
+    /// クリップ種別の定義解決は要りません。未設定（nil UUID）は対象外です。
+    /// 実体が未読みのチャンクのクリップは走査に含まれないため、正確な
+    /// 判定が要る呼び出し側は事前に全チャンクを読み込んでおくこと
+    /// （表示用の近似は `asset_entries_with_in_use`）。
+    pub fn used_asset_refs(&self) -> HashSet<AssetRef> {
+        let mut used = HashSet::new();
+        for (_, timeline) in self.iter_timelines() {
+            for (_, clip) in timeline.iter_clips() {
+                for value in clip.properties.values() {
+                    if let Some(value) = value.in_frame_of() {
+                        value.collect_asset_refs(&mut used);
+                    }
+                }
+            }
+        }
+        used
+    }
+
+    /// アセット表を、エントリと使用中フラグの組で組み立てます。
+    ///
+    /// 使用中フラグは近似です。未読みのチャンクがある間は、その中の
+    /// クリップが何を参照しているか分からないため、全アセットを
+    /// 「使用中」として扱います。アセット削除のチェックは全チャンクを
+    /// 読み込んで正確に行うため、この近似で使用中アセットを消して
+    /// しまうことはありません。
+    pub fn asset_entries_with_in_use(&self) -> Vec<(AssetEntry, bool)> {
+        let used = self.used_asset_refs();
+        let has_unloaded = self.has_unloaded_chunks();
+        self.assets()
+            .iter()
+            .map(|entry| (entry.clone(), has_unloaded || used.contains(&entry.id)))
+            .collect()
     }
 
     /// プロジェクト ID を返します。

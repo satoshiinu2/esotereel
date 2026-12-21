@@ -17,7 +17,7 @@ use crate::{
         ids::TimelineId,
     },
     requests::Request,
-    util::{result::MutexExt, rhai_type::dynamic_to_field_value},
+    util::result::MutexExt,
 };
 
 /// プラグインスクリプトからプロジェクトへの書き込みリクエストを発行する
@@ -118,7 +118,7 @@ impl PluginProjectContext {
             )));
         }
 
-        let normalized = dynamic_to_field_value(value).map_err(|e| {
+        let normalized = FieldValue::from_dynamic(value).map_err(|e| {
             Box::<rhai::EvalAltResult>::from(format!("value normalization failed: {e}"))
         })?;
 
@@ -227,7 +227,7 @@ impl PluginProjectContext {
                     "permission denied: writing properties of plugin `{owner_plugin}` requires the `cross_plugin` permission"
                 )));
             }
-            let value = dynamic_to_field_value(value).map_err(|e| {
+            let value = FieldValue::from_dynamic(value).map_err(|e| {
                 Box::<rhai::EvalAltResult>::from(format!("value normalization failed: {e}"))
             })?;
             props.insert(key, ClipBindingValue::Static(value));
@@ -286,7 +286,7 @@ impl PluginProjectContext {
         value: Dynamic,
     ) -> Result<(), Box<rhai::EvalAltResult>> {
         let stack_index = u32_from(stack_index, "stack_index")?;
-        let value = dynamic_to_field_value(value).map_err(|e| {
+        let value = FieldValue::from_dynamic(value).map_err(|e| {
             Box::<rhai::EvalAltResult>::from(format!("value normalization failed: {e}"))
         })?;
         self.push_command(CommandRequest::SetShaderStackPropertyValue {
@@ -321,7 +321,7 @@ impl PluginProjectContext {
                     Box::<rhai::EvalAltResult>::from("`properties` must be a map")
                 })?;
                 for (key, value) in props {
-                    let value = dynamic_to_field_value(value).map_err(|e| {
+                    let value = FieldValue::from_dynamic(value).map_err(|e| {
                         Box::<rhai::EvalAltResult>::from(format!("value normalization failed: {e}"))
                     })?;
                     properties.insert(key.to_string(), value);

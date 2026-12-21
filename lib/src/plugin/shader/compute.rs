@@ -326,7 +326,7 @@ impl ComputeStackRunner {
         let (layouts, layout) = if definition.script.is_some() {
             // スクリプト経路: バインド対象グローバルを列挙し、グループごとに
             // レイアウトを自動生成する。グローバルの無いグループは空レイアウトで埋める。
-            let globals = crate::plugin::shader::pack::bound_globals(definition)?;
+            let globals = definition.bound_globals()?;
             let max_group = globals.iter().map(|g| g.group).max().unwrap_or(0);
             let mut group_layouts = Vec::with_capacity(max_group as usize + 1);
             for group_index in 0..=max_group {

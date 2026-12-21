@@ -23,9 +23,14 @@ pub mod pack;
 pub mod params;
 pub mod parse;
 pub use compute::{ComputePass, ComputeStackRunner};
-pub use pack::{PackedBinding, pack_bindings};
-pub use params::{CoreParamValue, pack_params};
+pub use pack::PackedBinding;
+pub use params::CoreParamValue;
 pub use parse::parse_shader_definition;
+
+/// バイトオフセットをアライメント境界へ切り上げます。
+pub(crate) fn align_up(value: usize, align: usize) -> usize {
+    (value + align - 1) / align * align
+}
 
 /// シェーダの種別とエントリポイントです。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,22 +56,22 @@ pub enum CoreParamType {
 
 impl CoreParamType {
     /// WGSL 上の型名を返します。
+    /// 既知の `core:` パラメータキーの型を返します。未知のキーは `None` です。
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "core:time" => Some(Self::Float32),
+            "core:screen_size" => Some(Self::Vec2F32),
+            "core:view_projection" | "core:transform" => Some(Self::Mat4x4F32),
+            _ => None,
+        }
+    }
+
     pub fn wgsl_type(&self) -> &'static str {
         match self {
             CoreParamType::Float32 => "f32",
             CoreParamType::Vec2F32 => "vec2<f32>",
             CoreParamType::Mat4x4F32 => "mat4x4<f32>",
         }
-    }
-}
-
-/// 既知の `core:` パラメータキーの型を返します。未知のキーは `None` です。
-pub fn core_param_type(key: &str) -> Option<CoreParamType> {
-    match key {
-        "core:time" => Some(CoreParamType::Float32),
-        "core:screen_size" => Some(CoreParamType::Vec2F32),
-        "core:view_projection" | "core:transform" => Some(CoreParamType::Mat4x4F32),
-        _ => None,
     }
 }
 

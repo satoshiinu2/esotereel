@@ -4,7 +4,6 @@ use crate::{
     plugin::{
         NamespacedID,
         clip::{
-            component::resolve_namespaced,
             from_asset::{FromAssetExpr, FromAssetRule},
         },
     },
@@ -69,7 +68,7 @@ impl ClipKind {
             let id = NamespacedID::new(plugin_id, &raw.id)?;
             let mut components = Vec::new();
             for component in &raw.components {
-                components.push(resolve_namespaced(component, plugin_id).with_context(|| {
+                components.push(crate::plugin::NamespacedID::resolve(component, plugin_id).with_context(|| {
                     format!(
                         "invalid component id `{component}` in clip kind `{}`",
                         id.full()

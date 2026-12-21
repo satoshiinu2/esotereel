@@ -24,17 +24,6 @@ use crate::ffi::{
     stringview::{FfiOwnedString, FfiStringView},
 };
 
-fn state_of(ptr_state: *const ClientStateHandle) -> Arc<ClientState> {
-    ClientStateHandle::from_ptr(ptr_state)
-}
-
-fn check_ptr(ptr_state: *const ClientStateHandle) -> anyhow::Result<()> {
-    if ptr_state.is_null() {
-        return Err(EsotereelError::NullPointer("ptr_state".to_string()).into());
-    }
-    Ok(())
-}
-
 /// `VersionStatus` の C 表現です。
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -96,8 +85,7 @@ pub unsafe extern "C" fn req_inspect_project(
     path: FfiStringView,
 ) -> FfiResultVoid {
     fn inner(ptr_state: *const ClientStateHandle, path: FfiStringView) -> anyhow::Result<()> {
-        check_ptr(ptr_state)?;
-        state_of(ptr_state).req_inspect_project(path.as_str()?.to_string());
+        ClientStateHandle::checked_from_ptr(ptr_state)?.req_inspect_project(path.as_str()?.to_string());
         Ok(())
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, path))) {
@@ -117,8 +105,7 @@ pub unsafe extern "C" fn req_open_project(
         path: FfiStringView,
         backup: bool,
     ) -> anyhow::Result<()> {
-        check_ptr(ptr_state)?;
-        state_of(ptr_state).req_open_project(path.as_str()?.to_string(), backup);
+        ClientStateHandle::checked_from_ptr(ptr_state)?.req_open_project(path.as_str()?.to_string(), backup);
         Ok(())
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, path, backup))) {
@@ -133,8 +120,7 @@ pub extern "C" fn req_save_project(
     overwrite: bool,
 ) -> FfiResultVoid {
     fn inner(ptr_state: *const ClientStateHandle, overwrite: bool) -> anyhow::Result<()> {
-        check_ptr(ptr_state)?;
-        state_of(ptr_state).req_save_project(overwrite);
+        ClientStateHandle::checked_from_ptr(ptr_state)?.req_save_project(overwrite);
         Ok(())
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, overwrite))) {
@@ -154,8 +140,7 @@ pub unsafe extern "C" fn req_save_project_as(
         path: FfiStringView,
         overwrite: bool,
     ) -> anyhow::Result<()> {
-        check_ptr(ptr_state)?;
-        state_of(ptr_state).req_save_project_as(path.as_str()?.to_string(), overwrite);
+        ClientStateHandle::checked_from_ptr(ptr_state)?.req_save_project_as(path.as_str()?.to_string(), overwrite);
         Ok(())
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, path, overwrite))) {
@@ -169,8 +154,7 @@ pub extern "C" fn req_list_autosave_generations(
     ptr_state: *const ClientStateHandle,
 ) -> FfiResultVoid {
     fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<()> {
-        check_ptr(ptr_state)?;
-        state_of(ptr_state).req_list_autosave_generations();
+        ClientStateHandle::checked_from_ptr(ptr_state)?.req_list_autosave_generations();
         Ok(())
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state))) {
@@ -188,8 +172,7 @@ pub unsafe extern "C" fn req_restore_autosave_generation(
         ptr_state: *const ClientStateHandle,
         generation_id: FfiStringView,
     ) -> anyhow::Result<()> {
-        check_ptr(ptr_state)?;
-        state_of(ptr_state).req_restore_autosave_generation(generation_id.as_str()?.to_string());
+        ClientStateHandle::checked_from_ptr(ptr_state)?.req_restore_autosave_generation(generation_id.as_str()?.to_string());
         Ok(())
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, generation_id))) {
@@ -231,8 +214,7 @@ pub unsafe extern "C" fn req_rename_asset(
         asset_id: CAssetRef,
         name: FfiStringView,
     ) -> anyhow::Result<()> {
-        check_ptr(ptr_state)?;
-        state_of(ptr_state).req_rename_asset(asset_id.into(), name.as_str()?.to_string());
+        ClientStateHandle::checked_from_ptr(ptr_state)?.req_rename_asset(asset_id.into(), name.as_str()?.to_string());
         Ok(())
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, asset_id, name))) {
@@ -247,8 +229,7 @@ pub unsafe extern "C" fn req_remove_asset(
     asset_id: CAssetRef,
 ) -> FfiResultVoid {
     fn inner(ptr_state: *const ClientStateHandle, asset_id: CAssetRef) -> anyhow::Result<()> {
-        check_ptr(ptr_state)?;
-        state_of(ptr_state).req_remove_asset(asset_id.into());
+        ClientStateHandle::checked_from_ptr(ptr_state)?.req_remove_asset(asset_id.into());
         Ok(())
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, asset_id))) {
@@ -268,8 +249,7 @@ pub unsafe extern "C" fn req_relink_asset(
         asset_id: CAssetRef,
         path: FfiStringView,
     ) -> anyhow::Result<()> {
-        check_ptr(ptr_state)?;
-        state_of(ptr_state).req_relink_asset(asset_id.into(), path.as_str()?.to_string());
+        ClientStateHandle::checked_from_ptr(ptr_state)?.req_relink_asset(asset_id.into(), path.as_str()?.to_string());
         Ok(())
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, asset_id, path))) {
@@ -284,8 +264,7 @@ pub unsafe extern "C" fn req_convert_asset_to_managed(
     asset_id: CAssetRef,
 ) -> FfiResultVoid {
     fn inner(ptr_state: *const ClientStateHandle, asset_id: CAssetRef) -> anyhow::Result<()> {
-        check_ptr(ptr_state)?;
-        state_of(ptr_state).req_convert_asset_to_managed(asset_id.into());
+        ClientStateHandle::checked_from_ptr(ptr_state)?.req_convert_asset_to_managed(asset_id.into());
         Ok(())
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, asset_id))) {
@@ -308,9 +287,9 @@ pub unsafe extern "C" fn req_register_asset_reference(
         ptr_state: *const ClientStateHandle,
         path: FfiStringView,
     ) -> anyhow::Result<CAssetRef> {
-        check_ptr(ptr_state)?;
+        ClientStateHandle::checked_from_ptr(ptr_state)?;
         let asset_ref =
-            state_of(ptr_state).req_register_asset_reference(path.as_str()?.to_string())?;
+            ClientStateHandle::checked_from_ptr(ptr_state)?.req_register_asset_reference(path.as_str()?.to_string())?;
         Ok(asset_ref.into())
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, path))) {
@@ -330,8 +309,7 @@ pub extern "C" fn client_take_project_inspection(
     ptr_state: *const ClientStateHandle,
 ) -> CProjectInspectionResult {
     fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<Option<CProjectInspection>> {
-        check_ptr(ptr_state)?;
-        Ok(state_of(ptr_state)
+        Ok(ClientStateHandle::checked_from_ptr(ptr_state)?
             .take_project_inspection()?
             .map(|inspection| CProjectInspection {
                 path: FfiOwnedString::from_string(inspection.path),
@@ -354,8 +332,7 @@ pub extern "C" fn client_take_project_opened(
     ptr_state: *const ClientStateHandle,
 ) -> CProjectOpenedResult {
     fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<Option<CProjectOpened>> {
-        check_ptr(ptr_state)?;
-        Ok(state_of(ptr_state)
+        Ok(ClientStateHandle::checked_from_ptr(ptr_state)?
             .take_project_opened()?
             .map(|opened| CProjectOpened {
                 path: FfiOwnedString::from_string(opened.path),
@@ -377,8 +354,7 @@ pub extern "C" fn client_take_project_saved(
     ptr_state: *const ClientStateHandle,
 ) -> COptionStringResult {
     fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<Option<FfiOwnedString>> {
-        check_ptr(ptr_state)?;
-        Ok(state_of(ptr_state)
+        Ok(ClientStateHandle::checked_from_ptr(ptr_state)?
             .take_project_saved()?
             .map(FfiOwnedString::from_string))
     }
@@ -394,8 +370,8 @@ pub extern "C" fn client_take_autosave_generations(
     ptr_state: *const ClientStateHandle,
 ) -> CAutosaveGenerationArrayResult {
     fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<FfiArray<CAutosaveGeneration>> {
-        check_ptr(ptr_state)?;
-        let generations: Vec<CAutosaveGeneration> = state_of(ptr_state)
+        ClientStateHandle::checked_from_ptr(ptr_state)?;
+        let generations: Vec<CAutosaveGeneration> = ClientStateHandle::checked_from_ptr(ptr_state)?
             .take_autosave_generations()?
             .into_iter()
             .map(|generation| CAutosaveGeneration {
@@ -420,8 +396,7 @@ pub extern "C" fn client_previous_session_abnormal(
     ptr_state: *const ClientStateHandle,
 ) -> FfiResult<bool> {
     fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<bool> {
-        check_ptr(ptr_state)?;
-        Ok(state_of(ptr_state).was_previous_session_abnormal())
+        Ok(ClientStateHandle::checked_from_ptr(ptr_state)?.was_previous_session_abnormal())
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state))) {
         Ok(Ok(v)) => FfiResult::ok(v),
@@ -435,8 +410,7 @@ pub extern "C" fn client_current_project_folder(
     ptr_state: *const ClientStateHandle,
 ) -> COptionStringResult {
     fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<Option<FfiOwnedString>> {
-        check_ptr(ptr_state)?;
-        Ok(state_of(ptr_state)
+        Ok(ClientStateHandle::checked_from_ptr(ptr_state)?
             .current_project_folder_path()?
             .map(FfiOwnedString::from_string))
     }
@@ -450,8 +424,7 @@ pub extern "C" fn client_current_project_folder(
 #[unsafe(no_mangle)]
 pub extern "C" fn client_mark_clean_exit(ptr_state: *const ClientStateHandle) -> FfiResultVoid {
     fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<()> {
-        check_ptr(ptr_state)?;
-        state_of(ptr_state).mark_clean_exit();
+        ClientStateHandle::checked_from_ptr(ptr_state)?.mark_clean_exit();
         Ok(())
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state))) {
@@ -496,8 +469,8 @@ pub extern "C" fn client_synced_assets(
     ptr_state: *const ClientStateHandle,
 ) -> CAssetEntryArrayResult {
     fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<FfiArray<CAssetEntry>> {
-        check_ptr(ptr_state)?;
-        let entries: Vec<CAssetEntry> = state_of(ptr_state)
+        ClientStateHandle::checked_from_ptr(ptr_state)?;
+        let entries: Vec<CAssetEntry> = ClientStateHandle::checked_from_ptr(ptr_state)?
             .synced_assets()?
             .into_iter()
             .map(|synced| {
@@ -558,8 +531,7 @@ pub unsafe extern "C" fn req_search_missing_assets(
     folder: FfiStringView,
 ) -> FfiResultVoid {
     fn inner(ptr_state: *const ClientStateHandle, folder: FfiStringView) -> anyhow::Result<()> {
-        check_ptr(ptr_state)?;
-        state_of(ptr_state).req_search_missing_assets(folder.as_str()?.to_string());
+        ClientStateHandle::checked_from_ptr(ptr_state)?.req_search_missing_assets(folder.as_str()?.to_string());
         Ok(())
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, folder))) {
@@ -593,8 +565,8 @@ pub extern "C" fn client_take_asset_search_result(
     fn inner(
         ptr_state: *const ClientStateHandle,
     ) -> anyhow::Result<Option<FfiArray<CAssetSearchOutcome>>> {
-        check_ptr(ptr_state)?;
-        let Some(outcomes) = state_of(ptr_state).take_asset_search_result()? else {
+        ClientStateHandle::checked_from_ptr(ptr_state)?;
+        let Some(outcomes) = ClientStateHandle::checked_from_ptr(ptr_state)?.take_asset_search_result()? else {
             return Ok(None);
         };
         let outcomes: Vec<CAssetSearchOutcome> = outcomes
@@ -657,8 +629,7 @@ pub extern "C" fn client_synced_asset_folders(
     ptr_state: *const ClientStateHandle,
 ) -> CStringArrayResult {
     fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<Vec<String>> {
-        check_ptr(ptr_state)?;
-        state_of(ptr_state).synced_asset_folders()
+        ClientStateHandle::checked_from_ptr(ptr_state)?.synced_asset_folders()
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state))) {
         Ok(result) => string_array_result(result),
@@ -672,8 +643,7 @@ pub extern "C" fn client_take_asset_tree_notices(
     ptr_state: *const ClientStateHandle,
 ) -> CStringArrayResult {
     fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<Vec<String>> {
-        check_ptr(ptr_state)?;
-        state_of(ptr_state).take_asset_tree_notices()
+        ClientStateHandle::checked_from_ptr(ptr_state)?.take_asset_tree_notices()
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state))) {
         Ok(result) => string_array_result(result),
@@ -693,8 +663,8 @@ pub unsafe extern "C" fn req_register_asset_reference_in_folder(
         path: FfiStringView,
         folder: FfiStringView,
     ) -> anyhow::Result<CAssetRef> {
-        check_ptr(ptr_state)?;
-        let asset_ref = state_of(ptr_state).req_register_asset_reference_in_folder(
+        ClientStateHandle::checked_from_ptr(ptr_state)?;
+        let asset_ref = ClientStateHandle::checked_from_ptr(ptr_state)?.req_register_asset_reference_in_folder(
             path.as_str()?.to_string(),
             folder.as_str()?.to_string(),
         )?;
@@ -713,8 +683,7 @@ pub unsafe extern "C" fn req_create_asset_folder(
     folder: FfiStringView,
 ) -> FfiResultVoid {
     fn inner(ptr_state: *const ClientStateHandle, folder: FfiStringView) -> anyhow::Result<()> {
-        check_ptr(ptr_state)?;
-        state_of(ptr_state).req_create_asset_folder(folder.as_str()?.to_string());
+        ClientStateHandle::checked_from_ptr(ptr_state)?.req_create_asset_folder(folder.as_str()?.to_string());
         Ok(())
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, folder))) {
@@ -735,8 +704,7 @@ pub unsafe extern "C" fn req_move_asset(
         asset_id: CAssetRef,
         folder: FfiStringView,
     ) -> anyhow::Result<()> {
-        check_ptr(ptr_state)?;
-        state_of(ptr_state).req_move_asset(asset_id.into(), folder.as_str()?.to_string());
+        ClientStateHandle::checked_from_ptr(ptr_state)?.req_move_asset(asset_id.into(), folder.as_str()?.to_string());
         Ok(())
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, asset_id, folder))) {
@@ -759,8 +727,7 @@ pub extern "C" fn req_set_asset_position(
         x: f64,
         y: f64,
     ) -> anyhow::Result<()> {
-        check_ptr(ptr_state)?;
-        state_of(ptr_state).req_set_asset_position(asset_id.into(), x, y);
+        ClientStateHandle::checked_from_ptr(ptr_state)?.req_set_asset_position(asset_id.into(), x, y);
         Ok(())
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, asset_id, x, y))) {
@@ -773,8 +740,7 @@ pub extern "C" fn req_set_asset_position(
 #[unsafe(no_mangle)]
 pub extern "C" fn req_rescan_asset_tree(ptr_state: *const ClientStateHandle) -> FfiResultVoid {
     fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<()> {
-        check_ptr(ptr_state)?;
-        state_of(ptr_state).req_rescan_asset_tree();
+        ClientStateHandle::checked_from_ptr(ptr_state)?.req_rescan_asset_tree();
         Ok(())
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state))) {
@@ -795,8 +761,7 @@ pub unsafe extern "C" fn req_rename_asset_folder(
         folder: FfiStringView,
         new_name: FfiStringView,
     ) -> anyhow::Result<()> {
-        check_ptr(ptr_state)?;
-        state_of(ptr_state)
+        ClientStateHandle::checked_from_ptr(ptr_state)?
             .req_rename_asset_folder(folder.as_str()?.to_string(), new_name.as_str()?.to_string());
         Ok(())
     }
@@ -818,8 +783,7 @@ pub unsafe extern "C" fn req_move_asset_folder(
         folder: FfiStringView,
         dest_parent: FfiStringView,
     ) -> anyhow::Result<()> {
-        check_ptr(ptr_state)?;
-        state_of(ptr_state).req_move_asset_folder(
+        ClientStateHandle::checked_from_ptr(ptr_state)?.req_move_asset_folder(
             folder.as_str()?.to_string(),
             dest_parent.as_str()?.to_string(),
         );
@@ -838,8 +802,7 @@ pub unsafe extern "C" fn req_delete_asset_folder(
     folder: FfiStringView,
 ) -> FfiResultVoid {
     fn inner(ptr_state: *const ClientStateHandle, folder: FfiStringView) -> anyhow::Result<()> {
-        check_ptr(ptr_state)?;
-        state_of(ptr_state).req_delete_asset_folder(folder.as_str()?.to_string());
+        ClientStateHandle::checked_from_ptr(ptr_state)?.req_delete_asset_folder(folder.as_str()?.to_string());
         Ok(())
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, folder))) {
@@ -871,8 +834,8 @@ pub extern "C" fn client_take_kind_selection_prompt(
     ptr_state: *const ClientStateHandle,
 ) -> CKindSelectionPromptResult {
     fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<Option<CKindSelectionPrompt>> {
-        check_ptr(ptr_state)?;
-        let Some(prompt) = state_of(ptr_state).take_kind_selection_prompt()? else {
+        ClientStateHandle::checked_from_ptr(ptr_state)?;
+        let Some(prompt) = ClientStateHandle::checked_from_ptr(ptr_state)?.take_kind_selection_prompt()? else {
             return Ok(None);
         };
         Ok(Some(CKindSelectionPrompt {

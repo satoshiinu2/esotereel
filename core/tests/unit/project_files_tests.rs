@@ -230,7 +230,7 @@ fn asset_in_use_is_conservative_while_chunks_are_unloaded() {
 
     let mut loaded = load_project(&dir).unwrap().project;
     let in_use_of = |project: &Project, id| {
-        asset_entries_with_in_use(project)
+        project.asset_entries_with_in_use()
             .into_iter()
             .find(|(entry, _)| entry.id == id)
             .map(|(_, in_use)| in_use)

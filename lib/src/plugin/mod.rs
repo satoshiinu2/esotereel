@@ -129,6 +129,15 @@ impl NamespacedID {
         Self::new(plugin_id, local_id).with_context(|| format!("invalid namespaced id: {full}"))
     }
 
+    /// `plugin:local` 形式、またはプラグイン下のローカル ID を解決します。
+    pub fn resolve(value: &str, plugin_id: &str) -> anyhow::Result<Self> {
+        if value.contains(':') {
+            Self::parse(value)
+        } else {
+            Self::new(plugin_id, value)
+        }
+    }
+
     /// フル ID 文字列（`plugin_id:local_id`）を返します。
     pub fn full(&self) -> &str {
         &self.full

@@ -21,7 +21,7 @@ use esotereel_lib::{
         Project,
         asset::{
             AssetAvailability, AssetEntry, AssetExistence, AssetLocation, AssetPosition,
-            DEFAULT_ASSET_FOLDER, check_asset_existence, hash_file_blake3, validate_asset_folder,
+            DEFAULT_ASSET_FOLDER, validate_asset_folder,
         },
         asset_tree::{
             AssetTreeReport, assets_dir, create_asset_folder, create_reference_file,
@@ -32,7 +32,10 @@ use esotereel_lib::{
         ids::{AssetRef, ClientId},
     },
     responces::Response,
-    util::result::{EsotereelError, FailedOperation, LockExt, MutexExt},
+    util::{
+        hash::hash_file_blake3,
+        result::{EsotereelError, FailedOperation, LockExt, MutexExt},
+    },
 };
 
 use crate::{requests::send_failed, state::ServerState};
@@ -339,31 +342,6 @@ fn validate_file_name(file_name: &str) -> anyhow::Result<String> {
     Ok(name.to_string())
 }
 
-/// 全タイムラインの全クリップのプロパティが参照しているアセットの
-/// 集合を返します。
-///
-/// プロパティ値を再帰走査して `AssetRef` 型の値を全部拾います
-/// （map / array の中も）。アセット参照かどうかは型が語るため、
-/// クリップ種別の定義解決は要りません。未設定（nil UUID）は対象外です。
-/// 旧形式の文字列 source は、チャンクを読み込んだ時点の変換で型付き値に
-/// なるため、ここでは扱いません。実体が未読みのチャンクのクリップは
-/// 走査に含まれないため、正確な判定が要る呼び出し側は事前に
-/// `ensure_all_chunks_loaded` で読み込んでおくこと
-/// （表示用の近似は `asset_entries_with_in_use`）。
-pub fn used_asset_refs(project: &Project) -> HashSet<AssetRef> {
-    let mut used = HashSet::new();
-    for (_, timeline) in project.iter_timelines() {
-        for (_, clip) in timeline.iter_clips() {
-            for value in clip.properties.values() {
-                if let Some(value) = value.in_frame_of() {
-                    value.collect_asset_refs(&mut used);
-                }
-            }
-        }
-    }
-    used
-}
-
 /// クリップ種別のスキーマで `asset-ref` 型として宣言された葉への
 /// パス一覧を解決します。定義が解決できない種別は空です。
 pub(crate) fn resolve_asset_ref_paths(
@@ -376,24 +354,6 @@ pub(crate) fn resolve_asset_ref_paths(
         .unwrap_or_default()
 }
 
-/// アセット表を、エントリと使用中フラグの組で組み立てます。
-///
-/// 使用中フラグは近似です。未読みのチャンクがある間は、その中の
-/// クリップが何を参照しているか分からないため、全アセットを
-/// 「使用中」として扱います。チャンクが読み込まれるにつれて精緻化し、
-/// 全チャンク読み込み済みになれば正確な値になります。アセット削除の
-/// チェックは全チャンクを読み込んで正確に行うため、この近似で
-/// 使用中アセットを消してしまうことはありません。
-pub(crate) fn asset_entries_with_in_use(project: &Project) -> Vec<(AssetEntry, bool)> {
-    let used = used_asset_refs(project);
-    let has_unloaded = project.has_unloaded_chunks();
-    project
-        .assets()
-        .iter()
-        .map(|entry| (entry.clone(), has_unloaded || used.contains(&entry.id)))
-        .collect()
-}
-
 /// 現在のアセット表を、エントリと使用中フラグの組で組み立てます。
 fn current_asset_entries(state: &ServerState) -> Vec<(AssetEntry, bool)> {
     let Ok(project_guard) = state.project.read_or_err() else {
@@ -402,7 +362,7 @@ fn current_asset_entries(state: &ServerState) -> Vec<(AssetEntry, bool)> {
     let Some(project) = project_guard.as_ref() else {
         return Vec::new();
     };
-    asset_entries_with_in_use(project)
+    project.asset_entries_with_in_use()
 }
 
 fn current_asset_folders(state: &ServerState) -> Vec<String> {
@@ -462,7 +422,7 @@ pub fn materialize_and_scan(project_dir: &Path, project: &mut Project) -> AssetT
 /// アセット表の全量をクライアントへ送り、配信済みスナップショットを
 /// 作り直します（プロジェクト開始バンドル用）。
 ///
-/// `in_use` は近似です（`asset_entries_with_in_use` を参照）。
+/// `in_use` は近似です（`Project::asset_entries_with_in_use` を参照）。
 /// 全チャンクを読み込んで正確化はしません。
 pub fn send_asset_table_sync(state: &ServerState, client_id: ClientId) -> anyhow::Result<()> {
     let (entries, folders): (Vec<(AssetEntry, bool)>, Vec<String>) = {
@@ -471,7 +431,7 @@ pub fn send_asset_table_sync(state: &ServerState, client_id: ClientId) -> anyhow
             .as_ref()
             .ok_or(EsotereelError::ProjectNotFound)?;
         (
-            asset_entries_with_in_use(project),
+            project.asset_entries_with_in_use(),
             project.assets().folders().to_vec(),
         )
     };
@@ -581,7 +541,7 @@ pub fn handle_remove_asset(state: &ServerState, client_id: ClientId, id: AssetRe
             .as_mut()
             .ok_or(EsotereelError::ProjectNotFound)?;
         project.ensure_all_chunks_loaded()?;
-        if used_asset_refs(project).contains(&id) {
+        if project.used_asset_refs().contains(&id) {
             anyhow::bail!(EsotereelError::InvalidInput(format!("asset {id} is still referenced by one or more clips")));
         }
         let entry = project.assets_mut().remove(id)?;
@@ -865,7 +825,7 @@ pub fn handle_delete_asset_folder(state: &ServerState, client_id: ClientId, fold
             .ok_or(EsotereelError::ProjectNotFound)?;
         let report = materialize_and_scan(&project_folder, project);
         project.ensure_all_chunks_loaded()?;
-        let used = used_asset_refs(project);
+        let used = project.used_asset_refs();
         delete_asset_folder(
             &project_folder,
             &mut project.assets_mut(),
@@ -1030,7 +990,7 @@ pub fn spawn_asset_existence_check(state: &Arc<ServerState>) {
             entries
                 .into_iter()
                 .map(|entry| {
-                    let existence = check_asset_existence(&entry);
+                    let existence = entry.check_existence();
                     // Managed の保存先は決定的なので、data_dir ごと
                     // 移動した場合は現在の data_dir で期待パスを
                     // 再計算して確認する。

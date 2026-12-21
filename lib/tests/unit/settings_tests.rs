@@ -318,16 +318,16 @@ fn values_outside_declared_kind_are_rejected() {
         .iter()
         .find(|info| info.key.full() == "core:chunk.unload_after_secs")
         .unwrap();
-    assert!(check_value_against_kind(&unload.kind, &FieldValue::Int(10)).is_ok());
-    assert!(check_value_against_kind(&unload.kind, &FieldValue::Int(-1)).is_err());
-    assert!(check_value_against_kind(&unload.kind, &FieldValue::Bool(true)).is_err());
+    assert!(unload.kind.check_value(&FieldValue::Int(10)).is_ok());
+    assert!(unload.kind.check_value(&FieldValue::Int(-1)).is_err());
+    assert!(unload.kind.check_value(&FieldValue::Bool(true)).is_err());
 
     let level = registry
         .iter()
         .find(|info| info.key.full() == "core:log.level")
         .unwrap();
-    assert!(check_value_against_kind(&level.kind, &FieldValue::Enum("Debug".to_string())).is_ok());
-    assert!(check_value_against_kind(&level.kind, &FieldValue::Enum("Nope".to_string())).is_err());
+    assert!(level.kind.check_value(&FieldValue::Enum("Debug".to_string())).is_ok());
+    assert!(level.kind.check_value(&FieldValue::Enum("Nope".to_string())).is_err());
 }
 
 /// B1: ドットキーの canvas は廃止され、古い `[clip] canvas_width` の
@@ -433,8 +433,8 @@ fn ui_theme_is_declared_as_prebootstraped_setting() {
             if options.iter().map(String::as_str).collect::<Vec<_>>()
                 == vec!["Light", "Dark", "System"]
     ));
-    assert!(check_value_against_kind(&theme.kind, &FieldValue::Enum("Dark".to_string())).is_ok());
-    assert!(check_value_against_kind(&theme.kind, &FieldValue::Enum("Nope".to_string())).is_err());
+    assert!(theme.kind.check_value(&FieldValue::Enum("Dark".to_string())).is_ok());
+    assert!(theme.kind.check_value(&FieldValue::Enum("Nope".to_string())).is_err());
     assert_eq!(
         store.effective_value(&key("core:ui.theme")),
         Some(FieldValue::Enum("System".to_string()))

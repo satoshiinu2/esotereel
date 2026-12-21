@@ -114,6 +114,35 @@ pub struct ClipSplitHistoryCtx {
     pub shader_stack: Vec<ShaderStackEntry>,
 }
 
+impl ClipSplitHistoryCtx {
+    /// 分割後の左半分の長さを返します。
+    pub fn left_duration(&self) -> TimelineTick {
+        self.split_position - self.old_position
+    }
+
+    /// 分割後の右半分の長さを返します。
+    pub fn right_duration(&self) -> TimelineTick {
+        self.old_duration - self.left_duration()
+    }
+
+    /// 分割位置が元のクリップの内側にあるか検証します。
+    pub fn validate_split_position(&self) -> anyhow::Result<()> {
+        let end = self.old_position.checked_add(self.old_duration).ok_or_else(|| {
+            anyhow::anyhow!(crate::util::result::EsotereelError::InvalidInput(format!(
+                "clip {} end position overflows",
+                self.clip_id
+            )))
+        })?;
+        if self.split_position <= self.old_position || self.split_position >= end {
+            anyhow::bail!(crate::util::result::EsotereelError::InvalidInput(format!(
+                "split position {} is not inside clip {} ({}..{})",
+                self.split_position, self.clip_id, self.old_position, end
+            )));
+        }
+        Ok(())
+    }
+}
+
 /// タイムライン操作のコマンドリクエストです。
 ///
 /// クライアントからサーバーへ送られ、`Request::Command` でバッチ処理されます。

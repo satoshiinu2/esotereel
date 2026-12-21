@@ -18,7 +18,6 @@ use crate::plugin::{NamespacedID, PluginLoader, PluginPermission};
 use crate::project::clip::ClipBindingValue;
 use crate::project::ids::parse_asset_ref;
 use crate::project::{Resolution, TimelineTick};
-use crate::util::rhai_type::dynamic_to_field_value;
 
 /// コンポーネントが実行する処理のタイミング（フック）。
 ///
@@ -294,15 +293,6 @@ impl ComponentRegistry {
     }
 }
 
-/// `plugin:local` 形式、またはプラグイン下のローカル ID を NamespacedID に解決する。
-pub(crate) fn resolve_namespaced(value: &str, plugin_id: &str) -> anyhow::Result<NamespacedID> {
-    if value.contains(':') {
-        NamespacedID::parse(value)
-    } else {
-        NamespacedID::new(plugin_id, value)
-    }
-}
-
 /// TOML からパースするための中間表現。
 #[derive(Debug, Clone, serde::Deserialize)]
 pub(crate) struct ComponentDefinitionRaw {
@@ -357,7 +347,7 @@ impl ComponentDefinitionRaw {
             // `name` は依存先コンポーネントの ID（同一プラグイン内ならローカル
             // ID、他プラグインなら名前空間付き ID）。props での参照名はその
             // ローカル ID になる。
-            let component = resolve_namespaced(&raw.name, plugin_id).with_context(|| {
+            let component = NamespacedID::resolve(&raw.name, plugin_id).with_context(|| {
                 format!(
                     "invalid require component `{}` in `{}`",
                     raw.name,
@@ -365,7 +355,7 @@ impl ComponentDefinitionRaw {
                 )
             })?;
             let name = component.local_id().to_string();
-            crate::plugin::property::validate_local_name(&name).with_context(|| {
+            crate::plugin::property::PropertyKey::validate_local_name(&name).with_context(|| {
                 format!("invalid require name `{}` in `{}`", raw.name, id.full())
             })?;
             if properties.iter().any(|p| p.key.name() == name) {
@@ -565,7 +555,7 @@ impl Scheduler {
                     );
                     continue;
                 };
-                let Ok(field_value) = dynamic_to_field_value(value) else {
+                let Ok(field_value) = FieldValue::from_dynamic(value) else {
                     log::warn!(
                         "invalid property value for `{address}` returned by `{}`",
                         component.id.full()
@@ -643,7 +633,7 @@ impl Scheduler {
         let result = script
             .call::<Dynamic>(engine, fn_name, (context.clone(),))
             .with_context(|| format!("file-drop-handler `{}` failed", handler.id.full()))?;
-        let FieldValue::Map(returned_properties) = dynamic_to_field_value(result)? else {
+        let FieldValue::Map(returned_properties) = FieldValue::from_dynamic(result)? else {
             anyhow::bail!(
                 "file-drop-handler `{}` must return a map of property IDs to values",
                 handler.id.full()
@@ -841,27 +831,13 @@ fn merge_field_value_with_depth(
         }
         (default, returned) => anyhow::bail!(
             "handler returned incompatible value for `{property_path}`: expected {}, got {}",
-            field_value_kind(default),
-            field_value_kind(&returned)
+            default.kind_name(),
+            returned.kind_name()
         ),
     }
     Ok(())
 }
 
-fn field_value_kind(value: &FieldValue) -> &'static str {
-    match value {
-        FieldValue::Bool(_) => "bool",
-        FieldValue::Int(_) => "int",
-        FieldValue::Float(_) => "float",
-        FieldValue::Enum(_) => "enum",
-        FieldValue::String(_) => "string",
-        FieldValue::Path(_) => "path",
-        FieldValue::Color(_) => "color",
-        FieldValue::Array(_) => "array",
-        FieldValue::Map(_) => "map",
-        FieldValue::AssetRef(_) => "asset-ref",
-    }
-}
 
 #[cfg(test)]
 #[path = "../../../tests/unit/plugin/clip/component_tests.rs"]

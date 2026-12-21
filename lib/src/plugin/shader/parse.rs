@@ -5,8 +5,8 @@ use serde::Deserialize;
 
 use crate::plugin::{
     NamespacedID,
-    property::{PropertySchema, parse::PropertySchemaRaw, validate_local_name},
-    shader::{ShaderDefinition, ShaderKind, ShaderProperty, ShaderRequire, core_param_type},
+    property::{PropertyKey, PropertySchema, parse::PropertySchemaRaw},
+    shader::{CoreParamType, ShaderDefinition, ShaderKind, ShaderProperty, ShaderRequire},
 };
 
 #[derive(Debug, Deserialize)]
@@ -120,7 +120,7 @@ pub fn parse_shader_definition(text: &str, plugin_id: &str) -> anyhow::Result<Sh
                 require.name, raw.id
             )
         })?;
-        validate_local_name(component.local_id()).with_context(|| {
+        PropertyKey::validate_local_name(component.local_id()).with_context(|| {
             format!(
                 "invalid require name `{}` in shader `{}`",
                 require.name, raw.id
@@ -155,7 +155,7 @@ fn parse_shader_property(
     shader_id: &str,
     plugin_id: &str,
 ) -> anyhow::Result<ShaderProperty> {
-    if let Some(value_type) = core_param_type(&raw.key) {
+    if let Some(value_type) = CoreParamType::from_key(&raw.key) {
         // core: パラメータの型は lib 固定のため、kind / default の指定は誤りとして弾く。
         if raw.kind.is_some() || raw.default.is_some() {
             bail!(

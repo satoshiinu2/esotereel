@@ -341,7 +341,7 @@ impl PluginActionContext {
 
         Ok(clip
             .get_property_path(&prop_path)
-            .map_or(rhai::Dynamic::UNIT, super::bridge::field_value_to_dynamic))
+            .map_or(rhai::Dynamic::UNIT, |v| v.to_dynamic()))
     }
 }
 

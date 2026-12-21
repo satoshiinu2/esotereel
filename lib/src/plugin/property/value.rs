@@ -152,6 +152,22 @@ impl ToString for FieldValue {
 }
 
 impl FieldValue {
+    /// 値の種類名です（エラーメッセージ用）。
+    pub fn kind_name(&self) -> &'static str {
+        match self {
+            Self::Bool(_) => "bool",
+            Self::Int(_) => "int",
+            Self::Float(_) => "float",
+            Self::Enum(_) => "enum",
+            Self::String(_) => "string",
+            Self::Path(_) => "path",
+            Self::Color(_) => "color",
+            Self::Array(_) => "array",
+            Self::Map(_) => "map",
+            Self::AssetRef(_) => "asset-ref",
+        }
+    }
+
     /// 値の中に含まれるアセット参照を全部集める（map / array の中も）。
     /// 未設定（nil UUID）は含めない。アセット参照かどうかは型が語るので、
     /// capability 等の目印は要らない。

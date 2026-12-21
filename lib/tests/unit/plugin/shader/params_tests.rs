@@ -75,7 +75,7 @@ fn pack_uses_defaults_for_missing_own_values() {
     let core = HashMap::from([("core:time".to_string(), CoreParamValue::Float32(1.5))]);
     let own = HashMap::from([("amplitude".to_string(), FieldValue::Float(2.0))]);
 
-    let bytes = pack_params(&def, &core, &own).unwrap();
+    let bytes = def.pack_params(&core, &own).unwrap();
 
     // time, amplitude（指定値）, frequency, speed（default）の順に f32 が並ぶ。
     assert_eq!(floats(&bytes), vec![1.5, 2.0, 0.05, 2.0]);
@@ -84,7 +84,7 @@ fn pack_uses_defaults_for_missing_own_values() {
 #[test]
 fn pack_respects_alignment() {
     let def = parse_shader_definition(MIXED, "std").unwrap();
-    let bytes = pack_params(&def, &HashMap::new(), &HashMap::new()).unwrap();
+    let bytes = def.pack_params(&HashMap::new(), &HashMap::new()).unwrap();
 
     // strength(f32) @0, tint(vec4) @16, count(i32) @32, enabled(u32) @36。
     // 全体は最大アライメント 16 に切り上げて 48 バイト。
@@ -115,7 +115,7 @@ key = "core:view_projection"
         CoreParamValue::Mat4x4F32(matrix),
     )]);
 
-    let bytes = pack_params(&def, &core, &HashMap::new()).unwrap();
+    let bytes = def.pack_params(&core, &HashMap::new()).unwrap();
 
     assert_eq!(bytes.len(), 64);
     assert_eq!(floats(&bytes), matrix.to_vec());
@@ -127,10 +127,10 @@ fn pack_rejects_unknown_keys() {
     let core = HashMap::from([("core:time".to_string(), CoreParamValue::Float32(0.0))]);
 
     let own = HashMap::from([("bogus".to_string(), FieldValue::Float(1.0))]);
-    assert!(pack_params(&def, &core, &own).is_err());
+    assert!(def.pack_params(&core, &own).is_err());
 
     let core = HashMap::from([("core:bogus".to_string(), CoreParamValue::Float32(0.0))]);
-    assert!(pack_params(&def, &core, &HashMap::new()).is_err());
+    assert!(def.pack_params(&core, &HashMap::new()).is_err());
 }
 
 #[test]
@@ -138,11 +138,11 @@ fn pack_rejects_missing_and_mismatched_values() {
     let def = parse_shader_definition(COMPUTE, "std").unwrap();
 
     // core:time の値が無い。
-    assert!(pack_params(&def, &HashMap::new(), &HashMap::new()).is_err());
+    assert!(def.pack_params(&HashMap::new(), &HashMap::new()).is_err());
 
     // core:time に vec2 を渡す。
     let core = HashMap::from([("core:time".to_string(), CoreParamValue::Vec2F32([0.0, 0.0]))]);
-    assert!(pack_params(&def, &core, &HashMap::new()).is_err());
+    assert!(def.pack_params(&core, &HashMap::new()).is_err());
 
     // float プロパティに文字列を渡す。
     let core = HashMap::from([("core:time".to_string(), CoreParamValue::Float32(0.0))]);
@@ -150,5 +150,5 @@ fn pack_rejects_missing_and_mismatched_values() {
         "amplitude".to_string(),
         FieldValue::String("loud".to_string()),
     )]);
-    assert!(pack_params(&def, &core, &own).is_err());
+    assert!(def.pack_params(&core, &own).is_err());
 }

@@ -10,7 +10,7 @@
 //! ファイルマネージャー側の変更の取り込みは、プロジェクトを開いた
 //! ときと明示的な再スキャン時だけです（実行中の監視はしません）。
 
-use crate::util::result::EsotereelError;
+use crate::util::{hash::hash_file_blake3, result::EsotereelError};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use crate::project::asset::{
     AssetAvailability, AssetEntry, AssetFingerprint, AssetLocation, AssetRegistry,
-    DEFAULT_ASSET_FOLDER, asset_folder_parent, hash_file_blake3, validate_asset_folder,
+    DEFAULT_ASSET_FOLDER, asset_folder_parent, validate_asset_folder,
 };
 use crate::project::ids::AssetRef;
 use crate::project::template::{
@@ -249,12 +249,6 @@ fn split_extension(file_name: &str) -> (String, String) {
 pub struct AssetTreeReport {
     pub notices: Vec<String>,
     pub changed: bool,
-}
-
-fn registry_snapshot(registry: &AssetRegistry) -> (Vec<String>, Vec<AssetEntry>) {
-    let mut entries: Vec<AssetEntry> = registry.iter().cloned().collect();
-    entries.sort_by_key(|entry| entry.id);
-    (registry.folders().to_vec(), entries)
 }
 
 /// フォルダを実ディレクトリとして作り、ツリーへ加えます。
@@ -597,7 +591,7 @@ pub fn materialize_asset_tree(
     project_dir: &Path,
     registry: &mut AssetRegistry,
 ) -> anyhow::Result<AssetTreeReport> {
-    let before = registry_snapshot(registry);
+    let before = registry.snapshot();
     let root = ensure_asset_tree(project_dir)?;
     let mut notices = Vec::new();
     let pending: Vec<AssetEntry> = registry
@@ -673,7 +667,7 @@ pub fn materialize_asset_tree(
             }
         }
     }
-    let changed = registry_snapshot(registry) != before;
+    let changed = registry.snapshot() != before;
     Ok(AssetTreeReport { notices, changed })
 }
 
@@ -692,7 +686,7 @@ pub fn scan_asset_tree(
     project_dir: &Path,
     registry: &mut AssetRegistry,
 ) -> anyhow::Result<AssetTreeReport> {
-    let before = registry_snapshot(registry);
+    let before = registry.snapshot();
     let root = ensure_asset_tree(project_dir)?;
     let mut notices = Vec::new();
 
@@ -813,7 +807,7 @@ pub fn scan_asset_tree(
     }
 
     registry.set_folders(folders);
-    let changed = registry_snapshot(registry) != before;
+    let changed = registry.snapshot() != before;
     Ok(AssetTreeReport { notices, changed })
 }
 

@@ -12,6 +12,7 @@ use rkyv::{
 use crate::{
     project::ids::AssetRef,
     util::{
+        hash::hash_file_blake3,
         result::EsotereelError,
         rkyv_with::{HashAsBytes, PathAsString},
     },
@@ -241,11 +242,15 @@ pub fn validate_asset_folder(folder: &str) -> anyhow::Result<String> {
         return Ok(String::new());
     }
     if folder.contains('\\') || folder.starts_with('/') {
-        anyhow::bail!(EsotereelError::InvalidPath(format!("invalid asset folder `{folder}`")));
+        anyhow::bail!(EsotereelError::InvalidPath(format!(
+            "invalid asset folder `{folder}`"
+        )));
     }
     for component in folder.split('/') {
         if component.is_empty() || component == "." || component == ".." {
-            anyhow::bail!(EsotereelError::InvalidPath(format!("invalid asset folder `{folder}`")));
+            anyhow::bail!(EsotereelError::InvalidPath(format!(
+                "invalid asset folder `{folder}`"
+            )));
         }
     }
     Ok(folder.to_string())
@@ -297,7 +302,7 @@ impl AssetRegistry {
             source: AssetAvailability::Available(AssetLocation::External {
                 path: path.to_path_buf(),
             }),
-            fingerprint: fingerprint_for(path),
+            fingerprint: AssetFingerprint::from_path(path),
             folder: default_asset_folder(),
             tree_path: None,
             position: None,
@@ -313,7 +318,7 @@ impl AssetRegistry {
         name: String,
         path: PathBuf,
     ) -> anyhow::Result<AssetRef> {
-        let fingerprint = fingerprint_for(&path);
+        let fingerprint = AssetFingerprint::from_path(&path);
         self.add(AssetEntry {
             id,
             name,
@@ -411,9 +416,7 @@ impl AssetRegistry {
     /// 空の名前と空白のみの名前はエラーとして拒否します。
     pub fn rename(&mut self, id: AssetRef, name: String) -> anyhow::Result<()> {
         if name.trim().is_empty() {
-            return Err(
-                EsotereelError::InvalidAssetName.into(),
-            );
+            return Err(EsotereelError::InvalidAssetName.into());
         }
         let entry = self
             .entries
@@ -436,7 +439,7 @@ impl AssetRegistry {
         entry.source = AssetAvailability::Available(AssetLocation::External {
             path: path.to_path_buf(),
         });
-        entry.fingerprint = fingerprint_for(path);
+        entry.fingerprint = AssetFingerprint::from_path(path);
         entry.derived_missing = false;
         entry.size_mismatch = false;
         Ok(())
@@ -497,8 +500,10 @@ impl AssetRegistry {
             return Ok(false);
         }
         if entry.is_missing() {
-            anyhow::bail!(EsotereelError::InvalidInput(format!("asset `{id}` is missing (previous path: {:?})",
-                entry.path())));
+            anyhow::bail!(EsotereelError::InvalidInput(format!(
+                "asset `{id}` is missing (previous path: {:?})",
+                entry.path()
+            )));
         }
         let path = entry.path().to_path_buf();
         let hash = hash_file_blake3(&path)?;
@@ -540,8 +545,10 @@ impl AssetRegistry {
             .get(&id)
             .ok_or_else(|| EsotereelError::AssetNotFound(id))?;
         if entry.is_missing() {
-            return Err(anyhow::anyhow!(EsotereelError::InvalidInput(format!("Asset is missing, previous path: {:?}",
-                entry.path()))));
+            return Err(anyhow::anyhow!(EsotereelError::InvalidInput(format!(
+                "Asset is missing, previous path: {:?}",
+                entry.path()
+            ))));
         }
         Ok(entry.path())
     }
@@ -581,7 +588,7 @@ impl AssetRegistry {
             source: AssetAvailability::Available(AssetLocation::External {
                 path: path.to_path_buf(),
             }),
-            fingerprint: fingerprint_for(path),
+            fingerprint: AssetFingerprint::from_path(path),
             folder: default_asset_folder(),
             tree_path: None,
             position: None,
@@ -606,6 +613,13 @@ impl AssetRegistry {
     }
 
     /// フォルダツリー（相対パスの集合）を返します。
+    /// フォルダ一覧と ID 順のエントリのスナップショットです（変更検出用）。
+    pub(crate) fn snapshot(&self) -> (Vec<String>, Vec<AssetEntry>) {
+        let mut entries: Vec<AssetEntry> = self.iter().cloned().collect();
+        entries.sort_by_key(|entry| entry.id);
+        (self.folders().to_vec(), entries)
+    }
+
     pub fn folders(&self) -> &[String] {
         &self.folders
     }
@@ -664,7 +678,9 @@ impl AssetRegistry {
     /// エントリの2D配置座標を更新します。
     pub fn set_position(&mut self, id: AssetRef, position: AssetPosition) -> anyhow::Result<()> {
         if !position.x.is_finite() || !position.y.is_finite() {
-            anyhow::bail!(EsotereelError::InvalidInput("asset position must be finite".to_string()));
+            anyhow::bail!(EsotereelError::InvalidInput(
+                "asset position must be finite".to_string()
+            ));
         }
         let entry = self
             .entries
@@ -706,8 +722,7 @@ impl AssetRegistry {
                     entry.tree_path = Some(renamed);
                 }
             }
-            if let AssetAvailability::Available(AssetLocation::Managed { path }) =
-                &mut entry.source
+            if let AssetAvailability::Available(AssetLocation::Managed { path }) = &mut entry.source
             {
                 if let Ok(rest) = path.strip_prefix(&old_dir) {
                     *path = new_dir.join(rest);
@@ -752,26 +767,6 @@ impl AssetRegistry {
     }
 }
 
-/// ファイル全体の BLAKE3 ハッシュを計算します。
-///
-/// External アセットのバックグラウンドでの後埋めや、アップロード完了時の
-/// フォールバック（順不同の受信で受信時の incremental 計算が使えなかった
-/// 場合）で使います。
-pub fn hash_file_blake3(path: &Path) -> std::io::Result<blake3::Hash> {
-    use std::io::Read;
-    let mut file = std::fs::File::open(path)?;
-    let mut hasher = blake3::Hasher::new();
-    let mut buf = [0u8; 65536];
-    loop {
-        let read = file.read(&mut buf)?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buf[..read]);
-    }
-    Ok(hasher.finalize())
-}
-
 /// 登録時にファイルのサイズを記録します。
 ///
 /// stat に失敗した場合は `None` を返し、登録自体は成功させます
@@ -794,24 +789,32 @@ pub enum AssetExistence {
 ///
 /// hash の比較はしません（開くたびの再ハッシュは重いため）。
 /// サイズの食い違いだけを、その場編集・差し替えの警告として拾います。
-pub fn check_asset_existence(entry: &AssetEntry) -> AssetExistence {
-    let metadata = match std::fs::metadata(entry.path()) {
-        Ok(metadata) if metadata.is_file() => metadata,
-        _ => return AssetExistence::Missing,
-    };
-    match &entry.fingerprint {
-        Some(fingerprint) if fingerprint.size != metadata.len() => {
-            AssetExistence::SizeMismatch {
-                actual_size: metadata.len(),
+impl AssetEntry {
+    pub fn check_existence(&self) -> AssetExistence {
+        let metadata = match std::fs::metadata(self.path()) {
+            Ok(metadata) if metadata.is_file() => metadata,
+            _ => return AssetExistence::Missing,
+        };
+        match &self.fingerprint {
+            Some(fingerprint) if fingerprint.size != metadata.len() => {
+                AssetExistence::SizeMismatch {
+                    actual_size: metadata.len(),
+                }
             }
+            _ => AssetExistence::Present,
         }
-        _ => AssetExistence::Present,
     }
 }
 
-fn fingerprint_for(path: &Path) -> Option<AssetFingerprint> {
-    let size = std::fs::metadata(path).ok()?.len();
-    Some(AssetFingerprint { size, hash: None })
+impl AssetFingerprint {
+    pub fn hash_hex(&self) -> Option<String> {
+        self.hash.map(|hash| hash.to_hex().to_string())
+    }
+
+    fn from_path(path: &Path) -> Option<Self> {
+        let size = std::fs::metadata(path).ok()?.len();
+        Some(Self { size, hash: None })
+    }
 }
 
 #[cfg(test)]
