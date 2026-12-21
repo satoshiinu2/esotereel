@@ -23,9 +23,14 @@ pub mod pack;
 pub mod params;
 pub mod parse;
 pub use compute::{ComputePass, ComputeStackRunner};
-pub use pack::{PackedBinding, pack_bindings};
-pub use params::{CoreParamValue, pack_params};
+pub use pack::PackedBinding;
+pub use params::CoreParamValue;
 pub use parse::parse_shader_definition;
+
+/// バイトオフセットをアライメント境界へ切り上げます。
+pub(crate) fn align_up(value: usize, align: usize) -> usize {
+    (value + align - 1) / align * align
+}
 
 /// シェーダの種別とエントリポイントです。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,7 +74,6 @@ impl CoreParamType {
         }
     }
 }
-
 
 /// シェーダ定義のプロパティ 1 件です。宣言順がそのまま Params uniform の詰め順になります。
 #[derive(Debug, Clone, PartialEq)]

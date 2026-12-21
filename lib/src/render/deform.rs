@@ -37,10 +37,7 @@ use crate::{
             CompiledScript, bridge::{binding_value_to_dynamic, field_value_to_dynamic},
             new_script_engine,
         },
-        shader::{
-            ComputePass, CoreParamValue, ShaderDefinition, ShaderKind, ShaderProperty, pack_bindings,
-            pack_params,
-        },
+        shader::{ComputePass, CoreParamValue, ShaderDefinition, ShaderKind, ShaderProperty, },
     },
     project::clip::ShaderStackEntry,
     render::{RenderBatch, RenderContext, video::builder::ClipDeformation, wgpuutil::WGpuUtil},
@@ -164,7 +161,7 @@ pub fn apply_shader_stacks(
                         &core_values,
                     )
                 } else {
-                    pack_params(definition, &core_values, &entry.properties).map(|params| {
+                    definition.pack_params( &core_values, &entry.properties).map(|params| {
                         ComputePass {
                             definition,
                             params,
@@ -229,7 +226,7 @@ fn build_script_pass<'a>(
                 definition.id.full()
             )
         })?;
-    let packed = pack_bindings(definition, &values)?;
+    let packed = definition.pack_bindings( &values)?;
     Ok(ComputePass {
         definition,
         params: Vec::new(),
