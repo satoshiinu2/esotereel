@@ -22,15 +22,15 @@ use esotereel_lib::{
 pub(crate) mod commands;
 pub(crate) mod history;
 
-/// クリップを一括移動し、実際に適用された `(clip_id, 移動デルタティック)` の一覧を返す。
+/// クリップを一括移動する。重なりがある場合は全クリップを元に戻す。
 ///
-/// 重なりにより元に戻されたクリップは一覧に含まれないため、呼び出し側は
-/// 一覧に基づいてだけプラグインへの移動通知を行えばよい。
+/// 移動ではプロパティ（source_offset 等）を追随させない。追随は
+/// 左エッジ変更（トリム・分割）のときだけ行う。
 pub(crate) fn clip_move_mul_core(
     project: &mut Project,
     timeline_id: TimelineId,
     moved_clips: &[ClipMoveHistoryCtx],
-) -> anyhow::Result<Vec<(ClipId, TimelineTick)>> {
+) -> anyhow::Result<()> {
     // 移動先レイヤーの存在を、クリップを取り出す前に確認する。
     // 取り出し後に配置が失敗すると、クリップが行き場を失って消えてしまう。
     {
@@ -108,15 +108,14 @@ pub(crate) fn clip_move_mul_core(
             clip.duration = orig_dur;
             timeline.place_clip(src_layer_id, clip)?;
         }
-        return Ok(Vec::new());
+        return Ok(());
     }
 
     // 2. 移動先に配置
-    let mut applied: Vec<(ClipId, TimelineTick)> = Vec::new();
     for (
         _src_layer_id,
         dest_layer_id,
-        orig_pos,
+        _orig_pos,
         _orig_dur,
         new_pos,
         new_dur,
@@ -125,12 +124,10 @@ pub(crate) fn clip_move_mul_core(
     {
         clip.set_position(new_pos);
         clip.duration = new_dur;
-        let clip_id = clip.id;
         timeline.place_clip(dest_layer_id, clip)?;
-        applied.push((clip_id, new_pos - orig_pos));
     }
 
-    Ok(applied)
+    Ok(())
 }
 
 /// クリップを一括リサイズし、実際に適用された `(clip_id, 位置デルタティック)` の

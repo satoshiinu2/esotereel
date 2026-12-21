@@ -1517,3 +1517,90 @@ fn split_undo_skips_when_right_half_changed_by_other_connection() {
     assert_eq!(timeline.get_placement(clip_id).unwrap().duration, 30);
     assert!(timeline.get_placement(right_id).is_some());
 }
+
+// クリップ全体の移動では素材の開始位置は変わらない（source_offset 不変）。
+// 左エッジのトリムでは、内容がタイムライン上で動かないよう追随する。
+// 移動でも追随すると、再生ヘッド位置に対して素材時刻が配置分ずれる。
+#[test]
+fn moving_media_clip_keeps_source_offset_but_left_trim_follows() {
+    use std::collections::BTreeMap;
+
+    use esotereel_lib::project::ids::AssetRef;
+
+    let mut loader = PluginLoader::new();
+    loader
+        .load_additional_plugin(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../plugins/std"
+        )))
+        .unwrap();
+
+    let mut project = Project::new();
+    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let layer_id = *project
+        .timeline_ref(timeline_id)
+        .unwrap()
+        .iter_layers()
+        .next()
+        .unwrap()
+        .0;
+    let media_key = PropertyKey::parse("std:media#media").unwrap();
+    let properties = HashMap::from([(
+        media_key,
+        ClipBindingValue::Static(FieldValue::Map(BTreeMap::from([
+            ("source".to_string(), FieldValue::AssetRef(AssetRef::nil())),
+            ("source_offset".to_string(), FieldValue::Int(5)),
+        ]))),
+    )]);
+    let kind_id = NamespacedID::new("std", "video").unwrap();
+    let clip_id = project
+        .new_clip_in_timeline(timeline_id, layer_id, 10, 60, kind_id, properties)
+        .unwrap();
+    let offset_path = PropertyPath::parse("std:media#media/source_offset").unwrap();
+    let offset = |project: &Project| {
+        project
+            .timeline_ref(timeline_id)
+            .unwrap()
+            .get_clip(clip_id)
+            .unwrap()
+            .get_property_path(&offset_path)
+            .cloned()
+    };
+
+    let mut move_command = CommandHistory::ClipsMove {
+        clips: vec![ClipMoveHistoryCtx {
+            clip_id,
+            old_position: 10,
+            old_duration: 60,
+            old_layer_id: layer_id,
+            new_position: 45,
+            new_duration: 60,
+            new_layer_id: layer_id,
+        }],
+    };
+    execute_command(&mut project, timeline_id, &mut move_command, &loader).unwrap();
+    assert_eq!(
+        offset(&project),
+        Some(FieldValue::Int(5)),
+        "moving a clip must not shift its source start"
+    );
+
+    let mut trim_command = CommandHistory::ClipsResize {
+        clips: vec![ClipResizeHistoryCtx {
+            clip_id,
+            left_edge: true,
+            old_position: 45,
+            old_duration: 60,
+            new_position: 55,
+            new_duration: 50,
+            position_delta: 10,
+            duration_delta: -10,
+        }],
+    };
+    execute_command(&mut project, timeline_id, &mut trim_command, &loader).unwrap();
+    assert_eq!(
+        offset(&project),
+        Some(FieldValue::Int(15)),
+        "left-edge trim must advance the source start by the trimmed amount"
+    );
+}

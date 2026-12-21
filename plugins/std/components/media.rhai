@@ -60,7 +60,8 @@ fn handle_file_drop(ctx) {
 }
 
 fn on_clip_move_observable(props, delta_ticks) {
-    // クリップの移動・左エッジ変更に合わせて source_offset を追従させる。
+    // 左エッジ変更（トリム・分割）に合わせて source_offset を追従させる。
+    // クリップ全体の移動では呼ばれない。
     // props から自プロパティの source_offset を読み、delta_ticks を加算して返す。
     let current_offset = props[":#media"].source_offset;
     let new_offset = current_offset + delta_ticks;

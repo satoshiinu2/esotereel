@@ -31,7 +31,7 @@ pub enum CapabilityCall {
     /// ファイルドロップ時に生成専用経路が `(source_path)` で1回だけ呼ぶ。
     /// 戻り値は初期プロパティとして適用される。
     FileDrop { fn_name: &'static str },
-    /// クリップがタイムライン上で移動・左エッジ変更された後に
+    /// クリップの左エッジが変更された（トリム・分割）後に
     /// `(props, delta_ticks)` で呼ばれ、戻り値のプロパティパッチがクリップに
     /// マージされる。
     ClipMoveObservable { fn_name: &'static str },
@@ -102,7 +102,7 @@ component_capabilities! {
     Keyframeable: "keyframeable", CapabilityCall::Scheduler { fn_name: "get_keyframes", hook: ComponentHook::Process };
     /// ファイルのドロップ時に初期プロパティを生成する。
     FileDropHandler: "file-drop-handler", CapabilityCall::FileDrop { fn_name: "handle_file_drop" };
-    /// クリップがタイムライン上で移動・左エッジ変更されたことを通知する。
+    /// クリップの左エッジ変更（トリム・分割）を通知する。全体の移動では呼ばれない。
     ClipMoveObservable: "clip-move-observable", CapabilityCall::ClipMoveObservable { fn_name: "on_clip_move_observable" };
 }
 
