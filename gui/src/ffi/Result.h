@@ -4,6 +4,7 @@
 #include "ffi/Option.h"
 #include "ffi/StringView.h"
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -12,11 +13,17 @@
 namespace {
 class ResultErrorHolder {
   public:
-    explicit ResultErrorHolder(std::string msg = {}) : msg(std::move(msg)) {}
+    explicit ResultErrorHolder(std::string msg = {}, uint32_t kind = 0, uint32_t handling = 0)
+        : msg(std::move(msg)), kind(kind), handling(handling) {}
 
     operator std::string() const {
         return msg;
     }
+
+    // 表示文字列をパースせずに分岐するための種別・分類コード
+    // （Rust 側 EsotereelError::code / ErrorHandling::code）。
+    uint32_t kind = 0;
+    uint32_t handling = 0;
 
   private:
     std::string msg;
@@ -36,7 +43,7 @@ template <typename T> class Result {
         using Converted = decltype(converter(std::declval<const Raw &>()));
 
         if (!raw.is_ok) {
-            value_ = ResultErrorHolder{OwnedString::intoStdString(raw.value.err)};
+            value_ = ResultErrorHolder{OwnedString::intoStdString(raw.value.err), raw.error_kind, raw.error_handling};
             return;
         }
 
@@ -58,7 +65,7 @@ template <typename T> class Result {
         using Converted = decltype(converter(std::declval<const Raw &>()));
 
         if (!raw.is_ok) {
-            value_ = ResultErrorHolder{OwnedString::intoStdString(raw.value.err)};
+            value_ = ResultErrorHolder{OwnedString::intoStdString(raw.value.err), raw.error_kind, raw.error_handling};
             return;
         }
 
@@ -74,7 +81,7 @@ template <typename T> class Result {
         using Converted = decltype(converter(std::declval<const Raw &>()));
 
         if (!raw.is_ok) {
-            value_ = ResultErrorHolder{OwnedString::intoStdString(raw.value.err)};
+            value_ = ResultErrorHolder{OwnedString::intoStdString(raw.value.err), raw.error_kind, raw.error_handling};
             return;
         }
 
@@ -85,7 +92,7 @@ template <typename T> class Result {
         if (raw.is_ok) {
             value_ = raw.value.ok;
         } else {
-            value_ = ResultErrorHolder{OwnedString::intoStdString(raw.value.err)};
+            value_ = ResultErrorHolder{OwnedString::intoStdString(raw.value.err), raw.error_kind, raw.error_handling};
         }
     }
 
@@ -154,6 +161,20 @@ template <typename T> class Result {
         return std::get<ResultErrorHolder>(value_);
     }
 
+    uint32_t getErrorKind() const {
+        if (isOk()) {
+            return 0;
+        }
+        return std::get<ResultErrorHolder>(value_).kind;
+    }
+
+    uint32_t getErrorHandling() const {
+        if (isOk()) {
+            return 0;
+        }
+        return std::get<ResultErrorHolder>(value_).handling;
+    }
+
     template <typename F> auto map(F f) const -> Result<decltype(f(std::declval<const T &>()))> {
         using U = decltype(f(std::declval<const T &>()));
         if (isOk()) {
@@ -184,7 +205,7 @@ template <typename T> class Result {
 // Template specialization for Result<void>
 template <> class Result<void> {
   public:
-    explicit Result(FfiResultVoid raw) {
+    explicit Result(FfiResultVoid raw) : error_kind_(raw.error_kind), error_handling_(raw.error_handling) {
         if (raw.is_ok) {
             error_ = std::nullopt;
         } else {
@@ -219,11 +240,21 @@ template <> class Result<void> {
         return error_;
     }
 
+    uint32_t getErrorKind() const {
+        return error_kind_;
+    }
+
+    uint32_t getErrorHandling() const {
+        return error_handling_;
+    }
+
   private:
     Result() : error_(std::nullopt) {}
 
     explicit Result(std::string error) : error_(std::move(error)) {}
 
     std::optional<std::string> error_;
+    uint32_t error_kind_ = 0;
+    uint32_t error_handling_ = 0;
 };
 } // namespace esotereel
