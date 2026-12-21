@@ -4,11 +4,11 @@ use dashmap::DashMap;
 use ordered_float::OrderedFloat;
 
 use crate::{
-    StreamState,
     decode::streamplayer::{FetchState, StreamPlayer},
     project::ids::ResourceId,
     render::video::MediaFetchCache,
     requests::Request,
+    StreamState,
 };
 
 /// バッファの十分性判定結果です。
@@ -91,7 +91,7 @@ fn collect_request_for_resource(
     // 本当に足りていない窓だけを抜き出してまとめて送る
     let mut ranges: Vec<Range<f64>> = needed_ranges
         .into_iter()
-        .filter_map(|range| match assess_buffer(&player, &range) {
+        .filter_map(|range| match player.assess_buffer(&range) {
             BufferNeed::Sufficient => None,
             BufferNeed::NeedMore { fetch_from } => {
                 let start = fetch_from.max(range.start);
@@ -143,26 +143,28 @@ fn merge_overlapping_ranges(ranges: &mut Vec<Range<f64>>) {
     *ranges = merged;
 }
 
-/// 指定範囲がバッファに十分あるかを評価します。
-fn assess_buffer(player: &StreamPlayer, range: &Range<f64>) -> BufferNeed {
-    if player.get_frame_at(range.start).is_none() {
-        return BufferNeed::NeedMore {
-            fetch_from: range.start,
-        };
-    }
-
-    let mut end = range.start;
-    for (&OrderedFloat(t), _) in player.frames.range(OrderedFloat(range.start)..) {
-        if t - end > 0.2 {
-            break;
+impl StreamPlayer {
+    /// 指定範囲がバッファに十分あるかを評価します。
+    fn assess_buffer(&self, range: &Range<f64>) -> BufferNeed {
+        if self.get_frame_at(range.start).is_none() {
+            return BufferNeed::NeedMore {
+                fetch_from: range.start,
+            };
         }
-        end = t;
-    }
 
-    if end < range.end {
-        BufferNeed::NeedMore { fetch_from: end }
-    } else {
-        BufferNeed::Sufficient
+        let mut end = range.start;
+        for (&OrderedFloat(t), _) in self.frames.range(OrderedFloat(range.start)..) {
+            if t - end > 0.2 {
+                break;
+            }
+            end = t;
+        }
+
+        if end < range.end {
+            BufferNeed::NeedMore { fetch_from: end }
+        } else {
+            BufferNeed::Sufficient
+        }
     }
 }
 

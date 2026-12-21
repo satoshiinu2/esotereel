@@ -103,6 +103,15 @@ impl Clip {
         self.position
     }
 
+    /// 指定フレームにおけるクリップ内時刻（秒）です。開始前は 0 です。
+    pub fn seconds_at(&self, current_frame: i64, tps: f64) -> f64 {
+        let relative_frame = current_frame - self.position;
+        if relative_frame < 0 {
+            return 0.0;
+        }
+        relative_frame as f64 / tps
+    }
+
     /// 配置開始位置を変更します。
     ///
     /// `position`/`duration` を変更する場合は `Timeline::move_clip` を経由することで、
