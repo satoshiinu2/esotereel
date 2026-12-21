@@ -112,6 +112,31 @@ fn placement_tracks_layer_duration_and_interned_kind() {
     assert_eq!(timeline.layer_of_clip(c), Some(layer2));
 }
 
+/// サーバーの正解値で配置を上書きするとき、位置・duration だけでなく
+/// 所属レイヤーも寄ること（CommandRejected の再同期契約）。
+#[test]
+fn set_clip_placement_resyncs_layer_position_and_duration() {
+    let (mut timeline, mut ids, layer) = single_layer_timeline();
+    let layer2 = timeline
+        .insert_layer(&mut ids, "Layer 2".into(), None, None)
+        .unwrap();
+    let clip = add_clip(&mut timeline, &mut ids, layer, 0, 100, "std:media");
+
+    assert!(timeline.set_clip_placement(clip, layer2, 500, 250));
+
+    let placement = timeline.get_placement(clip).unwrap();
+    assert_eq!(placement.layer_id, layer2);
+    assert_eq!(placement.position, 500);
+    assert_eq!(placement.duration, 250);
+    assert_eq!(timeline.layer_of_clip(clip), Some(layer2));
+    assert_eq!(timeline.get_clip(clip).unwrap().position, 500);
+    assert_eq!(query_clip_ids(&timeline, 500..750), vec![clip]);
+    assert!(query_clip_ids(&timeline, 0..100).is_empty());
+    // 存在しないレイヤーへは中途半端に寄せず、配置を保ったまま失敗する。
+    assert!(!timeline.set_clip_placement(clip, 999_999, 0, 100));
+    assert_eq!(timeline.get_placement(clip).unwrap().layer_id, layer2);
+}
+
 /// kind の連番は、クリップが消えても再利用されないこと（append-only）。
 #[test]
 fn kind_numbers_are_not_reused_after_clip_removal() {

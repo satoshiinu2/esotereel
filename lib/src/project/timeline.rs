@@ -740,23 +740,36 @@ impl Timeline {
     /// サーバーからの拒否通知など、ローカルの実体を正しい配置へ寄せるための
     /// 経路です。順序索引・配置・チャンク所有をまとめて更新します。
     /// 対象が無ければ `false` を返します。
-    pub fn set_clip_placement(&mut self, clip_id: ClipId, position: i64, duration: i64) -> bool {
+    pub fn set_clip_placement(
+        &mut self,
+        clip_id: ClipId,
+        layer_id: LayerId,
+        position: i64,
+        duration: i64,
+    ) -> bool {
         let Some(current) = self.get_placement(clip_id) else {
             return false;
         };
+        // 移動先レイヤーがミラーに無ければ配置を寄せられない。
+        // 中途半端に位置だけ変えず、再同期の失敗として呼び出し側へ返す。
+        if !self.layers.contains_key(&layer_id) {
+            return false;
+        }
         if !self.is_clip_loaded(clip_id) {
             if let Err(e) = self.ensure_clip_loaded(clip_id) {
                 log::error!("failed to load chunk for clip {clip_id}: {e:#}");
                 return false;
             }
         }
-        if current.position != position {
+        if current.layer_id != layer_id || current.position != position {
             if let Some(layer) = self.layers.get_mut(&current.layer_id) {
                 layer.remove_clip(clip_id);
+            }
+            if let Some(layer) = self.layers.get_mut(&layer_id) {
                 layer.clips.insert(position, clip_id);
             }
         }
-        self.move_body(clip_id, current.layer_id, position, duration);
+        self.move_body(clip_id, layer_id, position, duration);
         true
     }
 

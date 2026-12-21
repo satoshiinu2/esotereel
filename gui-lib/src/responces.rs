@@ -203,8 +203,7 @@ pub fn on_responce_recveve(
             clip_id,
             current_position,
             current_duration,
-            current_layer_id: _,
-            ..
+            current_layer_id,
         } => {
             let (project_arc, fn_ptr) = project_and_callback(state);
             let mut project_guard = project_arc.write_or_err()?;
@@ -220,11 +219,24 @@ pub fn on_responce_recveve(
             // 次の操作でステールネスエラーが再発しないようにする。
             // 配置（レイヤー索引・チャンク所有）ごと更新するため、
             // 実体だけを書き換えず set_clip_placement を経由する。
-            if !timeline.set_clip_placement(*clip_id, *current_position, *current_duration) {
+            if !timeline.set_clip_placement(
+                *clip_id,
+                *current_layer_id,
+                *current_position,
+                *current_duration,
+            ) {
+                // クリップか移動先レイヤーがミラーに無い場合は、この
+                // 応答だけでは寄せられない。再同期分類として全量を
+                // 取り直し、失敗自体もユーザーへ出す。
                 log::warn!(
-                    "CommandRejected: clip {} not found in local timeline",
-                    *clip_id
+                    "CommandRejected: clip {} could not be resynced to layer {}",
+                    *clip_id,
+                    *current_layer_id
                 );
+                state.report_async_error(EsotereelError::ClipNotFound(*clip_id));
+                state
+                    .network
+                    .send(&esotereel_lib::requests::Request::ProjectAll);
             }
 
             drop(project_guard);
@@ -472,9 +484,7 @@ pub fn on_responce_recveve(
             }
             // ログだけでなく GUI が回収する非同期エラー置き場にも残し、
             // ステータスバーで失敗が見えるようにする。
-            if let Ok(mut slot) = state.async_error.lock() {
-                *slot = Some(error.clone());
-            }
+            state.report_async_error(error.clone());
             // FetchClipsInRange の失敗なら、同じ表示範囲でも後で再試行
             // できるよう送信記録に失敗時刻を付ける（記録を消すだけだと
             // 描画のたびに再送してしまうため、再試行間隔は送信側で空ける）。

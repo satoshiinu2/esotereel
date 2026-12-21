@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     ops::Range,
     path::PathBuf,
     sync::{Arc, Mutex, RwLock, RwLockReadGuard},
@@ -23,7 +23,7 @@ use esotereel_lib::{
     },
     render::video::MediaFetchCache,
     state::{CommonState, HostState},
-    util::result::{EsotereelError, LockExt, MutexExt, format_panic_payload},
+    util::result::{ErrorHandling, EsotereelError, LockExt, MutexExt, format_panic_payload},
 };
 
 use crate::network::ClientNetworkHandler;
@@ -70,9 +70,15 @@ pub struct ClientState {
 
     pub gui_callbacks: ClientCallbacks,
 
-    /// バックグラウンドスレッド（bootstrap / network_run）で発生した非同期エラーを格納。
-    /// C++ 側は `client_state_take_error` で取得・クリアできる。
-    pub async_error: Arc<Mutex<Option<EsotereelError>>>,
+    /// バックグラウンドスレッドや応答処理で発生した非同期エラーの列。
+    /// C++ 側は `client_state_take_error` で1件ずつ取得する。単一
+    /// スロットだと連続した失敗が上書きで消えるため列にし、同じ失敗の
+    /// 連打は `report_async_error` 側で抑制する。
+    pub async_error: Arc<Mutex<VecDeque<EsotereelError>>>,
+
+    /// 直近に報告したエラーのキーと時刻。描画ループ等から同じ失敗が
+    /// 繰り返し報告されても、表示が連打にならないよう抑制に使う。
+    reported_errors: Arc<Mutex<HashMap<String, std::time::Instant>>>,
 
     /// プロジェクトフォルダの事前確認（バージョン判定）結果。
     /// C++ 側は FFI で取り出して段階表示に使う。
@@ -221,7 +227,8 @@ impl ClientState {
             actions: Arc::new(RwLock::new(ActionStore::default())),
             media_fetch_cache: Arc::new(MediaFetchCache::default()),
             gui_callbacks,
-            async_error: Arc::new(Mutex::new(None)),
+            async_error: Arc::new(Mutex::new(VecDeque::new())),
+            reported_errors: Arc::new(Mutex::new(HashMap::new())),
             project_inspection: Arc::new(Mutex::new(None)),
             project_opened: Arc::new(Mutex::new(None)),
             project_saved: Arc::new(Mutex::new(None)),
@@ -266,12 +273,10 @@ impl ClientState {
                 let runtime = match tokio::runtime::Runtime::new() {
                     Ok(rt) => rt,
                     Err(e) => {
-                        let _ = async_error_inner.lock_or_err().map(|mut g| {
-                            *g = Some(EsotereelError::IoError {
+                        let _ = async_error_inner.lock_or_err().map(|mut g| g.push_back(EsotereelError::IoError {
                                 kind: e.kind().into(),
                                 message: format!("Failed to create tokio runtime: {e}"),
-                            })
-                        });
+                            }));
                         return;
                     }
                 };
@@ -309,10 +314,10 @@ impl ClientState {
 
             if let Err(ref panic) = result {
                 let _ = async_error.lock_or_err().map(|mut g| {
-                    *g = Some(EsotereelError::Panic(format!(
+                    g.push_back(EsotereelError::Panic(format!(
                         "bootstrap thread panicked: {}",
                         format_panic_payload(&**panic)
-                    )))
+                    )));
                 });
             }
             crate::logger::log_if_panicked(result, "Client bootstrap thread");
@@ -332,12 +337,10 @@ impl ClientState {
                 let runtime = match tokio::runtime::Runtime::new() {
                     Ok(rt) => rt,
                     Err(e) => {
-                        let _ = async_error_inner.lock_or_err().map(|mut g| {
-                            *g = Some(EsotereelError::IoError {
+                        let _ = async_error_inner.lock_or_err().map(|mut g| g.push_back(EsotereelError::IoError {
                                 kind: e.kind().into(),
                                 message: format!("Failed to create tokio runtime: {e}"),
-                            })
-                        });
+                            }));
                         return;
                     }
                 };
@@ -345,7 +348,7 @@ impl ClientState {
                     log::info!("Client worker thread started for: {}", addr);
                     if let Err(e) = network.run(state_clone, &addr).await {
                         let _ = async_error_inner.lock_or_err().map(|mut g| {
-                            *g = Some(EsotereelError::Unclassified(format!(
+                            g.push_back(EsotereelError::Unclassified(format!(
                                 "network run error: {e}"
                             )))
                         });
@@ -355,10 +358,10 @@ impl ClientState {
 
             if let Err(ref panic) = result {
                 let _ = async_error.lock_or_err().map(|mut g| {
-                    *g = Some(EsotereelError::Panic(format!(
+                    g.push_back(EsotereelError::Panic(format!(
                         "network thread panicked: {}",
                         format_panic_payload(&**panic)
-                    )))
+                    )));
                 });
             }
             crate::logger::log_if_panicked(result, "Client worker thread");
@@ -369,11 +372,43 @@ impl ClientState {
 
     /// バックグラウンドスレッドで発生した非同期エラーを取得・クリアします。
     pub fn take_async_error(&self) -> anyhow::Result<()> {
-        let mut error = self.async_error.lock_or_err()?;
-        if let Some(error) = error.take() {
+        let mut queue = self.async_error.lock_or_err()?;
+        if let Some(error) = queue.pop_front() {
             return Err(error.into());
         }
         Ok(())
+    }
+
+    /// 非同期エラーを GUI 表示用に報告します。同じ失敗（種別＋文面）が
+    /// 短時間に繰り返されても表示は連打にせず、一定間隔で抑制します。
+    /// プロンプト・セッション終了・クライアント終了分類は抑制しません。
+    pub fn report_async_error(&self, error: EsotereelError) {
+        let key = format!("{}:{error}", error.code());
+        if error.handling() == ErrorHandling::StatusBar
+            || error.handling() == ErrorHandling::Resync
+        {
+            if let Ok(mut reported) = self.reported_errors.lock() {
+                let now = std::time::Instant::now();
+                if let Some(last) = reported.get(&key) {
+                    if now.duration_since(*last) < std::time::Duration::from_secs(5) {
+                        return;
+                    }
+                }
+                reported.insert(key, now);
+                // 古い記録を溜め込まない。
+                reported.retain(|_, at| now.duration_since(*at) < std::time::Duration::from_secs(60));
+            }
+        }
+        if let Ok(mut queue) = self.async_error.lock() {
+            // 列の中に同じ失敗が既にあれば重ねない。
+            if queue
+                .iter()
+                .any(|queued| queued.code() == error.code() && queued.to_string() == error.to_string())
+            {
+                return;
+            }
+            queue.push_back(error);
+        }
     }
 
     /// kind 選択プロンプトを1件取り出します（無ければ `None`）。
@@ -507,7 +542,7 @@ impl ClientState {
         Arc::clone(&self.actions)
     }
 
-    pub fn async_error_arc(&self) -> Arc<Mutex<Option<EsotereelError>>> {
+    pub fn async_error_arc(&self) -> Arc<Mutex<VecDeque<EsotereelError>>> {
         Arc::clone(&self.async_error)
     }
 }

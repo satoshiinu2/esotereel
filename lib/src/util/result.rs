@@ -212,11 +212,12 @@ pub enum EsotereelError {
 /// 5. `EndClient`: クライアント自体を終了する最下段。GUI 起動失敗など、
 ///    プロセスが続行できない場面。
 ///
-/// 現状、プロトコル（`Response::Failed`）で届くエラーは原則
-/// `StatusBar` で、`Prompt` は `ClipKindSelectionRequired` のみです。
-/// `Resync` は `CommandRejected` 応答として別経路で表現されており、
-/// `EndSession` / `EndClient` はプロトコル上はまだ表現されていません
-/// （`EndClient` 相当は GUI の `main` がローカルに処理しています）。
+/// 分類の割り当ては `EsotereelError::handling()` に集約します。
+/// `Resync` の代表経路は `Response::CommandRejected`（現在値を送って
+/// クライアントが合わせ直す）と、型付き失敗を受けたクライアントが
+/// `Request::ProjectAll` で全量を取り直す経路です。`EndSession` は
+/// `Response::SessionEnded` とクライアント側のセッション状態で表現し、
+/// `EndClient` は GUI の `main` 等がローカルに処理します。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorHandling {
     StatusBar,
@@ -231,13 +232,46 @@ impl EsotereelError {
     /// 理由側の分類を引き継ぎます。
     pub fn handling(&self) -> ErrorHandling {
         match self {
+            // ユーザーの選択で回復できる。
             EsotereelError::ClipKindSelectionRequired { .. } => ErrorHandling::Prompt,
+            // 入れ子は理由側の分類を引き継ぐ（操作名は文脈であって
+            // 深刻さを変えない）。
             EsotereelError::OperationFailed { reason, .. }
             | EsotereelError::AssetImportFailed { reason, .. } => reason.handling(),
+            // サーバー（権威）とクライアントのミラーの不整合。
+            // 対象が片側にしか無い・重複している類は、再同期で
+            // 現在値を取り直せば取り返せる。
+            EsotereelError::TimelineNotFound(_)
+            | EsotereelError::ClipNotFound(_)
+            | EsotereelError::ClipNotFoundAt(_)
+            | EsotereelError::LayerNotFound(_)
+            | EsotereelError::DuplicateLayerId(_)
+            | EsotereelError::LayerFolderNotFound(_)
+            | EsotereelError::AssetNotFound(_)
+            | EsotereelError::StreamNotFound(_) => ErrorHandling::Resync,
+            // プロジェクトやプラグイン定義そのものが相手と食い違う。
+            // 再同期しても同じ定義で失敗し続けるため、セッションを
+            // 終了して開き直し・再接続に委ねる。
+            EsotereelError::ProjectNotFound
+            | EsotereelError::PluginNotFound(_)
+            | EsotereelError::ClipKindNotFound(_)
+            | EsotereelError::ShaderNotFound(_)
+            | EsotereelError::PropertyRootNotFound(_) => ErrorHandling::EndSession,
             // FFI の null ポインターとパニックはプログラミングエラーで、
             // 状態を信用して続行できない。
             EsotereelError::NullPointer(_) | EsotereelError::Panic(_) => ErrorHandling::EndClient,
-            _ => ErrorHandling::StatusBar,
+            // 操作の失敗だが状態は壊れていないもの。入力値の不正、
+            // 配置規則違反、外部ライブラリ由来の失敗はここ。
+            EsotereelError::IoError { .. }
+            | EsotereelError::DecodeError(_)
+            | EsotereelError::RenderError(_)
+            | EsotereelError::InvalidAssetName
+            | EsotereelError::InvalidCommand
+            | EsotereelError::ClipOverlap
+            | EsotereelError::InvalidLayerMove
+            | EsotereelError::AssetAlreadyExists(_)
+            | EsotereelError::InvalidAssetId(_)
+            | EsotereelError::Unclassified(_) => ErrorHandling::StatusBar,
         }
     }
 
