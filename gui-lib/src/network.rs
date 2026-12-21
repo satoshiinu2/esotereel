@@ -3,7 +3,7 @@ use std::sync::{Arc, RwLock};
 use esotereel_lib::network::{NetworkHandler, MAX_FRAME_SIZE};
 use esotereel_lib::requests::Request;
 use esotereel_lib::responces::Response;
-use esotereel_lib::util::result::LockExt;
+use esotereel_lib::util::result::{EsotereelError, LockExt};
 use rkyv::ser::serializers::AllocSerializer;
 use rkyv::ser::Serializer;
 use rkyv::{check_archived_root, AlignedVec};
@@ -18,6 +18,9 @@ type ClientSender = mpsc::UnboundedSender<AlignedVec>;
 
 pub struct ClientNetworkHandler {
     tx: RwLock<Option<ClientSender>>,
+    /// セッション終了後は送信を止めるための旗。`ClientState` の
+    /// セッション状態と同期させる（終了時に false になる）。
+    session_active: std::sync::atomic::AtomicBool,
 }
 
 impl NetworkHandler for ClientNetworkHandler {
@@ -30,6 +33,7 @@ impl ClientNetworkHandler {
     pub fn new() -> Self {
         Self {
             tx: RwLock::new(None),
+            session_active: std::sync::atomic::AtomicBool::new(true),
         }
     }
     pub async fn run(
@@ -75,6 +79,9 @@ impl ClientNetworkHandler {
                 log::error!(
                     "Client: frame size {size} exceeds limit {MAX_FRAME_SIZE}, disconnecting"
                 );
+                state.end_session(EsotereelError::Unclassified(format!(
+                    "server frame size {size} exceeds limit {MAX_FRAME_SIZE}"
+                )));
                 break;
             }
             let mut buf = vec![0u8; size];
@@ -85,8 +92,13 @@ impl ClientNetworkHandler {
             self.parse_and_handle_responce(&state, &buf);
         }
 
-        // クリーンアップ
+        // クリーンアップ。切断はセッション終了として明示し、GUI が
+        // 操作できない状態と理由を表示できるようにする（既に終了
+        // 理由が入っている場合は最初の理由が保たれる）。
         log::info!("Client: Server disconnected");
+        state.end_session(EsotereelError::Unclassified(
+            "disconnected from server".to_string(),
+        ));
         send_task.abort(); // 送信ループを強制終了
         if let Ok(mut guard) = instance.tx.write_or_err() {
             *guard = None; // 送信チャンネルをクリア
@@ -104,11 +116,25 @@ impl ClientNetworkHandler {
                 }));
                 match result {
                     Ok(Ok(())) => {}
-                    Ok(Err(e)) => log::error!("Handler Error: {:?}", e),
-                    Err(e) => log::error!("Response handler panicked: {:?}", e),
+                    Ok(Err(e)) => {
+                        log::error!("Handler Error: {:?}", e);
+                        state.report_async_error(EsotereelError::from_anyhow(&e));
+                    }
+                    Err(e) => {
+                        log::error!("Response handler panicked: {:?}", e);
+                        state.end_session(EsotereelError::Panic(format!(
+                            "response handler panicked: {}",
+                            esotereel_lib::util::result::format_panic_payload(&*e)
+                        )));
+                    }
                 }
             }
-            Err(e) => log::error!("Invalid data format: {:?}", e),
+            Err(e) => {
+                log::error!("Invalid data format: {:?}", e);
+                state.end_session(EsotereelError::Unclassified(format!(
+                    "invalid data from server: {e:?}"
+                )));
+            }
         }
     }
 
@@ -121,7 +147,21 @@ impl ClientNetworkHandler {
         Ok(serializer.into_serializer().into_inner())
     }
 
+    pub fn set_session_active(&self, active: bool) {
+        self.session_active
+            .store(active, std::sync::atomic::Ordering::SeqCst);
+    }
+
     pub fn send(&self, request: &Request) {
+        if !self
+            .session_active
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            // セッション終了後の送信は落とす。理由は終了時に表示済みで、
+            // ここで毎回報告すると連打になるためログのみに留める。
+            log::warn!("Dropped request: session has ended");
+            return;
+        }
         match Self::serialize_response(request) {
             Ok(bytes) => self.send_bytes(bytes),
             Err(e) => log::error!("Failed to serialize response: {}", e),

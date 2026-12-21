@@ -152,3 +152,54 @@ fn operation_failed_wraps_reason_and_inherits_handling() {
         EsotereelError::operation_failed(FailedOperation::Command, &anyhow::Error::new(wrapped));
     assert_eq!(rewrapped.to_string(), "command: Clip overlap");
 }
+
+/// 5段階分類の割り当て契約: 不整合は再同期、定義の食い違いは
+/// セッション終了、操作失敗は下部表示、パニックはクライアント終了。
+#[test]
+fn error_handling_classification_matches_five_stages() {
+    assert_eq!(
+        EsotereelError::ClipNotFound(1).handling(),
+        ErrorHandling::Resync
+    );
+    assert_eq!(
+        EsotereelError::LayerNotFound(1).handling(),
+        ErrorHandling::Resync
+    );
+    assert_eq!(
+        EsotereelError::ProjectNotFound.handling(),
+        ErrorHandling::EndSession
+    );
+    assert_eq!(
+        EsotereelError::SessionEnded {
+            reason: Box::new(EsotereelError::ProjectNotFound),
+        }
+        .handling(),
+        ErrorHandling::EndSession
+    );
+    assert_eq!(
+        EsotereelError::ClipOverlap.handling(),
+        ErrorHandling::StatusBar
+    );
+    assert_eq!(
+        EsotereelError::Panic("boom".into()).handling(),
+        ErrorHandling::EndClient
+    );
+}
+
+/// セッション終了応答が型付き理由のまま往復すること。
+#[test]
+fn session_ended_response_round_trips_typed_reason() {
+    let response = Response::SessionEnded {
+        error: EsotereelError::SessionEnded {
+            reason: Box::new(EsotereelError::ProjectNotFound),
+        },
+    };
+    let bytes = rkyv::to_bytes::<_, 1024>(&response).unwrap();
+    let archived = rkyv::check_archived_root::<Response>(&bytes).unwrap();
+    let decoded: Response = archived.deserialize(&mut rkyv::Infallible).unwrap();
+    let Response::SessionEnded { error } = decoded else {
+        panic!("unexpected response variant")
+    };
+    assert_eq!(error.handling(), ErrorHandling::EndSession);
+    assert_eq!(error.to_string(), "session ended: Project not found");
+}

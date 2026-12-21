@@ -456,6 +456,10 @@ pub fn on_responce_recveve(
                 AssetRef::from_bytes(*asset_id)
             );
         }
+        ArchivedResponse::SessionEnded { error } => {
+            let error: EsotereelError = deserialize_validated(error);
+            state.end_session(error);
+        }
         ArchivedResponse::Failed { error } => {
             let error: EsotereelError = deserialize_validated(error);
             // プロンプト分類の例外は失敗表示ではなく、ユーザー選択待ちの
@@ -484,7 +488,20 @@ pub fn on_responce_recveve(
             }
             // ログだけでなく GUI が回収する非同期エラー置き場にも残し、
             // ステータスバーで失敗が見えるようにする。
-            state.report_async_error(error.clone());
+            match error.handling() {
+                ErrorHandling::Resync => {
+                    // 不整合は再同期で取り返す。全量を取り直しつつ、
+                    // 失敗自体も下部に表示する。
+                    state.report_async_error(error.clone());
+                    state
+                        .network
+                        .send(&esotereel_lib::requests::Request::ProjectAll);
+                }
+                ErrorHandling::EndSession => {
+                    state.end_session(error.clone());
+                }
+                _ => state.report_async_error(error.clone()),
+            }
             // FetchClipsInRange の失敗なら、同じ表示範囲でも後で再試行
             // できるよう送信記録に失敗時刻を付ける（記録を消すだけだと
             // 描画のたびに再送してしまうため、再試行間隔は送信側で空ける）。

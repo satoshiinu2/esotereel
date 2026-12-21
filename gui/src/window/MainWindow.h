@@ -102,6 +102,7 @@ class MainWindow : public QMainWindow {
     // 開いている QML パネル（単一インスタンス、panel id -> widget）。
     QMap<QString, QWidget *> openPanels;
     bool kindPromptOpen = false;
+    bool sessionEnded = false;
 };
 
 } // namespace esotereel::window

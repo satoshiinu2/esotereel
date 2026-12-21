@@ -172,6 +172,11 @@ pub enum Response {
     AssetSearchResult {
         outcomes: Vec<AssetSearchOutcome>,
     },
+    /// セッションを終了します。再同期でも取り返せない不整合や
+    /// プロトコル違反など、接続を続けるべきでない場合にサーバーが
+    /// 送り、その後切断します。クライアントは操作を受け付けない
+    /// 状態にして理由を表示します。
+    SessionEnded { error: EsotereelError },
 }
 
 /// 再発見検索の1アセット分の結果です。

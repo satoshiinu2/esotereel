@@ -440,10 +440,35 @@ void MainWindow::checkAsyncError() {
     auto result = windowState.state->takeAsyncError();
     if (result.isError()) {
         auto err = result.getError();
-        qWarning() << "MainWindow: async error:" << QString::fromStdString(*err);
-        statusBar()->showMessage(QString::fromStdString(*err));
+        const QString message = QString::fromStdString(*err);
+        qWarning() << "MainWindow: async error:" << message;
+        // 分類コード: 3 = セッション終了、4 = クライアント終了
+        // （ErrorHandling の安定コード。文字列パースはしない）。
+        const auto handling = result.getErrorHandling();
+        if (handling == 3 && !sessionEnded) {
+            sessionEnded = true;
+            statusBar()->showMessage(message);
+            // セッション終了後は操作を受け付けない。再接続は
+            // アプリの再起動（新しいセッション）で行う。
+            if (dockManager != nullptr) {
+                dockManager->setEnabled(false);
+            }
+            menuBar()->setEnabled(false);
+            QMessageBox::critical(
+                this, tr("Session Ended"),
+                tr("The session has ended and editing is disabled.\n%1\n"
+                   "Restart the application to start a new session.")
+                    .arg(message));
+        } else if (handling == 4) {
+            QMessageBox::critical(this, tr("Fatal Error"), message);
+            close();
+        } else {
+            statusBar()->showMessage(message);
+        }
     }
-    checkKindSelectionPrompt();
+    if (!sessionEnded) {
+        checkKindSelectionPrompt();
+    }
 }
 
 void MainWindow::checkKindSelectionPrompt() {

@@ -7,7 +7,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use esotereel_core::server_network_start;
-use esotereel_lib::dirs::Directories;
+use esotereel_lib::{dirs::Directories, util::result::EsotereelError};
 
 use crate::state::ClientState;
 
@@ -28,8 +28,10 @@ impl ClientState {
         working_dir: Option<PathBuf>,
     ) {
         let plugin_loader = self.plugin_loader_arc();
+        let state = Arc::clone(self);
         let dirs_def = Directories::new(std_plugin_dir, working_dir);
 
+        let state_for_panic = Arc::clone(&state);
         std::thread::spawn(move || {
             let addr_for_panic = addr.clone();
             let on_server_ready_for_panic = Arc::clone(&on_server_ready);
@@ -38,6 +40,10 @@ impl ClientState {
                     Ok(runtime) => runtime,
                     Err(e) => {
                         log::error!("Failed to create runtime: {e}");
+                        state.end_session(EsotereelError::IoError {
+                            kind: e.kind().into(),
+                            message: format!("failed to create internal server runtime: {e}"),
+                        });
                         on_server_ready(false, addr.as_str());
                         return;
                     }
@@ -48,6 +54,11 @@ impl ClientState {
                     server_network_start(
                         addr.as_str(),
                         Some(move |result: bool, addr: &str| {
+                            if !result {
+                                state.end_session(EsotereelError::Unclassified(format!(
+                                    "internal server failed to start on {addr}"
+                                )));
+                            }
                             on_ready(result, addr);
                         }),
                         dirs_def,
@@ -59,6 +70,10 @@ impl ClientState {
 
             if let Err(e) = result {
                 log::error!("Server thread panicked: {:?}", e);
+                state_for_panic.end_session(EsotereelError::Panic(format!(
+                    "internal server thread panicked: {}",
+                    esotereel_lib::util::result::format_panic_payload(&*e)
+                )));
                 on_server_ready_for_panic(false, addr_for_panic.as_str());
             }
         });

@@ -192,6 +192,14 @@ pub enum EsotereelError {
         add_clip: AddClipFromAsset,
         candidates: Vec<NamespacedID>,
     },
+    /// セッション（接続・プロジェクト）を終了する。再同期でも
+    /// 取り返せない不整合や接続断など、続けると状態を悪化させる
+    /// 場合に使う。理由は型のまま入れ子で保持する。
+    SessionEnded {
+        #[omit_bounds]
+        #[archive_attr(omit_bounds)]
+        reason: Box<EsotereelError>,
+    },
 }
 
 /// エラーをユーザーへどう扱わせるかの分類です（5段階）。
@@ -252,7 +260,8 @@ impl EsotereelError {
             // プロジェクトやプラグイン定義そのものが相手と食い違う。
             // 再同期しても同じ定義で失敗し続けるため、セッションを
             // 終了して開き直し・再接続に委ねる。
-            EsotereelError::ProjectNotFound
+            EsotereelError::SessionEnded { .. }
+            | EsotereelError::ProjectNotFound
             | EsotereelError::PluginNotFound(_)
             | EsotereelError::ClipKindNotFound(_)
             | EsotereelError::ShaderNotFound(_)
@@ -307,6 +316,7 @@ impl EsotereelError {
             EsotereelError::Unclassified(_) => 26,
             EsotereelError::Panic(_) => 27,
             EsotereelError::ClipKindSelectionRequired { .. } => 28,
+            EsotereelError::SessionEnded { .. } => 29,
         }
     }
 
@@ -412,6 +422,9 @@ impl fmt::Display for EsotereelError {
             EsotereelError::Panic(message) => write!(f, "panic: {message}"),
             EsotereelError::ClipKindSelectionRequired { path, .. } => {
                 write!(f, "no clip kind matched asset `{path}`; selection required")
+            }
+            EsotereelError::SessionEnded { reason } => {
+                write!(f, "session ended: {reason}")
             }
         }
     }

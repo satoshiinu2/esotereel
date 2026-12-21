@@ -76,6 +76,12 @@ pub struct ClientState {
     /// 連打は `report_async_error` 側で抑制する。
     pub async_error: Arc<Mutex<VecDeque<EsotereelError>>>,
 
+    /// セッション状態。終了後は送信を止め、GUI は操作を受け付けない
+    /// 状態にして理由を表示する。再接続は新しいセッションとして
+    /// `network_run` を呼び直す形（既存の接続導線）で、`begin_session`
+    /// が状態を戻す。
+    session: Arc<Mutex<SessionState>>,
+
     /// 直近に報告したエラーのキーと時刻。描画ループ等から同じ失敗が
     /// 繰り返し報告されても、表示が連打にならないよう抑制に使う。
     reported_errors: Arc<Mutex<HashMap<String, std::time::Instant>>>,
@@ -127,6 +133,13 @@ pub struct ClientState {
 
     /// 正常終了マーカーのパス。正常終了時に消す。
     session_marker: Option<std::path::PathBuf>,
+}
+
+/// クライアントのセッション状態です。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionState {
+    Active,
+    Ended { reason: String },
 }
 
 /// kind 選択プロンプト1件分です。選んだ kind で明示指定の追加を
@@ -229,6 +242,7 @@ impl ClientState {
             gui_callbacks,
             async_error: Arc::new(Mutex::new(VecDeque::new())),
             reported_errors: Arc::new(Mutex::new(HashMap::new())),
+            session: Arc::new(Mutex::new(SessionState::Active)),
             project_inspection: Arc::new(Mutex::new(None)),
             project_opened: Arc::new(Mutex::new(None)),
             project_saved: Arc::new(Mutex::new(None)),
@@ -327,6 +341,7 @@ impl ClientState {
     /// サーバーへの接続と送受信をバックグラウンドスレッドで開始します。
     /// 失敗は `async_error` へ格納されます。
     pub fn network_run(self: &Arc<Self>, addr: String) {
+        self.begin_session();
         let state_clone = Arc::clone(self);
         let network = self.network_arc();
         let async_error = self.async_error_arc();
@@ -346,12 +361,10 @@ impl ClientState {
                 };
                 runtime.block_on(async {
                     log::info!("Client worker thread started for: {}", addr);
-                    if let Err(e) = network.run(state_clone, &addr).await {
-                        let _ = async_error_inner.lock_or_err().map(|mut g| {
-                            g.push_back(EsotereelError::Unclassified(format!(
-                                "network run error: {e}"
-                            )))
-                        });
+                    if let Err(e) = network.run(Arc::clone(&state_clone), &addr).await {
+                        state_clone.end_session(EsotereelError::Unclassified(format!(
+                            "network run error: {e}"
+                        )));
                     }
                 });
             }));
@@ -409,6 +422,47 @@ impl ClientState {
             }
             queue.push_back(error);
         }
+    }
+
+    /// セッションを終了状態にし、理由を GUI へ報告します。
+    /// 既に終了している場合は最初の理由を保ち、二重に報告しません。
+    pub fn end_session(&self, error: EsotereelError) {
+        let reason = error.to_string();
+        if let Ok(mut session) = self.session.lock() {
+            if matches!(*session, SessionState::Ended { .. }) {
+                return;
+            }
+            *session = SessionState::Ended { reason };
+        }
+        self.network.set_session_active(false);
+        let wrapped = match error {
+            EsotereelError::SessionEnded { .. } => error,
+            other => EsotereelError::SessionEnded {
+                reason: Box::new(other),
+            },
+        };
+        self.report_async_error(wrapped);
+    }
+
+    /// 新しいセッションを開始状態へ戻します（再接続時）。
+    pub fn begin_session(&self) {
+        if let Ok(mut session) = self.session.lock() {
+            *session = SessionState::Active;
+        }
+        self.network.set_session_active(true);
+    }
+
+    pub fn session_state(&self) -> SessionState {
+        self.session
+            .lock()
+            .map(|session| session.clone())
+            .unwrap_or(SessionState::Ended {
+                reason: "session state lock poisoned".to_string(),
+            })
+    }
+
+    pub fn is_session_active(&self) -> bool {
+        matches!(self.session_state(), SessionState::Active)
     }
 
     /// kind 選択プロンプトを1件取り出します（無ければ `None`）。
