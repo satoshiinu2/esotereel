@@ -29,7 +29,7 @@ use esotereel_lib::{
         save::save_project,
     },
     responces::Response,
-    util::result::LockExt,
+    util::result::{FailedOperation, LockExt},
 };
 
 use super::{
@@ -154,7 +154,7 @@ pub fn handle_list_autosave_generations(state: &ServerState, client_id: ClientId
                 .network
                 .send(client_id, &Response::AutosaveGenerations { generations });
         }
-        Err(error) => send_failed(state, client_id, "list autosave generations", &error),
+        Err(error) => send_failed(state, client_id, FailedOperation::ListAutosaveGenerations, &error),
     }
 }
 
@@ -185,7 +185,7 @@ pub fn handle_restore_autosave_generation(
     match result {
         Ok((project, folder)) => {
             if let Err(error) = install_project(state, client_id, project, Some(folder)) {
-                send_failed(state, client_id, "restore autosave generation", &error);
+                send_failed(state, client_id, FailedOperation::RestoreAutosaveGeneration, &error);
                 return;
             }
             state.project_dirty.store(true, Ordering::SeqCst);
@@ -198,6 +198,6 @@ pub fn handle_restore_autosave_generation(
             spawn_asset_existence_check(state);
             spawn_fingerprint_backfill(state);
         }
-        Err(error) => send_failed(state, client_id, "restore autosave generation", &error),
+        Err(error) => send_failed(state, client_id, FailedOperation::RestoreAutosaveGeneration, &error),
     }
 }

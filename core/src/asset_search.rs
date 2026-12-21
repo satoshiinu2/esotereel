@@ -22,7 +22,7 @@ use esotereel_lib::{
         ids::{AssetRef, ClientId},
     },
     responces::{AssetSearchOutcome, AssetSearchStatus, Response},
-    util::result::{EsotereelError, LockExt},
+    util::result::{EsotereelError, FailedOperation, LockExt},
 };
 
 use crate::assets::broadcast_asset_updates;
@@ -40,7 +40,7 @@ pub fn handle_search_missing_assets(
         send_failed(
             state,
             client_id,
-            "search missing assets",
+            FailedOperation::SearchMissingAssets,
             &anyhow::anyhow!("an asset search is already running"),
         );
         return;
@@ -56,7 +56,7 @@ pub fn handle_search_missing_assets(
                     .network
                     .send(client_id, &Response::AssetSearchResult { outcomes });
             }
-            Err(error) => send_failed(&state, client_id, "search missing assets", &error),
+            Err(error) => send_failed(&state, client_id, FailedOperation::SearchMissingAssets, &error),
         }
     });
 }

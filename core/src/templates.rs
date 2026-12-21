@@ -23,7 +23,7 @@ use esotereel_lib::project::template::{
     is_template_file_name, template_assets_dir_name,
 };
 use esotereel_lib::project::{Project, TimelineTick};
-use esotereel_lib::util::result::{EsotereelError, LockExt, MutexExt};
+use esotereel_lib::util::result::{EsotereelError, FailedOperation, LockExt, MutexExt};
 
 use crate::assets::{broadcast_asset_tree_notices, broadcast_asset_updates, current_project_folder};
 use crate::project::history::{HistoryStack, execute_command_with_history};
@@ -59,7 +59,7 @@ pub fn handle_save_clip_template(
             broadcast_asset_tree_notices(state, &notices);
             broadcast_asset_updates(state);
         }
-        Err(error) => send_failed(state, client_id, "save clip template", &error),
+        Err(error) => send_failed(state, client_id, FailedOperation::SaveClipTemplate, &error),
     }
 }
 
@@ -269,7 +269,7 @@ pub fn handle_expand_clip_template(
             broadcast_asset_updates(state);
             state.network.notify_dirty();
         }
-        Err(error) => send_failed(state, client_id, "expand clip template", &error),
+        Err(error) => send_failed(state, client_id, FailedOperation::ExpandClipTemplate, &error),
     }
 }
 

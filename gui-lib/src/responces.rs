@@ -382,7 +382,7 @@ pub fn on_responce_recveve(
                 *time_base,
                 extradata.as_slice(),
             )
-            .map_err(|e| esotereel_lib::util::result::EsotereelError::IoError(e.to_string()))?;
+            .map_err(|e| EsotereelError::DecodeError(e.to_string()))?;
 
             {
                 // DashMap への挿入のみ（各フィールドの内部同期で保護される）
@@ -473,7 +473,7 @@ pub fn on_responce_recveve(
             // ログだけでなく GUI が回収する非同期エラー置き場にも残し、
             // ステータスバーで失敗が見えるようにする。
             if let Ok(mut slot) = state.async_error.lock() {
-                *slot = Some(error.to_string());
+                *slot = Some(error.clone());
             }
             // FetchClipsInRange の失敗なら、同じ表示範囲でも後で再試行
             // できるよう送信記録に失敗時刻を付ける（記録を消すだけだと

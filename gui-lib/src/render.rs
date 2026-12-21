@@ -106,8 +106,7 @@ pub fn render_frame(
         current_frame,
     };
 
-    render_frame_offscreen(wgpuutil, offscreen, &ctx)
-        .map_err(|msg| EsotereelError::RenderError(msg))?;
+    render_frame_offscreen(wgpuutil, offscreen, &ctx)?;
 
     // 一時停止プレビューでもメディア初期化/フェッチは実行。
     for request in request_stream_packets_for_time(

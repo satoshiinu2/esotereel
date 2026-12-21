@@ -9,6 +9,7 @@ use crate::{
         video::{MediaFetchCache, update_timline_clips_texture},
         wgpuutil::OffscreenTarget,
     },
+    util::result::{EsotereelError, EsotereelResult},
 };
 use dashmap::DashMap;
 use glam::Mat4;
@@ -82,9 +83,9 @@ pub fn render_frame_offscreen(
     util: &mut WGpuUtil,
     offscreen: &OffscreenTarget,
     ctx: &RenderContext,
-) -> Result<(), String> {
+) -> EsotereelResult<()> {
     if offscreen.width == 0 || offscreen.height == 0 {
-        return Err("window size is 0".into());
+        return Err(EsotereelError::RenderError("window size is 0".to_string()).into());
     }
 
     let screen_size = [offscreen.width as f32, offscreen.height as f32];

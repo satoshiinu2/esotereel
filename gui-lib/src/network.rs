@@ -113,11 +113,11 @@ impl ClientNetworkHandler {
     }
 
     /// Response をシリアライズして AlignedVec に変換するヘルパー
-    fn serialize_response(request: &Request) -> Result<AlignedVec, String> {
+    fn serialize_response(request: &Request) -> anyhow::Result<AlignedVec> {
         let mut serializer = AllocSerializer::<1024>::default();
         serializer
             .serialize_value(request)
-            .map_err(|e| format!("Serialization error: {:?}", e))?;
+            .map_err(|e| anyhow::anyhow!("Serialization error: {:?}", e))?;
         Ok(serializer.into_serializer().into_inner())
     }
 

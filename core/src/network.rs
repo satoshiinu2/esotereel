@@ -217,13 +217,13 @@ impl ServerNetworkHandler {
     }
 
     /// Response をシリアライズして AlignedVec に変換するヘルパー
-    fn serialize_response(response: &Response) -> Result<AlignedVec, String> {
+    fn serialize_response(response: &Response) -> anyhow::Result<AlignedVec> {
         // 1024バイトの事前確保バッファを持つシリアライザ
         let mut serializer = AllocSerializer::<1024>::default();
 
         serializer
             .serialize_value(response)
-            .map_err(|e| format!("Serialization error: {:?}", e))?;
+            .map_err(|e| anyhow::anyhow!("Serialization error: {:?}", e))?;
 
         Ok(serializer.into_serializer().into_inner())
     }

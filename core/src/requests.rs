@@ -21,7 +21,7 @@ use esotereel_lib::{
     },
     requests::{AddClipFromAsset, ArchivedAddClipFromAsset, ArchivedRequest},
     responces::Response,
-    util::result::{EsotereelError, EsotereelResult, LockExt, MutexExt},
+    util::result::{EsotereelError, EsotereelResult, FailedOperation, LockExt, MutexExt},
 };
 
 use crate::{
@@ -484,7 +484,10 @@ pub fn on_request_receive(
                         ) {
                             log::error!("Command execution error: {:?}", e);
                             pending_rejections.push(Response::Failed {
-                                error: EsotereelError::CommandFailed(format!("{e:#}")),
+                                error: EsotereelError::operation_failed(
+                                    FailedOperation::Command,
+                                    &e,
+                                ),
                             });
                         } else {
                             log::debug!(target:"core_packet_history","history: {:?}", history.last_undo());
@@ -502,7 +505,10 @@ pub fn on_request_receive(
                         if rejections.is_empty() {
                             // Move/Resize の陳腐化以外の拒否は、汎用の失敗として必ず通知する
                             pending_rejections.push(Response::Failed {
-                                error: EsotereelError::CommandFailed(format!("{e:#}")),
+                                error: EsotereelError::operation_failed(
+                                    FailedOperation::Command,
+                                    &e,
+                                ),
                             });
                         }
                         pending_rejections.extend(rejections);
@@ -544,7 +550,7 @@ pub fn on_request_receive(
                 if !growing && !Path::new(path).is_file() {
                     assets::mark_asset_missing_by_path(state, Path::new(path));
                 }
-                EsotereelError::IoError(format!("Failed to open video stream: {:?}", e))
+                EsotereelError::Unclassified(format!("Failed to open video stream: {:?}", e))
             })?;
 
             // 登録は各フィールドの内部同期（DashMap / Atomic）で行い、
@@ -651,7 +657,7 @@ pub fn on_request_receive(
                 Err(error) => {
                     // チャンク読み込み失敗をログだけに留めず、クライアントへ
                     // 返してステータスバー表示と再試行を可能にする。
-                    send_failed(state, client_id, "fetch clips in range", &error);
+                    send_failed(state, client_id, FailedOperation::FetchClipsInRange, &error);
                 }
             }
         }
@@ -938,18 +944,26 @@ fn send_asset_import_failed(
     network.send(
         client_id,
         &Response::Failed {
-            error: EsotereelError::UploadFailed(format!("asset import `{asset_id}`: {error:#}")),
+            error: EsotereelError::AssetImportFailed {
+                asset_id,
+                reason: Box::new(EsotereelError::from_anyhow(error)),
+            },
         },
     );
 }
 
 /// 失敗をクライアントへ `Response::Failed` で返します。
-pub fn send_failed(state: &ServerState, client_id: ClientId, context: &str, error: &anyhow::Error) {
-    log::error!("{context} failed: {error:#}");
+pub fn send_failed(
+    state: &ServerState,
+    client_id: ClientId,
+    operation: FailedOperation,
+    error: &anyhow::Error,
+) {
+    log::error!("{} failed: {error:#}", operation.label());
     state.network.send(
         client_id,
         &Response::Failed {
-            error: EsotereelError::CommandFailed(format!("{context}: {error:#}")),
+            error: EsotereelError::operation_failed(operation, error),
         },
     );
 }

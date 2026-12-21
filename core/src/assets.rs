@@ -32,7 +32,7 @@ use esotereel_lib::{
         ids::{AssetRef, ClientId},
     },
     responces::Response,
-    util::result::{EsotereelError, LockExt, MutexExt},
+    util::result::{EsotereelError, FailedOperation, LockExt, MutexExt},
 };
 
 use crate::{requests::send_failed, state::ServerState};
@@ -572,7 +572,7 @@ pub fn handle_rename_asset(state: &ServerState, client_id: ClientId, id: AssetRe
             state.project_dirty.store(true, Ordering::SeqCst);
             broadcast_asset_updates(state);
         }
-        Err(error) => send_failed(state, client_id, "rename asset", &error),
+        Err(error) => send_failed(state, client_id, FailedOperation::RenameAsset, &error),
     }
 }
 
@@ -604,7 +604,7 @@ pub fn handle_remove_asset(state: &ServerState, client_id: ClientId, id: AssetRe
             state.project_dirty.store(true, Ordering::SeqCst);
             broadcast_asset_updates(state);
         }
-        Err(error) => send_failed(state, client_id, "remove asset", &error),
+        Err(error) => send_failed(state, client_id, FailedOperation::RemoveAsset, &error),
     }
 }
 
@@ -647,7 +647,7 @@ pub fn handle_relink_asset(
             broadcast_asset_updates(state);
             spawn_fingerprint_backfill(state);
         }
-        Err(error) => send_failed(state, client_id, "relink asset", &error),
+        Err(error) => send_failed(state, client_id, FailedOperation::RelinkAsset, &error),
     }
 }
 
@@ -744,7 +744,7 @@ pub fn handle_convert_asset_to_managed(state: &ServerState, client_id: ClientId,
             state.project_dirty.store(true, Ordering::SeqCst);
             broadcast_asset_updates(state);
         }
-        Err(error) => send_failed(state, client_id, "convert asset to managed", &error),
+        Err(error) => send_failed(state, client_id, FailedOperation::ConvertAssetToManaged, &error),
     }
 }
 
@@ -764,7 +764,7 @@ pub fn handle_create_asset_folder(state: &ServerState, client_id: ClientId, fold
             state.project_dirty.store(true, Ordering::SeqCst);
             broadcast_asset_updates(state);
         }
-        Err(error) => send_failed(state, client_id, "create asset folder", &error),
+        Err(error) => send_failed(state, client_id, FailedOperation::CreateAssetFolder, &error),
     }
 }
 
@@ -788,7 +788,7 @@ pub fn handle_move_asset(state: &ServerState, client_id: ClientId, id: AssetRef,
             broadcast_asset_updates(state);
             broadcast_asset_tree_notices(state, &notices);
         }
-        Err(error) => send_failed(state, client_id, "move asset", &error),
+        Err(error) => send_failed(state, client_id, FailedOperation::MoveAsset, &error),
     }
 }
 
@@ -821,7 +821,7 @@ pub fn handle_rename_asset_folder(
             broadcast_asset_updates(state);
             broadcast_asset_tree_notices(state, &notices);
         }
-        Err(error) => send_failed(state, client_id, "rename asset folder", &error),
+        Err(error) => send_failed(state, client_id, FailedOperation::RenameAssetFolder, &error),
     }
 }
 
@@ -854,7 +854,7 @@ pub fn handle_move_asset_folder(
             broadcast_asset_updates(state);
             broadcast_asset_tree_notices(state, &notices);
         }
-        Err(error) => send_failed(state, client_id, "move asset folder", &error),
+        Err(error) => send_failed(state, client_id, FailedOperation::MoveAssetFolder, &error),
     }
 }
 
@@ -888,7 +888,7 @@ pub fn handle_delete_asset_folder(state: &ServerState, client_id: ClientId, fold
             broadcast_asset_updates(state);
             broadcast_asset_tree_notices(state, &notices);
         }
-        Err(error) => send_failed(state, client_id, "delete asset folder", &error),
+        Err(error) => send_failed(state, client_id, FailedOperation::DeleteAssetFolder, &error),
     }
 }
 
@@ -916,7 +916,7 @@ pub fn handle_set_asset_position(
             state.project_dirty.store(true, Ordering::SeqCst);
             broadcast_asset_updates(state);
         }
-        Err(error) => send_failed(state, client_id, "set asset position", &error),
+        Err(error) => send_failed(state, client_id, FailedOperation::SetAssetPosition, &error),
     }
 }
 
@@ -941,7 +941,7 @@ pub fn handle_rescan_asset_tree(state: &Arc<ServerState>, client_id: ClientId) {
             broadcast_asset_tree_notices(state, &report.notices);
             spawn_fingerprint_backfill(state);
         }
-        Err(error) => send_failed(state, client_id, "rescan asset tree", &error),
+        Err(error) => send_failed(state, client_id, FailedOperation::RescanAssetTree, &error),
     }
 }
 

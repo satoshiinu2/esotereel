@@ -136,7 +136,7 @@ impl ActionExecutor {
                 .map_err(|e| Box::<EvalAltResult>::from(e.to_string()))?;
                 script
                     .call::<Dynamic>(&engine, &spec.action, (ctx,))
-                    .map_err(|e| Box::<EvalAltResult>::from(e.to_string()))
+                    .map_err(|e| Box::<EvalAltResult>::from(format!("{e:#}")))
             }
         }
     }
@@ -309,7 +309,7 @@ impl ClientState {
         );
         executor
             .execute(&id, &root)
-            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            .map_err(|e| anyhow::Error::msg(e.to_string()))?;
 
         for req in &context.take_packets() {
             self.network.send(req);

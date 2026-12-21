@@ -1,12 +1,22 @@
 use super::*;
-use crate::util::result::EsotereelError;
+use crate::util::result::{ErrorHandling, EsotereelError, FailedOperation, IoFailureKind};
+use anyhow::Context as _;
 
 #[test]
 fn failed_response_round_trips_error_variants() {
     let asset_id = uuid::Uuid::new_v4();
     let responses = [
         Response::Failed {
-            error: EsotereelError::UploadFailed("upload rejected".to_string()),
+            error: EsotereelError::AssetImportFailed {
+                asset_id,
+                reason: Box::new(EsotereelError::Unclassified("upload rejected".to_string())),
+            },
+        },
+        Response::Failed {
+            error: EsotereelError::OperationFailed {
+                operation: FailedOperation::RenameAsset,
+                reason: Box::new(EsotereelError::AssetNotFound(asset_id)),
+            },
         },
         Response::Failed {
             error: EsotereelError::AssetNotFound(asset_id),
@@ -40,8 +50,24 @@ fn failed_response_round_trips_error_variants() {
 
         match decoded {
             Response::Failed {
-                error: EsotereelError::UploadFailed(message),
-            } => assert_eq!(message, "upload rejected"),
+                error:
+                    EsotereelError::AssetImportFailed {
+                        asset_id: id,
+                        reason,
+                    },
+            } => {
+                assert_eq!(id, asset_id);
+                assert!(matches!(
+                    *reason,
+                    EsotereelError::Unclassified(ref message) if message == "upload rejected"
+                ));
+            }
+            Response::Failed {
+                error: EsotereelError::OperationFailed { operation, reason },
+            } => {
+                assert_eq!(operation, FailedOperation::RenameAsset);
+                assert!(matches!(*reason, EsotereelError::AssetNotFound(id) if id == asset_id));
+            }
             Response::Failed {
                 error: EsotereelError::AssetNotFound(id),
             } => assert_eq!(id, asset_id),
@@ -90,4 +116,39 @@ fn asset_imported_response_round_trips_asset_id() {
         panic!("unexpected response variant")
     };
     assert_eq!(decoded_id, asset_id);
+}
+
+#[test]
+fn from_anyhow_preserves_typed_error_in_chain() {
+    let asset_id = uuid::Uuid::new_v4();
+    let error = anyhow::Error::new(EsotereelError::AssetNotFound(asset_id)).context("rename asset");
+    assert!(matches!(
+        EsotereelError::from_anyhow(&error),
+        EsotereelError::AssetNotFound(id) if id == asset_id
+    ));
+}
+
+#[test]
+fn from_anyhow_keeps_io_error_kind() {
+    let error = anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::NotFound))
+        .context("open project");
+    assert!(matches!(
+        EsotereelError::from_anyhow(&error),
+        EsotereelError::IoError {
+            kind: IoFailureKind::NotFound,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn operation_failed_wraps_reason_and_inherits_handling() {
+    let error = anyhow::Error::new(EsotereelError::ClipOverlap);
+    let wrapped = EsotereelError::operation_failed(FailedOperation::Command, &error);
+    assert_eq!(wrapped.handling(), ErrorHandling::StatusBar);
+    assert_eq!(wrapped.to_string(), "command: Clip overlap");
+    // 同じ操作で二重に包まない。
+    let rewrapped =
+        EsotereelError::operation_failed(FailedOperation::Command, &anyhow::Error::new(wrapped));
+    assert_eq!(rewrapped.to_string(), "command: Clip overlap");
 }
