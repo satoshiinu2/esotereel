@@ -64,5 +64,8 @@ class GpuPreviewWidget : public QWidget {
     // core:preview.quality_percent のキャッシュ（既定 100）。設定変更は
     // refreshPreviewQuality() で読み直す（毎フレームの読み込みはしない）。
     int m_previewQualityPercent = 100;
+    // 描画失敗の表示抑制用（同じ失敗を毎フレーム出さない）。
+    QElapsedTimer m_frameFailTimer;
+    QString m_lastFrameFailure;
 };
 } // namespace esotereel::window

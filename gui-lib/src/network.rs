@@ -21,6 +21,9 @@ pub struct ClientNetworkHandler {
     /// セッション終了後は送信を止めるための旗。`ClientState` の
     /// セッション状態と同期させる（終了時に false になる）。
     session_active: std::sync::atomic::AtomicBool,
+    /// 送信失敗の置き場。GUI のエラー回収（take_async_error）が
+    /// ここから取り出して表示する。同じ失敗は重ねない。
+    send_errors: RwLock<std::collections::VecDeque<EsotereelError>>,
 }
 
 impl NetworkHandler for ClientNetworkHandler {
@@ -34,6 +37,7 @@ impl ClientNetworkHandler {
         Self {
             tx: RwLock::new(None),
             session_active: std::sync::atomic::AtomicBool::new(true),
+            send_errors: RwLock::new(std::collections::VecDeque::new()),
         }
     }
     pub async fn run(
@@ -152,6 +156,25 @@ impl ClientNetworkHandler {
             .store(active, std::sync::atomic::Ordering::SeqCst);
     }
 
+    fn record_send_error(&self, error: EsotereelError) {
+        if let Ok(mut queue) = self.send_errors.write() {
+            if queue
+                .iter()
+                .any(|queued| queued.to_string() == error.to_string())
+            {
+                return;
+            }
+            queue.push_back(error);
+        }
+    }
+
+    pub fn take_send_errors(&self) -> Vec<EsotereelError> {
+        self.send_errors
+            .write()
+            .map(|mut queue| queue.drain(..).collect())
+            .unwrap_or_default()
+    }
+
     pub fn send(&self, request: &Request) {
         if !self
             .session_active
@@ -164,7 +187,10 @@ impl ClientNetworkHandler {
         }
         match Self::serialize_response(request) {
             Ok(bytes) => self.send_bytes(bytes),
-            Err(e) => log::error!("Failed to serialize response: {}", e),
+            Err(e) => {
+                log::error!("Failed to serialize response: {}", e);
+                self.record_send_error(EsotereelError::from_anyhow(&e));
+            }
         }
     }
 
@@ -173,11 +199,17 @@ impl ClientNetworkHandler {
             if let Some(tx) = guard.as_ref() {
                 if let Err(_) = tx.send(bytes) {
                     log::error!("Failed to send to server: channel closed");
+                    self.record_send_error(EsotereelError::Unclassified(
+                        "failed to send to server: channel closed".to_string(),
+                    ));
                 }
             } else {
                 log::warn!(
                     "Dropped request: Client transmitter is not ready. (Connection might not be established yet)"
                 );
+                self.record_send_error(EsotereelError::Unclassified(
+                    "request dropped: not connected to server yet".to_string(),
+                ));
             }
         }
     }

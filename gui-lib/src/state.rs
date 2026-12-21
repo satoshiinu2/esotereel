@@ -311,15 +311,24 @@ impl ClientState {
                     match plugin_loader.write_or_err() {
                         Ok(mut loader) => match loader.load_from_disk(&dir).await {
                             Ok(_) => log::info!("Plugins loaded successfully"),
-                            Err(e) => log::error!("Failed to load plugins: {:?}", e),
+                            Err(e) => {
+                                log::error!("Failed to load plugins: {:?}", e);
+                                state_arc.report_async_error(
+                                    EsotereelError::from_anyhow(&e),
+                                );
+                            }
                         },
-                        Err(e) => log::error!("Failed to load plugins: {:?}", e),
+                        Err(e) => {
+                            log::error!("Failed to load plugins: {:?}", e);
+                            state_arc.report_async_error(EsotereelError::from_anyhow(&e));
+                        }
                     }
 
                     // Phase 3: プラグインフィールド適用（settings / actions の
                     // ストア単位ロックだけで行う）
                     if let Err(e) = state_arc.apply_extra_plugin_fields() {
                         log::error!("Failed to apply settings: {:?}", e);
+                        state_arc.report_async_error(EsotereelError::from_anyhow(&e));
                     } else {
                         log::info!("Settings applied successfully");
                     }
@@ -385,6 +394,9 @@ impl ClientState {
 
     /// バックグラウンドスレッドで発生した非同期エラーを取得・クリアします。
     pub fn take_async_error(&self) -> anyhow::Result<()> {
+        for error in self.network.take_send_errors() {
+            self.report_async_error(error);
+        }
         let mut queue = self.async_error.lock_or_err()?;
         if let Some(error) = queue.pop_front() {
             return Err(error.into());

@@ -601,6 +601,14 @@ pub fn on_responce_recveve(
                     log::error!(
                         "kind table append from server disagrees with the local mirror (start {start}); keeping local table"
                     );
+                    drop(project_guard);
+                    state.report_async_error(EsotereelError::Unclassified(format!(
+                        "kind table from server disagrees with local mirror (start {start}); resyncing"
+                    )));
+                    state
+                        .network
+                        .send(&esotereel_lib::requests::Request::ProjectAll);
+                    return Ok(());
                 }
             }
         }
