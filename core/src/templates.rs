@@ -186,7 +186,7 @@ fn save_clip_template(
                     relative: None,
                     file: Some(embedded_name),
                     size: fingerprint.as_ref().map(|fingerprint| fingerprint.size),
-                    hash: fingerprint_hash(fingerprint.as_ref()),
+                    hash: fingerprint.as_ref().and_then(|f| f.hash_hex()),
                 });
             } else {
                 template_assets.push(TemplateAsset {
@@ -197,7 +197,7 @@ fn save_clip_template(
                     relative: relative_path_string(&project_dir, &source_path),
                     file: None,
                     size: fingerprint.as_ref().map(|fingerprint| fingerprint.size),
-                    hash: fingerprint_hash(fingerprint.as_ref()),
+                    hash: fingerprint.as_ref().and_then(|f| f.hash_hex()),
                 });
             }
         }
@@ -218,12 +218,6 @@ fn save_clip_template(
         scan_asset_tree(&project_dir, &mut registry)?
     };
     Ok(report.notices)
-}
-
-fn fingerprint_hash(fingerprint: Option<&AssetFingerprint>) -> Option<String> {
-    fingerprint
-        .and_then(|fingerprint| fingerprint.hash)
-        .map(|hash| hash.to_hex().to_string())
 }
 
 fn unique_embedded_name(copies: &[(PathBuf, PathBuf)], asset_name: &str) -> String {

@@ -293,15 +293,6 @@ impl ComponentRegistry {
     }
 }
 
-/// `plugin:local` 形式、またはプラグイン下のローカル ID を NamespacedID に解決する。
-pub(crate) fn resolve_namespaced(value: &str, plugin_id: &str) -> anyhow::Result<NamespacedID> {
-    if value.contains(':') {
-        NamespacedID::parse(value)
-    } else {
-        NamespacedID::new(plugin_id, value)
-    }
-}
-
 /// TOML からパースするための中間表現。
 #[derive(Debug, Clone, serde::Deserialize)]
 pub(crate) struct ComponentDefinitionRaw {
@@ -356,7 +347,7 @@ impl ComponentDefinitionRaw {
             // `name` は依存先コンポーネントの ID（同一プラグイン内ならローカル
             // ID、他プラグインなら名前空間付き ID）。props での参照名はその
             // ローカル ID になる。
-            let component = resolve_namespaced(&raw.name, plugin_id).with_context(|| {
+            let component = NamespacedID::resolve(&raw.name, plugin_id).with_context(|| {
                 format!(
                     "invalid require component `{}` in `{}`",
                     raw.name,
@@ -364,7 +355,7 @@ impl ComponentDefinitionRaw {
                 )
             })?;
             let name = component.local_id().to_string();
-            crate::plugin::property::validate_local_name(&name).with_context(|| {
+            crate::plugin::property::PropertyKey::validate_local_name(&name).with_context(|| {
                 format!("invalid require name `{}` in `{}`", raw.name, id.full())
             })?;
             if properties.iter().any(|p| p.key.name() == name) {

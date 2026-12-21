@@ -251,12 +251,6 @@ pub struct AssetTreeReport {
     pub changed: bool,
 }
 
-fn registry_snapshot(registry: &AssetRegistry) -> (Vec<String>, Vec<AssetEntry>) {
-    let mut entries: Vec<AssetEntry> = registry.iter().cloned().collect();
-    entries.sort_by_key(|entry| entry.id);
-    (registry.folders().to_vec(), entries)
-}
-
 /// フォルダを実ディレクトリとして作り、ツリーへ加えます。
 pub fn create_asset_folder(
     project_dir: &Path,
@@ -597,7 +591,7 @@ pub fn materialize_asset_tree(
     project_dir: &Path,
     registry: &mut AssetRegistry,
 ) -> anyhow::Result<AssetTreeReport> {
-    let before = registry_snapshot(registry);
+    let before = registry.snapshot();
     let root = ensure_asset_tree(project_dir)?;
     let mut notices = Vec::new();
     let pending: Vec<AssetEntry> = registry
@@ -673,7 +667,7 @@ pub fn materialize_asset_tree(
             }
         }
     }
-    let changed = registry_snapshot(registry) != before;
+    let changed = registry.snapshot() != before;
     Ok(AssetTreeReport { notices, changed })
 }
 
@@ -692,7 +686,7 @@ pub fn scan_asset_tree(
     project_dir: &Path,
     registry: &mut AssetRegistry,
 ) -> anyhow::Result<AssetTreeReport> {
-    let before = registry_snapshot(registry);
+    let before = registry.snapshot();
     let root = ensure_asset_tree(project_dir)?;
     let mut notices = Vec::new();
 
@@ -813,7 +807,7 @@ pub fn scan_asset_tree(
     }
 
     registry.set_folders(folders);
-    let changed = registry_snapshot(registry) != before;
+    let changed = registry.snapshot() != before;
     Ok(AssetTreeReport { notices, changed })
 }
 

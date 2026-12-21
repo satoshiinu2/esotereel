@@ -34,7 +34,7 @@ use crate::{
     plugin::{
         NamespacedID,
         script::{
-            CompiledScript, bridge::{binding_value_to_dynamic, field_value_to_dynamic},
+            CompiledScript,
             new_script_engine,
         },
         shader::{ComputePass, CoreParamValue, ShaderDefinition, ShaderKind, ShaderProperty, },
@@ -255,7 +255,7 @@ fn build_script_inputs(
         props.insert(key.as_str().into(), core_value_to_dynamic(*value));
     }
     for (key, value) in &entry.properties {
-        props.insert(key.as_str().into(), field_value_to_dynamic(value));
+        props.insert(key.as_str().into(), value.to_dynamic());
     }
     let mut imports = Map::new();
     for req in &definition.requires {
@@ -277,8 +277,8 @@ fn build_script_inputs(
         let mut component_map = Map::new();
         for schema in &component.properties {
             let value = match deformation.properties.get(&schema.key) {
-                Some(value) => binding_value_to_dynamic(value),
-                None => field_value_to_dynamic(&schema.default),
+                Some(value) => value.to_dynamic(),
+                None => schema.default.to_dynamic(),
             };
             component_map.insert(schema.key.local_name().into(), value);
         }

@@ -8,7 +8,7 @@ use esotereel_lib::{
     },
     project::{
         Clip, Project, Resolution, TimelineTick,
-        clip::{ClipBindingValue, set_property_path_in_map},
+        clip::ClipBindingValue,
         command::{
             ClipMoveHistoryCtx, ClipResizeHistoryCtx, ClipSplitHistoryCtx, CommandHistory,
             CommandRequest,
@@ -1130,7 +1130,7 @@ fn execute_clips_split(
             )?;
             let mut properties = ctx.original_properties.clone();
             for (path, value) in patches {
-                set_property_path_in_map(&mut properties, &path, value)?;
+                path.set_in(&mut properties, value)?;
             }
             ctx.right_properties = Some(properties);
         }

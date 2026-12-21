@@ -15,16 +15,13 @@ use esotereel_lib::{
         property::{PropertyPath, value::FieldValue},
     },
     project::{
-        Project, chunk::ChunkBodyLoadHook, clip::get_property_path_from_map,
+        Project, chunk::ChunkBodyLoadHook,
         ids::{ClipId, TimelineId},
     },
     util::result::LockExt,
 };
 
 use crate::assets::resolve_asset_ref_paths;
-
-#[cfg(test)]
-use crate::assets::asset_entries_with_in_use;
 
 /// チャンク実体を読み込んだ直後に旧形式 source を変換するフックを作ります。
 ///
@@ -113,7 +110,7 @@ pub fn convert_legacy_media_sources(project: &mut Project, loader: &PluginLoader
                 .or_insert_with(|| resolve_asset_ref_paths(loader, &clip.kind_id));
             for path in paths.iter() {
                 if matches!(
-                    get_property_path_from_map(&clip.properties, path),
+                    path.get_from(&clip.properties),
                     Some(FieldValue::String(_))
                 ) {
                     targets.push((*timeline_id, *clip_id, path.clone()));

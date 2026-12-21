@@ -10,8 +10,7 @@ use esotereel_lib::{
         Clip, Project, TimelineTick,
         asset::AssetRegistry,
         clip::{
-            ClipBindingValue, ShaderStackEntry, get_property_path_from_map,
-            set_property_path_in_map,
+            ClipBindingValue, ShaderStackEntry,
         },
         command::{ClipMoveHistoryCtx, ClipResizeHistoryCtx},
         ids::{AssetRef, ClipId, LayerId, TimelineId, parse_asset_ref},
@@ -238,7 +237,7 @@ pub(crate) fn resolve_source_to_asset_ref(
     source_path: &PropertyPath,
 ) -> bool {
     let Some(FieldValue::String(source)) =
-        get_property_path_from_map(properties, source_path).cloned()
+        source_path.get_from(properties).cloned()
     else {
         return false;
     };
@@ -246,7 +245,7 @@ pub(crate) fn resolve_source_to_asset_ref(
         return false;
     };
     let value = ClipBindingValue::Static(value);
-    match set_property_path_in_map(properties, source_path, value) {
+    match source_path.set_in(properties, value) {
         Ok(()) => true,
         Err(error) => {
             log::warn!("failed to store asset reference for media source `{source}`: {error:#}");

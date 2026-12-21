@@ -5,7 +5,7 @@ use serde::Deserialize;
 
 use crate::plugin::{
     NamespacedID,
-    property::{PropertySchema, parse::PropertySchemaRaw, validate_local_name},
+    property::{PropertyKey, PropertySchema, parse::PropertySchemaRaw},
     shader::{CoreParamType, ShaderDefinition, ShaderKind, ShaderProperty, ShaderRequire},
 };
 
@@ -120,7 +120,7 @@ pub fn parse_shader_definition(text: &str, plugin_id: &str) -> anyhow::Result<Sh
                 require.name, raw.id
             )
         })?;
-        validate_local_name(component.local_id()).with_context(|| {
+        PropertyKey::validate_local_name(component.local_id()).with_context(|| {
             format!(
                 "invalid require name `{}` in shader `{}`",
                 require.name, raw.id

@@ -794,34 +794,6 @@ fn deserialize_add_clip(
     }
 }
 
-/// ユーザー上書き設定（`core:media.kind_overrides`）を式→kind ID の列にします。
-fn kind_overrides(store: &SettingsStore) -> Vec<(String, String)> {
-    match store.effective_value("core:media.kind_overrides") {
-        Some(FieldValue::Map(entries)) => entries
-            .into_iter()
-            .filter_map(|(expression, value)| match value {
-                FieldValue::String(kind_id) => Some((expression, kind_id)),
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// 判別同点時の並び順設定（`core:media.kind_order`）を kind ID の列にします。
-fn kind_order(store: &SettingsStore) -> Vec<String> {
-    match store.effective_value("core:media.kind_order") {
-        Some(FieldValue::Array(items)) => items
-            .into_iter()
-            .filter_map(|item| match item {
-                FieldValue::String(kind_id) => Some(kind_id),
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
 /// FileDropHandler で初期プロパティを生成し、アセットを指すクリップを追加する。
 ///
 /// kind が明示されていない場合は、素材をプローブして `from_asset`
@@ -849,8 +821,8 @@ fn add_clip_from_asset(
             let facts = asset_facts(Path::new(source_path), media.as_ref());
             let selection = loader_guard.select_clip_kind(
                 &facts,
-                &kind_overrides(store),
-                &kind_order(store),
+                &store.kind_overrides(),
+                &store.kind_order(),
             )?;
             let Some(selection) = selection else {
                 return Err(EsotereelError::ClipKindSelectionRequired {

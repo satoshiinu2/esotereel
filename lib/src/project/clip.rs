@@ -1,16 +1,16 @@
 use crate::util::result::EsotereelError;
-use rkyv::{Archive, CheckBytes, bytecheck};
+use rkyv::{bytecheck, Archive, CheckBytes};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::{
     plugin::{
-        NamespacedID,
         clip::from_asset::FromAssetRule,
-        property::{PropertyKey, PropertyPath, PropertySchema, value::FieldValue},
+        property::{value::FieldValue, PropertyKey, PropertyPath, PropertySchema},
+        NamespacedID,
     },
     project::{
-        TimelineTick,
         ids::{ClipId, TimelineId},
+        TimelineTick,
     },
 };
 
@@ -121,7 +121,7 @@ impl Clip {
     /// グループ型プロパティのメンバー値にアクセスする際に使用します。
     /// パスを辿れない場合（グループでない、メンバーが不在など）は `None` を返します。
     pub fn get_property_path(&self, path: &PropertyPath) -> Option<&FieldValue> {
-        get_property_path_from_map(&self.properties, path)
+        path.get_from(&self.properties)
     }
 
     /// プロパティパスを辿って値を設定します。
@@ -133,26 +133,7 @@ impl Clip {
         path: &PropertyPath,
         value: ClipBindingValue,
     ) -> anyhow::Result<()> {
-        if path.members().is_empty() {
-            return self.set_property_value(path.root().clone(), value);
-        }
-        let target = self
-            .properties
-            .get_mut(path.root())
-            .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("property group `{}` not found", path.root()))))?;
-        let ClipBindingValue::Static(target_value) = target;
-        let mut current = target_value;
-        for member in path.members() {
-            let FieldValue::Map(values) = current else {
-                anyhow::bail!(EsotereelError::InvalidInput(format!("property path `{path}` traverses a non-group")));
-            };
-            current = values
-                .get_mut(member)
-                .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("property path `{path}` not found"))))?;
-        }
-        let ClipBindingValue::Static(value) = value;
-        *current = value;
-        Ok(())
+        path.set_in(&mut self.properties, value)
     }
 
     /// 指定キーのプロパティ値を設定（上書き）します。
@@ -234,49 +215,58 @@ impl ClipBindingValue {
 ///
 /// `Clip::get_property_path` と同じ辿り方を、まだ `Clip` になっていない
 /// プロパティマップに対して行います。
-pub fn get_property_path_from_map<'a>(
-    properties: &'a HashMap<PropertyKey, ClipBindingValue>,
-    path: &PropertyPath,
-) -> Option<&'a FieldValue> {
-    let mut value = properties.get(path.root())?.in_frame_of()?;
-    for member in path.members() {
-        let FieldValue::Map(values) = value else {
-            return None;
-        };
-        value = values.get(member)?;
+impl PropertyPath {
+    pub fn get_from<'a>(
+        &self,
+        properties: &'a HashMap<PropertyKey, ClipBindingValue>,
+    ) -> Option<&'a FieldValue> {
+        let mut value = properties.get(self.root())?.in_frame_of()?;
+        for member in self.members() {
+            let FieldValue::Map(values) = value else {
+                return None;
+            };
+            value = values.get(member)?;
+        }
+        Some(value)
     }
-    Some(value)
-}
 
-/// プロパティマップへ `PropertyPath` を辿って値を設定します。
-///
-/// `Clip::set_property_path` と同じ辿り方を、まだ `Clip` になっていない
-/// プロパティマップに対して行います。パスが不正な場合はエラーを返します。
-pub fn set_property_path_in_map(
-    properties: &mut HashMap<PropertyKey, ClipBindingValue>,
-    path: &PropertyPath,
-    value: ClipBindingValue,
-) -> anyhow::Result<()> {
-    if path.members().is_empty() {
-        properties.insert(path.root().clone(), value);
-        return Ok(());
+    /// プロパティマップへこのパスを辿って値を設定します。
+    ///
+    /// `Clip::set_property_path` と同じ辿り方を、まだ `Clip` になっていない
+    /// プロパティマップに対して行います。パスが不正な場合はエラーを返します。
+    pub fn set_in(
+        &self,
+        properties: &mut HashMap<PropertyKey, ClipBindingValue>,
+        value: ClipBindingValue,
+    ) -> anyhow::Result<()> {
+        if self.members().is_empty() {
+            properties.insert(self.root().clone(), value);
+            return Ok(());
+        }
+        let target = properties.get_mut(self.root()).ok_or_else(|| {
+            anyhow::anyhow!(EsotereelError::InvalidInput(format!(
+                "property group `{}` not found",
+                self.root()
+            )))
+        })?;
+        let ClipBindingValue::Static(target_value) = target;
+        let mut current = target_value;
+        for member in self.members() {
+            let FieldValue::Map(values) = current else {
+                anyhow::bail!(EsotereelError::InvalidInput(format!(
+                    "property path `{self}` traverses a non-group"
+                )));
+            };
+            current = values.get_mut(member).ok_or_else(|| {
+                anyhow::anyhow!(EsotereelError::InvalidInput(format!(
+                    "property path `{self}` not found"
+                )))
+            })?;
+        }
+        let ClipBindingValue::Static(value) = value;
+        *current = value;
+        Ok(())
     }
-    let target = properties
-        .get_mut(path.root())
-        .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("property group `{}` not found", path.root()))))?;
-    let ClipBindingValue::Static(target_value) = target;
-    let mut current = target_value;
-    for member in path.members() {
-        let FieldValue::Map(values) = current else {
-            anyhow::bail!(EsotereelError::InvalidInput(format!("property path `{path}` traverses a non-group")));
-        };
-        current = values
-            .get_mut(member)
-            .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("property path `{path}` not found"))))?;
-    }
-    let ClipBindingValue::Static(value) = value;
-    *current = value;
-    Ok(())
 }
 
 /// タイムラインへの参照種別です。

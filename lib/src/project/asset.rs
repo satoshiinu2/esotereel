@@ -613,6 +613,13 @@ impl AssetRegistry {
     }
 
     /// フォルダツリー（相対パスの集合）を返します。
+    /// フォルダ一覧と ID 順のエントリのスナップショットです（変更検出用）。
+    pub(crate) fn snapshot(&self) -> (Vec<String>, Vec<AssetEntry>) {
+        let mut entries: Vec<AssetEntry> = self.iter().cloned().collect();
+        entries.sort_by_key(|entry| entry.id);
+        (self.folders().to_vec(), entries)
+    }
+
     pub fn folders(&self) -> &[String] {
         &self.folders
     }
@@ -800,6 +807,10 @@ impl AssetEntry {
 }
 
 impl AssetFingerprint {
+    pub fn hash_hex(&self) -> Option<String> {
+        self.hash.map(|hash| hash.to_hex().to_string())
+    }
+
     fn from_path(path: &Path) -> Option<Self> {
         let size = std::fs::metadata(path).ok()?.len();
         Some(Self { size, hash: None })

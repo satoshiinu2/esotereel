@@ -174,6 +174,34 @@ impl SettingsStore {
     }
 
     /// 解決済みの実効値をすべて返します。
+    /// ユーザー上書き設定（`core:media.kind_overrides`）を式→kind ID の列にします。
+    pub fn kind_overrides(&self) -> Vec<(String, String)> {
+        match self.effective_value("core:media.kind_overrides") {
+            Some(FieldValue::Map(entries)) => entries
+                .into_iter()
+                .filter_map(|(expression, value)| match value {
+                    FieldValue::String(kind_id) => Some((expression, kind_id)),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// 判別同点時の並び順設定（`core:media.kind_order`）を kind ID の列にします。
+    pub fn kind_order(&self) -> Vec<String> {
+        match self.effective_value("core:media.kind_order") {
+            Some(FieldValue::Array(items)) => items
+                .into_iter()
+                .filter_map(|item| match item {
+                    FieldValue::String(kind_id) => Some(kind_id),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     pub fn effective_values(&self) -> HashMap<String, FieldValue> {
         resolve_effective(
             &self.registry,
