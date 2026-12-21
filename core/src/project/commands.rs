@@ -488,10 +488,7 @@ pub fn execute_command(
             clip.set_property_path(key, value.clone())?;
             let root_value = clip
                 .get_property_value(key.root())
-                .ok_or(EsotereelError::AccessError(format!(
-                    "root value not found for key: {}",
-                    key.root()
-                )))?
+                .ok_or_else(|| EsotereelError::PropertyRootNotFound(key.root().clone()))?
                 .clone();
             timeline.touch_property_changed(*clip_id, key.root().clone(), root_value);
         }
@@ -664,10 +661,7 @@ pub fn execute_command_undo(
             clip.set_property_path(&key, old_value.clone())?;
             let root_value = clip
                 .get_property_value(key.root())
-                .ok_or(EsotereelError::AccessError(format!(
-                    "root value not found for key: {}",
-                    key.root()
-                )))?
+                .ok_or_else(|| EsotereelError::PropertyRootNotFound(key.root().clone()))?
                 .clone();
             timeline.touch_property_changed(clip_id, key.root().clone(), root_value);
         }

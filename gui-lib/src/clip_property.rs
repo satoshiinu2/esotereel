@@ -385,7 +385,7 @@ fn shader_fields_for_entry(
 ) -> anyhow::Result<Vec<ShaderStackField>> {
     let entry = &clip.shader_stack[index];
     let definition = plugin_loader.get_shader(&entry.shader_id).ok_or_else(|| {
-        EsotereelError::AccessError(format!("shader `{}` not found", entry.shader_id.full()))
+        EsotereelError::ShaderNotFound(entry.shader_id.clone())
     })?;
     if !matches!(definition.kind, ShaderKind::Compute { .. }) {
         anyhow::bail!("shader `{}` is not a compute shader", definition.id.full());
@@ -423,7 +423,7 @@ fn enqueue_shader_stack_value(
         .ok_or_else(|| anyhow::anyhow!("shader stack index {stack_index} out of range"))?;
 
     let definition = plugin_loader.get_shader(&entry.shader_id).ok_or_else(|| {
-        EsotereelError::AccessError(format!("shader `{}` not found", entry.shader_id.full()))
+        EsotereelError::ShaderNotFound(entry.shader_id.clone())
     })?;
     if !matches!(definition.kind, ShaderKind::Compute { .. }) {
         anyhow::bail!("shader `{}` is not a compute shader", definition.id.full());

@@ -21,7 +21,7 @@ use esotereel_lib::{
         save::{backup_project_folder, inspect_project, load_project, save_project},
     },
     responces::Response,
-    util::result::{EsotereelError, LockExt, MutexExt},
+    util::result::{EsotereelError, FailedOperation, LockExt, MutexExt},
 };
 
 use super::legacy::{self, legacy_conversion_hook};
@@ -132,7 +132,7 @@ pub fn handle_inspect_project(state: &ServerState, client_id: ClientId, path: &s
                 },
             );
         }
-        Err(error) => send_failed(state, client_id, "inspect project", &error.into()),
+        Err(error) => send_failed(state, client_id, FailedOperation::InspectProject, &error.into()),
     }
 }
 
@@ -162,7 +162,7 @@ pub fn handle_open_project(state: &Arc<ServerState>, client_id: ClientId, path: 
     match result {
         Ok((project, dir, version, status, converted)) => {
             if let Err(error) = install_project(state, client_id, project, Some(dir.clone())) {
-                send_failed(state, client_id, "open project", &error);
+                send_failed(state, client_id, FailedOperation::OpenProject, &error);
                 return;
             }
             if converted > 0 {
@@ -180,7 +180,7 @@ pub fn handle_open_project(state: &Arc<ServerState>, client_id: ClientId, path: 
             spawn_asset_existence_check(state);
             spawn_fingerprint_backfill(state);
         }
-        Err(error) => send_failed(state, client_id, "open project", &error),
+        Err(error) => send_failed(state, client_id, FailedOperation::OpenProject, &error),
     }
 }
 
@@ -288,7 +288,7 @@ fn finish_save(state: &ServerState, client_id: ClientId, result: anyhow::Result<
                 },
             );
         }
-        Err(error) => send_failed(state, client_id, "save project", &error),
+        Err(error) => send_failed(state, client_id, FailedOperation::SaveProject, &error),
     }
 }
 

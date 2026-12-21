@@ -8,7 +8,7 @@ use anyhow::Result;
 use rkyv::{Archive, CheckBytes, Deserialize, Serialize, bytecheck};
 
 use crate::{
-    plugin::NamespacedID,
+    plugin::{NamespacedID, property::PropertyKey},
     project::{
         TimelineTick,
         ids::{AssetRef, ClipId, LayerFolderId, LayerId, ResourceId, TimelineId},
@@ -25,14 +25,115 @@ use crate::{
 // （AGENTS.md 第9条：パニックの使用制限）。
 
 // TODO: cow
-#[derive(Archive, Deserialize, Serialize, Debug, Clone, thiserror::Error)]
+/// 失敗した操作の種別です。`OperationFailed` の文脈として型のまま運び、
+/// 表示文字列は最後の表示段（`Display`）で生成します。
+#[derive(Archive, Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[archive_attr(derive(CheckBytes))]
+pub enum FailedOperation {
+    Command,
+    SearchMissingAssets,
+    RenameAsset,
+    RemoveAsset,
+    RelinkAsset,
+    ConvertAssetToManaged,
+    CreateAssetFolder,
+    MoveAsset,
+    RenameAssetFolder,
+    MoveAssetFolder,
+    DeleteAssetFolder,
+    SetAssetPosition,
+    RescanAssetTree,
+    FetchClipsInRange,
+    ListAutosaveGenerations,
+    RestoreAutosaveGeneration,
+    InspectProject,
+    OpenProject,
+    SaveProject,
+    SaveClipTemplate,
+    ExpandClipTemplate,
+}
+
+impl FailedOperation {
+    /// 表示用の操作名です（従来の文脈文字列と同じ表記）。
+    pub fn label(&self) -> &'static str {
+        match self {
+            FailedOperation::Command => "command",
+            FailedOperation::SearchMissingAssets => "search missing assets",
+            FailedOperation::RenameAsset => "rename asset",
+            FailedOperation::RemoveAsset => "remove asset",
+            FailedOperation::RelinkAsset => "relink asset",
+            FailedOperation::ConvertAssetToManaged => "convert asset to managed",
+            FailedOperation::CreateAssetFolder => "create asset folder",
+            FailedOperation::MoveAsset => "move asset",
+            FailedOperation::RenameAssetFolder => "rename asset folder",
+            FailedOperation::MoveAssetFolder => "move asset folder",
+            FailedOperation::DeleteAssetFolder => "delete asset folder",
+            FailedOperation::SetAssetPosition => "set asset position",
+            FailedOperation::RescanAssetTree => "rescan asset tree",
+            FailedOperation::FetchClipsInRange => "fetch clips in range",
+            FailedOperation::ListAutosaveGenerations => "list autosave generations",
+            FailedOperation::RestoreAutosaveGeneration => "restore autosave generation",
+            FailedOperation::InspectProject => "inspect project",
+            FailedOperation::OpenProject => "open project",
+            FailedOperation::SaveProject => "save project",
+            FailedOperation::SaveClipTemplate => "save clip template",
+            FailedOperation::ExpandClipTemplate => "expand clip template",
+        }
+    }
+}
+
+/// IO 失敗の種別です。`std::io::ErrorKind` のうち呼び出し側が区別して
+/// 扱う意味のあるものだけを型として持ち、詳細文は `message` に残します
+/// （OS のエラー文は文字列しか存在しないため）。
+#[derive(Archive, Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[archive_attr(derive(CheckBytes))]
+pub enum IoFailureKind {
+    NotFound,
+    PermissionDenied,
+    AlreadyExists,
+    InvalidInput,
+    InvalidData,
+    Interrupted,
+    TimedOut,
+    Other,
+}
+
+impl From<std::io::ErrorKind> for IoFailureKind {
+    fn from(kind: std::io::ErrorKind) -> Self {
+        match kind {
+            std::io::ErrorKind::NotFound => IoFailureKind::NotFound,
+            std::io::ErrorKind::PermissionDenied => IoFailureKind::PermissionDenied,
+            std::io::ErrorKind::AlreadyExists => IoFailureKind::AlreadyExists,
+            std::io::ErrorKind::InvalidInput => IoFailureKind::InvalidInput,
+            std::io::ErrorKind::InvalidData => IoFailureKind::InvalidData,
+            std::io::ErrorKind::Interrupted => IoFailureKind::Interrupted,
+            std::io::ErrorKind::TimedOut => IoFailureKind::TimedOut,
+            _ => IoFailureKind::Other,
+        }
+    }
+}
+
+#[derive(Archive, Deserialize, Serialize, Debug, Clone, thiserror::Error)]
+#[archive_attr(
+    derive(CheckBytes),
+    check_bytes(
+        bound = "__C: rkyv::validation::ArchiveContext, <__C as rkyv::Fallible>::Error: std::error::Error"
+    )
+)]
+#[archive(bound(
+    serialize = "__S: rkyv::ser::Serializer + rkyv::ser::ScratchSpace",
+    deserialize = "__D: rkyv::Fallible"
+))]
 pub enum EsotereelError {
+    /// FFI 境界で null ポインターが渡された。文字列は引数名。
     NullPointer(String),
-    LockError(String),
-    IoError(String),
-    AccessError(String),
+    IoError {
+        kind: IoFailureKind,
+        message: String,
+    },
+    /// 外部デコーダ（ffmpeg 等）の失敗。詳細は外部ライブラリの文しか無い。
     DecodeError(String),
+    /// GPU / 描画基盤の失敗。詳細は外部ライブラリの文しか無い。
     RenderError(String),
     ProjectNotFound,
     TimelineNotFound(TimelineId),
@@ -41,19 +142,42 @@ pub enum EsotereelError {
     ClipKindNotFound(NamespacedID),
     LayerNotFound(LayerId),
     DuplicateLayerId(LayerId),
+    /// 文字列はプラグイン ID（レジストリのキーそのもの）。
     PluginNotFound(String),
+    ShaderNotFound(NamespacedID),
+    PropertyRootNotFound(PropertyKey),
     StreamNotFound(ResourceId),
-    InvalidString(String),
+    /// アセット名が空など、入力値そのものが不正。
+    InvalidAssetName,
     InvalidCommand,
     ClipOverlap,
     InvalidLayerMove,
     AssetNotFound(#[with(UuidAsBytes)] AssetRef),
     AssetAlreadyExists(#[with(UuidAsBytes)] AssetRef),
-    UploadFailed(String),
-    FileDropFailed(String),
+    /// アセット取り込み（アップロード・外部参照登録）の失敗。
+    /// 理由は型のまま入れ子で保持する。
+    AssetImportFailed {
+        #[with(UuidAsBytes)]
+        asset_id: AssetRef,
+        #[omit_bounds]
+        #[archive_attr(omit_bounds)]
+        reason: Box<EsotereelError>,
+    },
     LayerFolderNotFound(LayerFolderId),
-    CommandFailed(String),
+    /// 操作の失敗。操作種別と理由を型のまま保持する。
+    OperationFailed {
+        operation: FailedOperation,
+        #[omit_bounds]
+        #[archive_attr(omit_bounds)]
+        reason: Box<EsotereelError>,
+    },
     InvalidAssetId(String),
+    /// 型付けできていない失敗。外部ライブラリのエラー文やプラグイン
+    /// スクリプトが投げた任意の文字列など、文字列しか残らないもの専用。
+    /// 新しい失敗をここへ安易に足さず、意味のある単位でバリアントを作る。
+    Unclassified(String),
+    /// スレッドのパニックを回収したもの。ペイロードは文字列しか残らない。
+    Panic(String),
     /// 素材判別（`from_asset`）のどのルールにも当たらなかったため、
     /// ユーザーに kind を選んでもらう必要がある、という例外です。
     /// 失敗ではなくプロンプト分類（`ErrorHandling::Prompt`）で、
@@ -103,11 +227,113 @@ pub enum ErrorHandling {
 }
 
 impl EsotereelError {
-    /// このエラーの扱い分類です。
+    /// このエラーの扱い分類です。入れ子（操作失敗・取り込み失敗）は
+    /// 理由側の分類を引き継ぎます。
     pub fn handling(&self) -> ErrorHandling {
         match self {
             EsotereelError::ClipKindSelectionRequired { .. } => ErrorHandling::Prompt,
+            EsotereelError::OperationFailed { reason, .. }
+            | EsotereelError::AssetImportFailed { reason, .. } => reason.handling(),
+            // FFI の null ポインターとパニックはプログラミングエラーで、
+            // 状態を信用して続行できない。
+            EsotereelError::NullPointer(_) | EsotereelError::Panic(_) => ErrorHandling::EndClient,
             _ => ErrorHandling::StatusBar,
+        }
+    }
+
+    /// FFI 境界でエラー種別を文字列パースなしに伝えるための安定コードです。
+    /// 既存の割り当ては変えず、新バリアントは末尾へ追加します。
+    pub fn code(&self) -> u32 {
+        match self {
+            EsotereelError::NullPointer(_) => 1,
+            EsotereelError::IoError { .. } => 2,
+            EsotereelError::DecodeError(_) => 3,
+            EsotereelError::RenderError(_) => 4,
+            EsotereelError::ProjectNotFound => 5,
+            EsotereelError::TimelineNotFound(_) => 6,
+            EsotereelError::ClipNotFound(_) => 7,
+            EsotereelError::ClipNotFoundAt(_) => 8,
+            EsotereelError::ClipKindNotFound(_) => 9,
+            EsotereelError::LayerNotFound(_) => 10,
+            EsotereelError::DuplicateLayerId(_) => 11,
+            EsotereelError::PluginNotFound(_) => 12,
+            EsotereelError::ShaderNotFound(_) => 13,
+            EsotereelError::PropertyRootNotFound(_) => 14,
+            EsotereelError::StreamNotFound(_) => 15,
+            EsotereelError::InvalidAssetName => 16,
+            EsotereelError::InvalidCommand => 17,
+            EsotereelError::ClipOverlap => 18,
+            EsotereelError::InvalidLayerMove => 19,
+            EsotereelError::AssetNotFound(_) => 20,
+            EsotereelError::AssetAlreadyExists(_) => 21,
+            EsotereelError::AssetImportFailed { .. } => 22,
+            EsotereelError::LayerFolderNotFound(_) => 23,
+            EsotereelError::OperationFailed { .. } => 24,
+            EsotereelError::InvalidAssetId(_) => 25,
+            EsotereelError::Unclassified(_) => 26,
+            EsotereelError::Panic(_) => 27,
+            EsotereelError::ClipKindSelectionRequired { .. } => 28,
+        }
+    }
+
+    /// `anyhow::Error` を型付きエラーへ変換します。原因チェーンに
+    /// `EsotereelError` があればそれをそのまま取り出し、`std::io::Error`
+    /// があれば種別付きの `IoError` にします。どちらも無ければ、文字列
+    /// しか残らない失敗として `Unclassified` に原因チェーン全体を入れます。
+    pub fn from_anyhow(error: &anyhow::Error) -> Self {
+        for cause in error.chain() {
+            if let Some(typed) = cause.downcast_ref::<EsotereelError>() {
+                return typed.clone();
+            }
+        }
+        for cause in error.chain() {
+            if let Some(io) = cause.downcast_ref::<std::io::Error>() {
+                return EsotereelError::IoError {
+                    kind: io.kind().into(),
+                    message: format!("{error:#}"),
+                };
+            }
+        }
+        EsotereelError::Unclassified(format!("{error:#}"))
+    }
+
+    /// 操作失敗として包みます。既に同じ操作の `OperationFailed` なら
+    /// 二重に包みません。
+    pub fn operation_failed(operation: FailedOperation, error: &anyhow::Error) -> Self {
+        let reason = EsotereelError::from_anyhow(error);
+        if let EsotereelError::OperationFailed {
+            operation: existing,
+            ..
+        } = &reason
+        {
+            if *existing == operation {
+                return reason;
+            }
+        }
+        EsotereelError::OperationFailed {
+            operation,
+            reason: Box::new(reason),
+        }
+    }
+
+    /// `std::io::Error` から種別付きの `IoError` を作ります。
+    pub fn from_io(error: &std::io::Error) -> Self {
+        EsotereelError::IoError {
+            kind: error.kind().into(),
+            message: error.to_string(),
+        }
+    }
+}
+
+impl ErrorHandling {
+    /// FFI 境界で分類を伝えるための安定コードです。
+    pub fn code(&self) -> u32 {
+        match self {
+            ErrorHandling::StatusBar => 0,
+            ErrorHandling::Prompt => 1,
+            ErrorHandling::Resync => 2,
+            ErrorHandling::EndSession => 3,
+            ErrorHandling::EndClient => 4,
         }
     }
 }
@@ -115,10 +341,8 @@ impl EsotereelError {
 impl fmt::Display for EsotereelError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            EsotereelError::NullPointer(msg) => write!(f, "Null pointer error: {}", msg),
-            EsotereelError::LockError(msg) => write!(f, "Lock error: {}", msg),
-            EsotereelError::IoError(msg) => write!(f, "IO error: {}", msg),
-            EsotereelError::AccessError(msg) => write!(f, "Access error: {}", msg),
+            EsotereelError::NullPointer(name) => write!(f, "Null pointer error: {}", name),
+            EsotereelError::IoError { message, .. } => write!(f, "IO error: {}", message),
             EsotereelError::DecodeError(msg) => write!(f, "Decode error: {}", msg),
             EsotereelError::RenderError(msg) => write!(f, "Render error: {}", msg),
             EsotereelError::ProjectNotFound => write!(f, "Project not found"),
@@ -126,23 +350,32 @@ impl fmt::Display for EsotereelError {
             EsotereelError::LayerNotFound(id) => write!(f, "Layer '{}' not found", id),
             EsotereelError::DuplicateLayerId(id) => write!(f, "Duplicate layer ID '{}'", id),
             EsotereelError::PluginNotFound(id) => write!(f, "Plugin '{}' not found", id),
+            EsotereelError::ShaderNotFound(id) => write!(f, "Shader '{}' not found", id),
+            EsotereelError::PropertyRootNotFound(key) => {
+                write!(f, "root value not found for key: {}", key)
+            }
             EsotereelError::ClipNotFound(id) => write!(f, "Clip '{}' not found", id),
             EsotereelError::ClipNotFoundAt(tick) => write!(f, "Clip not found at {tick}"),
             EsotereelError::ClipKindNotFound(id) => write!(f, "ClipKind '{}' not found", id),
             EsotereelError::StreamNotFound(id) => write!(f, "Stream '{}' not found", id),
-            EsotereelError::InvalidString(name) => write!(f, "Invalid string: {}", name),
+            EsotereelError::InvalidAssetName => write!(f, "asset name must not be empty"),
             EsotereelError::InvalidCommand => write!(f, "Invalid command"),
             EsotereelError::ClipOverlap => write!(f, "Clip overlap"),
             EsotereelError::InvalidLayerMove => write!(f, "Invalid layer move"),
             EsotereelError::AssetNotFound(id) => write!(f, "Asset '{}' not found", id),
             EsotereelError::AssetAlreadyExists(id) => write!(f, "Asset '{}' already exists", id),
-            EsotereelError::UploadFailed(message) => write!(f, "Upload failed: {message}"),
-            EsotereelError::FileDropFailed(message) => write!(f, "File drop failed: {message}"),
+            EsotereelError::AssetImportFailed { asset_id, reason } => {
+                write!(f, "asset import `{asset_id}`: {reason}")
+            }
             EsotereelError::LayerFolderNotFound(id) => {
                 write!(f, "Layer folder '{}' not found", id)
             }
-            EsotereelError::CommandFailed(message) => write!(f, "Command failed: {message}"),
+            EsotereelError::OperationFailed { operation, reason } => {
+                write!(f, "{}: {reason}", operation.label())
+            }
             EsotereelError::InvalidAssetId(id) => write!(f, "Invalid asset id '{}'", id),
+            EsotereelError::Unclassified(message) => write!(f, "{message}"),
+            EsotereelError::Panic(message) => write!(f, "panic: {message}"),
             EsotereelError::ClipKindSelectionRequired { path, .. } => {
                 write!(f, "no clip kind matched asset `{path}`; selection required")
             }
@@ -159,9 +392,14 @@ pub type EsotereelResult<T> = Result<T>;
 /// `Box<dyn Any + Send>` は `std::panic::catch_unwind` 等で回収されたペイロードを想定し、
 /// `&str` / `String` の場合はそのまま返し、それ以外は「Unknown panic or error payload」を返します。
 pub fn format_any_error(error: Box<dyn Any + Send>) -> String {
-    if let Some(s) = error.downcast_ref::<&str>() {
+    format_panic_payload(&*error)
+}
+
+/// パニックペイロードへの参照から文字列を取り出します。
+pub fn format_panic_payload(payload: &(dyn Any + Send)) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
         s.to_string()
-    } else if let Some(s) = error.downcast_ref::<String>() {
+    } else if let Some(s) = payload.downcast_ref::<String>() {
         s.clone()
     } else {
         "Unknown panic or error payload".to_string()

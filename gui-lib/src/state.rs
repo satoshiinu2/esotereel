@@ -26,7 +26,7 @@ use esotereel_lib::{
     },
     render::video::MediaFetchCache,
     state::{CommonState, HostState},
-    util::result::{LockExt, MutexExt},
+    util::result::{EsotereelError, LockExt, MutexExt, format_panic_payload},
 };
 
 use crate::network::ClientNetworkHandler;
@@ -75,7 +75,7 @@ pub struct ClientState {
 
     /// バックグラウンドスレッド（bootstrap / network_run）で発生した非同期エラーを格納。
     /// C++ 側は `client_state_take_error` で取得・クリアできる。
-    pub async_error: Arc<Mutex<Option<String>>>,
+    pub async_error: Arc<Mutex<Option<EsotereelError>>>,
 
     /// プロジェクトフォルダの事前確認（バージョン判定）結果。
     /// C++ 側は FFI で取り出して段階表示に使う。
@@ -277,9 +277,12 @@ impl ClientState {
                 let runtime = match tokio::runtime::Runtime::new() {
                     Ok(rt) => rt,
                     Err(e) => {
-                        let _ = async_error_inner
-                            .lock_or_err()
-                            .map(|mut g| *g = Some(format!("Failed to create tokio runtime: {e}")));
+                        let _ = async_error_inner.lock_or_err().map(|mut g| {
+                            *g = Some(EsotereelError::IoError {
+                                kind: e.kind().into(),
+                                message: format!("Failed to create tokio runtime: {e}"),
+                            })
+                        });
                         return;
                     }
                 };
@@ -316,9 +319,12 @@ impl ClientState {
             }));
 
             if let Err(ref panic) = result {
-                let _ = async_error
-                    .lock_or_err()
-                    .map(|mut g| *g = Some(format!("bootstrap thread panicked: {:?}", panic)));
+                let _ = async_error.lock_or_err().map(|mut g| {
+                    *g = Some(EsotereelError::Panic(format!(
+                        "bootstrap thread panicked: {}",
+                        format_panic_payload(&**panic)
+                    )))
+                });
             }
             crate::logger::log_if_panicked(result, "Client bootstrap thread");
         });
@@ -337,26 +343,34 @@ impl ClientState {
                 let runtime = match tokio::runtime::Runtime::new() {
                     Ok(rt) => rt,
                     Err(e) => {
-                        let _ = async_error_inner
-                            .lock_or_err()
-                            .map(|mut g| *g = Some(format!("Failed to create tokio runtime: {e}")));
+                        let _ = async_error_inner.lock_or_err().map(|mut g| {
+                            *g = Some(EsotereelError::IoError {
+                                kind: e.kind().into(),
+                                message: format!("Failed to create tokio runtime: {e}"),
+                            })
+                        });
                         return;
                     }
                 };
                 runtime.block_on(async {
                     log::info!("Client worker thread started for: {}", addr);
                     if let Err(e) = network.run(state_clone, &addr).await {
-                        let _ = async_error_inner
-                            .lock_or_err()
-                            .map(|mut g| *g = Some(format!("network run error: {e}")));
+                        let _ = async_error_inner.lock_or_err().map(|mut g| {
+                            *g = Some(EsotereelError::Unclassified(format!(
+                                "network run error: {e}"
+                            )))
+                        });
                     }
                 });
             }));
 
             if let Err(ref panic) = result {
-                let _ = async_error
-                    .lock_or_err()
-                    .map(|mut g| *g = Some(format!("network thread panicked: {:?}", panic)));
+                let _ = async_error.lock_or_err().map(|mut g| {
+                    *g = Some(EsotereelError::Panic(format!(
+                        "network thread panicked: {}",
+                        format_panic_payload(&**panic)
+                    )))
+                });
             }
             crate::logger::log_if_panicked(result, "Client worker thread");
 
@@ -367,8 +381,8 @@ impl ClientState {
     /// バックグラウンドスレッドで発生した非同期エラーを取得・クリアします。
     pub fn take_async_error(&self) -> anyhow::Result<()> {
         let mut error = self.async_error.lock_or_err()?;
-        if let Some(msg) = error.take() {
-            return Err(anyhow::Error::msg(msg));
+        if let Some(error) = error.take() {
+            return Err(error.into());
         }
         Ok(())
     }
@@ -511,7 +525,7 @@ impl ClientState {
         Arc::clone(&self.actions)
     }
 
-    pub fn async_error_arc(&self) -> Arc<Mutex<Option<String>>> {
+    pub fn async_error_arc(&self) -> Arc<Mutex<Option<EsotereelError>>> {
         Arc::clone(&self.async_error)
     }
 }
