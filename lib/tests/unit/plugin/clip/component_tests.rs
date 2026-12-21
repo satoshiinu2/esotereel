@@ -288,7 +288,7 @@ fn file_drop_handler_returns_property_map() {
         .call::<Dynamic>(&engine, "handle_file_drop", (context.clone(),))
         .unwrap();
     assert_eq!(context.clip_duration_seconds(), Some(2.5));
-    let FieldValue::Map(properties) = dynamic_to_field_value(result).unwrap() else {
+    let FieldValue::Map(properties) = FieldValue::from_dynamic(result).unwrap() else {
         panic!("handler should return a property map");
     };
     let FieldValue::Map(media) = properties.get("std:media#media").unwrap() else {
@@ -643,7 +643,7 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
         .call::<Dynamic>(&engine, "handle_file_drop", (context.clone(),))
         .unwrap();
     assert_eq!(
-        scale_of(&dynamic_to_field_value(result).unwrap()),
+        scale_of(&FieldValue::from_dynamic(result).unwrap()),
         vec![
             FieldValue::Float(640.0),
             FieldValue::Float(360.0),
@@ -663,7 +663,7 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
         .call::<Dynamic>(&engine, "handle_file_drop", (context.clone(),))
         .unwrap();
     assert_eq!(
-        scale_of(&dynamic_to_field_value(result).unwrap()),
+        scale_of(&FieldValue::from_dynamic(result).unwrap()),
         vec![
             FieldValue::Float(1920.0),
             FieldValue::Float(1080.0),
@@ -681,7 +681,7 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
     let result = script
         .call::<Dynamic>(&engine, "handle_file_drop", (context.clone(),))
         .unwrap();
-    let FieldValue::Map(properties) = dynamic_to_field_value(result).unwrap() else {
+    let FieldValue::Map(properties) = FieldValue::from_dynamic(result).unwrap() else {
         panic!("handler should return a property map");
     };
     assert!(!properties.contains_key("std:transform#transform"));

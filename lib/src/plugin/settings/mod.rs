@@ -15,10 +15,7 @@
 mod layer_file;
 mod registry;
 
-pub use layer_file::{
-    LayerValues, check_value_against_kind, field_value_to_toml, read_layer_file,
-    resolve_effective, write_layer_value,
-};
+pub use layer_file::{LayerValues, read_layer_file, resolve_effective, write_layer_value};
 pub use registry::{Layer, SettingKeyInfo, SettingScope, declared_keys};
 
 use std::{collections::HashMap, path::Path};
@@ -285,7 +282,7 @@ impl SettingsStore {
         if !info.scope.allows(layer) {
             anyhow::bail!("setting `{key}` cannot be set in this layer (scope)");
         }
-        check_value_against_kind(&info.kind, &value)?;
+        info.kind.check_value(&value)?;
         write_layer_value(file, key, &info.kind, Some(&value))?;
         match layer {
             Layer::User => {
@@ -337,7 +334,7 @@ impl SettingsStore {
         let info = self
             .info(key)
             .ok_or_else(|| anyhow::anyhow!("unknown setting key `{key}`"))?;
-        check_value_against_kind(&info.kind, &value)?;
+        info.kind.check_value(&value)?;
         self.user.values.insert(key.to_string(), value);
         Ok(())
     }

@@ -302,7 +302,7 @@ impl AssetRegistry {
             source: AssetAvailability::Available(AssetLocation::External {
                 path: path.to_path_buf(),
             }),
-            fingerprint: fingerprint_for(path),
+            fingerprint: AssetFingerprint::from_path(path),
             folder: default_asset_folder(),
             tree_path: None,
             position: None,
@@ -318,7 +318,7 @@ impl AssetRegistry {
         name: String,
         path: PathBuf,
     ) -> anyhow::Result<AssetRef> {
-        let fingerprint = fingerprint_for(&path);
+        let fingerprint = AssetFingerprint::from_path(&path);
         self.add(AssetEntry {
             id,
             name,
@@ -439,7 +439,7 @@ impl AssetRegistry {
         entry.source = AssetAvailability::Available(AssetLocation::External {
             path: path.to_path_buf(),
         });
-        entry.fingerprint = fingerprint_for(path);
+        entry.fingerprint = AssetFingerprint::from_path(path);
         entry.derived_missing = false;
         entry.size_mismatch = false;
         Ok(())
@@ -588,7 +588,7 @@ impl AssetRegistry {
             source: AssetAvailability::Available(AssetLocation::External {
                 path: path.to_path_buf(),
             }),
-            fingerprint: fingerprint_for(path),
+            fingerprint: AssetFingerprint::from_path(path),
             folder: default_asset_folder(),
             tree_path: None,
             position: None,
@@ -782,22 +782,28 @@ pub enum AssetExistence {
 ///
 /// hash の比較はしません（開くたびの再ハッシュは重いため）。
 /// サイズの食い違いだけを、その場編集・差し替えの警告として拾います。
-pub fn check_asset_existence(entry: &AssetEntry) -> AssetExistence {
-    let metadata = match std::fs::metadata(entry.path()) {
-        Ok(metadata) if metadata.is_file() => metadata,
-        _ => return AssetExistence::Missing,
-    };
-    match &entry.fingerprint {
-        Some(fingerprint) if fingerprint.size != metadata.len() => AssetExistence::SizeMismatch {
-            actual_size: metadata.len(),
-        },
-        _ => AssetExistence::Present,
+impl AssetEntry {
+    pub fn check_existence(&self) -> AssetExistence {
+        let metadata = match std::fs::metadata(self.path()) {
+            Ok(metadata) if metadata.is_file() => metadata,
+            _ => return AssetExistence::Missing,
+        };
+        match &self.fingerprint {
+            Some(fingerprint) if fingerprint.size != metadata.len() => {
+                AssetExistence::SizeMismatch {
+                    actual_size: metadata.len(),
+                }
+            }
+            _ => AssetExistence::Present,
+        }
     }
 }
 
-fn fingerprint_for(path: &Path) -> Option<AssetFingerprint> {
-    let size = std::fs::metadata(path).ok()?.len();
-    Some(AssetFingerprint { size, hash: None })
+impl AssetFingerprint {
+    fn from_path(path: &Path) -> Option<Self> {
+        let size = std::fs::metadata(path).ok()?.len();
+        Some(Self { size, hash: None })
+    }
 }
 
 #[cfg(test)]

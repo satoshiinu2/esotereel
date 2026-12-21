@@ -108,49 +108,53 @@ pub fn read_layer_file(path: &Path, registry: &[SettingKeyInfo]) -> anyhow::Resu
 ///
 /// 型の不一致、Int／Float の範囲外、Enum の選択肢外はエラーです。
 /// `FieldValue::String` は Enum の値としても受け付けます
-/// （`field_value_to_toml` と同じ扱い）。
-pub fn check_value_against_kind(kind: &FieldTypeKind, value: &FieldValue) -> anyhow::Result<()> {
-    match (kind, value) {
-        (FieldTypeKind::Bool, FieldValue::Bool(_)) => Ok(()),
-        (FieldTypeKind::Int { min, max }, FieldValue::Int(v)) => check_int_range(*v, *min, *max),
-        (FieldTypeKind::Float { min, max, .. }, FieldValue::Float(v)) => {
-            check_float_range(*v, *min, *max)
-        }
-        (FieldTypeKind::Enum { options }, FieldValue::Enum(v))
-        | (FieldTypeKind::Enum { options }, FieldValue::String(v)) => {
-            if options.contains(v) {
-                Ok(())
-            } else {
-                anyhow::bail!("value {v:?} is not one of the allowed options {options:?}")
+/// （`value_to_toml` と同じ扱い）。
+impl FieldTypeKind {
+    pub fn check_value(&self, value: &FieldValue) -> anyhow::Result<()> {
+        match (self, value) {
+            (FieldTypeKind::Bool, FieldValue::Bool(_)) => Ok(()),
+            (FieldTypeKind::Int { min, max }, FieldValue::Int(v)) => {
+                check_int_range(*v, *min, *max)
             }
-        }
-        (FieldTypeKind::String, FieldValue::String(_)) => Ok(()),
-        (FieldTypeKind::FilePath { .. }, FieldValue::String(_))
-        | (FieldTypeKind::FilePath { .. }, FieldValue::Path(_)) => Ok(()),
-        (FieldTypeKind::Color, FieldValue::Color(_))
-        | (FieldTypeKind::Color, FieldValue::String(_)) => Ok(()),
-        (FieldTypeKind::AssetRef, FieldValue::AssetRef(_)) => Ok(()),
-        (FieldTypeKind::Array { item_kind }, FieldValue::Array(items)) => {
-            for item in items {
-                check_value_against_kind(item_kind, item)?;
+            (FieldTypeKind::Float { min, max, .. }, FieldValue::Float(v)) => {
+                check_float_range(*v, *min, *max)
             }
-            Ok(())
-        }
-        (FieldTypeKind::Map { value_kind, .. }, FieldValue::Map(map)) => {
-            for value in map.values() {
-                check_value_against_kind(value_kind, value)?;
-            }
-            Ok(())
-        }
-        (FieldTypeKind::Group { fields }, FieldValue::Map(map)) => {
-            for field in fields {
-                if let Some(value) = map.get(field.key.local_name()) {
-                    check_value_against_kind(&field.kind, value)?;
+            (FieldTypeKind::Enum { options }, FieldValue::Enum(v))
+            | (FieldTypeKind::Enum { options }, FieldValue::String(v)) => {
+                if options.contains(v) {
+                    Ok(())
+                } else {
+                    anyhow::bail!("value {v:?} is not one of the allowed options {options:?}")
                 }
             }
-            Ok(())
+            (FieldTypeKind::String, FieldValue::String(_)) => Ok(()),
+            (FieldTypeKind::FilePath { .. }, FieldValue::String(_))
+            | (FieldTypeKind::FilePath { .. }, FieldValue::Path(_)) => Ok(()),
+            (FieldTypeKind::Color, FieldValue::Color(_))
+            | (FieldTypeKind::Color, FieldValue::String(_)) => Ok(()),
+            (FieldTypeKind::AssetRef, FieldValue::AssetRef(_)) => Ok(()),
+            (FieldTypeKind::Array { item_kind }, FieldValue::Array(items)) => {
+                for item in items {
+                    item_kind.check_value(item)?;
+                }
+                Ok(())
+            }
+            (FieldTypeKind::Map { value_kind, .. }, FieldValue::Map(map)) => {
+                for value in map.values() {
+                    value_kind.check_value(value)?;
+                }
+                Ok(())
+            }
+            (FieldTypeKind::Group { fields }, FieldValue::Map(map)) => {
+                for field in fields {
+                    if let Some(value) = map.get(field.key.local_name()) {
+                        field.kind.check_value(value)?;
+                    }
+                }
+                Ok(())
+            }
+            _ => anyhow::bail!("value type does not match the declared setting kind"),
         }
-        _ => anyhow::bail!("value type does not match the declared setting kind"),
     }
 }
 
@@ -182,63 +186,62 @@ fn check_float_range(value: f64, min: Option<f64>, max: Option<f64>) -> anyhow::
     Ok(())
 }
 
-/// `FieldValue` を TOML 値に変換します。
-pub fn field_value_to_toml(
-    kind: &FieldTypeKind,
-    value: &FieldValue,
-) -> anyhow::Result<toml::Value> {
-    use crate::plugin::property::value::FieldTypeKind as Kind;
+impl FieldTypeKind {
+    /// `FieldValue` を TOML 値に変換します。
+    pub fn value_to_toml(&self, value: &FieldValue) -> anyhow::Result<toml::Value> {
+        use crate::plugin::property::value::FieldTypeKind as Kind;
 
-    let value = match (kind, value) {
-        (Kind::Bool, FieldValue::Bool(value)) => toml::Value::Boolean(*value),
-        (Kind::Int { .. }, FieldValue::Int(value)) => toml::Value::Integer(*value),
-        (Kind::Float { .. }, FieldValue::Float(value)) => toml::Value::Float(*value),
-        (Kind::Enum { .. }, FieldValue::Enum(value) | FieldValue::String(value))
-        | (Kind::String, FieldValue::String(value))
-        | (Kind::FilePath { .. }, FieldValue::String(value))
-        | (Kind::Color, FieldValue::String(value)) => toml::Value::String(value.clone()),
-        (Kind::AssetRef, FieldValue::AssetRef(value)) => toml::Value::String(value.to_string()),
-        (Kind::FilePath { .. }, FieldValue::Path(paths)) => toml::Value::Array(
-            paths
-                .iter()
-                .map(|path| toml::Value::String(path.to_string_lossy().into_owned()))
-                .collect(),
-        ),
-        (Kind::Color, FieldValue::Color(color)) => toml::Value::String(format!(
-            "#{:02X}{:02X}{:02X}{:02X}",
-            (color.r * 255.0) as u8,
-            (color.g * 255.0) as u8,
-            (color.b * 255.0) as u8,
-            (color.a * 255.0) as u8
-        )),
-        (Kind::Array { item_kind }, FieldValue::Array(values)) => toml::Value::Array(
-            values
-                .iter()
-                .map(|value| field_value_to_toml(item_kind, value))
-                .collect::<anyhow::Result<Vec<_>>>()?,
-        ),
-        (Kind::Map { value_kind, .. }, FieldValue::Map(values)) => {
-            let mut map = toml::map::Map::new();
-            for (key, value) in values {
-                map.insert(key.clone(), field_value_to_toml(value_kind, value)?);
-            }
-            toml::Value::Table(map)
-        }
-        (Kind::Group { fields }, FieldValue::Map(values)) => {
-            let mut map = toml::map::Map::new();
-            for field in fields {
-                if let Some(value) = values.get(field.key.local_name()) {
-                    map.insert(
-                        field.key.local_name().to_string(),
-                        field_value_to_toml(&field.kind, value)?,
-                    );
+        let value = match (self, value) {
+            (Kind::Bool, FieldValue::Bool(value)) => toml::Value::Boolean(*value),
+            (Kind::Int { .. }, FieldValue::Int(value)) => toml::Value::Integer(*value),
+            (Kind::Float { .. }, FieldValue::Float(value)) => toml::Value::Float(*value),
+            (Kind::Enum { .. }, FieldValue::Enum(value) | FieldValue::String(value))
+            | (Kind::String, FieldValue::String(value))
+            | (Kind::FilePath { .. }, FieldValue::String(value))
+            | (Kind::Color, FieldValue::String(value)) => toml::Value::String(value.clone()),
+            (Kind::AssetRef, FieldValue::AssetRef(value)) => toml::Value::String(value.to_string()),
+            (Kind::FilePath { .. }, FieldValue::Path(paths)) => toml::Value::Array(
+                paths
+                    .iter()
+                    .map(|path| toml::Value::String(path.to_string_lossy().into_owned()))
+                    .collect(),
+            ),
+            (Kind::Color, FieldValue::Color(color)) => toml::Value::String(format!(
+                "#{:02X}{:02X}{:02X}{:02X}",
+                (color.r * 255.0) as u8,
+                (color.g * 255.0) as u8,
+                (color.b * 255.0) as u8,
+                (color.a * 255.0) as u8
+            )),
+            (Kind::Array { item_kind }, FieldValue::Array(values)) => toml::Value::Array(
+                values
+                    .iter()
+                    .map(|value| item_kind.value_to_toml(value))
+                    .collect::<anyhow::Result<Vec<_>>>()?,
+            ),
+            (Kind::Map { value_kind, .. }, FieldValue::Map(values)) => {
+                let mut map = toml::map::Map::new();
+                for (key, value) in values {
+                    map.insert(key.clone(), value_kind.value_to_toml(value)?);
                 }
+                toml::Value::Table(map)
             }
-            toml::Value::Table(map)
-        }
-        _ => anyhow::bail!("field value does not match its setting kind"),
-    };
-    Ok(value)
+            (Kind::Group { fields }, FieldValue::Map(values)) => {
+                let mut map = toml::map::Map::new();
+                for field in fields {
+                    if let Some(value) = values.get(field.key.local_name()) {
+                        map.insert(
+                            field.key.local_name().to_string(),
+                            field.kind.value_to_toml(value)?,
+                        );
+                    }
+                }
+                toml::Value::Table(map)
+            }
+            _ => anyhow::bail!("field value does not match its setting kind"),
+        };
+        Ok(value)
+    }
 }
 
 /// 層ファイルへキーを書き込みます（`None` でそのキーを削除＝既定値へ
@@ -253,7 +256,7 @@ pub fn write_layer_value(
     value: Option<&FieldValue>,
 ) -> anyhow::Result<()> {
     if let Some(value) = value {
-        check_value_against_kind(kind, value)?;
+        kind.check_value(value)?;
     }
     let mut doc = if path.exists() {
         fs::read_to_string(path)?.parse::<toml_edit::DocumentMut>()?
@@ -262,7 +265,7 @@ pub fn write_layer_value(
     };
     match value {
         Some(value) => {
-            let toml_value = field_value_to_toml(kind, value)?;
+            let toml_value = kind.value_to_toml(value)?;
             let toml_value = toml_value_to_edit_value(toml_value);
             if key.contains(':') {
                 doc[key] = toml_edit::Item::Value(toml_value);

@@ -21,7 +21,7 @@ use esotereel_lib::{
         Project,
         asset::{
             AssetAvailability, AssetEntry, AssetExistence, AssetLocation, AssetPosition,
-            DEFAULT_ASSET_FOLDER, check_asset_existence, validate_asset_folder,
+            DEFAULT_ASSET_FOLDER, validate_asset_folder,
         },
         asset_tree::{
             AssetTreeReport, assets_dir, create_asset_folder, create_reference_file,
@@ -1033,7 +1033,7 @@ pub fn spawn_asset_existence_check(state: &Arc<ServerState>) {
             entries
                 .into_iter()
                 .map(|entry| {
-                    let existence = check_asset_existence(&entry);
+                    let existence = entry.check_existence();
                     // Managed の保存先は決定的なので、data_dir ごと
                     // 移動した場合は現在の data_dir で期待パスを
                     // 再計算して確認する。

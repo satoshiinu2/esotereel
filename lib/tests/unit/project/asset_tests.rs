@@ -170,17 +170,17 @@ fn check_asset_existence_distinguishes_missing_and_size_mismatch() {
     let mut registry = AssetRegistry::default();
     let id = registry.get_or_add_external(&path).unwrap();
     let entry = registry.get(id).unwrap().clone();
-    assert_eq!(check_asset_existence(&entry), AssetExistence::Present);
+    assert_eq!(entry.check_existence(), AssetExistence::Present);
 
     std::fs::write(&path, vec![0u8; 50]).unwrap();
     assert_eq!(
-        check_asset_existence(&entry),
+        entry.check_existence(),
         AssetExistence::SizeMismatch { actual_size: 50 },
         "その場編集はサイズ不一致として拾う"
     );
 
     std::fs::remove_file(&path).unwrap();
-    assert_eq!(check_asset_existence(&entry), AssetExistence::Missing);
+    assert_eq!(entry.check_existence(), AssetExistence::Missing);
 
     std::fs::remove_dir_all(&dir).unwrap();
 }

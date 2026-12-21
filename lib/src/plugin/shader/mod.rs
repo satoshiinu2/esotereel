@@ -51,6 +51,16 @@ pub enum CoreParamType {
 
 impl CoreParamType {
     /// WGSL 上の型名を返します。
+    /// 既知の `core:` パラメータキーの型を返します。未知のキーは `None` です。
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "core:time" => Some(Self::Float32),
+            "core:screen_size" => Some(Self::Vec2F32),
+            "core:view_projection" | "core:transform" => Some(Self::Mat4x4F32),
+            _ => None,
+        }
+    }
+
     pub fn wgsl_type(&self) -> &'static str {
         match self {
             CoreParamType::Float32 => "f32",
@@ -60,15 +70,6 @@ impl CoreParamType {
     }
 }
 
-/// 既知の `core:` パラメータキーの型を返します。未知のキーは `None` です。
-pub fn core_param_type(key: &str) -> Option<CoreParamType> {
-    match key {
-        "core:time" => Some(CoreParamType::Float32),
-        "core:screen_size" => Some(CoreParamType::Vec2F32),
-        "core:view_projection" | "core:transform" => Some(CoreParamType::Mat4x4F32),
-        _ => None,
-    }
-}
 
 /// シェーダ定義のプロパティ 1 件です。宣言順がそのまま Params uniform の詰め順になります。
 #[derive(Debug, Clone, PartialEq)]

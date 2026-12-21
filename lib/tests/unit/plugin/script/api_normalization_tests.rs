@@ -1,11 +1,11 @@
 use super::*;
-use crate::util::rhai_type::dynamic_to_field_value;
+use crate::plugin::property::value::FieldValue;
 use std::collections::BTreeMap;
 
 #[test]
 fn dynamic_to_field_value_int_stays_int() {
     assert_eq!(
-        dynamic_to_field_value(42i64.into()).unwrap(),
+        FieldValue::from_dynamic(42i64.into()).unwrap(),
         FieldValue::Int(42)
     );
 }
@@ -13,7 +13,7 @@ fn dynamic_to_field_value_int_stays_int() {
 #[test]
 fn dynamic_to_field_value_float_stays_float() {
     assert_eq!(
-        dynamic_to_field_value(3.14f64.into()).unwrap(),
+        FieldValue::from_dynamic(3.14f64.into()).unwrap(),
         FieldValue::Float(3.14)
     );
 }
@@ -21,7 +21,7 @@ fn dynamic_to_field_value_float_stays_float() {
 #[test]
 fn dynamic_to_field_value_bool_stays_bool() {
     assert_eq!(
-        dynamic_to_field_value(true.into()).unwrap(),
+        FieldValue::from_dynamic(true.into()).unwrap(),
         FieldValue::Bool(true)
     );
 }
@@ -29,7 +29,7 @@ fn dynamic_to_field_value_bool_stays_bool() {
 #[test]
 fn dynamic_to_field_value_string_stays_string() {
     assert_eq!(
-        dynamic_to_field_value("hello".into()).unwrap(),
+        FieldValue::from_dynamic("hello".into()).unwrap(),
         FieldValue::String("hello".to_string())
     );
 }
@@ -37,15 +37,15 @@ fn dynamic_to_field_value_string_stays_string() {
 #[test]
 fn dynamic_to_field_value_numeric_string_parses() {
     assert_eq!(
-        dynamic_to_field_value("42".into()).unwrap(),
+        FieldValue::from_dynamic("42".into()).unwrap(),
         FieldValue::Int(42)
     );
     assert_eq!(
-        dynamic_to_field_value("3.14".into()).unwrap(),
+        FieldValue::from_dynamic("3.14".into()).unwrap(),
         FieldValue::Float(3.14)
     );
     assert_eq!(
-        dynamic_to_field_value("true".into()).unwrap(),
+        FieldValue::from_dynamic("true".into()).unwrap(),
         FieldValue::Bool(true)
     );
 }
@@ -58,7 +58,7 @@ fn dynamic_to_field_value_array() {
         rhai::Dynamic::from("three".to_string()),
     ]);
     assert_eq!(
-        dynamic_to_field_value(arr.into()).unwrap(),
+        FieldValue::from_dynamic(arr.into()).unwrap(),
         FieldValue::Array(vec![
             FieldValue::Int(1),
             FieldValue::Float(2.5),
@@ -73,7 +73,7 @@ fn dynamic_to_field_value_map() {
     map.insert("count".into(), rhai::Dynamic::from(10i64));
     map.insert("name".into(), rhai::Dynamic::from("test".to_string()));
     assert_eq!(
-        dynamic_to_field_value(map.into()).unwrap(),
+        FieldValue::from_dynamic(map.into()).unwrap(),
         FieldValue::Map(BTreeMap::from([
             ("count".to_string(), FieldValue::Int(10)),
             ("name".to_string(), FieldValue::String("test".to_string())),
