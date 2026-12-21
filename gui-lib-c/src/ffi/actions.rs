@@ -139,23 +139,6 @@ pub struct FfiKeyExecution {
     pub effects: FfiArray<FfiHostEffect>,
 }
 
-fn layer_of(layer: u8) -> anyhow::Result<Layer> {
-    match layer {
-        0 => Ok(Layer::User),
-        1 => Ok(Layer::Project),
-        other => anyhow::bail!(EsotereelError::InvalidInput(format!("invalid settings layer {other}: expected 0 (user) or 1 (project)"))),
-    }
-}
-
-fn state_of(
-    ptr_state: *const ClientStateHandle,
-) -> anyhow::Result<std::sync::Arc<esotereel_gui_lib::state::ClientState>> {
-    if ptr_state.is_null() {
-        return Err(EsotereelError::NullPointer("ptr_state".to_string()).into());
-    }
-    Ok(ClientStateHandle::from_ptr(ptr_state))
-}
-
 #[allow(clippy::too_many_arguments)]
 fn invocation(
     timeline_id: TimelineId,
@@ -230,7 +213,7 @@ pub unsafe extern "C" fn actions_list(
         ptr_state: *const ClientStateHandle,
         placement: FfiStringView,
     ) -> anyhow::Result<FfiArray<FfiActionInfo>> {
-        let state = state_of(ptr_state)?;
+        let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
         let state = &*state;
         let placement = placement.as_str()?;
         let infos = if placement.is_empty() {
@@ -256,7 +239,7 @@ pub unsafe extern "C" fn actions_panels(
     fn inner(
         ptr_state: *const ClientStateHandle,
     ) -> anyhow::Result<FfiArray<FfiPanelInfo>> {
-        let state = state_of(ptr_state)?;
+        let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
         let state = &*state;
         let panels = state.actions_panels()?;
         Ok(FfiArray::from_vec(
@@ -288,7 +271,7 @@ pub unsafe extern "C" fn actions_errors(
     fn inner(
         ptr_state: *const ClientStateHandle,
     ) -> anyhow::Result<FfiArray<FfiOwnedString>> {
-        let state = state_of(ptr_state)?;
+        let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
         let state = &*state;
         Ok(FfiArray::from_vec(
             state
@@ -339,7 +322,7 @@ pub unsafe extern "C" fn actions_execute(
         action_id: FfiStringView,
         invocation: esotereel_gui_lib::actions::ActionInvocationExport,
     ) -> anyhow::Result<FfiArray<FfiHostEffect>> {
-        let state = state_of(ptr_state)?;
+        let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
         let state = &*state;
         let effects = state.actions_execute(action_id.as_str()?, invocation)?;
         Ok(FfiArray::from_vec(
@@ -415,7 +398,7 @@ pub unsafe extern "C" fn actions_execute_key(
         key: FfiStringView,
         invocation: esotereel_gui_lib::actions::ActionInvocationExport,
     ) -> anyhow::Result<FfiKeyExecution> {
-        let state = state_of(ptr_state)?;
+        let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
         let state = &*state;
         match state.actions_execute_key(key.as_str()?, invocation)? {
             Some(effects) => Ok(FfiKeyExecution {
@@ -478,7 +461,7 @@ pub unsafe extern "C" fn actions_set_layout(
         ids: *const FfiStringView,
         ids_len: usize,
     ) -> anyhow::Result<()> {
-        let state = state_of(ptr_state)?;
+        let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
         let state = &*state;
         let views: &[FfiStringView] = if ids.is_null() || ids_len == 0 {
             &[]
@@ -489,7 +472,7 @@ pub unsafe extern "C" fn actions_set_layout(
             .iter()
             .map(|view| view.as_str().map(str::to_string))
             .collect::<Result<Vec<_>, _>>()?;
-        state.actions_set_layout(layer_of(layer)?, placement.as_str()?, ids)
+        state.actions_set_layout(Layer::from_index(layer)?, placement.as_str()?, ids)
     }
     match catch_unwind(AssertUnwindSafe(|| {
         inner(ptr_state, layer, placement, ids, ids_len)
@@ -510,7 +493,7 @@ pub unsafe extern "C" fn actions_reset_layout(
         layer: u8,
         placement: FfiStringView,
     ) -> anyhow::Result<()> {
-        state_of(ptr_state)?.actions_reset_layout(layer_of(layer)?, placement.as_str()?)
+        ClientStateHandle::checked_from_ptr(ptr_state)?.actions_reset_layout(Layer::from_index(layer)?, placement.as_str()?)
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, layer, placement))) {
         Ok(r) => FfiResultVoid::from_result(r),
@@ -531,8 +514,8 @@ pub unsafe extern "C" fn actions_set_keybinding(
         action_id: FfiStringView,
         key: FfiStringView,
     ) -> anyhow::Result<()> {
-        state_of(ptr_state)?.actions_set_keybinding(
-            layer_of(layer)?,
+        ClientStateHandle::checked_from_ptr(ptr_state)?.actions_set_keybinding(
+            Layer::from_index(layer)?,
             action_id.as_str()?,
             key.as_str()?,
         )
@@ -554,7 +537,7 @@ pub unsafe extern "C" fn actions_reset_keybinding(
         layer: u8,
         action_id: FfiStringView,
     ) -> anyhow::Result<()> {
-        state_of(ptr_state)?.actions_reset_keybinding(layer_of(layer)?, action_id.as_str()?)
+        ClientStateHandle::checked_from_ptr(ptr_state)?.actions_reset_keybinding(Layer::from_index(layer)?, action_id.as_str()?)
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, layer, action_id))) {
         Ok(r) => FfiResultVoid::from_result(r),

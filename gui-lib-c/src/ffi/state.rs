@@ -19,6 +19,15 @@ pub struct ClientStateHandle(pub Arc<ClientState>);
 pub type OptionProject = Option<Project>;
 
 impl ClientStateHandle {
+    pub fn checked_from_ptr(
+        ptr_state: *const ClientStateHandle,
+    ) -> anyhow::Result<Arc<ClientState>> {
+        if ptr_state.is_null() {
+            return Err(EsotereelError::NullPointer("ptr_state".to_string()).into());
+        }
+        Ok(Self::from_ptr(ptr_state))
+    }
+
     pub fn from_ptr(ptr_state: *const ClientStateHandle) -> Arc<ClientState> {
         let raw = ptr_state as *const ClientState;
         unsafe {

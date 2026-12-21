@@ -69,10 +69,6 @@ pub enum GuiHostEffect {
 
 const KEYBINDINGS_KEY: &str = "core:actions.keybindings";
 
-fn layout_key(placement: Placement) -> String {
-    format!("core:actions.layout.{}", placement.as_str())
-}
-
 /// `ctx.actions(id)` の再帰実行器です。状態全体は持たず、実行に必要な
 /// 共有ハンドルだけを持ちます。
 struct ActionExecutor {
@@ -221,7 +217,7 @@ impl ClientState {
         let store = self.actions_arc();
         let store = store.read_or_err()?;
         let keys = self.current_keys(&store.registry)?;
-        let ids = match self.settings_get_value(&layout_key(placement))? {
+        let ids = match self.settings_get_value(&placement.layout_key())? {
             Some(FieldValue::Array(items)) => {
                 let mut ids = Vec::new();
                 for item in items {
@@ -382,13 +378,13 @@ impl ClientState {
             check.set_layout(placement, parsed)?;
         }
         let value = FieldValue::Array(ids.into_iter().map(FieldValue::String).collect());
-        self.settings_set(layer, &layout_key(placement), value)
+        self.settings_set(layer, &placement.layout_key(), value)
     }
 
     /// 指定層のレイアウト設定を消します（登録順に戻ります）。
     pub fn actions_reset_layout(&self, layer: Layer, placement: &str) -> anyhow::Result<()> {
         let placement = Placement::parse(placement)?;
-        self.settings_reset(layer, &layout_key(placement))
+        self.settings_reset(layer, &placement.layout_key())
     }
 
     fn layer_keybindings(&self, layer: Layer) -> anyhow::Result<BTreeMap<String, String>> {

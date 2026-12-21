@@ -131,3 +131,17 @@ impl<D: Fallible + ?Sized> DeserializeWith<rkyv::string::ArchivedString, PathBuf
         Ok(PathBuf::from(archived.as_str()))
     }
 }
+
+/// `check_archived_root` で検証済みのペイロードをデシリアライズします。
+///
+/// エラー型が `Infallible` なので失敗し得ませんが、検証の前提が崩れた場合に
+/// panic ではなくコンパイルエラーで気付けるよう、網羅的に受けます。
+pub fn deserialize_validated<T, A>(archived: &A) -> T
+where
+    A: rkyv::Deserialize<T, rkyv::Infallible>,
+{
+    match archived.deserialize(&mut rkyv::Infallible) {
+        Ok(value) => value,
+        Err(error) => match error {},
+    }
+}

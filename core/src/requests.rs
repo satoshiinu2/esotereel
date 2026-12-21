@@ -21,7 +21,10 @@ use esotereel_lib::{
     },
     requests::{AddClipFromAsset, ArchivedAddClipFromAsset, ArchivedRequest},
     responces::Response,
-    util::result::{EsotereelError, EsotereelResult, FailedOperation, LockExt, MutexExt},
+    util::{
+        result::{EsotereelError, EsotereelResult, FailedOperation, LockExt, MutexExt},
+        rkyv_with::deserialize_validated,
+    },
 };
 
 use crate::{
@@ -779,20 +782,6 @@ pub(crate) fn build_command_rejected_responses(
             .filter_map(|ctx| rejected("split", ctx.clip_id, ctx.base_position, ctx.base_duration))
             .collect(),
         _ => vec![],
-    }
-}
-
-/// `check_archived_root` で検証済みのペイロードをデシリアライズする。
-///
-/// エラー型が `Infallible` なので失敗し得ないが、検証の前提が崩れた場合に
-/// panic ではなくコンパイルエラーで気付けるよう、網羅的に受ける。
-fn deserialize_validated<T, A>(archived: &A) -> T
-where
-    A: rkyv::Deserialize<T, rkyv::Infallible>,
-{
-    match archived.deserialize(&mut rkyv::Infallible) {
-        Ok(value) => value,
-        Err(error) => match error {},
     }
 }
 

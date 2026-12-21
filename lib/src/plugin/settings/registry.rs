@@ -49,6 +49,19 @@ pub enum Layer {
     Project,
 }
 
+impl Layer {
+    /// FFI の層番号（0 = ユーザー層、1 = プロジェクト層）から変換します。
+    pub fn from_index(index: u8) -> anyhow::Result<Self> {
+        match index {
+            0 => Ok(Self::User),
+            1 => Ok(Self::Project),
+            other => anyhow::bail!(crate::util::result::EsotereelError::InvalidInput(format!(
+                "invalid settings layer {other}: expected 0 (user) or 1 (project)"
+            ))),
+        }
+    }
+}
+
 impl SettingScope {
     /// この層がこのスコープのキーを設定できるかどうか。
     pub fn allows(self, layer: Layer) -> bool {

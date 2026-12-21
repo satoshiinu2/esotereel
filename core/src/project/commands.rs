@@ -1046,32 +1046,6 @@ fn remove_property_leaf(
     }
 }
 
-/// 分割後の左半分の長さを返します。
-fn split_left_duration(ctx: &ClipSplitHistoryCtx) -> TimelineTick {
-    ctx.split_position - ctx.old_position
-}
-
-/// 分割後の右半分の長さを返します。
-fn split_right_duration(ctx: &ClipSplitHistoryCtx) -> TimelineTick {
-    ctx.old_duration - split_left_duration(ctx)
-}
-
-/// 分割位置が元のクリップの内側にあるか検証します。
-fn validate_split_position(ctx: &ClipSplitHistoryCtx) -> anyhow::Result<()> {
-    let end = ctx
-        .old_position
-        .checked_add(ctx.old_duration)
-        .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("clip {} end position overflows", ctx.clip_id))))?;
-    if ctx.split_position <= ctx.old_position || ctx.split_position >= end {
-        anyhow::bail!(EsotereelError::InvalidInput(format!("split position {} is not inside clip {} ({}..{})",
-            ctx.split_position,
-            ctx.clip_id,
-            ctx.old_position,
-            end)));
-    }
-    Ok(())
-}
-
 /// クリップ分割を実行します。左半分は元の ID のまま縮み、右半分は
 /// 同じレイヤー・種別・プロパティ・シェーダスタックで追加されます。
 ///
@@ -1097,7 +1071,7 @@ fn execute_clips_split(
             .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
         let mut seen: HashSet<ClipId> = HashSet::new();
         for ctx in clips.iter() {
-            validate_split_position(ctx)?;
+            ctx.validate_split_position()?;
             if !seen.insert(ctx.clip_id) {
                 anyhow::bail!(EsotereelError::InvalidInput(format!("duplicate clip {} in split request", ctx.clip_id)));
             }
@@ -1134,7 +1108,7 @@ fn execute_clips_split(
             if !timeline.can_place_clip_at(
                 ctx.layer_id,
                 ctx.split_position,
-                split_right_duration(ctx),
+                ctx.right_duration(),
                 &exclude_ids,
             ) {
                 anyhow::bail!(EsotereelError::InvalidInput(format!("split of clip {} would overlap another clip on layer {}",
@@ -1152,7 +1126,7 @@ fn execute_clips_split(
                 loader,
                 &ctx.kind_id,
                 &ctx.original_properties,
-                split_left_duration(ctx),
+                ctx.left_duration(),
             )?;
             let mut properties = ctx.original_properties.clone();
             for (path, value) in patches {
@@ -1187,13 +1161,13 @@ fn execute_clips_split(
         let (mut left, layer_id) = timeline
             .remove_clip_by_id(ctx.clip_id)
             .ok_or(EsotereelError::ClipNotFound(ctx.clip_id))?;
-        left.duration = split_left_duration(ctx);
+        left.duration = ctx.left_duration();
         timeline.place_clip(layer_id, left)?;
 
         let mut right = Clip::new(
             right_clip_id,
             ctx.split_position,
-            split_right_duration(ctx),
+            ctx.right_duration(),
             ctx.kind_id.clone(),
             right_properties,
         );
@@ -1227,10 +1201,10 @@ fn undo_clips_split(
                 .ok_or(EsotereelError::ClipNotFound(right_clip_id))?;
             if left.layer_id != ctx.layer_id
                 || left.position != ctx.old_position
-                || left.duration != split_left_duration(ctx)
+                || left.duration != ctx.left_duration()
                 || right.layer_id != ctx.layer_id
                 || right.position != ctx.split_position
-                || right.duration != split_right_duration(ctx)
+                || right.duration != ctx.right_duration()
             {
                 anyhow::bail!(EsotereelError::StaleRequest(format!("split state of clip {} has changed", ctx.clip_id)));
             }
@@ -1319,10 +1293,10 @@ fn split_history_applicable(
             let Some(right) = timeline.get_placement(right_clip_id) else {
                 return false;
             };
-            if left.duration != split_left_duration(ctx)
+            if left.duration != ctx.left_duration()
                 || right.layer_id != ctx.layer_id
                 || right.position != ctx.split_position
-                || right.duration != split_right_duration(ctx)
+                || right.duration != ctx.right_duration()
                 || !timeline.can_place_clip_at(
                     ctx.layer_id,
                     ctx.old_position,
@@ -1347,7 +1321,7 @@ fn split_history_applicable(
                 || !timeline.can_place_clip_at(
                     ctx.layer_id,
                     ctx.split_position,
-                    split_right_duration(ctx),
+                    ctx.right_duration(),
                     &exclude_ids,
                 )
             {

@@ -19,25 +19,14 @@ use esotereel_lib::{
         timeline::TimelineMeta,
     },
     responces::{ArchivedResponse, AssetSearchOutcome},
-    util::result::{ErrorHandling, EsotereelError, EsotereelResult, LockExt},
+    util::{
+        result::{ErrorHandling, EsotereelError, EsotereelResult, LockExt},
+        rkyv_with::deserialize_validated,
+    },
 };
 use log::info;
 
 use crate::state::ClientState;
-
-/// `check_archived_root` で検証済みのペイロードをデシリアライズする。
-///
-/// エラー型が `Infallible` なので失敗し得ないが、検証の前提が崩れた場合に
-/// panic ではなくコンパイルエラーで気付けるよう、網羅的に受ける。
-fn deserialize_validated<T, A>(archived: &A) -> T
-where
-    A: rkyv::Deserialize<T, rkyv::Infallible>,
-{
-    match archived.deserialize(&mut rkyv::Infallible) {
-        Ok(value) => value,
-        Err(error) => match error {},
-    }
-}
 
 /// project の `Arc` とコールバック関数ポインタを取り出す。
 /// ClientState 自体にロックは無く、メンバーはフィールド側の同期で保護される。

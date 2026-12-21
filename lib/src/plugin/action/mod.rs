@@ -49,6 +49,11 @@ impl Placement {
         }
     }
 
+    /// この配置のレイアウトを保存する設定キーです。
+    pub fn layout_key(self) -> String {
+        format!("core:actions.layout.{}", self.as_str())
+    }
+
     pub fn all() -> [Placement; 4] {
         [
             Placement::TimelineToolbar,
