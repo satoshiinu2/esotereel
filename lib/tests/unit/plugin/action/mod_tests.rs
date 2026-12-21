@@ -11,7 +11,7 @@ id = "play"
 label = "Play"
 action = "play"
 script = "actions/play.rhai"
-placements = ["timeline_toolbar", "top_toolbar"]
+placements = ["timeline_toolbar", "timeline_context"]
 default_key = "ctrl+space"
 "#;
     let parsed = ActionSpec::parse_toml(text, "std").unwrap();
@@ -21,7 +21,7 @@ default_key = "ctrl+space"
     assert_eq!(parsed.actions[0].action, "play");
     assert_eq!(
         parsed.actions[0].placements,
-        vec![Placement::TimelineToolbar, Placement::TopToolbar]
+        vec![Placement::TimelineToolbar, Placement::TimelineContext]
     );
     assert_eq!(parsed.actions[0].default_key.as_deref(), Some("Ctrl+Space"));
 }
@@ -53,7 +53,7 @@ placements = ["nowhere"]
 id = "no_script"
 label = "No script"
 action = "x"
-placements = ["top_toolbar"]
+placements = ["timeline_toolbar"]
 "#;
     let parsed = ActionSpec::parse_toml(text, "std").unwrap();
     assert_eq!(parsed.actions.len(), 1);
@@ -69,7 +69,7 @@ id = "show_panel"
 label = "Show panel"
 action_type = "open_panel"
 panel = "about"
-placements = ["top_toolbar"]
+placements = ["timeline_toolbar"]
 "#;
     let parsed = ActionSpec::parse_toml(text, "std").unwrap();
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
@@ -95,7 +95,7 @@ id = "undo"
 label = "Undo"
 action = "undo"
 script = "actions/undo.rhai"
-placements = ["top_toolbar"]
+placements = ["timeline_toolbar"]
 default_key = "Ctrl+Z"
 "#;
     let parsed = ActionSpec::parse_toml(text, "std").unwrap();
@@ -150,8 +150,8 @@ placements = ["timeline_toolbar"]
         store.get_layout(Placement::TimelineToolbar),
         vec![a.clone()]
     );
-    assert!(store.get_layout(Placement::TopToolbar).is_empty());
-    assert!(store.set_layout(Placement::TopToolbar, vec![a]).is_err());
+    assert!(store.get_layout(Placement::TimelineContext).is_empty());
+    assert!(store.set_layout(Placement::TimelineContext, vec![a]).is_err());
     assert!(
         store
             .set_layout(

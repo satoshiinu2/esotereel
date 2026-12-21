@@ -314,18 +314,6 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             core_backed: false,
         },
         SettingKeyInfo {
-            key: "core:actions.layout.top_toolbar".to_string(),
-            // 表示するアクション id の並び。未設定なら登録順で全部表示。
-            scope: SettingScope::Overridable,
-            kind: FieldTypeKind::Array {
-                item_kind: Box::new(FieldTypeKind::String),
-            },
-            default_value: None,
-            category: vec!["Actions".to_string()],
-            label: "Action layout (top_toolbar)".to_string(),
-            core_backed: false,
-        },
-        SettingKeyInfo {
             key: "core:actions.layout.timeline_context".to_string(),
             // 表示するアクション id の並び。未設定なら登録順で全部表示。
             scope: SettingScope::Overridable,
