@@ -10,7 +10,7 @@
 //! ファイルマネージャー側の変更の取り込みは、プロジェクトを開いた
 //! ときと明示的な再スキャン時だけです（実行中の監視はしません）。
 
-use crate::util::result::EsotereelError;
+use crate::util::{hash::hash_file_blake3, result::EsotereelError};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -19,7 +19,7 @@ use uuid::Uuid;
 
 use crate::project::asset::{
     AssetAvailability, AssetEntry, AssetFingerprint, AssetLocation, AssetRegistry,
-    DEFAULT_ASSET_FOLDER, asset_folder_parent, hash_file_blake3, validate_asset_folder,
+    DEFAULT_ASSET_FOLDER, asset_folder_parent, validate_asset_folder,
 };
 use crate::project::ids::AssetRef;
 use crate::project::template::{

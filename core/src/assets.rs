@@ -21,7 +21,7 @@ use esotereel_lib::{
         Project,
         asset::{
             AssetAvailability, AssetEntry, AssetExistence, AssetLocation, AssetPosition,
-            DEFAULT_ASSET_FOLDER, check_asset_existence, hash_file_blake3, validate_asset_folder,
+            DEFAULT_ASSET_FOLDER, check_asset_existence, validate_asset_folder,
         },
         asset_tree::{
             AssetTreeReport, assets_dir, create_asset_folder, create_reference_file,
@@ -32,7 +32,10 @@ use esotereel_lib::{
         ids::{AssetRef, ClientId},
     },
     responces::Response,
-    util::result::{EsotereelError, FailedOperation, LockExt, MutexExt},
+    util::{
+        hash::hash_file_blake3,
+        result::{EsotereelError, FailedOperation, LockExt, MutexExt},
+    },
 };
 
 use crate::{requests::send_failed, state::ServerState};
