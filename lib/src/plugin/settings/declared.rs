@@ -235,7 +235,7 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             prebootstraped: false,
         },
         SettingKeyInfo {
-            // 素材判別のユーザー上書き。式（accepts と同じ言語）→ kind ID。
+            // 素材判別のユーザー上書き。式（from_asset の when と同じ言語）→ kind ID。
             // 判別はサーバー（core）が行うため、core が読める組み込みキー
             // として宣言し、プロジェクト層でも効く Overridable にする。
             // GUI の設定ダイアログでは Map 型は読み取り専用表示のため、

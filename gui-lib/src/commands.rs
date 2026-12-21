@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 
 use esotereel_lib::{
+    plugin::NamespacedID,
     project::{
         Project,
         command::{ClipMoveCtx, ClipResizeCtx, CommandRequest},
@@ -197,7 +198,42 @@ impl CommandQueue {
         layer_id: LayerId,
         asset_id: AssetRef,
     ) -> anyhow::Result<()> {
-        // kind はサーバーが素材を判別して決める（kind_id: None）。
+        self.add_clip_from_asset(state, timeline_id, position, layer_id, asset_id, None)
+    }
+
+    /// kind を明示指定して登録済みアセットからクリップを追加します。
+    /// 判別に当たらずプロンプトで選んだ場合の再送経路で、サーバー側の
+    /// 判別（`from_asset`）は経由しません。
+    pub fn req_cmd_add_clip_from_asset_with_kind(
+        &mut self,
+        state: &ClientState,
+        timeline_id: TimelineId,
+        position: i64,
+        layer_id: LayerId,
+        asset_id: AssetRef,
+        kind_id: &str,
+    ) -> anyhow::Result<()> {
+        let kind_id = NamespacedID::parse(kind_id)?;
+        self.add_clip_from_asset(
+            state,
+            timeline_id,
+            position,
+            layer_id,
+            asset_id,
+            Some(kind_id),
+        )
+    }
+
+    fn add_clip_from_asset(
+        &mut self,
+        state: &ClientState,
+        timeline_id: TimelineId,
+        position: i64,
+        layer_id: LayerId,
+        asset_id: AssetRef,
+        kind_id: Option<NamespacedID>,
+    ) -> anyhow::Result<()> {
+        // kind_id が None ならサーバーが素材を判別して決める。
         let project_arc = state.project_arc();
         let project_guard = project_arc.read_or_err()?;
         let project = project_guard
@@ -215,7 +251,7 @@ impl CommandQueue {
                 layer_id,
                 position,
                 duration: 50,
-                kind_id: None,
+                kind_id,
             }),
         });
 

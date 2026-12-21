@@ -11,7 +11,7 @@ use crate::project::{
 use crate::util::rkyv_with::UuidAsBytes;
 
 /// Asset を利用して新しいクリップを作成するための情報です。
-#[derive(Debug, Archive, Deserialize, Serialize)]
+#[derive(Debug, Clone, Archive, Deserialize, Serialize)]
 #[archive_attr(derive(CheckBytes))]
 pub struct AddClipFromAsset {
     pub timeline_id: TimelineId,
@@ -19,7 +19,7 @@ pub struct AddClipFromAsset {
     pub position: TimelineTick,
     pub duration: TimelineTick,
     /// クリップ種別。`None` ならサーバーが素材を判別して決めます
-    /// （kind の `accepts` 式＋ユーザー上書き設定）。明示指定は
+    /// （kind の `from_asset` ルール＋ユーザー上書き設定）。明示指定は
     /// 判別を経由しない追加経路のために残します。
     pub kind_id: Option<NamespacedID>,
 }

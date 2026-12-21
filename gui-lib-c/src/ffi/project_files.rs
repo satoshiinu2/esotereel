@@ -11,7 +11,7 @@ use std::{
 };
 
 use esotereel_gui_lib::{
-    AssetRef, EsotereelError, VersionStatus,
+    AssetRef, EsotereelError, LayerId, TimelineId, TimelineTick, VersionStatus,
     project_files::{AssetAvailability, AssetLocation, AssetSearchStatus},
     state::ClientState,
 };
@@ -89,7 +89,6 @@ pub struct CAutosaveGeneration {
     pub size_bytes: u64,
     pub file_count: u64,
 }
-
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn req_inspect_project(
@@ -190,8 +189,7 @@ pub unsafe extern "C" fn req_restore_autosave_generation(
         generation_id: FfiStringView,
     ) -> anyhow::Result<()> {
         check_ptr(ptr_state)?;
-        state_of(ptr_state)
-            .req_restore_autosave_generation(generation_id.as_str()?.to_string());
+        state_of(ptr_state).req_restore_autosave_generation(generation_id.as_str()?.to_string());
         Ok(())
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, generation_id))) {
@@ -207,7 +205,6 @@ pub unsafe extern "C" fn req_restore_autosave_generation(
 pub struct CAssetRef {
     pub bytes: [u8; 16],
 }
-
 
 impl From<CAssetRef> for AssetRef {
     fn from(value: CAssetRef) -> Self {
@@ -307,7 +304,10 @@ pub unsafe extern "C" fn req_register_asset_reference(
     ptr_state: *const ClientStateHandle,
     path: FfiStringView,
 ) -> CAssetRefResult {
-    fn inner(ptr_state: *const ClientStateHandle, path: FfiStringView) -> anyhow::Result<CAssetRef> {
+    fn inner(
+        ptr_state: *const ClientStateHandle,
+        path: FfiStringView,
+    ) -> anyhow::Result<CAssetRef> {
         check_ptr(ptr_state)?;
         let asset_ref =
             state_of(ptr_state).req_register_asset_reference(path.as_str()?.to_string())?;
@@ -329,9 +329,7 @@ pub type CAutosaveGenerationArrayResult = FfiResult<FfiArray<CAutosaveGeneration
 pub extern "C" fn client_take_project_inspection(
     ptr_state: *const ClientStateHandle,
 ) -> CProjectInspectionResult {
-    fn inner(
-        ptr_state: *const ClientStateHandle,
-    ) -> anyhow::Result<Option<CProjectInspection>> {
+    fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<Option<CProjectInspection>> {
         check_ptr(ptr_state)?;
         Ok(state_of(ptr_state)
             .take_project_inspection()?
@@ -395,9 +393,7 @@ pub extern "C" fn client_take_project_saved(
 pub extern "C" fn client_take_autosave_generations(
     ptr_state: *const ClientStateHandle,
 ) -> CAutosaveGenerationArrayResult {
-    fn inner(
-        ptr_state: *const ClientStateHandle,
-    ) -> anyhow::Result<FfiArray<CAutosaveGeneration>> {
+    fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<FfiArray<CAutosaveGeneration>> {
         check_ptr(ptr_state)?;
         let generations: Vec<CAutosaveGeneration> = state_of(ptr_state)
             .take_autosave_generations()?
@@ -523,7 +519,10 @@ pub extern "C" fn client_synced_assets(
                     availability,
                     path: FfiOwnedString::from_string(path.to_string_lossy().into_owned()),
                     fingerprint_size: FfiOption::from(
-                        entry.fingerprint.as_ref().map(|fingerprint| fingerprint.size),
+                        entry
+                            .fingerprint
+                            .as_ref()
+                            .map(|fingerprint| fingerprint.size),
                     ),
                     has_fingerprint_hash: entry
                         .fingerprint
@@ -640,12 +639,13 @@ pub extern "C" fn client_take_asset_search_result(
 
 pub type CStringArrayResult = FfiResult<FfiArray<FfiOwnedString>>;
 
-fn string_array_result(
-    result: anyhow::Result<Vec<String>>,
-) -> CStringArrayResult {
+fn string_array_result(result: anyhow::Result<Vec<String>>) -> CStringArrayResult {
     match result {
         Ok(values) => FfiResult::ok(FfiArray::from_vec(
-            values.into_iter().map(FfiOwnedString::from_string).collect(),
+            values
+                .into_iter()
+                .map(FfiOwnedString::from_string)
+                .collect(),
         )),
         Err(error) => FfiResult::err(error),
     }
@@ -771,9 +771,7 @@ pub extern "C" fn req_set_asset_position(
 
 /// `assets/` の再スキャンを要求します。
 #[unsafe(no_mangle)]
-pub extern "C" fn req_rescan_asset_tree(
-    ptr_state: *const ClientStateHandle,
-) -> FfiResultVoid {
+pub extern "C" fn req_rescan_asset_tree(ptr_state: *const ClientStateHandle) -> FfiResultVoid {
     fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<()> {
         check_ptr(ptr_state)?;
         state_of(ptr_state).req_rescan_asset_tree();
@@ -798,10 +796,8 @@ pub unsafe extern "C" fn req_rename_asset_folder(
         new_name: FfiStringView,
     ) -> anyhow::Result<()> {
         check_ptr(ptr_state)?;
-        state_of(ptr_state).req_rename_asset_folder(
-            folder.as_str()?.to_string(),
-            new_name.as_str()?.to_string(),
-        );
+        state_of(ptr_state)
+            .req_rename_asset_folder(folder.as_str()?.to_string(), new_name.as_str()?.to_string());
         Ok(())
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, folder, new_name))) {
@@ -849,5 +845,55 @@ pub unsafe extern "C" fn req_delete_asset_folder(
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, folder))) {
         Ok(r) => FfiResultVoid::from_result(r),
         Err(panic) => FfiResultVoid::err_panic(panic),
+    }
+}
+
+/// kind 選択プロンプト1件分の FFI 表現です。候補は kind ID 文字列の列
+/// （表示名は ID そのもの）で、選んだ ID を明示指定の再送に使います。
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CKindSelectionPrompt {
+    pub asset_id: CAssetRef,
+    pub path: FfiOwnedString,
+    pub timeline_id: TimelineId,
+    pub layer_id: LayerId,
+    pub position: TimelineTick,
+    pub duration: TimelineTick,
+    pub candidates: FfiArray<FfiOwnedString>,
+}
+
+pub type CKindSelectionPromptResult = FfiResult<FfiOption<CKindSelectionPrompt>>;
+
+/// kind 選択プロンプトを1件取り出します（取り出すと列から消えます）。
+/// 無ければ空の Option を返します。
+#[unsafe(no_mangle)]
+pub extern "C" fn client_take_kind_selection_prompt(
+    ptr_state: *const ClientStateHandle,
+) -> CKindSelectionPromptResult {
+    fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<Option<CKindSelectionPrompt>> {
+        check_ptr(ptr_state)?;
+        let Some(prompt) = state_of(ptr_state).take_kind_selection_prompt()? else {
+            return Ok(None);
+        };
+        Ok(Some(CKindSelectionPrompt {
+            asset_id: prompt.asset_id.into(),
+            path: FfiOwnedString::from_string(prompt.path),
+            timeline_id: prompt.timeline_id,
+            layer_id: prompt.layer_id,
+            position: prompt.position,
+            duration: prompt.duration,
+            candidates: FfiArray::from_vec(
+                prompt
+                    .candidates
+                    .into_iter()
+                    .map(FfiOwnedString::from_string)
+                    .collect(),
+            ),
+        }))
+    }
+    match catch_unwind(AssertUnwindSafe(|| inner(ptr_state))) {
+        Ok(Ok(v)) => FfiResult::ok(FfiOption::from(v)),
+        Ok(Err(e)) => FfiResult::err(e),
+        Err(panic) => FfiResult::err_panic(panic),
     }
 }

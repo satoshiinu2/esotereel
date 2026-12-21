@@ -15,7 +15,8 @@ use esotereel_lib::{
         settings::{SettingsStore, declared},
     },
     project::{
-        Project, Resolution, command::CommandRequest,
+        Project, Resolution,
+        command::CommandRequest,
         ids::{AssetRef, ClientId, TimelineId},
     },
     requests::{AddClipFromAsset, ArchivedAddClipFromAsset, ArchivedRequest},
@@ -174,12 +175,7 @@ pub fn on_request_receive(
             assets::handle_create_asset_folder(state, client_id, folder);
         }
         ArchivedRequest::MoveAsset { asset_id, folder } => {
-            assets::handle_move_asset(
-                state,
-                client_id,
-                AssetRef::from_bytes(*asset_id),
-                folder,
-            );
+            assets::handle_move_asset(state, client_id, AssetRef::from_bytes(*asset_id), folder);
         }
         ArchivedRequest::SetAssetPosition { asset_id, x, y } => {
             assets::handle_set_asset_position(
@@ -283,6 +279,7 @@ pub fn on_request_receive(
                     add_clip_from_asset(
                         project,
                         &loader_arc,
+                        asset_uuid,
                         &add_clip,
                         path_str,
                         &store,
@@ -308,7 +305,24 @@ pub fn on_request_receive(
                         network.notify_dirty();
                     }
                 }
-                Err(error) => send_asset_import_failed(&network, client_id, asset_uuid, &error),
+                Err(error) => {
+                    // kind 選択プロンプトの例外では、アセット登録自体は
+                    // 成功している。登録を配信してから例外をそのまま返し、
+                    // クライアントが選んだ kind で再送できるようにする。
+                    if let Some(selection) = selection_required(&error) {
+                        network.send(
+                            client_id,
+                            &Response::AssetImported {
+                                asset_id: asset_uuid,
+                            },
+                        );
+                        assets::spawn_fingerprint_backfill(state);
+                        assets::broadcast_asset_updates(state);
+                        network.send(client_id, &Response::Failed { error: selection });
+                    } else {
+                        send_asset_import_failed(&network, client_id, asset_uuid, &error);
+                    }
+                }
             }
         }
         ArchivedRequest::BeginAssetUpload {
@@ -392,6 +406,7 @@ pub fn on_request_receive(
                     add_clip_from_asset(
                         project,
                         &loader_arc,
+                        asset_uuid,
                         &add_clip,
                         source,
                         &store,
@@ -414,7 +429,20 @@ pub fn on_request_receive(
                         network.notify_dirty();
                     }
                 }
-                Err(error) => send_asset_import_failed(&network, client_id, asset_uuid, &error),
+                Err(error) => {
+                    if let Some(selection) = selection_required(&error) {
+                        network.send(
+                            client_id,
+                            &Response::AssetImported {
+                                asset_id: asset_uuid,
+                            },
+                        );
+                        assets::broadcast_asset_updates(state);
+                        network.send(client_id, &Response::Failed { error: selection });
+                    } else {
+                        send_asset_import_failed(&network, client_id, asset_uuid, &error);
+                    }
+                }
             }
         }
         ArchivedRequest::Command { commands } => {
@@ -801,13 +829,16 @@ fn kind_order(store: &SettingsStore) -> Vec<String> {
 
 /// FileDropHandler で初期プロパティを生成し、アセットを指すクリップを追加する。
 ///
-/// kind が明示されていない場合は、素材をプローブして `accepts` 式で
-/// 判別します（ドロップ経路とアセットパネル経路はどちらもここを通るため、
-/// 判別は1箇所に集まります）。判別できない素材はエラーとして返し、
-/// 黙って別の kind にはしません。
+/// kind が明示されていない場合は、素材をプローブして `from_asset`
+/// ルールで判別します（ドロップ経路とアセットパネル経路はどちらもここを
+/// 通るため、判別は1箇所に集まります）。判別は追加しやすくするための
+/// デフォルトであり、どのルールにも当たらなければ失敗ではなく
+/// `ClipKindSelectionRequired` 例外（プロンプト分類）を返して、
+/// クライアントに kind を選ばせます。黙って別の kind にはしません。
 fn add_clip_from_asset(
     project: &mut Project,
     loader_arc: &Arc<RwLock<PluginLoader>>,
+    asset_id: AssetRef,
     add_clip: &AddClipFromAsset,
     source_path: &str,
     store: &SettingsStore,
@@ -821,8 +852,20 @@ fn add_clip_from_asset(
         Some(kind_id) => kind_id.clone(),
         None => {
             let facts = asset_facts(Path::new(source_path), media.as_ref());
-            let selection =
-                loader_guard.select_clip_kind(&facts, &kind_overrides(store), &kind_order(store))?;
+            let selection = loader_guard.select_clip_kind(
+                &facts,
+                &kind_overrides(store),
+                &kind_order(store),
+            )?;
+            let Some(selection) = selection else {
+                return Err(EsotereelError::ClipKindSelectionRequired {
+                    asset_id,
+                    path: source_path.to_string(),
+                    add_clip: add_clip.clone(),
+                    candidates: loader_guard.clip_kind_ids(),
+                }
+                .into());
+            };
             log::info!(
                 "clip kind for `{source_path}`: {} ({})",
                 selection.kind_id.full(),
@@ -872,6 +915,17 @@ fn add_clip_from_asset(
         None,
     )?;
     Ok(())
+}
+
+/// エラーが kind 選択プロンプトの例外なら、その例外を取り出します。
+/// 文字列へ潰さず型のままクライアントへ返すための判定です。
+fn selection_required(error: &anyhow::Error) -> Option<EsotereelError> {
+    match error.downcast_ref::<EsotereelError>() {
+        Some(selection @ EsotereelError::ClipKindSelectionRequired { .. }) => {
+            Some(selection.clone())
+        }
+        _ => None,
+    }
 }
 
 fn send_asset_import_failed(

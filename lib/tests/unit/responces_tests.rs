@@ -14,6 +14,23 @@ fn failed_response_round_trips_error_variants() {
         Response::Failed {
             error: EsotereelError::InvalidAssetId("not-a-uuid".to_string()),
         },
+        Response::Failed {
+            error: EsotereelError::ClipKindSelectionRequired {
+                asset_id,
+                path: "/tmp/song.mp3".to_string(),
+                add_clip: crate::requests::AddClipFromAsset {
+                    timeline_id: 1,
+                    layer_id: 2,
+                    position: 30,
+                    duration: 50,
+                    kind_id: None,
+                },
+                candidates: vec![
+                    crate::plugin::NamespacedID::parse("std:video").unwrap(),
+                    crate::plugin::NamespacedID::parse("std:image").unwrap(),
+                ],
+            },
+        },
     ];
 
     for response in responses {
@@ -31,6 +48,20 @@ fn failed_response_round_trips_error_variants() {
             Response::Failed {
                 error: EsotereelError::InvalidAssetId(id),
             } => assert_eq!(id, "not-a-uuid"),
+            Response::Failed {
+                error:
+                    EsotereelError::ClipKindSelectionRequired {
+                        asset_id: id,
+                        add_clip,
+                        candidates,
+                        ..
+                    },
+            } => {
+                assert_eq!(id, asset_id);
+                assert_eq!(add_clip.position, 30);
+                assert_eq!(candidates.len(), 2);
+                assert_eq!(candidates[0].full(), "std:video");
+            }
             _ => panic!("unexpected response variant"),
         }
     }
@@ -52,7 +83,10 @@ fn asset_imported_response_round_trips_asset_id() {
     assert_eq!(AssetRef::from_bytes(*archived_id), asset_id);
 
     let decoded: Response = archived.deserialize(&mut rkyv::Infallible).unwrap();
-    let Response::AssetImported { asset_id: decoded_id } = decoded else {
+    let Response::AssetImported {
+        asset_id: decoded_id,
+    } = decoded
+    else {
         panic!("unexpected response variant")
     };
     assert_eq!(decoded_id, asset_id);

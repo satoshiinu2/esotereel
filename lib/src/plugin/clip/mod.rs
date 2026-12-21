@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use crate::{plugin::NamespacedID, project::clip::ClipKind};
 
-pub mod accepts;
 pub mod component;
+pub mod from_asset;
 pub mod parse;
 
 /// 複数プラグインから合成した「どんな `ClipKind` が存在しうるか」の一覧です。
