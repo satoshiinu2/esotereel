@@ -221,10 +221,10 @@
 ## 11. エラーハンドリング
 
 ### 現状
-- `EsotereelError` と `EsotereelResult` が定義されている（`lib/src/util/result.rs`）。エラー種には Asset 系（`AssetNotFound` / `AssetAlreadyExists` / `UploadFailed` / `FileDropFailed`）も含まれる
+- `EsotereelError` と `EsotereelResult` が定義されている（`lib/src/util/result.rs`）。エラー種には Asset 系（`AssetNotFound` / `AssetAlreadyExists` / `AssetImportFailed`）も含まれる。操作失敗は `OperationFailed { operation, reason }` として操作種別と理由を型のまま保持し、扱い分類（`ErrorHandling` 5段階）を持つ。文字列しか残らない失敗は `Unclassified` に限る
 - ログ出力が実装されている。ログレベルは設定可能で、起動前設定と設定スキーマ（`core log.level` / `core log.filters`）があり、GUI の設定画面から扱える
 - GUIエラー表示は実装されている。バックグラウンドスレッドの非同期エラーを `ClientState` に溜め、FFI の `client_state_take_error` で取得・クリアする。C++ 側は `ClientState::takeAsyncError()` を MainWindow が QTimer 1秒間隔で回収し、`qWarning()` とステータスバー表示を行う（モーダルは出さない）
-- FFI境界では `FfiResult` / `FfiResultVoid` がエラーの原因チェーン込みで文字列化して返し、各 FFI 関数は `catch_unwind` でパニックもエラー化する。サーバーからの失敗通知は `Response::Failed` で届く
+- FFI境界では `FfiResult` / `FfiResultVoid` がエラー種別コードと扱い分類コードに加えて、表示用文字列（原因チェーン込み）を返し、各 FFI 関数は `catch_unwind` でパニックもエラー化する。サーバーからの失敗通知は `Response::Failed` で届く
 - リカバリーは部分的にある: ロック毒性の回復（`LockExt` / `MutexExt`）、コマンド拒否時の再同期（§9）、プラグイン読み込みの build-then-swap（失敗時に旧インデックス無傷）
 
 ### 不明点
