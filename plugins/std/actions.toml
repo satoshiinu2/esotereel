@@ -1,6 +1,7 @@
 [[actions]]
 id = "undo"
 label = "Undo"
+icon = ":/icons/lucide/undo-2.svg"
 tooltip = "Undo"
 action = "undo"
 script = "actions/undo.rhai"
@@ -10,6 +11,7 @@ default_key = "Ctrl+Z"
 [[actions]]
 id = "redo"
 label = "Redo"
+icon = ":/icons/lucide/redo-2.svg"
 tooltip = "Redo"
 action = "redo"
 script = "actions/redo.rhai"
@@ -19,6 +21,7 @@ default_key = "Ctrl+Shift+Z"
 [[actions]]
 id = "add_layer"
 label = "Add Layer"
+icon = ":/icons/lucide/layers.svg"
 action = "add_layer"
 script = "actions/add_layer.rhai"
 placements = ["timeline_toolbar", "timeline_context"]
@@ -26,6 +29,7 @@ placements = ["timeline_toolbar", "timeline_context"]
 [[actions]]
 id = "add_folder"
 label = "Add Folder"
+icon = ":/icons/lucide/folder-plus.svg"
 action = "add_folder"
 script = "actions/add_folder.rhai"
 placements = ["timeline_toolbar", "timeline_context"]
@@ -40,6 +44,7 @@ placements = ["timeline_context"]
 [[actions]]
 id = "clip_split"
 label = "Split"
+icon = ":/icons/lucide/scissors.svg"
 tooltip = "Split at playhead"
 action = "clip_split"
 script = "actions/clip_split.rhai"
@@ -65,6 +70,7 @@ default_key = "Ctrl+-"
 [[actions]]
 id = "toggle_playback"
 label = "Play/Pause"
+icon = ":/icons/lucide/play.svg"
 action = "toggle_playback"
 script = "actions/toggle_playback.rhai"
 placements = ["timeline_toolbar"]

@@ -2,6 +2,7 @@
 
 #include <QHBoxLayout>
 #include <QToolButton>
+#include <QString>
 #include <QWidget>
 #include <vector>
 
@@ -22,9 +23,15 @@ class ActionToolbarWidget : public QWidget {
     void loadActions(WindowGState &windowState, const QString &placement,
                      TimelineCanvasWidget &canvasTarget);
 
+  protected:
+    void changeEvent(QEvent *event) override;
+
   private:
+    void refreshIcons();
+
     QHBoxLayout *layout;
     std::vector<QToolButton *> currentButtons;
+    std::vector<QString> currentIconPaths;
 };
 
 } // namespace esotereel::window

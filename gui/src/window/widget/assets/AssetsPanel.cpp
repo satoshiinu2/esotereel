@@ -5,6 +5,7 @@
 #include "window/ActionHost.h"
 #include "window/MainWindow.h"
 #include "window/FlowLayout.h"
+#include "window/widget/TintedIcon.h"
 #include "window/widget/timeline/drop.h"
 
 #include <QContextMenuEvent>
@@ -160,31 +161,6 @@ QString sizeText(const std::optional<uint64_t> &size) {
         ++unit;
     } while (value >= 1024.0 && unit < std::size(units));
     return QStringLiteral("%1 %2").arg(value, 0, 'f', 1).arg(units[unit - 1]);
-}
-
-// 同梱 SVG（currentColor）をテーマ色で tint してアイコンにする。
-// Light / Dark のどちらでも palette の文字色で見える形。
-QIcon tintedIcon(const QString &resourcePath, const QPalette &palette) {
-    QFile file(resourcePath);
-    if (!file.open(QIODevice::ReadOnly)) {
-        qWarning() << "AssetsPanel: icon not found:" << resourcePath;
-        return QIcon();
-    }
-    const QString svg = QString::fromUtf8(file.readAll());
-    auto render = [&svg](const QColor &color) {
-        QString tinted = svg;
-        tinted.replace(QStringLiteral("currentColor"), color.name());
-        QSvgRenderer renderer(tinted.toUtf8());
-        QPixmap pixmap(32, 32);
-        pixmap.fill(Qt::transparent);
-        QPainter painter(&pixmap);
-        renderer.render(&painter);
-        return pixmap;
-    };
-    QIcon icon;
-    icon.addPixmap(render(palette.color(QPalette::Text)), QIcon::Normal);
-    icon.addPixmap(render(palette.color(QPalette::Disabled, QPalette::Text)), QIcon::Disabled);
-    return icon;
 }
 
 QString parentFolderOf(const QString &folder) {
