@@ -1303,25 +1303,33 @@ impl PluginLoader {
         self.component_registry.by_capability(capability)
     }
 
-
     /// 素材の事実からクリップ種別を判別します。
     ///
-    /// 各 kind の `accepts` 式を評価し、manifest 宣言の `score` で競ります。
-    /// 同点は設定上の並び順（`kind_order`）、次に登録順で決めます。
-    /// ユーザー上書き（式文字列 → kind ID 文字列）はその前に評価します。
-    /// 不一致・上書きの不備はエラーです。
+    /// 各 kind の `from_asset` ルールを評価し、当たったルールの
+    /// `weight` 最大値で競ります。同点は設定上の並び順（`kind_order`）、
+    /// 次に登録順で決めます。ユーザー上書き（式文字列 → kind ID 文字列）は
+    /// その前に評価します。どのルールにも当たらなければ `Ok(None)` で、
+    /// 呼び出し側がユーザーへ kind 選択を求めます。上書きの不備は
+    /// エラーです。
     pub fn select_clip_kind(
         &self,
-        facts: &crate::plugin::clip::accepts::AssetFacts,
+        facts: &crate::plugin::clip::from_asset::AssetFacts,
         overrides: &[(String, String)],
         kind_order: &[String],
-    ) -> anyhow::Result<crate::plugin::clip::accepts::KindSelection> {
-        crate::plugin::clip::accepts::select_clip_kind(
+    ) -> anyhow::Result<Option<crate::plugin::clip::from_asset::KindSelection>> {
+        crate::plugin::clip::from_asset::select_clip_kind(
             self.clip_kinds.iter(),
             facts,
             overrides,
             kind_order,
         )
+    }
+
+    /// 登録済み clip kind の ID を登録順で返します。判別に当たらなかった
+    /// ときのユーザー選択候補に使います（`from_asset` の有無で絞りません。
+    /// 判別はデフォルト補助であって kind の存在条件ではないためです）。
+    pub fn clip_kind_ids(&self) -> Vec<NamespacedID> {
+        self.clip_kinds.iter().map(|(id, _)| id.clone()).collect()
     }
 
     /// 全設定スキーマへのスライス参照を返します。

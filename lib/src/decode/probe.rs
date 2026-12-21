@@ -3,7 +3,7 @@
 //! ファイルドロップ時に、素材の寸法・長さをハンドラへ渡すために使います。
 //! デコードはせず、コンテナとストリームのヘッダだけを読みます。
 //!
-//! あわせて、クリップ種別の判別（`accepts` 式）に使う素材の事実
+//! あわせて、クリップ種別の判別（`from_asset` ルール）に使う素材の事実
 //! （mime・拡張子・`#`タグ）を組み立てます。タグの付け方はここが正です:
 //!
 //! - `#has-video-stream`: 表紙画像（attached_pic）と静止画ストリームを
@@ -21,7 +21,7 @@ use ffmpeg::codec::Id as CodecId;
 use ffmpeg::format::stream::Disposition;
 use ffmpeg::media::Type;
 
-use crate::plugin::clip::accepts::{AssetFacts, MediaTag};
+use crate::plugin::clip::from_asset::{AssetFacts, MediaTag};
 
 /// プローブで取得できたメディア情報です。
 /// 取れなかった項目は `None` です（画像の長さなど）。

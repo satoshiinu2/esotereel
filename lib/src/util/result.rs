@@ -13,6 +13,7 @@ use crate::{
         TimelineTick,
         ids::{AssetRef, ClipId, LayerFolderId, LayerId, ResourceId, TimelineId},
     },
+    requests::AddClipFromAsset,
     util::rkyv_with::UuidAsBytes,
 };
 
@@ -24,7 +25,7 @@ use crate::{
 // （AGENTS.md 第9条：パニックの使用制限）。
 
 // TODO: cow
-#[derive(Archive, Deserialize, Serialize, Debug, thiserror::Error)]
+#[derive(Archive, Deserialize, Serialize, Debug, Clone, thiserror::Error)]
 #[archive_attr(derive(CheckBytes))]
 pub enum EsotereelError {
     NullPointer(String),
@@ -53,6 +54,62 @@ pub enum EsotereelError {
     LayerFolderNotFound(LayerFolderId),
     CommandFailed(String),
     InvalidAssetId(String),
+    /// 素材判別（`from_asset`）のどのルールにも当たらなかったため、
+    /// ユーザーに kind を選んでもらう必要がある、という例外です。
+    /// 失敗ではなくプロンプト分類（`ErrorHandling::Prompt`）で、
+    /// クライアントは候補から選ばせ、明示指定で追加を再送します。
+    /// `add_clip` は再送に必要な文脈（タイムライン・レイヤー・位置）を
+    /// そのまま保持します。候補は登録済み全 kind です（判別は
+    /// デフォルト補助であり、`from_asset` の有無で候補を絞りません）。
+    ClipKindSelectionRequired {
+        #[with(UuidAsBytes)]
+        asset_id: AssetRef,
+        path: String,
+        add_clip: AddClipFromAsset,
+        candidates: Vec<NamespacedID>,
+    },
+}
+
+/// エラーをユーザーへどう扱わせるかの分類です（5段階）。
+///
+/// 深刻さの順ではなく「次に何が起きるか」で分けます。下へ行くほど
+/// 影響範囲が広くなります。
+///
+/// 1. `StatusBar`: 操作は失敗したが、ユーザーの入力なしに先へ進める。
+///    下部（ステータスバー）に表示するだけ。
+/// 2. `Prompt`: ユーザーの選択・入力で回復できる。プロンプトを出し、
+///    選んだ内容で操作をやり直す。回復に必要な文脈はエラー側が持つ。
+/// 3. `Resync`: サーバーとの不整合。再同期で取り返せる
+///    （既存経路では `Response::CommandRejected` が現在値を送り、
+///    クライアントがローカル状態を合わせ直す形がこれに当たる）。
+/// 4. `EndSession`: 再同期でも取り返せない不整合など、セッション
+///    （接続・プロジェクト）を終了する。アプリ全体の終了とは限らない。
+///    ほとんど起きない想定。
+/// 5. `EndClient`: クライアント自体を終了する最下段。GUI 起動失敗など、
+///    プロセスが続行できない場面。
+///
+/// 現状、プロトコル（`Response::Failed`）で届くエラーは原則
+/// `StatusBar` で、`Prompt` は `ClipKindSelectionRequired` のみです。
+/// `Resync` は `CommandRejected` 応答として別経路で表現されており、
+/// `EndSession` / `EndClient` はプロトコル上はまだ表現されていません
+/// （`EndClient` 相当は GUI の `main` がローカルに処理しています）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorHandling {
+    StatusBar,
+    Prompt,
+    Resync,
+    EndSession,
+    EndClient,
+}
+
+impl EsotereelError {
+    /// このエラーの扱い分類です。
+    pub fn handling(&self) -> ErrorHandling {
+        match self {
+            EsotereelError::ClipKindSelectionRequired { .. } => ErrorHandling::Prompt,
+            _ => ErrorHandling::StatusBar,
+        }
+    }
 }
 
 impl fmt::Display for EsotereelError {
@@ -86,6 +143,9 @@ impl fmt::Display for EsotereelError {
             }
             EsotereelError::CommandFailed(message) => write!(f, "Command failed: {message}"),
             EsotereelError::InvalidAssetId(id) => write!(f, "Invalid asset id '{}'", id),
+            EsotereelError::ClipKindSelectionRequired { path, .. } => {
+                write!(f, "no clip kind matched asset `{path}`; selection required")
+            }
         }
     }
 }

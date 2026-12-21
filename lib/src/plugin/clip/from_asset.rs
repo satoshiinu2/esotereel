@@ -1,8 +1,9 @@
-//! クリップ種別の素材判別式（`accepts`）です。
+//! 素材からクリップを追加するときの kind 判別（`from_asset`）です。
 //!
-//! kind は manifest（`clips/*.toml`）の `accepts` に、どの素材を受け付けるかを
-//! 式の列で宣言します。各要素が1つの式で、要素同士は OR です。式の中では
-//! `AND` / `OR` / `NOT` / 括弧の軽い条件分岐が書けます。
+//! kind は manifest（`clips/*.toml`）の `[[kinds.from_asset]]` に、素材から
+//! 追加されるときの条件を複数ルール宣言できます。各ルールの `when` の各要素が
+//! 1つの式で、要素同士は OR です。式の中では `AND` / `OR` / `NOT` / 括弧が
+//! 書けます。
 //!
 //! 原子は3種類で、書き方で区別します。
 //!
@@ -10,12 +11,14 @@
 //! - 拡張子: `.png`
 //! - probe 由来タグ: `#animated`、`#has-video-stream`、`#has-audio-stream`
 //!
-//! 複数の kind が同時に真になった場合は、manifest（`clips/*.toml`）に
-//! 宣言された `score`（省略時 0）の大きい方が勝ちます。スコアはファイル
-//! 定義だけで決まり、原子の種類による重み付けはしません。同点は設定
-//! `core:media.kind_order` の並び順（前に書いた方が優先、設定に無い kind
-//! は後ろ）、さらに同点なら登録順で決めます。どの kind も真にならない
-//! 素材はエラーとして可視化します。
+//! これは追加しやすくするためのデフォルト判別であって、kind の存在条件では
+//! ありません。`from_asset` を書いていない kind も存在でき、明示指定や
+//! ユーザー選択では選べます。当たったルールがある kind 同士では、kind ごとに
+//! 当たったルールの `weight`（省略時 0）の最大値を比べ、大きい方が勝ちます。
+//! 原子の種類による重み付けはしません。同点は設定 `core:media.kind_order` の
+//! 並び順（前に書いた方が優先、設定に無い kind は後ろ）、さらに同点なら
+//! 登録順で決めます。どのルールにも当たらない場合はエラーではなく
+//! `None` を返し、呼び出し側がユーザーへ kind 選択を求めます。
 //!
 //! タグの語彙は core（このモジュール）が決めます。未知のタグはパース時点で
 //! エラーにし、typo が「常に偽」として黙殺されるのを防ぎます。
@@ -147,12 +150,12 @@ impl Atom {
 /// 式が真になったときの一致情報です。当たった原子の記録だけを持ち、
 /// 勝者決定には使いません（スコアは manifest 宣言、並びは設定と登録順）。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AcceptMatch {
+pub struct FromAssetMatch {
     /// 当たった正の原子の表記（選択理由の表示用）。
     pub matched_atoms: Vec<String>,
 }
 
-impl AcceptMatch {
+impl FromAssetMatch {
     fn zero() -> Self {
         Self {
             matched_atoms: Vec::new(),
@@ -165,7 +168,7 @@ impl AcceptMatch {
         }
     }
 
-    fn combine(mut self, other: AcceptMatch) -> Self {
+    fn combine(mut self, other: FromAssetMatch) -> Self {
         self.matched_atoms.extend(other.matched_atoms);
         self
     }
@@ -173,7 +176,7 @@ impl AcceptMatch {
 
 /// パース済みの判別式です。元の文字列は理由表示のために保持します。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AcceptExpr {
+pub struct FromAssetExpr {
     source: String,
     node: Node,
 }
@@ -186,7 +189,7 @@ enum Node {
     Or(Box<Node>, Box<Node>),
 }
 
-impl AcceptExpr {
+impl FromAssetExpr {
     /// 式文字列をパースします。未知の `#`タグや不正な原子はエラーです。
     pub fn parse(source: &str) -> anyhow::Result<Self> {
         let tokens = tokenize(source)?;
@@ -197,7 +200,7 @@ impl AcceptExpr {
         };
         let node = parser.parse_or()?;
         if parser.position != tokens.len() {
-            anyhow::bail!("unexpected trailing input in accepts expression `{source}`");
+            anyhow::bail!("unexpected trailing input in from_asset expression `{source}`");
         }
         Ok(Self {
             source: source.to_string(),
@@ -211,17 +214,17 @@ impl AcceptExpr {
     }
 
     /// 事実に対して式を評価します。真なら一致情報、偽なら `None` です。
-    pub fn evaluate(&self, facts: &AssetFacts) -> Option<AcceptMatch> {
+    pub fn evaluate(&self, facts: &AssetFacts) -> Option<FromAssetMatch> {
         self.node.evaluate(facts)
     }
 }
 
 impl Node {
-    fn evaluate(&self, facts: &AssetFacts) -> Option<AcceptMatch> {
+    fn evaluate(&self, facts: &AssetFacts) -> Option<FromAssetMatch> {
         match self {
-            Node::Atom(atom) => atom.matches(facts).then(|| AcceptMatch::of_atom(atom)),
+            Node::Atom(atom) => atom.matches(facts).then(|| FromAssetMatch::of_atom(atom)),
             // NOT は当たった原子を残さない（理由表示は正の一致だけ）。
-            Node::Not(inner) => inner.evaluate(facts).is_none().then(AcceptMatch::zero),
+            Node::Not(inner) => inner.evaluate(facts).is_none().then(FromAssetMatch::zero),
             Node::And(left, right) => {
                 let left_match = left.evaluate(facts)?;
                 let right_match = right.evaluate(facts)?;
@@ -276,7 +279,7 @@ fn tokenize(source: &str) -> anyhow::Result<Vec<Token>> {
         }
     }
     if tokens.is_empty() {
-        anyhow::bail!("empty accepts expression");
+        anyhow::bail!("empty from_asset expression");
     }
     Ok(tokens)
 }
@@ -303,7 +306,7 @@ fn parse_atom(word: &str, source: &str) -> anyhow::Result<Atom> {
                 .collect::<Vec<_>>()
                 .join(", ");
             anyhow::anyhow!(
-                "unknown tag `#{tag_name}` in accepts expression `{source}` (known tags: {known})"
+                "unknown tag `#{tag_name}` in from_asset expression `{source}` (known tags: {known})"
             )
         });
     }
@@ -314,7 +317,7 @@ fn parse_atom(word: &str, source: &str) -> anyhow::Result<Atom> {
                 .chars()
                 .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
         {
-            anyhow::bail!("invalid extension atom `{word}` in accepts expression `{source}`");
+            anyhow::bail!("invalid extension atom `{word}` in from_asset expression `{source}`");
         }
         return Ok(Atom::Extension(extension));
     }
@@ -328,18 +331,18 @@ fn parse_atom(word: &str, source: &str) -> anyhow::Result<Atom> {
                     .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '.' | '_' | '+'))
         };
         if !valid_token(&kind) {
-            anyhow::bail!("invalid mime atom `{word}` in accepts expression `{source}`");
+            anyhow::bail!("invalid mime atom `{word}` in from_asset expression `{source}`");
         }
         if subtype == "*" {
             return Ok(Atom::MimeWildcard(kind));
         }
         if !valid_token(&subtype) {
-            anyhow::bail!("invalid mime atom `{word}` in accepts expression `{source}`");
+            anyhow::bail!("invalid mime atom `{word}` in from_asset expression `{source}`");
         }
         return Ok(Atom::MimeExact(format!("{kind}/{subtype}")));
     }
     anyhow::bail!(
-        "invalid atom `{word}` in accepts expression `{source}`: expected a mime (`image/png`, `image/*`), an extension (`.png`) or a tag (`#animated`)"
+        "invalid atom `{word}` in from_asset expression `{source}`: expected a mime (`image/png`, `image/*`), an extension (`.png`) or a tag (`#animated`)"
     )
 }
 
@@ -385,7 +388,7 @@ impl Parser<'_> {
                 let node = self.parse_or()?;
                 if self.peek() != Some(&Token::CloseParen) {
                     anyhow::bail!(
-                        "missing closing parenthesis in accepts expression `{}`",
+                        "missing closing parenthesis in from_asset expression `{}`",
                         self.source
                     );
                 }
@@ -398,18 +401,27 @@ impl Parser<'_> {
                 Ok(Node::Atom(atom))
             }
             _ => anyhow::bail!(
-                "expected an atom, NOT or `(` in accepts expression `{}`",
+                "expected an atom, NOT or `(` in from_asset expression `{}`",
                 self.source
             ),
         }
     }
 }
 
+/// `[[kinds.from_asset]]` 1ルール分の宣言です。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FromAssetRule {
+    /// 素材の事実に対する条件式の列（要素同士は OR）。
+    pub when: Vec<FromAssetExpr>,
+    /// このルールが当たったときの重み（manifest 省略時は 0）。
+    pub weight: i64,
+}
+
 /// kind 選択の結果です。選択理由をログ等に出せるよう保持します。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KindSelection {
     pub kind_id: NamespacedID,
-    /// 人間向けの選択理由（例: `matched #animated in accepts of std:video`）。
+    /// 人間向けの選択理由（例: `matched #animated in from_asset of std:video`）。
     pub reason: String,
 }
 
@@ -417,17 +429,19 @@ pub struct KindSelection {
 ///
 /// ユーザー上書き（式文字列 → kind ID 文字列の列）を先に評価し、当たれば
 /// 確定します。複数の上書きが当たった場合は、対象 kind の `kind_order`
-/// 順、次に上書き列の順で決めます。上書きが無ければ各 kind の `accepts`
-/// を評価し、宣言 `score` が最大の kind を選びます。同点は `kind_order`
-/// の並び順（前に書いた方が優先、設定に無い kind は後ろ）、さらに同点
-/// なら登録順（`kinds` の順）で決めます。どの kind も受け付けない素材と
-/// 上書きの不備（未知の kind・不正な式）はエラーです。
+/// 順、次に上書き列の順で決めます。上書きが無ければ各 kind の
+/// `from_asset` ルールを評価し、kind ごとに当たったルールの `weight`
+/// 最大値を比べて選びます。同点は `kind_order` の並び順（前に書いた方が
+/// 優先、設定に無い kind は後ろ）、さらに同点なら登録順（`kinds` の順）で
+/// 決めます。どのルールにも当たらなければ `Ok(None)` です（呼び出し側が
+/// ユーザーへ選択を求める）。上書きの不備（未知の kind・不正な式）は
+/// エラーです。
 pub fn select_clip_kind<'a>(
     kinds: impl Iterator<Item = (&'a NamespacedID, &'a ClipKind)>,
     facts: &AssetFacts,
     overrides: &[(String, String)],
     kind_order: &[String],
-) -> anyhow::Result<KindSelection> {
+) -> anyhow::Result<Option<KindSelection>> {
     let kinds: Vec<(&NamespacedID, &ClipKind)> = kinds.collect();
     let rank = |kind_id: &NamespacedID| {
         kind_order
@@ -437,9 +451,9 @@ pub fn select_clip_kind<'a>(
     };
 
     if !overrides.is_empty() {
-        let mut hits: Vec<(usize, AcceptMatch, NamespacedID, String)> = Vec::new();
+        let mut hits: Vec<(usize, FromAssetMatch, NamespacedID, String)> = Vec::new();
         for (index, (source, kind_id_text)) in overrides.iter().enumerate() {
-            let expr = AcceptExpr::parse(source)
+            let expr = FromAssetExpr::parse(source)
                 .map_err(|error| anyhow::anyhow!("invalid kind override expression: {error:#}"))?;
             let kind_id = NamespacedID::parse(kind_id_text).map_err(|error| {
                 anyhow::anyhow!(
@@ -457,47 +471,58 @@ pub fn select_clip_kind<'a>(
         }
         hits.sort_by_key(|(index, _, kind_id, _)| (rank(kind_id), *index));
         if let Some((_, matched, kind_id, source)) = hits.into_iter().next() {
-            return Ok(KindSelection {
+            return Ok(Some(KindSelection {
                 reason: format!(
                     "user override `{source}` matched [{}] for asset ({})",
                     matched.matched_atoms.join(", "),
                     facts.describe()
                 ),
                 kind_id,
-            });
+            }));
         }
     }
 
-    let mut candidates: Vec<(usize, AcceptMatch, &NamespacedID, &ClipKind, &str)> = Vec::new();
+    // kind ごとに、当たったルールの中で weight 最大のものを代表にする。
+    let mut candidates: Vec<(usize, i64, FromAssetMatch, &NamespacedID, &str)> = Vec::new();
     for (index, (kind_id, kind)) in kinds.iter().enumerate() {
-        for expr in &kind.accepts {
-            if let Some(matched) = expr.evaluate(facts) {
-                candidates.push((index, matched, kind_id, kind, expr.source()));
-                break;
+        let mut best: Option<(i64, FromAssetMatch, &str)> = None;
+        for rule in &kind.from_asset {
+            for expr in &rule.when {
+                if let Some(matched) = expr.evaluate(facts) {
+                    if best
+                        .as_ref()
+                        .is_none_or(|(weight, _, _)| rule.weight > *weight)
+                    {
+                        best = Some((rule.weight, matched, expr.source()));
+                    }
+                    break;
+                }
             }
+        }
+        if let Some((weight, matched, source)) = best {
+            candidates.push((index, weight, matched, kind_id, source));
         }
     }
     candidates.sort_by(|a, b| {
-        b.3.score
-            .cmp(&a.3.score)
-            .then_with(|| rank(a.2).cmp(&rank(b.2)))
+        b.1.cmp(&a.1)
+            .then_with(|| rank(a.3).cmp(&rank(b.3)))
             .then_with(|| a.0.cmp(&b.0))
     });
-    let Some((_, matched, kind_id, kind, source)) = candidates.into_iter().next() else {
-        anyhow::bail!("no clip kind accepts asset ({})", facts.describe());
+    let Some((_, weight, matched, kind_id, source)) = candidates.into_iter().next() else {
+        return Ok(None);
     };
-    Ok(KindSelection {
+    Ok(Some(KindSelection {
         reason: format!(
-            "matched [{}] in accepts `{source}` of {} (score {}) for asset ({})",
+            "matched [{}] in from_asset `{source}` of {} (weight {}) for asset ({})",
             matched.matched_atoms.join(", "),
             kind_id.full(),
-            kind.score,
+            weight,
             facts.describe()
         ),
         kind_id: kind_id.clone(),
-    })
+    }))
 }
 
 #[cfg(test)]
-#[path = "../../../tests/unit/plugin/clip/accepts_tests.rs"]
+#[path = "../../../tests/unit/plugin/clip/from_asset_tests.rs"]
 mod tests;

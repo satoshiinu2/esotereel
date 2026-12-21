@@ -3,23 +3,36 @@ use anyhow::Context;
 use crate::{
     plugin::{
         NamespacedID,
-        clip::{accepts::AcceptExpr, component::resolve_namespaced},
+        clip::{
+            component::resolve_namespaced,
+            from_asset::{FromAssetExpr, FromAssetRule},
+        },
     },
     project::clip::ClipKind,
 };
 
 #[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ClipKindRaw {
     id: String,
     render_script: String,
     #[serde(default)]
     tags: Vec<String>,
     #[serde(default)]
-    accepts: Vec<String>,
-    #[serde(default)]
-    score: i64,
-    #[serde(default)]
     components: Vec<String>,
+    /// 素材から追加されるときのデフォルト判別ルール。任意宣言で、
+    /// 無い kind も明示指定・ユーザー選択では使えます。
+    #[serde(default)]
+    from_asset: Vec<FromAssetRuleRaw>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FromAssetRuleRaw {
+    #[serde(default)]
+    when: Vec<String>,
+    #[serde(default)]
+    weight: i64,
 }
 
 #[derive(Debug, serde::Deserialize, Default)]
@@ -63,17 +76,23 @@ impl ClipKind {
                     )
                 })?);
             }
-            let mut accepts = Vec::new();
-            for source in &raw.accepts {
-                accepts.push(AcceptExpr::parse(source).with_context(|| {
-                    format!("invalid accepts expression in clip kind `{}`", id.full())
-                })?);
+            let mut from_asset = Vec::new();
+            for rule in &raw.from_asset {
+                let mut when = Vec::new();
+                for source in &rule.when {
+                    when.push(FromAssetExpr::parse(source).with_context(|| {
+                        format!("invalid from_asset expression in clip kind `{}`", id.full())
+                    })?);
+                }
+                from_asset.push(FromAssetRule {
+                    when,
+                    weight: rule.weight,
+                });
             }
             let kind = ClipKind {
                 render_script: raw.render_script,
                 tags: raw.tags.into_iter().collect(),
-                accepts,
-                score: raw.score,
+                from_asset,
                 components,
             };
             if kinds.iter().any(|(existing, _)| existing == &id) {

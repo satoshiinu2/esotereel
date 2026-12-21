@@ -51,6 +51,7 @@ fn add_asset_clip(name: &str, bytes: &[u8]) -> anyhow::Result<(Project, Timeline
     let result = add_clip_from_asset(
         &mut project,
         &std_loader(),
+        esotereel_lib::project::ids::AssetRef::new_v4(),
         &add_clip,
         path.to_str().unwrap(),
         &SettingsStore::new(),
@@ -68,8 +69,7 @@ fn dropped_png_becomes_image_clip_with_default_duration() {
     // 静止画は既定長 10 秒（60tps で 600 tick）。
     assert_eq!(clip.duration, 600);
     // image コンポーネントは source_offset を持たない。
-    let media_key =
-        esotereel_lib::plugin::property::PropertyKey::parse("std:image#media").unwrap();
+    let media_key = esotereel_lib::plugin::property::PropertyKey::parse("std:image#media").unwrap();
     let Some(ClipBindingValue::Static(FieldValue::Map(media))) = clip.properties.get(&media_key)
     else {
         panic!("image clip must have std:image#media properties");
@@ -80,18 +80,34 @@ fn dropped_png_becomes_image_clip_with_default_duration() {
 
 #[test]
 fn dropped_animated_gif_becomes_video_clip() {
-    let (project, timeline_id) =
-        add_asset_clip("anim.gif", &hex_bytes(ANIMATED_GIF_HEX)).unwrap();
+    let (project, timeline_id) = add_asset_clip("anim.gif", &hex_bytes(ANIMATED_GIF_HEX)).unwrap();
     let timeline = project.timeline_ref(timeline_id).unwrap();
     let (_, clip) = timeline.iter_clips().next().unwrap();
     assert_eq!(clip.kind_id.full(), "std:video");
 }
 
 #[test]
-fn dropped_unknown_file_is_an_error_not_a_fallback_kind() {
+fn dropped_unknown_file_requires_kind_selection_not_a_fallback_kind() {
+    // 判別に当たらなければ失敗ではなく、プロンプト分類の例外で
+    // 候補（登録済み全 kind）と再送文脈を返す。黙って別の kind にはしない。
     let error = add_asset_clip("doc.pdf", b"%PDF-1.4 not a real pdf").unwrap_err();
-    assert!(
-        error.to_string().contains("no clip kind accepts"),
-        "{error}"
+    let selection = error
+        .downcast_ref::<EsotereelError>()
+        .expect("selection exception must keep its type");
+    assert_eq!(
+        selection.handling(),
+        esotereel_lib::util::result::ErrorHandling::Prompt
     );
+    let EsotereelError::ClipKindSelectionRequired {
+        add_clip,
+        candidates,
+        ..
+    } = selection
+    else {
+        panic!("expected ClipKindSelectionRequired, got {selection:?}");
+    };
+    assert_eq!(add_clip.position, 0);
+    let candidate_ids: Vec<&str> = candidates.iter().map(|id| id.full()).collect();
+    assert!(candidate_ids.contains(&"std:video"), "{candidate_ids:?}");
+    assert!(candidate_ids.contains(&"std:image"), "{candidate_ids:?}");
 }
