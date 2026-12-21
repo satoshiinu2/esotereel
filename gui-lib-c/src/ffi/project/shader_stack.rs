@@ -65,7 +65,7 @@ impl CShaderStackEntry {
     fn unwrap_ffi(&self) -> anyhow::Result<ShaderStackEntry> {
         let properties = match self.properties.unwrap_ffi()? {
             FieldValue::Map(values) => values.into_iter().collect::<HashMap<_, _>>(),
-            _ => anyhow::bail!("shader stack entry properties must be a map"),
+            _ => anyhow::bail!(EsotereelError::InvalidInput("shader stack entry properties must be a map".to_string())),
         };
         Ok(ShaderStackEntry {
             shader_id: self.shader_id.unwrap_ffi()?,

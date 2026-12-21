@@ -293,7 +293,7 @@ impl CFieldValue {
 
                     if map.ptr.is_null() {
                         if map.len != 0 {
-                            anyhow::bail!("CFieldValue map has null pointer with non-zero length")
+                            anyhow::bail!(EsotereelError::NullPointer("field value map".to_string()))
                         }
 
                         return Ok(FieldValue::Map(Default::default()));
