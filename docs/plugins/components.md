@@ -214,10 +214,17 @@ capability はコンポーネント側で宣言するのが基本で、本体は
 ```toml
 [[kinds]]
 id = "video"
-components = ["media", "transform", "video"]
 render_script = "render_clip_video"
 tags = ["media"]
-accepts = ["video/*", "#animated", "#has-video-stream"]
+components = ["media", "transform", "video"]
+
+[[kinds.from_asset]]
+when = ["video/*", "#has-video-stream"]
+weight = 1
+
+[[kinds.from_asset]]
+when = ["#animated"]
+weight = 2
 ```
 
 | フィールド | 型 | 必須 | 説明 |
@@ -226,28 +233,50 @@ accepts = ["video/*", "#animated", "#has-video-stream"]
 | `components` | 文字列の配列 | ― | この種別を構成するコンポーネントの ID 列（第 4 節）。宣言順に実行され、プロパティは全コンポーネント分が合成されます。省略時は空で、その種別には描画もプロパティも提供されません |
 | `render_script` | 文字列 | ○ | スクリプト名を保持するフィールド（下記の注意を参照） |
 | `tags` | 文字列の配列 | ― | 種別の分類タグ。省略時は空 |
-| `accepts` | 文字列の配列 | ― | どの素材を受け付けるかの判別式（下記）。省略時は空で、素材からは選ばれません |
-| `score` | 整数 | ― | 判別の優先スコア。複数の kind が素材を受け付けたとき大きい方が勝ちます。省略時は 0 |
+| `[[kinds.from_asset]]` | テーブル配列 | ― | 素材から追加されるときのデフォルト判別ルール（下記）。複数書けます。省略した kind も存在でき、明示指定やユーザー選択では使えます |
 
-### 素材判別（`accepts`）
+`[[kinds.from_asset]]` の各ルール:
 
-ファイルドロップやアセットパネルからクリップを追加するとき、サーバーが素材を判別して種別を決めます。各 kind の `accepts` の各要素が1つの式で、要素同士は OR です。式の中では `AND` / `OR` / `NOT` / 括弧が書けます。原子は3種類です。
+| フィールド | 型 | 必須 | 説明 |
+|------------|------|------|------|
+| `when` | 文字列の配列 | ― | 素材の事実に対する条件式の列。要素同士は OR です。省略時は空で、そのルールは当たりません |
+| `weight` | 整数 | ― | このルールが当たったときの重み。省略時は 0 |
+
+### 素材判別（`from_asset`）
+
+ファイルドロップやアセットパネルからクリップを追加するとき、サーバーが素材を判別して種別を決めます。これは追加しやすくするためのデフォルト判別であって、kind の存在条件ではありません。`from_asset` を書いていない kind も普通に存在でき、明示指定やユーザー選択では選べます。
+
+各ルールの `when` の各要素が1つの式で、要素同士は OR です。式の中では `AND` / `OR` / `NOT` / 括弧が書けます。原子は3種類です。
 
 - mime: `video/*`、`image/gif`（判定はマジックバイト優先、次に拡張子表）
 - 拡張子: `.png`
 - probe 由来タグ: `#animated`（複数フレーム）、`#has-video-stream`（表紙画像と静止画を除く映像ストリーム）、`#has-audio-stream`
 
-タグの語彙は本体が決めており、未知のタグは読み込み時にエラーになります。複数の kind が同時に真になった場合は、各 kind が manifest に宣言した `score`（省略時 0）の大きい方が勝ちます。スコアはファイル定義だけで決まり、原子の種類（mime・タグ・拡張子）による重み付けはありません。同点は設定 `core:media.kind_order` の並び順（kind ID の配列で、前に書いた方が優先。設定に無い kind は後ろ）、さらに同点なら登録順（ファイル名順、ファイル内は宣言順）で決まります。どの kind も受け付けない素材はエラーになり、黙って別の kind にはなりません。選択理由はサーバーログに出ます。
+タグの語彙は本体が決めており、未知のタグは読み込み時にエラーになります。複数の kind のルールが同時に当たった場合は、kind ごとに当たったルールの `weight`（省略時 0）の最大値を比べ、大きい方が勝ちます。重みはファイル定義だけで決まり、原子の種類（mime・タグ・拡張子）による重み付けはありません。同点は設定 `core:media.kind_order` の並び順（kind ID の配列で、前に書いた方が優先。設定に無い kind は後ろ）、さらに同点なら登録順（ファイル名順、ファイル内は宣言順）で決まります。選択理由はサーバーログに出ます。
+
+どのルールにも当たらない素材は、エラーで終わらせず、GUI がプロンプトで kind を選ばせます。候補は登録済みの全 kind で（`from_asset` の有無では絞りません）、選んだ kind の明示指定で追加を再送します。キャンセルすれば何も追加されません。黙って別の kind にはなりません。
 
 ```toml
-# std の例
-accepts = ["video/*", "#animated", "#has-video-stream"]   # std:video
-score = 1   # アニメ GIF 等は image/* と #animated の両方に当たるため video を優先
-accepts = ["image/*", ".png", ".jpg"]                      # std:image（score 省略 = 0）
-accepts = ["audio/*", "#has-audio-stream AND (NOT #has-video-stream)"]  # 音声 kind の例
+# std:video（アニメ GIF 等は image/* と #animated の両方に当たるため、
+# #animated ルールの weight を高くして video を優先する）
+[[kinds.from_asset]]
+when = ["video/*", "#has-video-stream"]
+weight = 1
+
+[[kinds.from_asset]]
+when = ["#animated"]
+weight = 2
+
+# std:image（weight 省略 = 0）
+[[kinds.from_asset]]
+when = ["image/*", ".png", ".jpg"]
+
+# 音声 kind の例
+[[kinds.from_asset]]
+when = ["audio/*", "#has-audio-stream AND (NOT #has-video-stream)"]
 ```
 
-ユーザーは設定 `core:media.kind_overrides`（式 → kind ID の表）で判別を上書きできます。上書きは `score` 競合の前に評価され、当たれば確定します。複数の上書きが当たった場合は `core:media.kind_order` の順、次に上書きの順で決まります。設定ダイアログでは表型は読み取り専用のため、当面は `settings.toml` に手書きします。
+ユーザーは設定 `core:media.kind_overrides`（式 → kind ID の表）で判別を上書きできます。上書きは `weight` 競合の前に評価され、当たれば確定します。複数の上書きが当たった場合は `core:media.kind_order` の順、次に上書きの順で決まります。設定ダイアログでは表型は読み取り専用のため、当面は `settings.toml` に手書きします。
 
 ```toml
 "core:media.kind_overrides" = { "image/gif AND #animated" = "std:image" }
