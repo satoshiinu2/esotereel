@@ -28,10 +28,15 @@ fn main() {
     )
     .expect("failed to create header directory");
 
+    // cbindgen は --output を無条件に書き直すため、一時ファイルへ出して
+    // 後処理後の内容が既存ヘッダと同じなら書き込まない。
+    // FFI の表面が変わらない変更で、ヘッダを include する C++ 側が
+    // mtime 更新だけで再コンパイルされるのを防ぐ。
+    let tmp_header_path = header_path.with_extension("h.tmp");
     let status = Command::new("cbindgen")
         .args(["--config", "cbindgen.toml", "--crate", "esotereel_gui_lib_c"])
         .arg("--output")
-        .arg(&header_path)
+        .arg(&tmp_header_path)
         .status()
         .expect("Failed to run cbindgen");
 
@@ -40,11 +45,22 @@ fn main() {
     }
 
     // 🫩
-    fix_header_file(&header_path);
+    let header = fix_header_file(&tmp_header_path);
+    let _ = std::fs::remove_file(&tmp_header_path);
+    write_if_different(&header_path, &header);
+}
+
+/// 内容が既存ファイルと同じなら書き込まない（mtime を進めない）。
+fn write_if_different(path: &Path, contents: &str) {
+    if std::fs::read_to_string(path).is_ok_and(|existing| existing == contents) {
+        return;
+    }
+    std::fs::write(path, contents)
+        .unwrap_or_else(|e| panic!("failed to write {}: {e}", path.display()));
 }
 
 /// C++ヘッダーファイルの後処理：前方宣言を追加
-fn fix_header_file(header_path: &Path) {
+fn fix_header_file(header_path: &Path) -> String {
     let mut header =
         std::fs::read_to_string(header_path).expect("failed to read generated header");
 
@@ -132,7 +148,7 @@ fn fix_header_file(header_path: &Path) {
 
     header.insert_str(pos, "struct CFieldValue;\nstruct CFieldValueMapEntry;\n\n");
 
-    std::fs::write(header_path, header).expect("failed to write generated header");
+    header
 }
 fn generate_result_types(out_dir: &Path) {
     let mut out = String::new();
@@ -164,7 +180,7 @@ fn generate_result_types(out_dir: &Path) {
         .unwrap();
     }
 
-    std::fs::write(out_dir.join("result.rs"), out).expect("failed to write result.rs");
+    write_if_different(&out_dir.join("result.rs"), &out);
 }
 
 fn generate_result_option_types(out_dir: &Path) {
@@ -193,7 +209,7 @@ fn generate_result_option_types(out_dir: &Path) {
         ).unwrap();
     }
 
-    std::fs::write(out_dir.join("result_option.rs"), out).unwrap();
+    write_if_different(&out_dir.join("result_option.rs"), &out);
 }
 
 fn generate_option_types(out_dir: &Path) {
@@ -222,7 +238,7 @@ fn generate_option_types(out_dir: &Path) {
         .unwrap();
     }
 
-    std::fs::write(out_dir.join("option.rs"), out).expect("failed to write option.rs");
+    write_if_different(&out_dir.join("option.rs"), &out);
 }
 
 fn generate_array_types(out_dir: &Path) {
@@ -255,5 +271,5 @@ fn generate_array_types(out_dir: &Path) {
         .unwrap();
     }
 
-    std::fs::write(out_dir.join("array.rs"), out).expect("failed to write array.rs");
+    write_if_different(&out_dir.join("array.rs"), &out);
 }
