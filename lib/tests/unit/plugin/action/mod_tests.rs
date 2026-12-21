@@ -50,14 +50,25 @@ script = "actions/x.rhai"
 placements = ["nowhere"]
 
 [[actions]]
+id = "key_only"
+label = "Key only"
+action = "x"
+script = "actions/x.rhai"
+placements = []
+default_key = "Ctrl+K"
+
+[[actions]]
 id = "no_script"
 label = "No script"
 action = "x"
 placements = ["timeline_toolbar"]
 "#;
     let parsed = ActionSpec::parse_toml(text, "std").unwrap();
-    assert_eq!(parsed.actions.len(), 1);
+    assert_eq!(parsed.actions.len(), 2);
     assert_eq!(parsed.actions[0].id.full(), "std:ok");
+    // 空 placements はキー割り当て専用として有効。
+    assert_eq!(parsed.actions[1].id.full(), "std:key_only");
+    assert!(parsed.actions[1].placements.is_empty());
     assert_eq!(parsed.errors.len(), 3, "{:?}", parsed.errors);
 }
 

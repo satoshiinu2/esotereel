@@ -142,6 +142,7 @@ pub struct ActionSpec {
     #[serde(default)]
     pub script: Option<String>,
     /// 表示場所。省略はエラー（その action だけ無効化）です。
+    /// 空配列はキー割り当て専用（どこにも表示しない）です。
     pub placements: Vec<Placement>,
     pub action_type: ActionType,
     /// `open_panel` が開くパネル ID。
@@ -193,9 +194,6 @@ impl ActionSpec {
         let placements = raw
             .placements
             .ok_or_else(|| anyhow::anyhow!("action `{id}` disabled: placements is required"))?;
-        if placements.is_empty() {
-            anyhow::bail!("action `{id}` disabled: placements must not be empty");
-        }
         let mut parsed_placements = Vec::new();
         for text in &placements {
             let placement = Placement::parse(text)

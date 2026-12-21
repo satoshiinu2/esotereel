@@ -51,7 +51,7 @@ id = "zoom_in"
 label = "Zoom In"
 action = "zoom_in"
 script = "actions/zoom_in.rhai"
-placements = ["timeline_toolbar"]
+placements = []
 default_key = "Ctrl+="
 
 [[actions]]
@@ -59,7 +59,7 @@ id = "zoom_out"
 label = "Zoom Out"
 action = "zoom_out"
 script = "actions/zoom_out.rhai"
-placements = ["timeline_toolbar"]
+placements = []
 default_key = "Ctrl+-"
 
 [[actions]]
