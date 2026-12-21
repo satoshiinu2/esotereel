@@ -1,3 +1,4 @@
+use esotereel_gui_lib::EsotereelError;
 use std::{
     collections::HashSet,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -64,7 +65,7 @@ pub unsafe extern "C" fn render_rows_build(
         out: *mut *mut RenderRowsResult,
     ) -> anyhow::Result<()> {
         if project.is_null() || timeline.is_null() || out.is_null() {
-            anyhow::bail!("render_rows_build received a null required pointer");
+            anyhow::bail!(EsotereelError::NullPointer("render_rows_build".to_string()));
         }
         let project = unsafe { &*project };
         let timeline = unsafe { &*timeline };
@@ -156,7 +157,7 @@ pub unsafe extern "C" fn render_rows_get_rows(
         out_len: *mut usize,
     ) -> anyhow::Result<()> {
         if ptr.is_null() || out_ptr.is_null() || out_len.is_null() {
-            anyhow::bail!("render_rows_get_rows received a null required pointer");
+            anyhow::bail!(EsotereelError::NullPointer("render_rows_get_rows".to_string()));
         }
         let result = unsafe { &*ptr };
         unsafe {
@@ -182,7 +183,7 @@ pub unsafe extern "C" fn render_rows_get_clips(
         out_len: *mut usize,
     ) -> anyhow::Result<()> {
         if ptr.is_null() || out_ptr.is_null() || out_len.is_null() {
-            anyhow::bail!("render_rows_get_clips received a null required pointer");
+            anyhow::bail!(EsotereelError::NullPointer("render_rows_get_clips".to_string()));
         }
         let result = unsafe { &*ptr };
         unsafe {

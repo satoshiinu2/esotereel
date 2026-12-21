@@ -143,7 +143,7 @@ fn layer_of(layer: u8) -> anyhow::Result<Layer> {
     match layer {
         0 => Ok(Layer::User),
         1 => Ok(Layer::Project),
-        other => anyhow::bail!("invalid settings layer {other}: expected 0 (user) or 1 (project)"),
+        other => anyhow::bail!(EsotereelError::InvalidInput(format!("invalid settings layer {other}: expected 0 (user) or 1 (project)"))),
     }
 }
 

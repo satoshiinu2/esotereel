@@ -1,3 +1,4 @@
+use esotereel_gui_lib::EsotereelError;
 use esotereel_gui_lib::{
     Clip, ClipId, Layer, LayerFolder, LayerFolderId, LayerId, Timeline, TimelineTick,
     project_query::{
@@ -25,7 +26,7 @@ pub unsafe extern "C" fn timeline_find_clip_by_id(
         out_layer_id: *mut LayerId,
     ) -> anyhow::Result<Option<*const Clip>> {
         if ptr.is_null() {
-            anyhow::bail!("timeline_find_clip_by_id received a null timeline pointer");
+            anyhow::bail!(EsotereelError::NullPointer("timeline".to_string()));
         }
         let timeline = unsafe { &*ptr };
         let Some((clip, layer_id)) = timeline_clip_and_layer(timeline, clip_id) else {
