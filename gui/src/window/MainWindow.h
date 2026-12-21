@@ -76,6 +76,7 @@ class MainWindow : public QMainWindow {
     void saveProject();
     void saveProjectAs();
     void checkAsyncError();
+    void checkKindSelectionPrompt();
 
   private:
     void pollForInspection(const QString &path, int attempts);
@@ -100,6 +101,7 @@ class MainWindow : public QMainWindow {
     esotereel::CommandQueue *commandQueue;
     // 開いている QML パネル（単一インスタンス、panel id -> widget）。
     QMap<QString, QWidget *> openPanels;
+    bool kindPromptOpen = false;
 };
 
 } // namespace esotereel::window

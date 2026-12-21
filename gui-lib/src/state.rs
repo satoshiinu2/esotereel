@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     ops::Range,
     path::PathBuf,
     sync::{Arc, Mutex, RwLock, RwLockReadGuard},
@@ -99,6 +99,11 @@ pub struct ClientState {
     /// 同期されたフォルダツリー（`assets/` からの相対パスの集合）。
     pub synced_asset_folders: Arc<Mutex<Vec<String>>>,
 
+    /// kind 判別に当たらず、ユーザー選択待ちのプロンプト列。
+    /// サーバーの `ClipKindSelectionRequired` 例外（プロンプト分類）を
+    /// ここへ積み、GUI が取り出して選択ダイアログを出す。
+    pub kind_selection_prompts: Arc<Mutex<VecDeque<KindSelectionPrompt>>>,
+
     /// サーバーから届いたアセットツリーの通知（UUID 重複の振り直し
     /// など）。GUI が取り出して表示する（取り出すと空になる）。
     pub asset_tree_notices: Arc<Mutex<Vec<String>>>,
@@ -116,6 +121,20 @@ pub struct ClientState {
 
     /// 正常終了マーカーのパス。正常終了時に消す。
     session_marker: Option<std::path::PathBuf>,
+}
+
+/// kind 選択プロンプト1件分です。選んだ kind で明示指定の追加を
+/// 再送するために必要な文脈を持ちます。
+#[derive(Debug, Clone)]
+pub struct KindSelectionPrompt {
+    pub asset_id: AssetRef,
+    pub path: String,
+    pub timeline_id: TimelineId,
+    pub layer_id: esotereel_lib::project::ids::LayerId,
+    pub position: TimelineTick,
+    pub duration: TimelineTick,
+    /// 候補 kind ID（登録済み全 kind、登録順）。
+    pub candidates: Vec<String>,
 }
 
 /// プロジェクトフォルダの事前確認結果です。
@@ -210,6 +229,7 @@ impl ClientState {
             synced_assets: Arc::new(Mutex::new(Vec::new())),
             synced_assets_in_use: Arc::new(Mutex::new(HashSet::new())),
             synced_asset_folders: Arc::new(Mutex::new(vec!["imported".to_string()])),
+            kind_selection_prompts: Arc::new(Mutex::new(VecDeque::new())),
             asset_tree_notices: Arc::new(Mutex::new(Vec::new())),
             asset_search_result: Arc::new(Mutex::new(None)),
             current_project_folder: Arc::new(RwLock::new(None)),
@@ -340,6 +360,12 @@ impl ClientState {
             return Err(anyhow::Error::msg(msg));
         }
         Ok(())
+    }
+
+    /// kind 選択プロンプトを1件取り出します（無ければ `None`）。
+    pub fn take_kind_selection_prompt(&self) -> anyhow::Result<Option<KindSelectionPrompt>> {
+        let mut prompts = self.kind_selection_prompts.lock_or_err()?;
+        Ok(prompts.pop_front())
     }
 
     /// Project の read ロックを取得します。返り値の `Arc` は、ガードが

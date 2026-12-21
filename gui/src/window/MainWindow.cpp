@@ -23,7 +23,9 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QHBoxLayout>
+#include <QFileInfo>
 #include <QHash>
+#include <QInputDialog>
 #include <QLabel>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -441,5 +443,43 @@ void MainWindow::checkAsyncError() {
         qWarning() << "MainWindow: async error:" << QString::fromStdString(*err);
         statusBar()->showMessage(QString::fromStdString(*err));
     }
+    checkKindSelectionPrompt();
+}
+
+void MainWindow::checkKindSelectionPrompt() {
+    if (kindPromptOpen) {
+        return;
+    }
+    auto result = windowState.state->takeKindSelectionPrompt();
+    if (result.isError()) {
+        qWarning() << "MainWindow: takeKindSelectionPrompt failed:"
+                   << QString::fromStdString(*result.getError());
+        return;
+    }
+    const auto prompt = result.unwrap();
+    if (!prompt.has_value()) {
+        return;
+    }
+    kindPromptOpen = true;
+    bool ok = false;
+    const QString kindId = QInputDialog::getItem(
+        this, tr("Select Clip Kind"),
+        tr("No clip kind matched %1.\nSelect a kind to add it as:")
+            .arg(QFileInfo(prompt->path).fileName()),
+        prompt->candidates, 0, false, &ok);
+    kindPromptOpen = false;
+    if (!ok || kindId.isEmpty()) {
+        return;
+    }
+    auto addResult = commandQueue->addClipFromAssetWithKindAt(
+        prompt->timelineId, prompt->position, prompt->layerId, prompt->assetId,
+        kindId.toStdString());
+    if (addResult.isError()) {
+        qWarning() << "MainWindow: addClipFromAssetWithKindAt failed:"
+                   << QString::fromStdString(*addResult.getError());
+        statusBar()->showMessage(QString::fromStdString(*addResult.getError()));
+        return;
+    }
+    commandQueue->sendAll();
 }
 } // namespace esotereel::window

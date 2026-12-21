@@ -19,7 +19,7 @@ use esotereel_lib::{
         timeline::TimelineMeta,
     },
     responces::{ArchivedResponse, AssetSearchOutcome},
-    util::result::{EsotereelError, EsotereelResult, LockExt},
+    util::result::{ErrorHandling, EsotereelError, EsotereelResult, LockExt},
 };
 use log::info;
 
@@ -446,6 +446,30 @@ pub fn on_responce_recveve(
         }
         ArchivedResponse::Failed { error } => {
             let error: EsotereelError = deserialize_validated(error);
+            // プロンプト分類の例外は失敗表示ではなく、ユーザー選択待ちの
+            // プロンプトとして GUI へ渡す。
+            if error.handling() == ErrorHandling::Prompt {
+                if let EsotereelError::ClipKindSelectionRequired {
+                    asset_id,
+                    path,
+                    add_clip,
+                    candidates,
+                } = error
+                {
+                    if let Ok(mut prompts) = state.kind_selection_prompts.lock() {
+                        prompts.push_back(crate::state::KindSelectionPrompt {
+                            asset_id,
+                            path,
+                            timeline_id: add_clip.timeline_id,
+                            layer_id: add_clip.layer_id,
+                            position: add_clip.position,
+                            duration: add_clip.duration,
+                            candidates: candidates.iter().map(|id| id.full().to_string()).collect(),
+                        });
+                    }
+                }
+                return Ok(());
+            }
             // ログだけでなく GUI が回収する非同期エラー置き場にも残し、
             // ステータスバーで失敗が見えるようにする。
             if let Ok(mut slot) = state.async_error.lock() {
@@ -563,7 +587,11 @@ pub fn on_responce_recveve(
         ArchivedResponse::AutosaveRestored { generation_id } => {
             info!("autosave generation restored: {generation_id}");
         }
-        ArchivedResponse::AssetTableSync { entries, in_use, folders } => {
+        ArchivedResponse::AssetTableSync {
+            entries,
+            in_use,
+            folders,
+        } => {
             let entries: Vec<AssetEntry> = deserialize_validated(entries);
             let in_use: Vec<AssetRef> = deserialize_validated(in_use);
             let folders: Vec<String> = deserialize_validated(folders);
@@ -585,7 +613,9 @@ pub fn on_responce_recveve(
             let (project_arc, _) = project_and_callback(state);
             let mut project_guard = project_arc.write_or_err()?;
             if let Some(project) = project_guard.as_mut() {
-                project.assets_mut().replace_all_with_folders(entries, folders);
+                project
+                    .assets_mut()
+                    .replace_all_with_folders(entries, folders);
             }
             (state.gui_callbacks.on_assets_changed)();
         }
