@@ -15,7 +15,6 @@
 #include "widget/preview/GpuPreviewWidget.h"
 #endif
 #include "widget/timeline/TimelineCanvasWidget.h"
-#include "widget/timeline/ActionToolbarWidget.h"
 #include "widget/timeline/TimelineWidget.h"
 #include <DockAreaWidget.h>
 #include <DockManager.h>
@@ -31,7 +30,6 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QQuickWidget>
-#include <QToolBar>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QStatusBar>
@@ -185,7 +183,7 @@ MainWindow::MainWindow(ClientState &network, QWidget *parent) : QMainWindow(pare
 
     WidgetManager widgetManager(dockManager);
     setupWidgets(widgetManager);
-    setupTopToolbar();
+    setupActions();
     setupConnections();
     setupMenus(widgetManager);
 
@@ -357,17 +355,8 @@ void MainWindow::saveProjectAs() {
     windowState.state->requests().saveProjectAs(dir, overwrite);
 }
 
-void MainWindow::setupTopToolbar() {
+void MainWindow::setupActions() {
     windowState.openPanel = [this](const QString &panelId) { openPanel(panelId); };
-    auto *bar = new QToolBar(this);
-    bar->setMovable(false);
-    topToolbar = new ActionToolbarWidget(bar);
-    bar->addWidget(topToolbar);
-    addToolBar(Qt::TopToolBarArea, bar);
-    if (timelineWidget) {
-        topToolbar->loadActions(windowState, QStringLiteral("top_toolbar"),
-                                *timelineWidget->canvas);
-    }
     auto errors = Actions::errors(windowState.state);
     if (errors.isOk()) {
         for (const QString &error : errors.unwrap()) {
@@ -384,10 +373,6 @@ void MainWindow::reloadActionToolbars() {
         }
         timelineWidget->toolbar->loadActions(windowState, QStringLiteral("timeline_toolbar"),
                                              *timelineWidget->canvas);
-        if (topToolbar) {
-            topToolbar->loadActions(windowState, QStringLiteral("top_toolbar"),
-                                    *timelineWidget->canvas);
-        }
         if (assetsPanel) {
             assetsPanel->reloadNavBar();
         }

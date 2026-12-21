@@ -3,8 +3,10 @@
 #include "ffi/Actions.h"
 #include "window/ActionHost.h"
 #include "window/MainWindow.h"
+#include "window/widget/TintedIcon.h"
 
 #include <QDebug>
+#include <QEvent>
 #include <QIcon>
 #include <QToolButton>
 
@@ -24,6 +26,7 @@ void ActionToolbarWidget::loadActions(WindowGState &windowState, const QString &
         btn->deleteLater();
     }
     currentButtons.clear();
+    currentIconPaths.clear();
 
     auto result = Actions::list(windowState.state, placement);
     if (result.isError()) {
@@ -43,9 +46,10 @@ void ActionToolbarWidget::loadActions(WindowGState &windowState, const QString &
         }
         btn->setToolTip(tooltip);
         if (!action.icon.isEmpty()) {
-            QIcon icon(action.icon);
+            QIcon icon = tintedIcon(action.icon, palette());
             if (!icon.isNull()) {
                 btn->setIcon(icon);
+                btn->setIconSize(QSize(18, 18));
                 btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
             }
         }
@@ -61,6 +65,22 @@ void ActionToolbarWidget::loadActions(WindowGState &windowState, const QString &
                          });
         layout->insertWidget(insertPos++, btn);
         currentButtons.push_back(btn);
+        currentIconPaths.push_back(action.icon);
+    }
+}
+
+void ActionToolbarWidget::refreshIcons() {
+    for (size_t i = 0; i < currentButtons.size() && i < currentIconPaths.size(); ++i) {
+        if (!currentIconPaths[i].isEmpty()) {
+            currentButtons[i]->setIcon(tintedIcon(currentIconPaths[i], palette()));
+        }
+    }
+}
+
+void ActionToolbarWidget::changeEvent(QEvent *event) {
+    QWidget::changeEvent(event);
+    if (event->type() == QEvent::PaletteChange) {
+        refreshIcons();
     }
 }
 

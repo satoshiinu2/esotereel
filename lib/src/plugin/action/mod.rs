@@ -15,12 +15,11 @@ mod parse;
 
 pub use parse::PanelRaw;
 
-/// アクションの表示場所です。名前はこの5つに固定します。
+/// アクションの表示場所です。名前はこの4つに固定します。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Placement {
     TimelineToolbar,
-    TopToolbar,
     TimelineContext,
     /// アセットパネルの右クリックメニュー。
     AssetsContext,
@@ -32,7 +31,6 @@ impl Placement {
     pub fn as_str(self) -> &'static str {
         match self {
             Placement::TimelineToolbar => "timeline_toolbar",
-            Placement::TopToolbar => "top_toolbar",
             Placement::TimelineContext => "timeline_context",
             Placement::AssetsContext => "assets_context",
             Placement::AssetsNav => "assets_nav",
@@ -42,20 +40,18 @@ impl Placement {
     pub fn parse(text: &str) -> anyhow::Result<Self> {
         match text {
             "timeline_toolbar" => Ok(Placement::TimelineToolbar),
-            "top_toolbar" => Ok(Placement::TopToolbar),
             "timeline_context" => Ok(Placement::TimelineContext),
             "assets_context" => Ok(Placement::AssetsContext),
             "assets_nav" => Ok(Placement::AssetsNav),
             other => anyhow::bail!(
-                "unknown placement `{other}`: expected timeline_toolbar, top_toolbar, timeline_context, assets_context or assets_nav"
+                "unknown placement `{other}`: expected timeline_toolbar, timeline_context, assets_context or assets_nav"
             ),
         }
     }
 
-    pub fn all() -> [Placement; 5] {
+    pub fn all() -> [Placement; 4] {
         [
             Placement::TimelineToolbar,
-            Placement::TopToolbar,
             Placement::TimelineContext,
             Placement::AssetsContext,
             Placement::AssetsNav,
@@ -146,6 +142,7 @@ pub struct ActionSpec {
     #[serde(default)]
     pub script: Option<String>,
     /// 表示場所。省略はエラー（その action だけ無効化）です。
+    /// 空配列はキー割り当て専用（どこにも表示しない）です。
     pub placements: Vec<Placement>,
     pub action_type: ActionType,
     /// `open_panel` が開くパネル ID。
@@ -197,9 +194,6 @@ impl ActionSpec {
         let placements = raw
             .placements
             .ok_or_else(|| anyhow::anyhow!("action `{id}` disabled: placements is required"))?;
-        if placements.is_empty() {
-            anyhow::bail!("action `{id}` disabled: placements must not be empty");
-        }
         let mut parsed_placements = Vec::new();
         for text in &placements {
             let placement = Placement::parse(text)

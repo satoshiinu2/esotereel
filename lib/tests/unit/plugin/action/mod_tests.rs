@@ -11,7 +11,7 @@ id = "play"
 label = "Play"
 action = "play"
 script = "actions/play.rhai"
-placements = ["timeline_toolbar", "top_toolbar"]
+placements = ["timeline_toolbar", "timeline_context"]
 default_key = "ctrl+space"
 "#;
     let parsed = ActionSpec::parse_toml(text, "std").unwrap();
@@ -21,7 +21,7 @@ default_key = "ctrl+space"
     assert_eq!(parsed.actions[0].action, "play");
     assert_eq!(
         parsed.actions[0].placements,
-        vec![Placement::TimelineToolbar, Placement::TopToolbar]
+        vec![Placement::TimelineToolbar, Placement::TimelineContext]
     );
     assert_eq!(parsed.actions[0].default_key.as_deref(), Some("Ctrl+Space"));
 }
@@ -50,14 +50,25 @@ script = "actions/x.rhai"
 placements = ["nowhere"]
 
 [[actions]]
+id = "key_only"
+label = "Key only"
+action = "x"
+script = "actions/x.rhai"
+placements = []
+default_key = "Ctrl+K"
+
+[[actions]]
 id = "no_script"
 label = "No script"
 action = "x"
-placements = ["top_toolbar"]
+placements = ["timeline_toolbar"]
 "#;
     let parsed = ActionSpec::parse_toml(text, "std").unwrap();
-    assert_eq!(parsed.actions.len(), 1);
+    assert_eq!(parsed.actions.len(), 2);
     assert_eq!(parsed.actions[0].id.full(), "std:ok");
+    // 空 placements はキー割り当て専用として有効。
+    assert_eq!(parsed.actions[1].id.full(), "std:key_only");
+    assert!(parsed.actions[1].placements.is_empty());
     assert_eq!(parsed.errors.len(), 3, "{:?}", parsed.errors);
 }
 
@@ -69,7 +80,7 @@ id = "show_panel"
 label = "Show panel"
 action_type = "open_panel"
 panel = "about"
-placements = ["top_toolbar"]
+placements = ["timeline_toolbar"]
 "#;
     let parsed = ActionSpec::parse_toml(text, "std").unwrap();
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
@@ -95,7 +106,7 @@ id = "undo"
 label = "Undo"
 action = "undo"
 script = "actions/undo.rhai"
-placements = ["top_toolbar"]
+placements = ["timeline_toolbar"]
 default_key = "Ctrl+Z"
 "#;
     let parsed = ActionSpec::parse_toml(text, "std").unwrap();
@@ -150,8 +161,8 @@ placements = ["timeline_toolbar"]
         store.get_layout(Placement::TimelineToolbar),
         vec![a.clone()]
     );
-    assert!(store.get_layout(Placement::TopToolbar).is_empty());
-    assert!(store.set_layout(Placement::TopToolbar, vec![a]).is_err());
+    assert!(store.get_layout(Placement::TimelineContext).is_empty());
+    assert!(store.set_layout(Placement::TimelineContext, vec![a]).is_err());
     assert!(
         store
             .set_layout(
@@ -242,14 +253,13 @@ fn std_actions_load_and_clip_split_script_enqueues_split() {
         "std:zoom_in",
         "std:zoom_out",
         "std:toggle_playback",
-        "std:about",
     ] {
         assert!(
             ids.iter().any(|id| id == expected),
             "missing {expected}: {ids:?}"
         );
     }
-    assert_eq!(loader.collect_all_panels().len(), 1);
+    assert_eq!(loader.collect_all_panels().len(), 0);
 
     // 分割スクリプトを実プロジェクト文脈で実行し、分割コマンドが積まれること。
     let mut project = Project::new();

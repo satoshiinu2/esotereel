@@ -236,7 +236,7 @@ label = "Undo"
 tooltip = "Undo"
 action = "undo"
 script = "actions/undo.rhai"
-placements = ["top_toolbar", "timeline_toolbar"]
+placements = ["timeline_toolbar"]
 default_key = "Ctrl+Z"
 
 [[actions]]
@@ -244,7 +244,7 @@ id = "about"
 label = "About"
 action_type = "open_panel"
 panel = "about"
-placements = ["top_toolbar"]
+placements = ["timeline_context"]
 ```
 
 | フィールド | 型 | 必須 | 説明 |
@@ -255,10 +255,10 @@ placements = ["top_toolbar"]
 | `action` | 文字列 | run_script 時 ○ | 呼ぶ関数名 |
 | `script` | 文字列 | run_script 時 ○ | このアクション専用のスクリプト（1 action = 1 ファイル）。プラグインルートからの相対パス。同一プラグイン内の他 `.rhai` の関数は共通スクリプトとして呼べます |
 | `panel` | 文字列 | open_panel 時 ○ | 開くパネルのローカル ID |
-| `placements` | 文字列配列 | ○ | 配置先。`timeline_toolbar` / `top_toolbar` / `timeline_context` / `assets_context`（アセットパネル右クリック）/ `assets_nav`（アセットパネル ナビゲーションバー）のいずれか。省略はエラー |
+| `placements` | 文字列配列 | ○ | 配置先。`timeline_toolbar` / `timeline_context` / `assets_context`（アセットパネル右クリック）/ `assets_nav`（アセットパネル ナビゲーションバー）のいずれか。省略はエラー。空配列 `[]` はキー割り当て専用で、どこにも表示されません |
 | `default_key` | 文字列 | ― | 既定キー（例: `"Ctrl+Z"`, `"S"`, `"Space"`） |
 | `tooltip` | 文字列 | ― | ツールチップ。省略時は空 |
-| `icon` | 文字列 | ― | アイコンの指定（任意） |
+| `icon` | 文字列 | ― | アイコンのパス（任意）。SVG はテーマ色で tint されます。未指定ならテキストのみ表示 |
 
 不正なアクション（placements 省略・未知の配置・スクリプト欠落・コンパイル失敗など）は、そのアクションだけが無効化され、エラーとして通知されます。プラグイン全体は読み込まれます。
 

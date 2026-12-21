@@ -210,7 +210,9 @@ impl ClientState {
 
     /// 指定 placement のレイアウト順にアクション定義を返します。
     /// レイアウトは設定（プロジェクト層がユーザー層を上書き）で決まり、
-    /// 未設定なら登録順です。不正なレイアウト設定はエラーにします。
+    /// 未設定なら登録順です。保存済みレイアウトに残った未知の id や
+    /// その placement を宣言しなくなった action は、警告を出して
+    /// 読み飛ばします（配置が廃止されてもツールバー全体を落としません）。
     pub fn actions_for_placement(&self, placement: &str) -> anyhow::Result<Vec<ActionInfo>> {
         let placement = Placement::parse(placement)?;
         let store = self.actions_arc();
@@ -225,13 +227,19 @@ impl ClientState {
                     };
                     ids.push(NamespacedID::parse(&text)?);
                 }
-                // 検証のため複製ストアへ適用する。
-                let mut check = ActionStore::from_plugin_actions(
-                    store.registry.actions().to_vec(),
-                    store.registry.panels().to_vec(),
-                    Vec::new(),
-                );
-                check.set_layout(placement, ids.clone())?;
+                ids.retain(|id| {
+                    let keep = store
+                        .registry
+                        .get(id)
+                        .is_some_and(|spec| spec.placements.contains(&placement));
+                    if !keep {
+                        log::warn!(
+                            "ignoring stale action `{id}` in {} layout",
+                            placement.as_str()
+                        );
+                    }
+                    keep
+                });
                 ids
             }
             _ => store.get_layout(placement),

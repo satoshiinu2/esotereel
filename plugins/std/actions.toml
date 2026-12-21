@@ -1,24 +1,27 @@
 [[actions]]
 id = "undo"
 label = "Undo"
+icon = ":/icons/lucide/undo-2.svg"
 tooltip = "Undo"
 action = "undo"
 script = "actions/undo.rhai"
-placements = ["top_toolbar", "timeline_toolbar"]
+placements = ["timeline_toolbar"]
 default_key = "Ctrl+Z"
 
 [[actions]]
 id = "redo"
 label = "Redo"
+icon = ":/icons/lucide/redo-2.svg"
 tooltip = "Redo"
 action = "redo"
 script = "actions/redo.rhai"
-placements = ["top_toolbar", "timeline_toolbar"]
+placements = ["timeline_toolbar"]
 default_key = "Ctrl+Shift+Z"
 
 [[actions]]
 id = "add_layer"
 label = "Add Layer"
+icon = ":/icons/lucide/layers.svg"
 action = "add_layer"
 script = "actions/add_layer.rhai"
 placements = ["timeline_toolbar", "timeline_context"]
@@ -26,6 +29,7 @@ placements = ["timeline_toolbar", "timeline_context"]
 [[actions]]
 id = "add_folder"
 label = "Add Folder"
+icon = ":/icons/lucide/folder-plus.svg"
 action = "add_folder"
 script = "actions/add_folder.rhai"
 placements = ["timeline_toolbar", "timeline_context"]
@@ -39,7 +43,9 @@ placements = ["timeline_context"]
 
 [[actions]]
 id = "clip_split"
-label = "Split at playhead"
+label = "Split"
+icon = ":/icons/lucide/scissors.svg"
+tooltip = "Split at playhead"
 action = "clip_split"
 script = "actions/clip_split.rhai"
 placements = ["timeline_toolbar", "timeline_context"]
@@ -50,7 +56,7 @@ id = "zoom_in"
 label = "Zoom In"
 action = "zoom_in"
 script = "actions/zoom_in.rhai"
-placements = ["timeline_toolbar"]
+placements = []
 default_key = "Ctrl+="
 
 [[actions]]
@@ -58,23 +64,18 @@ id = "zoom_out"
 label = "Zoom Out"
 action = "zoom_out"
 script = "actions/zoom_out.rhai"
-placements = ["timeline_toolbar"]
+placements = []
 default_key = "Ctrl+-"
 
 [[actions]]
 id = "toggle_playback"
 label = "Play/Pause"
+icon = ":/icons/lucide/play.svg"
 action = "toggle_playback"
 script = "actions/toggle_playback.rhai"
 placements = ["timeline_toolbar"]
 default_key = "Space"
 
-[[actions]]
-id = "about"
-label = "About"
-action_type = "open_panel"
-panel = "about"
-placements = ["top_toolbar"]
 
 [[actions]]
 id = "asset_rename"

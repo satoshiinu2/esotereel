@@ -54,8 +54,6 @@ pub const ACTIONS_KEYBINDINGS: NamespacedID =
 pub const ACTIONS_LAYOUT_TIMELINE_TOOLBAR: NamespacedID =
     namespaced_id!(CORE_NAMESPACE, "actions.layout.timeline_toolbar");
 
-pub const ACTIONS_LAYOUT_TOP_TOOLBAR: NamespacedID =
-    namespaced_id!(CORE_NAMESPACE, "actions.layout.top_toolbar");
 
 pub const ACTIONS_LAYOUT_TIMELINE_CONTEXT: NamespacedID =
     namespaced_id!(CORE_NAMESPACE, "actions.layout.timeline_context");
@@ -290,18 +288,6 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             default_value: None,
             category: vec!["Actions".to_string()],
             label: "Action layout (timeline_toolbar)".to_string(),
-            prebootstraped: false,
-        },
-        SettingKeyInfo {
-            // 表示するアクション id の並び。未設定なら登録順で全部表示。
-            key: ACTIONS_LAYOUT_TOP_TOOLBAR,
-            scope: SettingScope::Overridable,
-            kind: FieldTypeKind::Array {
-                item_kind: Box::new(FieldTypeKind::String),
-            },
-            default_value: None,
-            category: vec!["Actions".to_string()],
-            label: "Action layout (top_toolbar)".to_string(),
             prebootstraped: false,
         },
         SettingKeyInfo {

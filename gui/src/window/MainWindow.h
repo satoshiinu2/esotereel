@@ -24,7 +24,6 @@ using CameraInfo = esotereel_gui_helper::CameraInfo;
 using Direction = esotereel_gui_helper::Direction;
 
 class TimelineWidget;
-class ActionToolbarWidget;
 
 class GpuPreviewWidget;
 
@@ -88,7 +87,7 @@ class MainWindow : public QMainWindow {
     void setupWidgets(WidgetManager &widgetManager);
     void setupConnections();
     void setupMenus(WidgetManager &widgetManager);
-    void setupTopToolbar();
+    void setupActions();
     void openPanel(const QString &panelId);
 
     ads::CDockManager *dockManager;
@@ -99,7 +98,6 @@ class MainWindow : public QMainWindow {
     ClipPropertiesPanel *clipPropertiesPanel;
     AssetsPanel *assetsPanel;
     esotereel::CommandQueue *commandQueue;
-    ActionToolbarWidget *topToolbar = nullptr;
     // 開いている QML パネル（単一インスタンス、panel id -> widget）。
     QMap<QString, QWidget *> openPanels;
 };

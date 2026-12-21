@@ -5,5 +5,11 @@
         <file alias="lucide/chevron-up.svg">lucide/chevron-up.svg</file>
         <file alias="lucide/layout-grid.svg">lucide/layout-grid.svg</file>
         <file alias="lucide/list.svg">lucide/list.svg</file>
+        <file alias="lucide/undo-2.svg">lucide/undo-2.svg</file>
+        <file alias="lucide/redo-2.svg">lucide/redo-2.svg</file>
+        <file alias="lucide/layers.svg">lucide/layers.svg</file>
+        <file alias="lucide/folder-plus.svg">lucide/folder-plus.svg</file>
+        <file alias="lucide/scissors.svg">lucide/scissors.svg</file>
+        <file alias="lucide/play.svg">lucide/play.svg</file>
     </qresource>
 </RCC>
