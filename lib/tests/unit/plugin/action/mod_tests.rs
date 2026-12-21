@@ -242,14 +242,13 @@ fn std_actions_load_and_clip_split_script_enqueues_split() {
         "std:zoom_in",
         "std:zoom_out",
         "std:toggle_playback",
-        "std:about",
     ] {
         assert!(
             ids.iter().any(|id| id == expected),
             "missing {expected}: {ids:?}"
         );
     }
-    assert_eq!(loader.collect_all_panels().len(), 1);
+    assert_eq!(loader.collect_all_panels().len(), 0);
 
     // 分割スクリプトを実プロジェクト文脈で実行し、分割コマンドが積まれること。
     let mut project = Project::new();

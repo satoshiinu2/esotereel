@@ -4,7 +4,7 @@ label = "Undo"
 tooltip = "Undo"
 action = "undo"
 script = "actions/undo.rhai"
-placements = ["top_toolbar", "timeline_toolbar"]
+placements = ["timeline_toolbar"]
 default_key = "Ctrl+Z"
 
 [[actions]]
@@ -13,7 +13,7 @@ label = "Redo"
 tooltip = "Redo"
 action = "redo"
 script = "actions/redo.rhai"
-placements = ["top_toolbar", "timeline_toolbar"]
+placements = ["timeline_toolbar"]
 default_key = "Ctrl+Shift+Z"
 
 [[actions]]
@@ -69,12 +69,6 @@ script = "actions/toggle_playback.rhai"
 placements = ["timeline_toolbar"]
 default_key = "Space"
 
-[[actions]]
-id = "about"
-label = "About"
-action_type = "open_panel"
-panel = "about"
-placements = ["top_toolbar"]
 
 [[actions]]
 id = "asset_rename"
