@@ -341,17 +341,11 @@ pub fn execute_command(
 ) -> anyhow::Result<()> {
     match command {
         CommandHistory::ClipsMove { clips } => {
-            let applied: std::collections::HashMap<ClipId, TimelineTick> =
-                clip_move_mul_core(project, timeline_id, clips.as_slice())?
-                    .into_iter()
-                    .collect();
-            for ctx in clips.iter() {
-                if let Some(delta) = applied.get(&ctx.clip_id) {
-                    if *delta != 0 {
-                        apply_clip_move_notification(project, timeline_id, loader, ctx.clip_id, *delta)?;
-                    }
-                }
-            }
+            // クリップ全体の移動では clip-move-observable を通知しない。
+            // 通知は左エッジ変更（トリム・分割）専用で、素材の開始位置
+            // （source_offset 等）を内容がずれないよう追随させるためのもの。
+            // 移動でも追随させると、配置位置の分だけ素材時刻がずれる。
+            clip_move_mul_core(project, timeline_id, clips.as_slice())?;
         }
         CommandHistory::ClipsResize { clips } => {
             let applied: std::collections::HashMap<ClipId, TimelineTick> =
@@ -540,8 +534,7 @@ pub fn execute_command_undo(
 ) -> anyhow::Result<()> {
     match command {
         CommandHistory::ClipsMove { clips } => {
-            // クリップ移動のundoは、古い位置に戻す（履歴の逆転によりデルタも反転し、
-            // プラグインへの移動通知も逆方向に行われる）。
+            // クリップ移動のundoは、古い位置に戻すだけ（プロパティは動かない）。
             let undo_moves: Vec<_> = clips
                 .iter()
                 .map(|ctx| ClipMoveHistoryCtx {
@@ -1411,7 +1404,7 @@ fn clip_move_patches(
     Scheduler::new().notify_clip_move_observable(loader, &definition, properties, delta_ticks)
 }
 
-/// クリップ移動（または左エッジ変更）をプラグインに通知し、返されたプロパティ
+/// クリップの左エッジ変更（トリム）をプラグインに通知し、返されたプロパティ
 /// パッチをクリップに適用する。
 ///
 /// `delta_ticks` は配置位置の変更量（ティック）。プラグインの
