@@ -84,10 +84,10 @@ capability は「コンポーネントが何を提供できるか」の宣言で
 | `prefetchable` | データの先読みを提供する | `prefetch` | Prefetch |
 | `keyframeable` | キーフレーム編集を提供する | `get_keyframes` | Process |
 | `file-drop-handler` | ファイルドロップ時に初期プロパティを返す | `handle_file_drop` | Prepare |
-| `clip-move-observable` | クリップの移動・左エッジ変更を通知する | `on_clip_move_observable` | ―（移動・左エッジ変更時） |
+| `clip-move-observable` | クリップの左エッジ変更（トリム・分割）を通知する。クリップ全体の移動では呼ばれない | `on_clip_move_observable` | ―（左エッジ変更時） |
 
 - **標準関数がある capability を宣言した場合、スクリプトに対応する関数を実装する必要があります**。未実装だとスケジューラの呼び出しがエラーになり、そのクリップは描画されません
-- `file-drop-handler` と `clip-move-observable` は Scheduler のフックではなく、それぞれファイルドロップ時・クリップ移動時に専用経路から呼ばれます
+- `file-drop-handler` と `clip-move-observable` は Scheduler のフックではなく、それぞれファイルドロップ時・左エッジ変更時に専用経路から呼ばれます
 - 上記以外の文字列は書けません。未知の capability 文字列を指定すると、コンポーネント定義の読み込み時にエラーになります
 
 ## 3. フックと実行順序
