@@ -64,10 +64,8 @@ pub fn command_to_history(
                     if placement.position != ctx.base_position
                         || placement.duration != ctx.base_duration
                     {
-                        anyhow::bail!(
-                            "stale move request for clip {}: client base ({}, {}) != server current ({}, {})",
-                            ctx.clip_id, ctx.base_position, ctx.base_duration, placement.position, placement.duration
-                        );
+                        anyhow::bail!(EsotereelError::StaleRequest(format!("stale move request for clip {}: client base ({}, {}) != server current ({}, {})",
+                            ctx.clip_id, ctx.base_position, ctx.base_duration, placement.position, placement.duration)));
                     }
 
                     Ok(ClipMoveHistoryCtx {
@@ -101,10 +99,8 @@ pub fn command_to_history(
                     if placement.position != ctx.base_position
                         || placement.duration != ctx.base_duration
                     {
-                        anyhow::bail!(
-                            "stale resize request for clip {}: client base ({}, {}) != server current ({}, {})",
-                            ctx.clip_id, ctx.base_position, ctx.base_duration, placement.position, placement.duration
-                        );
+                        anyhow::bail!(EsotereelError::StaleRequest(format!("stale resize request for clip {}: client base ({}, {}) != server current ({}, {})",
+                            ctx.clip_id, ctx.base_position, ctx.base_duration, placement.position, placement.duration)));
                     }
 
                     let position_delta = ctx.new_position - placement.position;
@@ -126,7 +122,7 @@ pub fn command_to_history(
         }
         CommandRequest::ClipsSplit { clips } => {
             if clips.is_empty() {
-                anyhow::bail!("split request must contain at least one clip");
+                anyhow::bail!(EsotereelError::InvalidInput("split request must contain at least one clip".to_string()));
             }
             let timeline = project
                 .timeline_mut(timeline_id)
@@ -136,7 +132,7 @@ pub fn command_to_history(
             let mut entries: Vec<ClipSplitHistoryCtx> = Vec::with_capacity(clips.len());
             for ctx in clips {
                 if !seen.insert(ctx.clip_id) {
-                    anyhow::bail!("duplicate clip {} in split request", ctx.clip_id);
+                    anyhow::bail!(EsotereelError::InvalidInput(format!("duplicate clip {} in split request", ctx.clip_id)));
                 }
                 let placement = timeline
                     .get_placement(ctx.clip_id)
@@ -145,30 +141,26 @@ pub fn command_to_history(
                 if placement.position != ctx.base_position
                     || placement.duration != ctx.base_duration
                 {
-                    anyhow::bail!(
-                        "stale split request for clip {}: client base ({}, {}) != server current ({}, {})",
+                    anyhow::bail!(EsotereelError::StaleRequest(format!("stale split request for clip {}: client base ({}, {}) != server current ({}, {})",
                         ctx.clip_id,
                         ctx.base_position,
                         ctx.base_duration,
                         placement.position,
-                        placement.duration
-                    );
+                        placement.duration)));
                 }
 
                 let end = placement
                     .position
                     .checked_add(placement.duration)
                     .ok_or_else(|| {
-                        anyhow::anyhow!("clip {} end position overflows", ctx.clip_id)
+                        anyhow::anyhow!(EsotereelError::InvalidInput(format!("clip {} end position overflows", ctx.clip_id)))
                     })?;
                 if ctx.split_position <= placement.position || ctx.split_position >= end {
-                    anyhow::bail!(
-                        "split position {} is not inside clip {} ({}..{})",
+                    anyhow::bail!(EsotereelError::InvalidInput(format!("split position {} is not inside clip {} ({}..{})",
                         ctx.split_position,
                         ctx.clip_id,
                         placement.position,
-                        end
-                    );
+                        end)));
                 }
 
                 // 右半分へ引き継ぐ種別・プロパティ・シェーダスタックは
@@ -288,7 +280,7 @@ pub fn command_to_history(
                 .get_property_path(&key)
                 .cloned()
                 .map(ClipBindingValue::Static)
-                .ok_or_else(|| anyhow::anyhow!("property path `{key}` not found"))?;
+                .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("property path `{key}` not found"))))?;
 
             CommandHistory::SetClipPropertyValue {
                 clip_id,
@@ -304,7 +296,7 @@ pub fn command_to_history(
             value,
         } => {
             if key.starts_with("core:") {
-                anyhow::bail!("core parameter `{key}` is supplied by lib and cannot be edited");
+                anyhow::bail!(EsotereelError::InvalidInput(format!("core parameter `{key}` is supplied by lib and cannot be edited")));
             }
             let timeline = project
                 .timeline_mut(timeline_id)
@@ -317,7 +309,7 @@ pub fn command_to_history(
                 .ok_or(EsotereelError::ClipNotFound(clip_id))?;
 
             let entry = clip.shader_stack.get(stack_index as usize).ok_or_else(|| {
-                anyhow::anyhow!("shader stack index {stack_index} out of range for clip {clip_id}")
+                anyhow::anyhow!(EsotereelError::InvalidInput(format!("shader stack index {stack_index} out of range for clip {clip_id}")))
             })?;
 
             CommandHistory::SetShaderStackPropertyValue {
@@ -512,9 +504,7 @@ pub fn execute_command(
                 .shader_stack
                 .get_mut(*stack_index as usize)
                 .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "shader stack index {stack_index} out of range for clip {clip_id}"
-                    )
+                    anyhow::anyhow!(EsotereelError::InvalidInput(format!("shader stack index {stack_index} out of range for clip {clip_id}")))
                 })?;
             entry.properties.insert(key.clone(), new_value.clone());
             timeline.touch_clip_upserted(*clip_id);
@@ -685,9 +675,7 @@ pub fn execute_command_undo(
                 .shader_stack
                 .get_mut(stack_index as usize)
                 .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "shader stack index {stack_index} out of range for clip {clip_id}"
-                    )
+                    anyhow::anyhow!(EsotereelError::InvalidInput(format!("shader stack index {stack_index} out of range for clip {clip_id}")))
                 })?;
             match old_value {
                 Some(value) => {
@@ -1073,15 +1061,13 @@ fn validate_split_position(ctx: &ClipSplitHistoryCtx) -> anyhow::Result<()> {
     let end = ctx
         .old_position
         .checked_add(ctx.old_duration)
-        .ok_or_else(|| anyhow::anyhow!("clip {} end position overflows", ctx.clip_id))?;
+        .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("clip {} end position overflows", ctx.clip_id))))?;
     if ctx.split_position <= ctx.old_position || ctx.split_position >= end {
-        anyhow::bail!(
-            "split position {} is not inside clip {} ({}..{})",
+        anyhow::bail!(EsotereelError::InvalidInput(format!("split position {} is not inside clip {} ({}..{})",
             ctx.split_position,
             ctx.clip_id,
             ctx.old_position,
-            end
-        );
+            end)));
     }
     Ok(())
 }
@@ -1100,7 +1086,7 @@ fn execute_clips_split(
     loader: &PluginLoader,
 ) -> anyhow::Result<()> {
     if clips.is_empty() {
-        anyhow::bail!("split request must contain at least one clip");
+        anyhow::bail!(EsotereelError::InvalidInput("split request must contain at least one clip".to_string()));
     }
 
     // 変更前に全対象を検証し、途中で失敗して一部だけ分割される
@@ -1113,14 +1099,14 @@ fn execute_clips_split(
         for ctx in clips.iter() {
             validate_split_position(ctx)?;
             if !seen.insert(ctx.clip_id) {
-                anyhow::bail!("duplicate clip {} in split request", ctx.clip_id);
+                anyhow::bail!(EsotereelError::InvalidInput(format!("duplicate clip {} in split request", ctx.clip_id)));
             }
             if let Some(right_clip_id) = ctx.right_clip_id {
                 if !seen.insert(right_clip_id) {
-                    anyhow::bail!("duplicate clip {} in split request", right_clip_id);
+                    anyhow::bail!(EsotereelError::InvalidInput(format!("duplicate clip {} in split request", right_clip_id)));
                 }
                 if timeline.get_placement(right_clip_id).is_some() {
-                    anyhow::bail!("right clip {} already exists", right_clip_id);
+                    anyhow::bail!(EsotereelError::InvalidInput(format!("right clip {} already exists", right_clip_id)));
                 }
             }
             let placement = timeline
@@ -1130,16 +1116,14 @@ fn execute_clips_split(
                 || placement.position != ctx.old_position
                 || placement.duration != ctx.old_duration
             {
-                anyhow::bail!(
-                    "stale split for clip {}: history base ({}, {}, layer {}) != server current ({}, {}, layer {})",
+                anyhow::bail!(EsotereelError::StaleRequest(format!("stale split for clip {}: history base ({}, {}, layer {}) != server current ({}, {}, layer {})",
                     ctx.clip_id,
                     ctx.old_position,
                     ctx.old_duration,
                     ctx.layer_id,
                     placement.position,
                     placement.duration,
-                    placement.layer_id
-                );
+                    placement.layer_id)));
             }
         }
         // 右半分が他クリップと重ならないことも変更前に確認する
@@ -1153,11 +1137,9 @@ fn execute_clips_split(
                 split_right_duration(ctx),
                 &exclude_ids,
             ) {
-                anyhow::bail!(
-                    "split of clip {} would overlap another clip on layer {}",
+                anyhow::bail!(EsotereelError::InvalidInput(format!("split of clip {} would overlap another clip on layer {}",
                     ctx.clip_id,
-                    ctx.layer_id
-                );
+                    ctx.layer_id)));
             }
         }
     }
@@ -1196,11 +1178,11 @@ fn execute_clips_split(
     for ctx in clips.iter() {
         let right_clip_id = ctx
             .right_clip_id
-            .ok_or_else(|| anyhow::anyhow!("right clip id was not assigned"))?;
+            .ok_or_else(|| anyhow::anyhow!(EsotereelError::InternalInvariant("right clip id was not assigned".to_string())))?;
         let right_properties = ctx
             .right_properties
             .clone()
-            .ok_or_else(|| anyhow::anyhow!("right clip properties were not prepared"))?;
+            .ok_or_else(|| anyhow::anyhow!(EsotereelError::InternalInvariant("right clip properties were not prepared".to_string())))?;
 
         let (mut left, layer_id) = timeline
             .remove_clip_by_id(ctx.clip_id)
@@ -1236,7 +1218,7 @@ fn undo_clips_split(
         for ctx in clips {
             let right_clip_id = ctx
                 .right_clip_id
-                .ok_or_else(|| anyhow::anyhow!("split history has no right clip id"))?;
+                .ok_or_else(|| anyhow::anyhow!(EsotereelError::InternalInvariant("split history has no right clip id".to_string())))?;
             let left = timeline
                 .get_placement(ctx.clip_id)
                 .ok_or(EsotereelError::ClipNotFound(ctx.clip_id))?;
@@ -1250,7 +1232,7 @@ fn undo_clips_split(
                 || right.position != ctx.split_position
                 || right.duration != split_right_duration(ctx)
             {
-                anyhow::bail!("split state of clip {} has changed", ctx.clip_id);
+                anyhow::bail!(EsotereelError::StaleRequest(format!("split state of clip {} has changed", ctx.clip_id)));
             }
         }
         let exclude_ids: Vec<ClipId> = clips
@@ -1265,11 +1247,9 @@ fn undo_clips_split(
                 ctx.old_duration,
                 &exclude_ids,
             ) {
-                anyhow::bail!(
-                    "undoing split of clip {} would overlap another clip on layer {}",
+                anyhow::bail!(EsotereelError::InvalidInput(format!("undoing split of clip {} would overlap another clip on layer {}",
                     ctx.clip_id,
-                    ctx.layer_id
-                );
+                    ctx.layer_id)));
             }
         }
     }
@@ -1280,14 +1260,14 @@ fn undo_clips_split(
     for ctx in clips {
         let right_clip_id = ctx
             .right_clip_id
-            .ok_or_else(|| anyhow::anyhow!("split history has no right clip id"))?;
+            .ok_or_else(|| anyhow::anyhow!(EsotereelError::InternalInvariant("split history has no right clip id".to_string())))?;
         ensure_clip_body(timeline, ctx.clip_id)?;
         ensure_clip_body(timeline, right_clip_id)?;
     }
     for ctx in clips {
         let right_clip_id = ctx
             .right_clip_id
-            .ok_or_else(|| anyhow::anyhow!("split history has no right clip id"))?;
+            .ok_or_else(|| anyhow::anyhow!(EsotereelError::InternalInvariant("split history has no right clip id".to_string())))?;
         timeline
             .remove_clip_by_id(right_clip_id)
             .ok_or(EsotereelError::ClipNotFound(right_clip_id))?;

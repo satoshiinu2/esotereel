@@ -10,6 +10,7 @@
 //! ファイルマネージャー側の変更の取り込みは、プロジェクトを開いた
 //! ときと明示的な再スキャン時だけです（実行中の監視はしません）。
 
+use crate::util::result::EsotereelError;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -264,7 +265,7 @@ pub fn create_asset_folder(
 ) -> anyhow::Result<()> {
     let folder = validate_asset_folder(folder)?;
     if folder.is_empty() {
-        anyhow::bail!("asset folder must not be empty");
+        anyhow::bail!(EsotereelError::InvalidInput("asset folder must not be empty".to_string()));
     }
     let root = ensure_asset_tree(project_dir)?;
     fs::create_dir_all(root.join(&folder))?;
@@ -277,10 +278,10 @@ pub fn create_asset_folder(
 fn validate_operable_folder(folder: &str) -> anyhow::Result<String> {
     let folder = validate_asset_folder(folder)?;
     if folder.is_empty() {
-        anyhow::bail!("the assets root cannot be renamed, moved, or deleted");
+        anyhow::bail!(EsotereelError::InvalidInput(format!("the assets root cannot be renamed, moved, or deleted")));
     }
     if folder == DEFAULT_ASSET_FOLDER {
-        anyhow::bail!("the default asset folder `{DEFAULT_ASSET_FOLDER}` cannot be renamed, moved, or deleted");
+        anyhow::bail!(EsotereelError::InvalidInput(format!("the default asset folder `{DEFAULT_ASSET_FOLDER}` cannot be renamed, moved, or deleted")));
     }
     Ok(folder)
 }
@@ -288,7 +289,7 @@ fn validate_operable_folder(folder: &str) -> anyhow::Result<String> {
 fn validate_folder_leaf_name(name: &str) -> anyhow::Result<String> {
     let name = name.trim();
     if name.is_empty() || name.contains('/') || name.contains('\\') || name == "." || name == ".." {
-        anyhow::bail!("invalid asset folder name `{name}`");
+        anyhow::bail!(EsotereelError::InvalidPath(format!("invalid asset folder name `{name}`")));
     }
     Ok(name.to_string())
 }
@@ -311,11 +312,11 @@ fn relocate_asset_folder(
     let root = ensure_asset_tree(project_dir)?;
     let source = root.join(folder);
     if !source.is_dir() {
-        anyhow::bail!("asset folder `{folder}` does not exist");
+        anyhow::bail!(EsotereelError::InvalidInput(format!("asset folder `{folder}` does not exist")));
     }
     let dest = root.join(new_folder);
     if dest.exists() {
-        anyhow::bail!("asset folder `{new_folder}` already exists");
+        anyhow::bail!(EsotereelError::InvalidInput(format!("asset folder `{new_folder}` already exists")));
     }
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)?;
@@ -355,12 +356,12 @@ pub fn move_asset_folder(
     let folder = validate_operable_folder(folder)?;
     let dest_parent = validate_asset_folder(dest_parent)?;
     if is_in_folder_subtree(&folder, &dest_parent) {
-        anyhow::bail!("asset folder `{folder}` cannot be moved into itself");
+        anyhow::bail!(EsotereelError::InvalidInput(format!("asset folder `{folder}` cannot be moved into itself")));
     }
     let leaf = folder
         .rsplit('/')
         .next()
-        .ok_or_else(|| anyhow::anyhow!("invalid asset folder `{folder}`"))?;
+        .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidPath(format!("invalid asset folder `{folder}`"))))?;
     let new_folder = join_tree_path(&dest_parent, leaf);
     if new_folder == folder {
         return Ok(folder);
@@ -384,7 +385,7 @@ pub fn delete_asset_folder(
     let root = ensure_asset_tree(project_dir)?;
     let dir = root.join(&folder);
     if !dir.is_dir() {
-        anyhow::bail!("asset folder `{folder}` does not exist");
+        anyhow::bail!(EsotereelError::InvalidInput(format!("asset folder `{folder}` does not exist")));
     }
     let in_use: Vec<String> = registry
         .iter()
@@ -393,10 +394,8 @@ pub fn delete_asset_folder(
         .map(|entry| entry.name.clone())
         .collect();
     if !in_use.is_empty() {
-        anyhow::bail!(
-            "asset folder `{folder}` contains assets still referenced by clips: {}",
-            in_use.join(", ")
-        );
+        anyhow::bail!(EsotereelError::InvalidInput(format!("asset folder `{folder}` contains assets still referenced by clips: {}",
+            in_use.join(", "))));
     }
     let removed = registry.remove_folder_subtree(&folder);
     fs::remove_dir_all(&dir)?;
@@ -470,18 +469,18 @@ pub fn move_asset_in_tree(
     let entry = registry
         .get(id)
         .cloned()
-        .ok_or_else(|| anyhow::anyhow!("asset {id} not found"))?;
+        .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("asset {id} not found"))))?;
     let tree_path = entry
         .tree_path
         .clone()
-        .ok_or_else(|| anyhow::anyhow!("asset {id} has no file in the assets tree"))?;
+        .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("asset {id} has no file in the assets tree"))))?;
     if entry.folder == dest_folder {
         return Ok(());
     }
     let root = ensure_asset_tree(project_dir)?;
     let source = root.join(&tree_path);
     if !source.is_file() {
-        anyhow::bail!("asset file {} is missing", source.display());
+        anyhow::bail!(EsotereelError::InvalidInput(format!("asset file {} is missing", source.display())));
     }
     let dest_dir = if dest_folder.is_empty() {
         root.clone()
@@ -492,7 +491,7 @@ pub fn move_asset_in_tree(
     let file_name = source
         .file_name()
         .and_then(|name| name.to_str())
-        .ok_or_else(|| anyhow::anyhow!("asset file {} has no name", source.display()))?;
+        .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("asset file {} has no name", source.display()))))?;
     let dest_name = unique_file_name(&dest_dir, file_name);
     let dest = dest_dir.join(&dest_name);
     // テンプレートは付属素材ディレクトリも一緒に移動する。
@@ -502,10 +501,8 @@ pub fn move_asset_in_tree(
             let dest_companion =
                 dest_dir.join(template_assets_dir_name(&dest_name));
             if dest_companion.exists() {
-                anyhow::bail!(
-                    "template assets folder {} already exists",
-                    dest_companion.display()
-                );
+                anyhow::bail!(EsotereelError::InvalidInput(format!("template assets folder {} already exists",
+                    dest_companion.display())));
             }
             Some((source_companion, dest_companion))
         } else {

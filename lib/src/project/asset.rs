@@ -241,11 +241,11 @@ pub fn validate_asset_folder(folder: &str) -> anyhow::Result<String> {
         return Ok(String::new());
     }
     if folder.contains('\\') || folder.starts_with('/') {
-        anyhow::bail!("invalid asset folder `{folder}`");
+        anyhow::bail!(EsotereelError::InvalidPath(format!("invalid asset folder `{folder}`")));
     }
     for component in folder.split('/') {
         if component.is_empty() || component == "." || component == ".." {
-            anyhow::bail!("invalid asset folder `{folder}`");
+            anyhow::bail!(EsotereelError::InvalidPath(format!("invalid asset folder `{folder}`")));
         }
     }
     Ok(folder.to_string())
@@ -497,10 +497,8 @@ impl AssetRegistry {
             return Ok(false);
         }
         if entry.is_missing() {
-            anyhow::bail!(
-                "asset `{id}` is missing (previous path: {:?})",
-                entry.path()
-            );
+            anyhow::bail!(EsotereelError::InvalidInput(format!("asset `{id}` is missing (previous path: {:?})",
+                entry.path())));
         }
         let path = entry.path().to_path_buf();
         let hash = hash_file_blake3(&path)?;
@@ -542,10 +540,8 @@ impl AssetRegistry {
             .get(&id)
             .ok_or_else(|| EsotereelError::AssetNotFound(id))?;
         if entry.is_missing() {
-            return Err(anyhow::anyhow!(
-                "Asset is missing, previous path: {:?}",
-                entry.path()
-            ));
+            return Err(anyhow::anyhow!(EsotereelError::InvalidInput(format!("Asset is missing, previous path: {:?}",
+                entry.path()))));
         }
         Ok(entry.path())
     }
@@ -668,7 +664,7 @@ impl AssetRegistry {
     /// エントリの2D配置座標を更新します。
     pub fn set_position(&mut self, id: AssetRef, position: AssetPosition) -> anyhow::Result<()> {
         if !position.x.is_finite() || !position.y.is_finite() {
-            anyhow::bail!("asset position must be finite");
+            anyhow::bail!(EsotereelError::InvalidInput("asset position must be finite".to_string()));
         }
         let entry = self
             .entries

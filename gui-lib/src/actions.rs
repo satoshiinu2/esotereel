@@ -5,6 +5,7 @@
 //! クライアントだけで行い、スクリプトが積んだリクエストを
 //! サーバーへ送ります。
 
+use esotereel_lib::util::result::EsotereelError;
 use std::{
     collections::BTreeMap,
     sync::{Arc, RwLock},
@@ -88,7 +89,7 @@ impl ActionExecutor {
             .registry
             .get(id)
             .cloned()
-            .ok_or_else(|| anyhow::anyhow!("action `{id}` not found"))
+            .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("action `{id}` not found"))))
     }
 
     fn execute(
@@ -225,7 +226,7 @@ impl ClientState {
                 let mut ids = Vec::new();
                 for item in items {
                     let FieldValue::String(text) = item else {
-                        anyhow::bail!("action layout must be an array of action id strings");
+                        anyhow::bail!(EsotereelError::InvalidInput("action layout must be an array of action id strings".to_string()));
                     };
                     ids.push(NamespacedID::parse(&text)?);
                 }

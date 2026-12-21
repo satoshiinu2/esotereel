@@ -12,6 +12,7 @@
 //! ません。参照先が無ければ欠落として登録され、既存の relink 経路に
 //! 乗ります。
 
+use crate::util::result::EsotereelError;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
@@ -123,62 +124,52 @@ impl ClipTemplate {
     pub fn read_from(path: &Path) -> anyhow::Result<Self> {
         let text = fs::read_to_string(path)?;
         let template: Self = serde_json::from_str(&text)
-            .map_err(|error| anyhow::anyhow!("invalid template file {}: {error}", path.display()))?;
+            .map_err(|error| anyhow::anyhow!(EsotereelError::InvalidInput(format!("invalid template file {}: {error}", path.display()))))?;
         template.validate()?;
         Ok(template)
     }
 
     fn validate(&self) -> anyhow::Result<()> {
         if self.format != TEMPLATE_FORMAT {
-            anyhow::bail!("unknown template format `{}`", self.format);
+            anyhow::bail!(EsotereelError::InvalidInput(format!("unknown template format `{}`", self.format)));
         }
         if self.version != TEMPLATE_VERSION {
-            anyhow::bail!(
-                "unsupported template version {} (this build supports {TEMPLATE_VERSION})",
-                self.version
-            );
+            anyhow::bail!(EsotereelError::InvalidInput(format!("unsupported template version {} (this build supports {TEMPLATE_VERSION})",
+                self.version)));
         }
         if self.clips.is_empty() {
-            anyhow::bail!("template `{}` contains no clips", self.name);
+            anyhow::bail!(EsotereelError::InvalidInput(format!("template `{}` contains no clips", self.name)));
         }
         for clip in &self.clips {
             if clip.duration <= 0 {
-                anyhow::bail!("template `{}` contains a clip with no duration", self.name);
+                anyhow::bail!(EsotereelError::InvalidInput(format!("template `{}` contains a clip with no duration", self.name)));
             }
             if clip.position < 0 {
-                anyhow::bail!("template `{}` contains a clip before the origin", self.name);
+                anyhow::bail!(EsotereelError::InvalidInput(format!("template `{}` contains a clip before the origin", self.name)));
             }
         }
         let mut seen: HashSet<AssetRef> = HashSet::new();
         for asset in &self.assets {
             if !seen.insert(asset.id) {
-                anyhow::bail!(
-                    "template `{}` lists asset {} twice",
+                anyhow::bail!(EsotereelError::InvalidInput(format!("template `{}` lists asset {} twice",
                     self.name,
-                    asset.id
-                );
+                    asset.id)));
             }
             match asset.mode {
                 TemplateAssetMode::Reference => {
                     if asset.target.is_none() {
-                        anyhow::bail!(
-                            "template asset `{}` is a reference without a target",
-                            asset.name
-                        );
+                        anyhow::bail!(EsotereelError::InvalidInput(format!("template asset `{}` is a reference without a target",
+                            asset.name)));
                     }
                 }
                 TemplateAssetMode::Embedded => {
                     let Some(file) = &asset.file else {
-                        anyhow::bail!(
-                            "template asset `{}` is embedded without a file",
-                            asset.name
-                        );
+                        anyhow::bail!(EsotereelError::InvalidInput(format!("template asset `{}` is embedded without a file",
+                            asset.name)));
                     };
                     if file.contains('/') || file.contains('\\') || file == "." || file == ".." {
-                        anyhow::bail!(
-                            "template asset `{}` has an invalid embedded file name `{file}`",
-                            asset.name
-                        );
+                        anyhow::bail!(EsotereelError::InvalidPath(format!("template asset `{}` has an invalid embedded file name `{file}`",
+                            asset.name)));
                     }
                 }
             }

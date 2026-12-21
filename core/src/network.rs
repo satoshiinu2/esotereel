@@ -263,7 +263,7 @@ impl ServerNetworkHandler {
 
         serializer
             .serialize_value(response)
-            .map_err(|e| anyhow::anyhow!("Serialization error: {:?}", e))?;
+            .map_err(|e| anyhow::anyhow!(EsotereelError::SerializationFailed(format!("Serialization error: {:?}", e))))?;
 
         Ok(serializer.into_serializer().into_inner())
     }

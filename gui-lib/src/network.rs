@@ -147,7 +147,7 @@ impl ClientNetworkHandler {
         let mut serializer = AllocSerializer::<1024>::default();
         serializer
             .serialize_value(request)
-            .map_err(|e| anyhow::anyhow!("Serialization error: {:?}", e))?;
+            .map_err(|e| anyhow::anyhow!(EsotereelError::SerializationFailed(format!("Serialization error: {:?}", e))))?;
         Ok(serializer.into_serializer().into_inner())
     }
 

@@ -38,7 +38,7 @@ fn validate_template_name(name: &str) -> anyhow::Result<String> {
         || name == "."
         || name == ".."
     {
-        anyhow::bail!("invalid template name `{name}`");
+        anyhow::bail!(EsotereelError::InvalidPath(format!("invalid template name `{name}`")));
     }
     Ok(name.to_string())
 }
@@ -72,12 +72,12 @@ fn save_clip_template(
     include_assets: bool,
 ) -> anyhow::Result<Vec<String>> {
     if clip_ids.is_empty() {
-        anyhow::bail!("no clips selected for the template");
+        anyhow::bail!(EsotereelError::InvalidInput("no clips selected for the template".to_string()));
     }
     let name = validate_template_name(name)?;
     let folder = validate_asset_folder(folder)?;
     let project_dir = current_project_folder(state)
-        .ok_or_else(|| anyhow::anyhow!("project folder is not set; save the project first"))?;
+        .ok_or_else(|| anyhow::anyhow!(EsotereelError::ProjectFolderNotSet))?;
 
     let mut project_guard = state.project.write_or_err()?;
     let project = project_guard
@@ -173,10 +173,8 @@ fn save_clip_template(
             let fingerprint = entry.fingerprint.clone();
             if include_assets {
                 if missing || !source_path.is_file() {
-                    anyhow::bail!(
-                        "asset `{}` is missing and cannot be embedded in the template",
-                        entry.name
-                    );
+                    anyhow::bail!(EsotereelError::InvalidInput(format!("asset `{}` is missing and cannot be embedded in the template",
+                        entry.name)));
                 }
                 let embedded_name = unique_embedded_name(&copies, &entry.name);
                 copies.push((source_path, companion_dir.join(&embedded_name)));
@@ -282,7 +280,7 @@ fn expand_clip_template(
     position: TimelineTick,
 ) -> anyhow::Result<()> {
     let project_dir = current_project_folder(state)
-        .ok_or_else(|| anyhow::anyhow!("project folder is not set; save the project first"))?;
+        .ok_or_else(|| anyhow::anyhow!(EsotereelError::ProjectFolderNotSet))?;
 
     let mut project_guard = state.project.write_or_err()?;
     let project = project_guard
@@ -298,14 +296,14 @@ fn expand_clip_template(
         let tree_path = entry
             .tree_path
             .clone()
-            .ok_or_else(|| anyhow::anyhow!("asset `{}` has no file in the assets tree", entry.name))?;
+            .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("asset `{}` has no file in the assets tree", entry.name))))?;
         let file_name = Path::new(&tree_path)
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or_default()
             .to_string();
         if !is_template_file_name(&file_name) {
-            anyhow::bail!("asset `{}` is not a clip template", entry.name);
+            anyhow::bail!(EsotereelError::InvalidInput(format!("asset `{}` is not a clip template", entry.name)));
         }
         let path = assets_dir(&project_dir).join(&tree_path);
         let template = ClipTemplate::read_from(&path)?;
@@ -347,10 +345,8 @@ fn expand_clip_template(
                     &[],
                 )
             {
-                anyhow::bail!(
-                    "template `{}` would overlap an existing clip",
-                    template.name
-                );
+                anyhow::bail!(EsotereelError::InvalidInput(format!("template `{}` would overlap an existing clip",
+                    template.name)));
             }
         }
         (layer_order, base_index, max_offset)
@@ -378,7 +374,7 @@ fn expand_clip_template(
                 && clip.position < other.position + other.duration
                 && other.position < clip.position + clip.duration
             {
-                anyhow::bail!("template `{}` contains overlapping clips", template.name);
+                anyhow::bail!(EsotereelError::InvalidInput(format!("template `{}` contains overlapping clips", template.name)));
             }
         }
     }
@@ -436,14 +432,12 @@ fn register_template_assets(
                 let file = asset
                     .file
                     .as_deref()
-                    .ok_or_else(|| anyhow::anyhow!("embedded asset `{}` has no file", asset.name))?;
+                    .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("embedded asset `{}` has no file", asset.name))))?;
                 let path = companion_dir.join(file);
                 if !path.is_file() {
-                    anyhow::bail!(
-                        "embedded file for asset `{}` is missing: {}",
+                    anyhow::bail!(EsotereelError::InvalidInput(format!("embedded file for asset `{}` is missing: {}",
                         asset.name,
-                        path.display()
-                    );
+                        path.display())));
                 }
                 let mut registry = project.assets_mut();
                 registry.add_managed(asset.id, asset.name.clone(), path)?;

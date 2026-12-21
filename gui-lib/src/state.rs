@@ -314,7 +314,9 @@ impl ClientState {
                             Err(e) => {
                                 log::error!("Failed to load plugins: {:?}", e);
                                 state_arc.report_async_error(
-                                    EsotereelError::from_anyhow(&e),
+                                    EsotereelError::PluginDefinitionInvalid(format!(
+                                        "failed to load plugins: {e:#}"
+                                    )),
                                 );
                             }
                         },

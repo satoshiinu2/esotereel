@@ -1,3 +1,4 @@
+use esotereel_lib::util::result::EsotereelError;
 use std::path::PathBuf;
 
 use esotereel_lib::{
@@ -69,7 +70,7 @@ impl ClientState {
         self.sync_project_layer()?;
         if self.is_core_backed(key)? {
             if layer != Layer::User {
-                anyhow::bail!("setting `{key}` cannot be set in this layer (scope)");
+                anyhow::bail!(EsotereelError::SettingScopeViolation(format!("setting `{key}` cannot be set in this layer (scope)")));
             }
             // core:log.* は prebootstrap ファイルへ。メモリ上の値は先に更新する。
             // 保存に失敗したらメモリ上の値を戻し、ファイルと乖離させない。
@@ -112,7 +113,7 @@ impl ClientState {
         self.sync_project_layer()?;
         if self.is_core_backed(key)? {
             if layer != Layer::User {
-                anyhow::bail!("setting `{key}` cannot be set in this layer (scope)");
+                anyhow::bail!(EsotereelError::SettingScopeViolation(format!("setting `{key}` cannot be set in this layer (scope)")));
             }
             // 保存に失敗したらメモリ上の値を戻し、ファイルと乖離させない。
             let previous = {
@@ -163,9 +164,7 @@ impl ClientState {
                     .read_or_err()?
                     .clone()
                     .ok_or_else(|| {
-                        anyhow::anyhow!(
-                            "no project folder is open; open or save a project first"
-                        )
+                        anyhow::anyhow!(EsotereelError::InvalidInput("no project folder is open; open or save a project first".to_string()))
                     })?;
                 Ok(PathBuf::from(folder).join("settings.toml"))
             }

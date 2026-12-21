@@ -202,6 +202,29 @@ pub enum EsotereelError {
         #[archive_attr(omit_bounds)]
         reason: Box<EsotereelError>,
     },
+    /// 入力値・要求内容の検証失敗。詳細は検証メッセージ文字列だが、
+    /// 種別としては型で区別できる（`Unclassified` との違い）。
+    InvalidInput(String),
+    ClipAlreadyExists(ClipId),
+    /// プロパティパスが定義に無い。クライアントとサーバーの
+    /// プラグイン定義の食い違いを示す。
+    PropertyNotFound(String),
+    /// プロジェクトフォルダが未設定で保存先が決まらない。
+    ProjectFolderNotSet,
+    AssetSourceNotFound(String),
+    InvalidPath(String),
+    /// ロック毒性。状態を信用できない。
+    LockPoisoned(String),
+    ActionNotFound(String),
+    SettingScopeViolation(String),
+    /// プラグイン定義（manifest 等）の検証失敗。
+    PluginDefinitionInvalid(String),
+    /// プロトコルのシリアライズ失敗。相手と話が合わない。
+    SerializationFailed(String),
+    /// 内部不変条件の破れ（プログラミングエラー）。
+    InternalInvariant(String),
+    /// クライアントの認識が古い（ステール）要求。再同期で取り返せる。
+    StaleRequest(String),
 }
 
 /// エラーをユーザーへどう扱わせるかの分類です（5段階）。
@@ -258,6 +281,8 @@ impl EsotereelError {
             | EsotereelError::DuplicateLayerId(_)
             | EsotereelError::LayerFolderNotFound(_)
             | EsotereelError::AssetNotFound(_)
+            | EsotereelError::ClipAlreadyExists(_)
+            | EsotereelError::StaleRequest(_)
             | EsotereelError::StreamNotFound(_) => ErrorHandling::Resync,
             // プロジェクトやプラグイン定義そのものが相手と食い違う。
             // 再同期しても同じ定義で失敗し続けるため、セッションを
@@ -267,10 +292,13 @@ impl EsotereelError {
             | EsotereelError::PluginNotFound(_)
             | EsotereelError::ClipKindNotFound(_)
             | EsotereelError::ShaderNotFound(_)
+            | EsotereelError::PropertyNotFound(_)
+            | EsotereelError::SerializationFailed(_)
+            | EsotereelError::InternalInvariant(_)
             | EsotereelError::PropertyRootNotFound(_) => ErrorHandling::EndSession,
             // FFI の null ポインターとパニックはプログラミングエラーで、
             // 状態を信用して続行できない。
-            EsotereelError::NullPointer(_) | EsotereelError::Panic(_) => ErrorHandling::EndClient,
+            EsotereelError::NullPointer(_) | EsotereelError::Panic(_) | EsotereelError::LockPoisoned(_) => ErrorHandling::EndClient,
             // 操作の失敗だが状態は壊れていないもの。入力値の不正、
             // 配置規則違反、外部ライブラリ由来の失敗はここ。
             EsotereelError::IoError { .. }
@@ -282,6 +310,13 @@ impl EsotereelError {
             | EsotereelError::InvalidLayerMove
             | EsotereelError::AssetAlreadyExists(_)
             | EsotereelError::InvalidAssetId(_)
+            | EsotereelError::InvalidInput(_)
+            | EsotereelError::ProjectFolderNotSet
+            | EsotereelError::AssetSourceNotFound(_)
+            | EsotereelError::InvalidPath(_)
+            | EsotereelError::ActionNotFound(_)
+            | EsotereelError::SettingScopeViolation(_)
+            | EsotereelError::PluginDefinitionInvalid(_)
             | EsotereelError::Unclassified(_) => ErrorHandling::StatusBar,
         }
     }
@@ -319,6 +354,19 @@ impl EsotereelError {
             EsotereelError::Panic(_) => 27,
             EsotereelError::ClipKindSelectionRequired { .. } => 28,
             EsotereelError::SessionEnded { .. } => 29,
+            EsotereelError::InvalidInput(_) => 30,
+            EsotereelError::ClipAlreadyExists(_) => 31,
+            EsotereelError::PropertyNotFound(_) => 32,
+            EsotereelError::ProjectFolderNotSet => 33,
+            EsotereelError::AssetSourceNotFound(_) => 34,
+            EsotereelError::InvalidPath(_) => 35,
+            EsotereelError::LockPoisoned(_) => 36,
+            EsotereelError::ActionNotFound(_) => 37,
+            EsotereelError::SettingScopeViolation(_) => 38,
+            EsotereelError::PluginDefinitionInvalid(_) => 39,
+            EsotereelError::SerializationFailed(_) => 40,
+            EsotereelError::InternalInvariant(_) => 41,
+            EsotereelError::StaleRequest(_) => 42,
         }
     }
 
@@ -428,6 +476,29 @@ impl fmt::Display for EsotereelError {
             EsotereelError::SessionEnded { reason } => {
                 write!(f, "session ended: {reason}")
             }
+            EsotereelError::InvalidInput(message) => write!(f, "{message}"),
+            EsotereelError::ClipAlreadyExists(id) => write!(f, "Clip '{}' already exists", id),
+            EsotereelError::PropertyNotFound(path) => {
+                write!(f, "property path `{path}` not found")
+            }
+            EsotereelError::ProjectFolderNotSet => {
+                write!(f, "project has no folder yet; use save-as")
+            }
+            EsotereelError::AssetSourceNotFound(path) => {
+                write!(f, "asset source `{path}` is not an existing file")
+            }
+            EsotereelError::InvalidPath(message) => write!(f, "{message}"),
+            EsotereelError::LockPoisoned(name) => write!(f, "{name} lock poisoned"),
+            EsotereelError::ActionNotFound(id) => write!(f, "action `{id}` not found"),
+            EsotereelError::SettingScopeViolation(message) => write!(f, "{message}"),
+            EsotereelError::PluginDefinitionInvalid(message) => write!(f, "{message}"),
+            EsotereelError::SerializationFailed(message) => {
+                write!(f, "serialization error: {message}")
+            }
+            EsotereelError::InternalInvariant(message) => {
+                write!(f, "internal invariant violated: {message}")
+            }
+            EsotereelError::StaleRequest(message) => write!(f, "{message}"),
         }
     }
 }

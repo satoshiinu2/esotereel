@@ -1,5 +1,6 @@
 //! サーバーへの単発リクエスト送信の型付き API です。
 
+use esotereel_lib::util::result::EsotereelError;
 use esotereel_lib::{
     decode::streamplayer::FetchState,
     project::{TimelineTick, ids::TimelineId},
@@ -52,11 +53,11 @@ impl ClientState {
             let project_guard = project_arc.read_or_err()?;
             let project = project_guard
                 .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("project not found"))?;
+                .ok_or_else(|| anyhow::anyhow!(EsotereelError::ProjectNotFound))?;
 
             project
                 .timeline_ref(timeline_id)
-                .ok_or_else(|| anyhow::anyhow!("invalid timeline id"))?;
+                .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput("invalid timeline id".to_string())))?;
 
             request_stream_packets_for_time(&stream_state_map, &stream_players, &media_fetch_cache)
         };

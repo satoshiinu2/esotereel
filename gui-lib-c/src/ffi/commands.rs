@@ -30,7 +30,7 @@ pub unsafe extern "C" fn command_queue_drop(ptr: *mut CommandQueue) -> FfiResult
         catch_unwind(AssertUnwindSafe(|| {
             unsafe { drop(Box::from_raw(ptr)) };
         }))
-        .map_err(|_| anyhow::anyhow!("panic while dropping command queue"))
+        .map_err(|_| anyhow::anyhow!(EsotereelError::Panic("panic while dropping command queue".to_string())))
     }
     FfiResultVoid::from_result(inner(ptr))
 }
@@ -56,7 +56,7 @@ pub unsafe extern "C" fn command_queue_send_all(
             let queue = unsafe { &mut *ptr_queue };
             queue.send_all_to(&state);
         }))
-        .map_err(|_| anyhow::anyhow!("panic while sending command queue"))
+        .map_err(|_| anyhow::anyhow!(EsotereelError::Panic("panic while sending command queue".to_string())))
     }
     FfiResultVoid::from_result(inner(ptr_queue, ptr_state))
 }
