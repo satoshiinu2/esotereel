@@ -301,7 +301,7 @@ pub fn on_request_receive(
                         },
                     );
                     // External 登録時は fingerprint の hash を後埋めする。
-                    assets::spawn_fingerprint_backfill(state);
+                    assets::spawn_fingerprint_backfill_for(state, asset_uuid);
                     // 登録を他のクライアントへも増分配信する。
                     assets::broadcast_asset_updates(state);
                     if clip_added {
@@ -319,7 +319,7 @@ pub fn on_request_receive(
                                 asset_id: asset_uuid,
                             },
                         );
-                        assets::spawn_fingerprint_backfill(state);
+                        assets::spawn_fingerprint_backfill_for(state, asset_uuid);
                         assets::broadcast_asset_updates(state);
                         network.send(client_id, &Response::Failed { error: selection });
                     } else {

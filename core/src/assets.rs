@@ -599,7 +599,8 @@ pub fn handle_relink_asset(
         Ok(()) => {
             state.project_dirty.store(true, Ordering::SeqCst);
             broadcast_asset_updates(state);
-            spawn_fingerprint_backfill(state);
+            // 付け替え先の1ファイルだけを後埋めすれば十分（全走査は不要）。
+            spawn_fingerprint_backfill_for(state, id);
         }
         Err(error) => send_failed(state, client_id, FailedOperation::RelinkAsset, &error),
     }
@@ -1264,6 +1265,72 @@ pub fn spawn_fingerprint_backfill(state: &Arc<ServerState>) {
         }
         for handle in handles {
             let _ = handle.await;
+        }
+    });
+}
+
+/// 登録直後の1アセット（`asset_id`）についてだけ指紋ハッシュを後埋めします。
+///
+/// `RegisterAssetReference`（ファイルドロップ/インポート）のたびに
+/// `spawn_fingerprint_backfill()` を走らせると、未ハッシュのアセットを
+/// 全走査して全計算し直すため、一括インポート時に同じファイルのハッシュ
+/// を重複して計算することになります。1ファイルだけを対象にすれば、
+/// 登録直後のアセットのみを計算し、既にハッシュ済みのアセットに触れません。
+/// プロジェクトオープン時やオートセーブ復旧時の一括処理は
+/// `spawn_fingerprint_backfill` に任せます。
+pub fn spawn_fingerprint_backfill_for(state: &Arc<ServerState>, asset_id: AssetRef) {
+    let state = Arc::clone(state);
+    tokio::spawn(async move {
+        let path = {
+            let Ok(project_guard) = state.project.read_or_err() else {
+                return;
+            };
+            let Some(project) = project_guard.as_ref() else {
+                return;
+            };
+            project
+                .assets()
+                .resolve(asset_id)
+                .ok()
+                .map(|path| path.to_path_buf())
+        };
+        let Some(path) = path else {
+            return;
+        };
+        let hashed = tokio::task::spawn_blocking(move || hash_file_blake3(&path)).await;
+        let Ok(Ok(hash)) = hashed else {
+            return;
+        };
+        if let Ok(mut project_guard) = state.project.write_or_err() {
+            if let Some(project) = project_guard.as_mut() {
+                // 既に埋まっていたら上書きしない（重複登録や競合での保険）。
+                let missing = project
+                    .assets()
+                    .get(asset_id)
+                    .and_then(|entry| entry.fingerprint.as_ref())
+                    .is_some_and(|fp| fp.hash.is_none());
+                if missing {
+                    if let Err(error) = project.assets_mut().set_fingerprint_hash(asset_id, hash) {
+                        log::warn!("fingerprint backfill failed for {asset_id}: {error:#}");
+                    } else if let (Some(folder), Some(entry)) = (
+                        current_project_folder(&state),
+                        project.assets().get(asset_id).cloned(),
+                    ) {
+                        // 参照ファイルの hash も後埋めする。
+                        let target = entry.path().to_path_buf();
+                        if let Err(error) = update_reference_target(
+                            &folder,
+                            &entry,
+                            &target,
+                            entry.fingerprint.as_ref(),
+                        ) {
+                            log::warn!(
+                                "could not update asset reference for {asset_id}: {error:#}"
+                            );
+                        }
+                    }
+                }
+            }
         }
     });
 }

@@ -12,11 +12,11 @@ use rkyv::{
 use crate::{
     project::ids::AssetRef,
     util::{
-        hash::hash_file_blake3,
         result::EsotereelError,
         rkyv_with::{HashAsBytes, PathAsString},
     },
 };
+pub use crate::util::hash::hash_file_blake3;
 use uuid::Uuid;
 
 #[derive(
