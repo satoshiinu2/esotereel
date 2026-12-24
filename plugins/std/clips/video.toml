@@ -4,11 +4,11 @@ render_script = "render_clip_video"
 tags = ["media"]
 components = ["media", "transform", "video"]
 
-[[kinds.from_asset]]
+[[kinds.asset_candidate]]
 when = ["video/*", "#has-video-stream"]
 weight = 1
 
 # アニメ GIF 等は image/* と #animated の両方に当たるため、video を優先する。
-[[kinds.from_asset]]
+[[kinds.asset_candidate]]
 when = ["#animated"]
 weight = 2

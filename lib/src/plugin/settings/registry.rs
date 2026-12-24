@@ -262,7 +262,7 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             core_backed: true,
         },
         SettingKeyInfo {
-            // 素材判別のユーザー上書き。式（from_asset の when と同じ言語）→ kind ID。
+            // 素材判別のユーザー上書き。式（asset_candidate の when と同じ言語）→ kind ID。
             // 判別はサーバー（core）が行うため、core が読める組み込みキー
             // として宣言し、プロジェクト層でも効く Overridable にする。
             // GUI の設定ダイアログでは Map 型は読み取り専用表示のため、

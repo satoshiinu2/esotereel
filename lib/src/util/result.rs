@@ -179,13 +179,13 @@ pub enum EsotereelError {
     Unclassified(String),
     /// スレッドのパニックを回収したもの。ペイロードは文字列しか残らない。
     Panic(String),
-    /// 素材判別（`from_asset`）のどのルールにも当たらなかったため、
+    /// 素材判別（`asset_candidate`）のどのルールにも当たらなかったため、
     /// ユーザーに kind を選んでもらう必要がある、という例外です。
     /// 失敗ではなくプロンプト分類（`ErrorHandling::Prompt`）で、
     /// クライアントは候補から選ばせ、明示指定で追加を再送します。
     /// `add_clip` は再送に必要な文脈（タイムライン・レイヤー・位置）を
     /// そのまま保持します。候補は登録済み全 kind です（判別は
-    /// デフォルト補助であり、`from_asset` の有無で候補を絞りません）。
+    /// デフォルト補助であり、`asset_candidate` の有無で候補を絞りません）。
     ClipKindSelectionRequired {
         #[with(UuidAsBytes)]
         asset_id: AssetRef,

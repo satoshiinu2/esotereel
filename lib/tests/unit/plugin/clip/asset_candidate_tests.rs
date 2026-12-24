@@ -20,12 +20,12 @@ fn kind_rules(rules: &[(&[&str], i64)]) -> ClipKind {
     ClipKind {
         render_script: String::new(),
         tags: Default::default(),
-        from_asset: rules
+        asset_candidate: rules
             .iter()
-            .map(|(when, weight)| FromAssetRule {
+            .map(|(when, weight)| AssetCandidateRule {
                 when: when
                     .iter()
-                    .map(|source| FromAssetExpr::parse(source).unwrap())
+                    .map(|source| AssetCandidateExpr::parse(source).unwrap())
                     .collect(),
                 weight: *weight,
             })
@@ -216,8 +216,8 @@ fn no_match_returns_none_for_user_selection() {
 }
 
 #[test]
-fn kind_without_from_asset_is_not_auto_selected_but_override_can_pick_it() {
-    // from_asset 無しの kind は自動判別の候補に出ないが、存在自体は
+fn kind_without_asset_candidate_is_not_auto_selected_but_override_can_pick_it() {
+    // asset_candidate 無しの kind は自動判別の候補に出ないが、存在自体は
     // 普通にでき、上書き（明示指定に相当）では選べる。
     let kinds = vec![
         (
@@ -307,13 +307,13 @@ fn override_to_unknown_kind_is_an_error() {
 
 #[test]
 fn unknown_tag_is_a_parse_error() {
-    let error = FromAssetExpr::parse("#animted").unwrap_err();
+    let error = AssetCandidateExpr::parse("#animted").unwrap_err();
     assert!(error.to_string().contains("unknown tag"), "{error}");
 }
 
 #[test]
 fn expression_grammar_and_or_not_parens() {
-    let expr = FromAssetExpr::parse("NOT #animated AND (image/* OR .bmp)").unwrap();
+    let expr = AssetCandidateExpr::parse("NOT #animated AND (image/* OR .bmp)").unwrap();
     assert!(
         expr.evaluate(&facts(Some("image/png"), Some("png"), &[]))
             .is_some()
@@ -326,8 +326,8 @@ fn expression_grammar_and_or_not_parens() {
         ))
         .is_none()
     );
-    assert!(FromAssetExpr::parse("image/* AND").is_err());
-    assert!(FromAssetExpr::parse("(image/*").is_err());
-    assert!(FromAssetExpr::parse("png").is_err());
-    assert!(FromAssetExpr::parse("").is_err());
+    assert!(AssetCandidateExpr::parse("image/* AND").is_err());
+    assert!(AssetCandidateExpr::parse("(image/*").is_err());
+    assert!(AssetCandidateExpr::parse("png").is_err());
+    assert!(AssetCandidateExpr::parse("").is_err());
 }

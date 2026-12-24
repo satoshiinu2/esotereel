@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::{
     plugin::{
-        clip::from_asset::FromAssetRule,
+        clip::asset_candidate::AssetCandidateRule,
         property::{value::FieldValue, PropertyKey, PropertyPath, PropertySchema},
         NamespacedID,
     },
@@ -169,9 +169,9 @@ pub struct ClipKind {
     pub render_script: String,
     pub tags: HashSet<String>,
     /// 素材から追加されるときのデフォルト判別ルール
-    /// （`[[kinds.from_asset]]`）。空なら自動判別では選ばれませんが、
+    /// （`[[kinds.asset_candidate]]`）。空なら自動判別では選ばれませんが、
     /// 明示指定やユーザー選択では使える kind です。
-    pub from_asset: Vec<FromAssetRule>,
+    pub asset_candidate: Vec<AssetCandidateRule>,
     /// このクリップ種別を構成するコンポーネント（宣言順 = 実行順）。
     pub components: Vec<NamespacedID>,
 }

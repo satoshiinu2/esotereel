@@ -4,7 +4,7 @@ use crate::{
     plugin::{
         NamespacedID,
         clip::{
-            from_asset::{FromAssetExpr, FromAssetRule},
+            asset_candidate::{AssetCandidateExpr, AssetCandidateRule},
         },
     },
     project::clip::ClipKind,
@@ -22,12 +22,12 @@ struct ClipKindRaw {
     /// 素材から追加されるときのデフォルト判別ルール。任意宣言で、
     /// 無い kind も明示指定・ユーザー選択では使えます。
     #[serde(default)]
-    from_asset: Vec<FromAssetRuleRaw>,
+    asset_candidate: Vec<AssetCandidateRuleRaw>,
 }
 
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct FromAssetRuleRaw {
+struct AssetCandidateRuleRaw {
     #[serde(default)]
     when: Vec<String>,
     #[serde(default)]
@@ -75,15 +75,15 @@ impl ClipKind {
                     )
                 })?);
             }
-            let mut from_asset = Vec::new();
-            for rule in &raw.from_asset {
+            let mut asset_candidate = Vec::new();
+            for rule in &raw.asset_candidate {
                 let mut when = Vec::new();
                 for source in &rule.when {
-                    when.push(FromAssetExpr::parse(source).with_context(|| {
-                        format!("invalid from_asset expression in clip kind `{}`", id.full())
+                    when.push(AssetCandidateExpr::parse(source).with_context(|| {
+                        format!("invalid asset_candidate expression in clip kind `{}`", id.full())
                     })?);
                 }
-                from_asset.push(FromAssetRule {
+                asset_candidate.push(AssetCandidateRule {
                     when,
                     weight: rule.weight,
                 });
@@ -91,7 +91,7 @@ impl ClipKind {
             let kind = ClipKind {
                 render_script: raw.render_script,
                 tags: raw.tags.into_iter().collect(),
-                from_asset,
+                asset_candidate,
                 components,
             };
             if kinds.iter().any(|(existing, _)| existing == &id) {

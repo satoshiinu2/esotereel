@@ -203,7 +203,7 @@ impl CommandQueue {
 
     /// kind を明示指定して登録済みアセットからクリップを追加します。
     /// 判別に当たらずプロンプトで選んだ場合の再送経路で、サーバー側の
-    /// 判別（`from_asset`）は経由しません。
+    /// 判別（`asset_candidate`）は経由しません。
     pub fn req_cmd_add_clip_from_asset_with_kind(
         &mut self,
         state: &ClientState,

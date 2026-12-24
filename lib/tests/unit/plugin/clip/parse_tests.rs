@@ -18,8 +18,8 @@ fn parse_clip_kinds_from_toml() {
     let (id, video) = &kinds[0];
     assert_eq!(id.full(), "std:video");
     assert_eq!(video.render_script, "render");
-    // from_asset 省略時はルール無し（明示指定・ユーザー選択でのみ使える）。
-    assert!(video.from_asset.is_empty());
+    // asset_candidate 省略時はルール無し（明示指定・ユーザー選択でのみ使える）。
+    assert!(video.asset_candidate.is_empty());
     assert!(video.tags.contains("media"));
     // ローカル ID は自プラグインの名前空間で、`plugin:local` 形式はそのまま解決される。
     assert_eq!(
@@ -32,12 +32,12 @@ fn parse_clip_kinds_from_toml() {
 }
 
 #[test]
-fn parse_clip_kinds_reads_from_asset_rules() {
+fn parse_clip_kinds_reads_asset_candidate_rules() {
     let text = format!(
-        "{KIND}[[kinds.from_asset]]\nwhen = [\"video/*\", \"#has-video-stream\"]\nweight = 1\n\n[[kinds.from_asset]]\nwhen = [\"#animated\"]\nweight = 2\n"
+        "{KIND}[[kinds.asset_candidate]]\nwhen = [\"video/*\", \"#has-video-stream\"]\nweight = 1\n\n[[kinds.asset_candidate]]\nwhen = [\"#animated\"]\nweight = 2\n"
     );
     let kinds = ClipKind::parse_toml(&text, "std").unwrap();
-    let rules = &kinds[0].1.from_asset;
+    let rules = &kinds[0].1.asset_candidate;
     assert_eq!(rules.len(), 2);
     assert_eq!(rules[0].weight, 1);
     assert_eq!(rules[0].when.len(), 2);
@@ -45,10 +45,10 @@ fn parse_clip_kinds_reads_from_asset_rules() {
 }
 
 #[test]
-fn parse_clip_kinds_from_asset_weight_defaults_to_zero() {
-    let text = format!("{KIND}[[kinds.from_asset]]\nwhen = [\"image/*\"]\n");
+fn parse_clip_kinds_asset_candidate_weight_defaults_to_zero() {
+    let text = format!("{KIND}[[kinds.asset_candidate]]\nwhen = [\"image/*\"]\n");
     let kinds = ClipKind::parse_toml(&text, "std").unwrap();
-    assert_eq!(kinds[0].1.from_asset[0].weight, 0);
+    assert_eq!(kinds[0].1.asset_candidate[0].weight, 0);
 }
 
 #[test]

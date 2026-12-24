@@ -19,7 +19,7 @@ pub struct AddClipFromAsset {
     pub position: TimelineTick,
     pub duration: TimelineTick,
     /// クリップ種別。`None` ならサーバーが素材を判別して決めます
-    /// （kind の `from_asset` ルール＋ユーザー上書き設定）。明示指定は
+    /// （kind の `asset_candidate` ルール＋ユーザー上書き設定）。明示指定は
     /// 判別を経由しない追加経路のために残します。
     pub kind_id: Option<NamespacedID>,
 }
