@@ -14,11 +14,25 @@ use crate::plugin::{NamespacedID, action::parse::ActionRaw};
 mod parse;
 
 pub use parse::PanelRaw;
+use strum::{AsRefStr, EnumString, VariantArray};
 
 /// アクションの表示場所です。名前はこの4つに固定します。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Deserialize,
+    serde::Serialize,
+    AsRefStr,
+    EnumString,
+    VariantArray,
+)]
 #[serde(rename_all = "snake_case")]
-pub enum Placement {
+#[strum(serialize_all = "snake_case")]
+pub enum ActionPlacement {
     TimelineToolbar,
     TimelineContext,
     /// アセットパネルの右クリックメニュー。
@@ -27,22 +41,22 @@ pub enum Placement {
     AssetsNav,
 }
 
-impl Placement {
+impl ActionPlacement {
     pub fn as_str(self) -> &'static str {
         match self {
-            Placement::TimelineToolbar => "timeline_toolbar",
-            Placement::TimelineContext => "timeline_context",
-            Placement::AssetsContext => "assets_context",
-            Placement::AssetsNav => "assets_nav",
+            ActionPlacement::TimelineToolbar => "timeline_toolbar",
+            ActionPlacement::TimelineContext => "timeline_context",
+            ActionPlacement::AssetsContext => "assets_context",
+            ActionPlacement::AssetsNav => "assets_nav",
         }
     }
 
     pub fn parse(text: &str) -> anyhow::Result<Self> {
         match text {
-            "timeline_toolbar" => Ok(Placement::TimelineToolbar),
-            "timeline_context" => Ok(Placement::TimelineContext),
-            "assets_context" => Ok(Placement::AssetsContext),
-            "assets_nav" => Ok(Placement::AssetsNav),
+            "timeline_toolbar" => Ok(ActionPlacement::TimelineToolbar),
+            "timeline_context" => Ok(ActionPlacement::TimelineContext),
+            "assets_context" => Ok(ActionPlacement::AssetsContext),
+            "assets_nav" => Ok(ActionPlacement::AssetsNav),
             other => anyhow::bail!(
                 "unknown placement `{other}`: expected timeline_toolbar, timeline_context, assets_context or assets_nav"
             ),
@@ -54,12 +68,12 @@ impl Placement {
         format!("core:actions.layout.{}", self.as_str())
     }
 
-    pub fn all() -> [Placement; 4] {
+    pub fn all() -> [ActionPlacement; 4] {
         [
-            Placement::TimelineToolbar,
-            Placement::TimelineContext,
-            Placement::AssetsContext,
-            Placement::AssetsNav,
+            ActionPlacement::TimelineToolbar,
+            ActionPlacement::TimelineContext,
+            ActionPlacement::AssetsContext,
+            ActionPlacement::AssetsNav,
         ]
     }
 }
@@ -148,7 +162,7 @@ pub struct ActionSpec {
     pub script: Option<String>,
     /// 表示場所。省略はエラー（その action だけ無効化）です。
     /// 空配列はキー割り当て専用（どこにも表示しない）です。
-    pub placements: Vec<Placement>,
+    pub placements: Vec<ActionPlacement>,
     pub action_type: ActionType,
     /// `open_panel` が開くパネル ID。
     #[serde(default)]
@@ -201,7 +215,7 @@ impl ActionSpec {
             .ok_or_else(|| anyhow::anyhow!("action `{id}` disabled: placements is required"))?;
         let mut parsed_placements = Vec::new();
         for text in &placements {
-            let placement = Placement::parse(text)
+            let placement = ActionPlacement::parse(text)
                 .map_err(|e| anyhow::anyhow!("action `{id}` disabled: {e}"))?;
             if !parsed_placements.contains(&placement) {
                 parsed_placements.push(placement);
@@ -409,7 +423,7 @@ impl ActionRegistry {
         self.panel_index.get(id).map(|&i| &self.panels[i])
     }
 
-    pub fn actions_for_placement(&self, placement: Placement) -> Vec<&ActionSpec> {
+    pub fn actions_for_placement(&self, placement: ActionPlacement) -> Vec<&ActionSpec> {
         self.actions
             .iter()
             .filter(|a| a.placements.contains(&placement))
@@ -468,7 +482,7 @@ impl ActionRegistry {
 #[derive(Debug, Default)]
 pub struct ActionStore {
     pub registry: ActionRegistry,
-    layouts: HashMap<Placement, Vec<NamespacedID>>,
+    layouts: HashMap<ActionPlacement, Vec<NamespacedID>>,
 }
 
 impl ActionStore {
@@ -489,7 +503,7 @@ impl ActionStore {
 
     /// 配置のレイアウトを返します。未設定ならレジストリ登録順のうち
     /// その placement を宣言したもの全部です。
-    pub fn get_layout(&self, placement: Placement) -> Vec<NamespacedID> {
+    pub fn get_layout(&self, placement: ActionPlacement) -> Vec<NamespacedID> {
         match self.layouts.get(&placement) {
             Some(ids) => ids.clone(),
             None => self
@@ -505,7 +519,7 @@ impl ActionStore {
     /// 宣言していない action はエラーにします。
     pub fn set_layout(
         &mut self,
-        placement: Placement,
+        placement: ActionPlacement,
         ordered_ids: Vec<NamespacedID>,
     ) -> anyhow::Result<()> {
         let mut seen = HashSet::new();
@@ -528,7 +542,7 @@ impl ActionStore {
         Ok(())
     }
 
-    pub fn clear_layout(&mut self, placement: Placement) {
+    pub fn clear_layout(&mut self, placement: ActionPlacement) {
         self.layouts.remove(&placement);
     }
 }

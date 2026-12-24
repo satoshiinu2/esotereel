@@ -24,7 +24,6 @@ use crate::{
 // ここで定義された `EsotereelError` を返すか `anyhow::Result` で伝播することを原則とします
 // （AGENTS.md 第9条：パニックの使用制限）。
 
-// TODO: cow
 /// 失敗した操作の種別です。`OperationFailed` の文脈として型のまま運び、
 /// 表示文字列は最後の表示段（`Display`）で生成します。
 #[derive(Archive, Deserialize, Serialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -298,7 +297,9 @@ impl EsotereelError {
             | EsotereelError::PropertyRootNotFound(_) => ErrorHandling::EndSession,
             // FFI の null ポインターとパニックはプログラミングエラーで、
             // 状態を信用して続行できない。
-            EsotereelError::NullPointer(_) | EsotereelError::Panic(_) | EsotereelError::LockPoisoned(_) => ErrorHandling::EndClient,
+            EsotereelError::NullPointer(_)
+            | EsotereelError::Panic(_)
+            | EsotereelError::LockPoisoned(_) => ErrorHandling::EndClient,
             // 操作の失敗だが状態は壊れていないもの。入力値の不正、
             // 配置規則違反、外部ライブラリ由来の失敗はここ。
             EsotereelError::IoError { .. }

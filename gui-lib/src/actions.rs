@@ -15,7 +15,7 @@ use esotereel_lib::{
     plugin::{
         NamespacedID, PluginLoader, PluginPermission,
         action::{
-            ActionRegistry, ActionSpec, ActionStore, ActionType, PanelSpec, Placement,
+            ActionPlacement, ActionRegistry, ActionSpec, ActionStore, ActionType, PanelSpec,
             normalize_key_binding,
         },
         property::value::FieldValue,
@@ -81,11 +81,11 @@ struct ActionExecutor {
 impl ActionExecutor {
     fn spec(&self, id: &NamespacedID) -> anyhow::Result<ActionSpec> {
         let store = self.actions.read_or_err()?;
-        store
-            .registry
-            .get(id)
-            .cloned()
-            .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("action `{id}` not found"))))
+        store.registry.get(id).cloned().ok_or_else(|| {
+            anyhow::anyhow!(EsotereelError::InvalidInput(format!(
+                "action `{id}` not found"
+            )))
+        })
     }
 
     fn execute(
@@ -213,7 +213,7 @@ impl ClientState {
     /// その placement を宣言しなくなった action は、警告を出して
     /// 読み飛ばします（配置が廃止されてもツールバー全体を落としません）。
     pub fn actions_for_placement(&self, placement: &str) -> anyhow::Result<Vec<ActionInfo>> {
-        let placement = Placement::parse(placement)?;
+        let placement = ActionPlacement::parse(placement)?;
         let store = self.actions_arc();
         let store = store.read_or_err()?;
         let keys = self.current_keys(&store.registry)?;
@@ -222,7 +222,9 @@ impl ClientState {
                 let mut ids = Vec::new();
                 for item in items {
                     let FieldValue::String(text) = item else {
-                        anyhow::bail!(EsotereelError::InvalidInput("action layout must be an array of action id strings".to_string()));
+                        anyhow::bail!(EsotereelError::InvalidInput(
+                            "action layout must be an array of action id strings".to_string()
+                        ));
                     };
                     ids.push(NamespacedID::parse(&text)?);
                 }
@@ -362,7 +364,7 @@ impl ClientState {
         placement: &str,
         ids: Vec<String>,
     ) -> anyhow::Result<()> {
-        let placement = Placement::parse(placement)?;
+        let placement = ActionPlacement::parse(placement)?;
         let parsed: Vec<NamespacedID> = ids
             .iter()
             .map(|text| NamespacedID::parse(text))
@@ -383,7 +385,7 @@ impl ClientState {
 
     /// 指定層のレイアウト設定を消します（登録順に戻ります）。
     pub fn actions_reset_layout(&self, layer: Layer, placement: &str) -> anyhow::Result<()> {
-        let placement = Placement::parse(placement)?;
+        let placement = ActionPlacement::parse(placement)?;
         self.settings_reset(layer, &placement.layout_key())
     }
 

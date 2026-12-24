@@ -21,7 +21,10 @@ default_key = "ctrl+space"
     assert_eq!(parsed.actions[0].action, "play");
     assert_eq!(
         parsed.actions[0].placements,
-        vec![Placement::TimelineToolbar, Placement::TimelineContext]
+        vec![
+            ActionPlacement::TimelineToolbar,
+            ActionPlacement::TimelineContext
+        ]
     );
     assert_eq!(parsed.actions[0].default_key.as_deref(), Some("Ctrl+Space"));
 }
@@ -158,23 +161,35 @@ placements = ["timeline_toolbar"]
     let mut store = ActionStore::from_plugin_actions(parsed.actions, Vec::new(), Vec::new());
     let a = NamespacedID::new("std", "a").unwrap();
     assert_eq!(
-        store.get_layout(Placement::TimelineToolbar),
+        store.get_layout(ActionPlacement::TimelineToolbar),
         vec![a.clone()]
     );
-    assert!(store.get_layout(Placement::TimelineContext).is_empty());
-    assert!(store.set_layout(Placement::TimelineContext, vec![a]).is_err());
+    assert!(
+        store
+            .get_layout(ActionPlacement::TimelineContext)
+            .is_empty()
+    );
+    assert!(
+        store
+            .set_layout(ActionPlacement::TimelineContext, vec![a])
+            .is_err()
+    );
     assert!(
         store
             .set_layout(
-                Placement::TimelineToolbar,
+                ActionPlacement::TimelineToolbar,
                 vec![NamespacedID::new("std", "missing").unwrap()]
             )
             .is_err()
     );
     store
-        .set_layout(Placement::TimelineToolbar, Vec::new())
+        .set_layout(ActionPlacement::TimelineToolbar, Vec::new())
         .unwrap();
-    assert!(store.get_layout(Placement::TimelineToolbar).is_empty());
+    assert!(
+        store
+            .get_layout(ActionPlacement::TimelineToolbar)
+            .is_empty()
+    );
 }
 
 #[test]

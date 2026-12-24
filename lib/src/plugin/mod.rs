@@ -46,6 +46,7 @@ use crate::{
 
 pub mod action;
 pub mod clip;
+pub mod expr;
 pub mod property;
 pub mod registry;
 pub mod script;
@@ -1159,7 +1160,9 @@ impl PluginLoader {
             .plugins
             .get(plugin_id)
             .map(|p| p.dir.clone())
-            .ok_or_else(|| anyhow::anyhow!(EsotereelError::PluginNotFound(plugin_id.to_string())))?;
+            .ok_or_else(|| {
+                anyhow::anyhow!(EsotereelError::PluginNotFound(plugin_id.to_string()))
+            })?;
 
         // ディレクトリから再度読み込み (マニフェスト・設定の再パース)
         let reloaded_plugin = Plugin::load(&dir)
@@ -1387,9 +1390,9 @@ impl PluginLoader {
         fn_name: &str,
         args: impl rhai::FuncArgs,
     ) -> anyhow::Result<R> {
-        let script = self
-            .get_plugin_script(plugin_id)
-            .ok_or_else(|| anyhow::anyhow!(EsotereelError::PluginNotFound(plugin_id.to_string())))?;
+        let script = self.get_plugin_script(plugin_id).ok_or_else(|| {
+            anyhow::anyhow!(EsotereelError::PluginNotFound(plugin_id.to_string()))
+        })?;
 
         script.call(engine, fn_name, args)
     }
