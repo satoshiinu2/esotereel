@@ -1,9 +1,7 @@
-use tap::Tap;
-
-pub trait ParseableAtom {
-    type AssetFacts;
+pub trait ParseableAtom: Clone {
+    type Facts;
     fn parse_atom(word: &str, source: &str) -> anyhow::Result<Self>;
-    fn matches(&self, facts: &Self::AssetFacts) -> bool;
+    fn matches(&self, facts: &Self::Facts) -> bool;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,19 +13,21 @@ pub enum Node<A: ParseableAtom> {
 }
 
 impl<A: ParseableAtom> Node<A> {
-    fn evaluate(&self, facts: &A::AssetFacts) -> Option<Vec<A>> {
+    pub(crate) fn evaluate(&self, facts: &A::Facts) -> Option<Vec<A>> {
         match self {
-            Node::Atom(atom) => atom.matches(facts).then(|| vec![*atom]),
+            Node::Atom(atom) => atom.matches(facts).then(|| vec![atom.clone()]),
             // NOT は当たった原子を残さない（理由表示は正の一致だけ）。
-            Node::Not(inner) => inner.evaluate(facts).is_none().then(|| vec![]),
+            Node::Not(inner) => inner.evaluate(facts).is_none().then(Vec::new),
             Node::And(left, right) => {
-                let left_match = left.evaluate(facts)?;
+                let mut left_match = left.evaluate(facts)?;
                 let right_match = right.evaluate(facts)?;
-                Some(left_match.tap_mut(|l| l.extend(right_match)))
+                left_match.extend(right_match);
+                Some(left_match)
             }
             Node::Or(left, right) => match (left.evaluate(facts), right.evaluate(facts)) {
-                (Some(left_match), Some(right_match)) => {
-                    Some(left_match.tap_mut(|l| l.extend(right_match)))
+                (Some(mut left_match), Some(right_match)) => {
+                    left_match.extend(right_match);
+                    Some(left_match)
                 }
                 (Some(only), None) | (None, Some(only)) => Some(only),
                 (None, None) => None,
@@ -36,7 +36,7 @@ impl<A: ParseableAtom> Node<A> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 enum Token<A: ParseableAtom> {
     Atom(A),
     And,
@@ -47,7 +47,7 @@ enum Token<A: ParseableAtom> {
 }
 
 pub fn parse_expr<A: ParseableAtom>(source: &str) -> anyhow::Result<Node<A>> {
-    let tokens = tokenize(source)?;
+    let tokens = tokenize::<A>(source)?;
     let mut parser = Parser::<'_, A> {
         source,
         tokens: &tokens,
@@ -55,12 +55,12 @@ pub fn parse_expr<A: ParseableAtom>(source: &str) -> anyhow::Result<Node<A>> {
     };
     let node = parser.parse_or()?;
     if parser.position != tokens.len() {
-        anyhow::bail!("unexpected trailing input in from_asset expression `{source}`");
+        anyhow::bail!("unexpected trailing input in expression `{source}`");
     }
     Ok(node)
 }
 
-fn tokenize(source: &str) -> anyhow::Result<Vec<Token<A>>> {
+fn tokenize<A: ParseableAtom>(source: &str) -> anyhow::Result<Vec<Token<A>>> {
     let mut tokens = Vec::new();
     let mut chars = source.chars().peekable();
     while let Some(&ch) = chars.peek() {
@@ -85,17 +85,17 @@ fn tokenize(source: &str) -> anyhow::Result<Vec<Token<A>>> {
                     word.push(ch);
                     chars.next();
                 }
-                tokens.push(parse_word(&word, source)?);
+                tokens.push(parse_word::<A>(&word, source)?);
             }
         }
     }
     if tokens.is_empty() {
-        anyhow::bail!("empty from_asset expression");
+        anyhow::bail!("empty expression");
     }
     Ok(tokens)
 }
 
-fn parse_word(word: &str, source: &str) -> anyhow::Result<Token<A>> {
+fn parse_word<A: ParseableAtom>(word: &str, source: &str) -> anyhow::Result<Token<A>> {
     if word.eq_ignore_ascii_case("and") {
         return Ok(Token::And);
     }
@@ -121,7 +121,7 @@ impl<A: ParseableAtom> Parser<'_, A> {
 
     fn parse_or(&mut self) -> anyhow::Result<Node<A>> {
         let mut node = self.parse_and()?;
-        while self.peek() == Some(&Token::Or) {
+        while matches!(self.peek(), Some(Token::Or)) {
             self.position += 1;
             let right = self.parse_and()?;
             node = Node::Or(Box::new(node), Box::new(right));
@@ -131,7 +131,7 @@ impl<A: ParseableAtom> Parser<'_, A> {
 
     fn parse_and(&mut self) -> anyhow::Result<Node<A>> {
         let mut node = self.parse_unary()?;
-        while self.peek() == Some(&Token::And) {
+        while matches!(self.peek(), Some(Token::And)) {
             self.position += 1;
             let right = self.parse_unary()?;
             node = Node::And(Box::new(node), Box::new(right));
@@ -148,9 +148,9 @@ impl<A: ParseableAtom> Parser<'_, A> {
             Some(Token::OpenParen) => {
                 self.position += 1;
                 let node = self.parse_or()?;
-                if self.peek() != Some(&Token::CloseParen) {
+                if !matches!(self.peek(), Some(Token::CloseParen)) {
                     anyhow::bail!(
-                        "missing closing parenthesis in from_asset expression `{}`",
+                        "missing closing parenthesis in expression `{}`",
                         self.source
                     );
                 }
@@ -158,11 +158,12 @@ impl<A: ParseableAtom> Parser<'_, A> {
                 Ok(node)
             }
             Some(Token::Atom(atom)) => {
+                let atom = atom.clone();
                 self.position += 1;
-                Ok(Node::Atom(*atom))
+                Ok(Node::Atom(atom))
             }
             _ => anyhow::bail!(
-                "expected an atom, NOT or `(` in from_asset expression `{}`",
+                "expected an atom, NOT or `(` in expression `{}`",
                 self.source
             ),
         }

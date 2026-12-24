@@ -38,7 +38,7 @@ use crate::project::clip::ClipKind;
 /// 語彙はここで固定します。新しいタグを足すときは、probe 側でそのタグを
 /// 付ける条件も同時に決めてください。
 #[derive(Debug, EnumSetType, AsRefStr, EnumString, VariantArray)]
-#[strum(serialize_all = "snake_case")]
+#[strum(serialize_all = "kebab_case")]
 pub enum MediaTag {
     /// 複数フレームを持つ
     Animated,
@@ -111,6 +111,8 @@ enum CandidateAtom {
 }
 
 impl ParseableAtom for CandidateAtom {
+    type Facts = AssetFacts;
+
     fn parse_atom(word: &str, source: &str) -> anyhow::Result<Self> {
         if let Some(tag_name) = word.strip_prefix('#') {
             return MediaTag::from_str(tag_name).map(CandidateAtom::Tag).map_err(|_| {
@@ -202,24 +204,6 @@ pub struct FromAssetMatch {
     pub matched_atoms: Vec<String>,
 }
 
-impl FromAssetMatch {
-    fn zero() -> Self {
-        Self {
-            matched_atoms: Vec::new(),
-        }
-    }
-
-    fn of_atom(atom: &CandidateAtom) -> Self {
-        Self {
-            matched_atoms: vec![atom.describe()],
-        }
-    }
-
-    fn combine(mut self, other: FromAssetMatch) -> Self {
-        self.matched_atoms.extend(other.matched_atoms);
-        self
-    }
-}
 
 /// パース済みの判別式元の文字列は理由表示のために保持します。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -245,7 +229,9 @@ impl FromAssetExpr {
 
     /// 事実に対して式を評価します。真なら一致情報、偽なら `None`
     pub fn evaluate(&self, facts: &AssetFacts) -> Option<FromAssetMatch> {
-        self.node.evaluate(facts).into()
+        self.node.evaluate(facts).map(|atoms| FromAssetMatch {
+            matched_atoms: atoms.iter().map(CandidateAtom::describe).collect(),
+        })
     }
 }
 

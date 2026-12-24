@@ -1080,7 +1080,6 @@ dependencies = [
  "serde",
  "serde_json",
  "strum",
- "tap",
  "tar",
  "thiserror",
  "tokio",

@@ -7,14 +7,18 @@
 //! 解析エラーはプラグイン全体を落とさず、その action だけを無効化して
 //! エラー一覧に残します（呼び出し側がログ等で通知します）。
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    str::FromStr,
+};
 
 use crate::plugin::{NamespacedID, action::parse::ActionRaw};
 
 mod parse;
 
 pub use parse::PanelRaw;
-use strum::{AsRefStr, EnumString, VariantArray};
+use strum::{AsRefStr, EnumString};
+pub use strum::VariantArray;
 
 /// アクションの表示場所です。名前はこの4つに固定します。
 #[derive(
@@ -42,39 +46,9 @@ pub enum ActionPlacement {
 }
 
 impl ActionPlacement {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ActionPlacement::TimelineToolbar => "timeline_toolbar",
-            ActionPlacement::TimelineContext => "timeline_context",
-            ActionPlacement::AssetsContext => "assets_context",
-            ActionPlacement::AssetsNav => "assets_nav",
-        }
-    }
-
-    pub fn parse(text: &str) -> anyhow::Result<Self> {
-        match text {
-            "timeline_toolbar" => Ok(ActionPlacement::TimelineToolbar),
-            "timeline_context" => Ok(ActionPlacement::TimelineContext),
-            "assets_context" => Ok(ActionPlacement::AssetsContext),
-            "assets_nav" => Ok(ActionPlacement::AssetsNav),
-            other => anyhow::bail!(
-                "unknown placement `{other}`: expected timeline_toolbar, timeline_context, assets_context or assets_nav"
-            ),
-        }
-    }
-
     /// この配置のレイアウトを保存する設定キーです。
     pub fn layout_key(self) -> String {
-        format!("core:actions.layout.{}", self.as_str())
-    }
-
-    pub fn all() -> [ActionPlacement; 4] {
-        [
-            ActionPlacement::TimelineToolbar,
-            ActionPlacement::TimelineContext,
-            ActionPlacement::AssetsContext,
-            ActionPlacement::AssetsNav,
-        ]
+        format!("core:actions.layout.{}", AsRef::<str>::as_ref(&self))
     }
 }
 
@@ -215,8 +189,16 @@ impl ActionSpec {
             .ok_or_else(|| anyhow::anyhow!("action `{id}` disabled: placements is required"))?;
         let mut parsed_placements = Vec::new();
         for text in &placements {
-            let placement = ActionPlacement::parse(text)
-                .map_err(|e| anyhow::anyhow!("action `{id}` disabled: {e}"))?;
+            let placement = ActionPlacement::from_str(text).map_err(|_| {
+                anyhow::anyhow!(
+                    "action `{id}` disabled: unknown placement `{text}`: expected {}",
+                    ActionPlacement::VARIANTS
+                        .iter()
+                        .map(|variant| AsRef::<str>::as_ref(variant))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            })?;
             if !parsed_placements.contains(&placement) {
                 parsed_placements.push(placement);
             }
@@ -531,7 +513,7 @@ impl ActionStore {
             if !spec.placements.contains(&placement) {
                 anyhow::bail!(
                     "action `{id}` does not declare placement `{}`",
-                    placement.as_str()
+                    AsRef::<str>::as_ref(&placement)
                 );
             }
             if !seen.insert(id.clone()) {

@@ -73,7 +73,7 @@ fn probe_marks_animated_gif() {
 
     let facts = asset_facts(&path, Some(&info));
     assert_eq!(facts.mime.as_deref(), Some("image/gif"));
-    assert!(facts.tags.contains(&MediaTag::Animated));
+    assert!(facts.tags.contains(MediaTag::Animated));
     std::fs::remove_file(&path).unwrap();
 }
 

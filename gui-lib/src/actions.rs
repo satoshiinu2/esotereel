@@ -8,6 +8,7 @@
 use esotereel_lib::util::result::EsotereelError;
 use std::{
     collections::BTreeMap,
+    str::FromStr,
     sync::{Arc, RwLock},
 };
 
@@ -16,6 +17,7 @@ use esotereel_lib::{
         NamespacedID, PluginLoader, PluginPermission,
         action::{
             ActionPlacement, ActionRegistry, ActionSpec, ActionStore, ActionType, PanelSpec,
+            VariantArray,
             normalize_key_binding,
         },
         property::value::FieldValue,
@@ -37,6 +39,19 @@ pub use esotereel_lib::plugin::action::{
     ActionSpec as ActionSpecExport, PanelSpec as PanelSpecExport,
 };
 pub use esotereel_lib::plugin::script::action::ActionInvocation as ActionInvocationExport;
+
+fn parse_placement(text: &str) -> anyhow::Result<ActionPlacement> {
+    ActionPlacement::from_str(text).map_err(|_| {
+        anyhow::anyhow!(
+            "unknown placement `{text}`: expected {}",
+            ActionPlacement::VARIANTS
+                .iter()
+                .map(|variant| AsRef::<str>::as_ref(variant))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    })
+}
 
 /// GUI へ返すアクション定義（現在のキー割り当て付き）です。
 #[derive(Debug, Clone)]
@@ -180,7 +195,7 @@ impl ClientState {
             placements: spec
                 .placements
                 .iter()
-                .map(|p| p.as_str().to_string())
+                .map(|p| AsRef::<str>::as_ref(p).to_string())
                 .collect(),
             default_key: spec.default_key.clone().unwrap_or_default(),
             key: keys.get(&spec.id).cloned().unwrap_or_default(),
@@ -213,7 +228,7 @@ impl ClientState {
     /// その placement を宣言しなくなった action は、警告を出して
     /// 読み飛ばします（配置が廃止されてもツールバー全体を落としません）。
     pub fn actions_for_placement(&self, placement: &str) -> anyhow::Result<Vec<ActionInfo>> {
-        let placement = ActionPlacement::parse(placement)?;
+        let placement = parse_placement(placement)?;
         let store = self.actions_arc();
         let store = store.read_or_err()?;
         let keys = self.current_keys(&store.registry)?;
@@ -236,7 +251,7 @@ impl ClientState {
                     if !keep {
                         log::warn!(
                             "ignoring stale action `{id}` in {} layout",
-                            placement.as_str()
+                            AsRef::<str>::as_ref(&placement)
                         );
                     }
                     keep
@@ -364,7 +379,7 @@ impl ClientState {
         placement: &str,
         ids: Vec<String>,
     ) -> anyhow::Result<()> {
-        let placement = ActionPlacement::parse(placement)?;
+        let placement = parse_placement(placement)?;
         let parsed: Vec<NamespacedID> = ids
             .iter()
             .map(|text| NamespacedID::parse(text))
@@ -385,7 +400,7 @@ impl ClientState {
 
     /// 指定層のレイアウト設定を消します（登録順に戻ります）。
     pub fn actions_reset_layout(&self, layer: Layer, placement: &str) -> anyhow::Result<()> {
-        let placement = ActionPlacement::parse(placement)?;
+        let placement = parse_placement(placement)?;
         self.settings_reset(layer, &placement.layout_key())
     }
 
