@@ -14,7 +14,14 @@ use std::{
     str::FromStr,
 };
 
-use crate::plugin::{NamespacedID, action::parse::ActionRaw};
+use enumset::EnumSetType;
+pub use enumset::EnumSet;
+
+use crate::plugin::{
+    NamespacedID,
+    action::parse::{ActionRaw, PlacementRaw},
+    expr::{Node, ParseableAtom, parse_expr},
+};
 
 mod parse;
 
@@ -57,6 +64,116 @@ impl ActionPlacement {
             ActionPlacement::AssetsContext => declared::ACTIONS_LAYOUT_ASSETS_CONTEXT,
             ActionPlacement::AssetsNav => declared::ACTIONS_LAYOUT_ASSETS_NAV,
         }
+    }
+}
+
+/// placements の `when` 条件式で使える対象タグです。
+///
+/// 語彙はここで固定します。GUI はメニュー構築時に対象のタグ集合を作って
+/// 渡し、条件が偽のアクションはその placement では表示されません。
+/// 新しいタグを足すときは、GUI 側でそのタグを付ける条件も同時に
+/// 決めてください。
+#[derive(Debug, EnumSetType, AsRefStr, EnumString, VariantArray)]
+#[strum(serialize_all = "kebab_case")]
+pub enum PlacementTag {
+    /// タイムライン上のクリップが対象。
+    Clip,
+    /// タイムラインのレイヤー行が対象。
+    Layer,
+    /// フォルダー（タイムラインのフォルダー行／アセットフォルダー）が対象。
+    Folder,
+    /// アセットパネルのアセットが対象。
+    Asset,
+    /// 特定の対象が無い（空き領域）。
+    Empty,
+}
+
+impl PlacementTag {
+    /// `#clip` 形式の表記です。
+    pub fn as_display_str(self) -> String {
+        format!("#{}", self.as_ref())
+    }
+
+    /// 全タグの集合です。レイアウト編集のように条件によらず全件を
+    /// 見せたい場面で使います。
+    pub fn all() -> EnumSet<Self> {
+        EnumSet::all()
+    }
+}
+
+impl std::fmt::Display for PlacementTag {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_ref())
+    }
+}
+
+impl ParseableAtom for PlacementTag {
+    type Facts = EnumSet<PlacementTag>;
+
+    fn parse_atom(word: &str, source: &str) -> anyhow::Result<Self> {
+        let Some(tag_name) = word.strip_prefix('#') else {
+            anyhow::bail!(
+                "invalid atom `{word}` in placement condition `{source}`: expected a tag (`#clip`)"
+            );
+        };
+        PlacementTag::from_str(tag_name).map_err(|_| {
+            let known = PlacementTag::VARIANTS
+                .iter()
+                .map(|tag| tag.as_display_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            anyhow::anyhow!(
+                "unknown tag `#{tag_name}` in placement condition `{source}` (known tags: {known})"
+            )
+        })
+    }
+
+    fn matches(&self, facts: &Self::Facts) -> bool {
+        facts.contains(*self)
+    }
+}
+
+/// パース済みの placements 条件式です。元の文字列は表示のために保持します。
+#[derive(Debug, Clone)]
+pub struct PlacementCondition {
+    source: String,
+    node: Node<PlacementTag>,
+}
+
+impl PlacementCondition {
+    /// 式文字列をパースします。未知の `#` タグはエラーです。
+    pub fn parse(source: &str) -> anyhow::Result<Self> {
+        let node = parse_expr(source)?;
+        Ok(Self {
+            source: source.to_string(),
+            node,
+        })
+    }
+
+    /// 元の式文字列です。
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+
+    /// 対象タグ集合に対して式を評価します。
+    pub fn evaluate(&self, tags: EnumSet<PlacementTag>) -> bool {
+        self.node.evaluate(&tags).is_some()
+    }
+}
+
+/// placements の1要素です。`when` が無ければ無条件に表示され、
+/// あれば対象タグ集合で条件が真のときだけ表示されます。
+#[derive(Debug, Clone)]
+pub struct PlacementRule {
+    pub placement: ActionPlacement,
+    pub when: Option<PlacementCondition>,
+}
+
+impl PlacementRule {
+    pub fn matches(&self, tags: EnumSet<PlacementTag>) -> bool {
+        self.when
+            .as_ref()
+            .is_none_or(|condition| condition.evaluate(tags))
     }
 }
 
@@ -128,13 +245,11 @@ pub struct PanelSpec {
     pub dock_position: Option<String>,
 }
 
-#[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+#[derive(Debug, Clone)]
 pub struct ActionSpec {
     pub id: NamespacedID,
     pub label: String,
-    #[serde(default)]
     pub tooltip: String,
-    #[serde(default)]
     pub icon: Option<String>,
     /// エントリ関数名（素の文字列）。省略時はローカル ID と同名に解決
     /// されます。`open_panel` では空です。
@@ -142,17 +257,14 @@ pub struct ActionSpec {
     /// エントリ関数を持つ Rhai スクリプト（プラグインディレクトリからの
     /// 相対パス）。省略時は定義ファイルと同名の `.rhai` に解決されます。
     /// `open_panel` では持ちません。
-    #[serde(default)]
     pub script: Option<String>,
-    /// 表示場所。省略はエラー（その action だけ無効化）です。
+    /// 表示場所と表示条件。省略はエラー（その action だけ無効化）です。
     /// 空配列はキー割り当て専用（どこにも表示しない）です。
-    pub placements: Vec<ActionPlacement>,
+    pub placements: Vec<PlacementRule>,
     pub action_type: ActionType,
     /// `open_panel` が開くパネル ID。
-    #[serde(default)]
     pub panel: Option<NamespacedID>,
     /// 既定のキー割り当て（正規化済み表記）。未指定なら割り当てなし。
-    #[serde(default)]
     pub default_key: Option<String>,
 }
 
@@ -194,6 +306,21 @@ impl ActionSpec {
         Ok(out)
     }
 
+    /// その placement を（条件付きでも）宣言しているかです。
+    pub fn declares_placement(&self, placement: ActionPlacement) -> bool {
+        self.placements
+            .iter()
+            .any(|rule| rule.placement == placement)
+    }
+
+    /// 対象タグ集合のもとでその placement に表示されるかです。
+    /// 同じ placement のルールが複数あれば、いずれかが真なら表示します。
+    pub fn visible_in(&self, placement: ActionPlacement, tags: EnumSet<PlacementTag>) -> bool {
+        self.placements
+            .iter()
+            .any(|rule| rule.placement == placement && rule.matches(tags))
+    }
+
     fn parse_action(
         raw: ActionRaw,
         plugin_id: &str,
@@ -209,7 +336,11 @@ impl ActionSpec {
             .placements
             .ok_or_else(|| anyhow::anyhow!("action `{id}` disabled: placements is required"))?;
         let mut parsed_placements = Vec::new();
-        for text in &placements {
+        for raw_placement in &placements {
+            let (text, when) = match raw_placement {
+                PlacementRaw::Simple(text) => (text, None),
+                PlacementRaw::Table { where_, when } => (where_, when.as_deref()),
+            };
             let placement = ActionPlacement::from_str(text).map_err(|_| {
                 anyhow::anyhow!(
                     "action `{id}` disabled: unknown placement `{text}`: expected {}",
@@ -220,9 +351,14 @@ impl ActionSpec {
                         .join(", ")
                 )
             })?;
-            if !parsed_placements.contains(&placement) {
-                parsed_placements.push(placement);
-            }
+            let when = when
+                .map(|source| {
+                    PlacementCondition::parse(source).map_err(|error| {
+                        anyhow::anyhow!("action `{id}` disabled: {error:#}")
+                    })
+                })
+                .transpose()?;
+            parsed_placements.push(PlacementRule { placement, when });
         }
         let (entry, script, panel) = match action_type {
             ActionType::RunScript => {
@@ -434,7 +570,7 @@ impl ActionRegistry {
     pub fn actions_for_placement(&self, placement: ActionPlacement) -> Vec<&ActionSpec> {
         self.actions
             .iter()
-            .filter(|a| a.placements.contains(&placement))
+            .filter(|a| a.declares_placement(placement))
             .collect()
     }
 
@@ -536,7 +672,7 @@ impl ActionStore {
                 .registry
                 .get(id)
                 .ok_or_else(|| anyhow::anyhow!("unknown action `{id}` in layout"))?;
-            if !spec.placements.contains(&placement) {
+            if !spec.declares_placement(placement) {
                 anyhow::bail!(
                     "action `{id}` does not declare placement `{}`",
                     AsRef::<str>::as_ref(&placement)

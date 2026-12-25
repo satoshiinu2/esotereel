@@ -203,29 +203,43 @@ fn invocation(
 }
 
 /// placement が空文字列なら全アクション、そうでなければその配置の
-/// レイアウト順です。
+/// レイアウト順です。`tags` はメニュー対象のタグ名列で、placements の
+/// `when` 条件が偽のアクションは除かれます。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn actions_list(
     ptr_state: *const ClientStateHandle,
     placement: FfiStringView,
+    tags: *const FfiStringView,
+    tags_len: usize,
 ) -> FfiResult<FfiArray<FfiActionInfo>> {
     fn inner(
         ptr_state: *const ClientStateHandle,
         placement: FfiStringView,
+        tags: *const FfiStringView,
+        tags_len: usize,
     ) -> anyhow::Result<FfiArray<FfiActionInfo>> {
         let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
         let state = &*state;
         let placement = placement.as_str()?;
+        let views: &[FfiStringView] = if tags.is_null() || tags_len == 0 {
+            &[]
+        } else {
+            unsafe { std::slice::from_raw_parts(tags, tags_len) }
+        };
+        let tags = views
+            .iter()
+            .map(|view| view.as_str().map(str::to_string))
+            .collect::<Result<Vec<_>, _>>()?;
         let infos = if placement.is_empty() {
             state.actions_all()?
         } else {
-            state.actions_for_placement(placement)?
+            state.actions_for_placement(placement, &tags)?
         };
         Ok(FfiArray::from_vec(
             infos.iter().map(FfiActionInfo::from).collect(),
         ))
     }
-    match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, placement))) {
+    match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, placement, tags, tags_len))) {
         Ok(Ok(v)) => FfiResult::ok(v),
         Ok(Err(e)) => FfiResult::err(e),
         Err(panic) => FfiResult::err_panic(panic),

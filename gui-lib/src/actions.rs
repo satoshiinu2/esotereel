@@ -17,8 +17,7 @@ use esotereel_lib::{
         NamespacedID, PluginLoader, PluginPermission,
         action::{
             ActionPlacement, ActionRegistry, ActionSpec, ActionStore, ActionType, PanelSpec,
-            VariantArray,
-            normalize_key_binding,
+            EnumSet, PlacementTag, VariantArray, normalize_key_binding,
         },
         property::value::FieldValue,
         script::{
@@ -51,6 +50,24 @@ fn parse_placement(text: &str) -> anyhow::Result<ActionPlacement> {
                 .join(", ")
         )
     })
+}
+
+fn parse_placement_tags(tags: &[String]) -> anyhow::Result<EnumSet<PlacementTag>> {
+    let mut set = EnumSet::empty();
+    for tag in tags {
+        let parsed = PlacementTag::from_str(tag).map_err(|_| {
+            anyhow::anyhow!(
+                "unknown placement tag `{tag}`: expected {}",
+                PlacementTag::VARIANTS
+                    .iter()
+                    .map(|variant| AsRef::<str>::as_ref(variant))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })?;
+        set.insert(parsed);
+    }
+    Ok(set)
 }
 
 /// GUI へ返すアクション定義（現在のキー割り当て付き）です。
@@ -192,11 +209,16 @@ impl ClientState {
             tooltip: spec.tooltip.clone(),
             icon: spec.icon.clone().unwrap_or_default(),
             action_type: spec.action_type.as_str().to_string(),
-            placements: spec
-                .placements
-                .iter()
-                .map(|p| AsRef::<str>::as_ref(p).to_string())
-                .collect(),
+            placements: {
+                let mut names: Vec<String> = Vec::new();
+                for rule in &spec.placements {
+                    let name = AsRef::<str>::as_ref(&rule.placement).to_string();
+                    if !names.contains(&name) {
+                        names.push(name);
+                    }
+                }
+                names
+            },
             default_key: spec.default_key.clone().unwrap_or_default(),
             key: keys.get(&spec.id).cloned().unwrap_or_default(),
         }
@@ -227,8 +249,16 @@ impl ClientState {
     /// 未設定なら登録順です。保存済みレイアウトに残った未知の id や
     /// その placement を宣言しなくなった action は、警告を出して
     /// 読み飛ばします（配置が廃止されてもツールバー全体を落としません）。
-    pub fn actions_for_placement(&self, placement: &str) -> anyhow::Result<Vec<ActionInfo>> {
+    /// `tags` はメニュー対象のタグ名（`clip` / `layer` / `folder` /
+    /// `asset` / `empty`）です。placements の `when` 条件が偽の
+    /// アクションは返しません。レイアウト（並び順）とは直交します。
+    pub fn actions_for_placement(
+        &self,
+        placement: &str,
+        tags: &[String],
+    ) -> anyhow::Result<Vec<ActionInfo>> {
         let placement = parse_placement(placement)?;
+        let tags = parse_placement_tags(tags)?;
         let store = self.actions_arc();
         let store = store.read_or_err()?;
         let keys = self.current_keys(&store.registry)?;
@@ -247,7 +277,7 @@ impl ClientState {
                     let keep = store
                         .registry
                         .get(id)
-                        .is_some_and(|spec| spec.placements.contains(&placement));
+                        .is_some_and(|spec| spec.declares_placement(placement));
                     if !keep {
                         log::warn!(
                             "ignoring stale action `{id}` in {} layout",
@@ -263,6 +293,7 @@ impl ClientState {
         Ok(ids
             .iter()
             .filter_map(|id| store.registry.get(id))
+            .filter(|spec| spec.visible_in(placement, tags))
             .map(|spec| self.action_info(spec, &keys))
             .collect())
     }

@@ -124,7 +124,11 @@ void ActionsSettingsWidget::reloadLayout() {
     reloading = true;
     layoutList->clear();
     auto all = Actions::list(windowState.state, QString());
-    auto placed = Actions::list(windowState.state, currentPlacement());
+    // レイアウト編集では when 条件によらず全件を見せるため全タグを渡す。
+    auto placed = Actions::list(windowState.state, currentPlacement(),
+                                {QStringLiteral("clip"), QStringLiteral("layer"),
+                                 QStringLiteral("folder"), QStringLiteral("asset"),
+                                 QStringLiteral("empty")});
     if (all.isError() || placed.isError()) {
         auto &failed = all.isError() ? all : placed;
         showError(QString::fromStdString(*failed.getError()));

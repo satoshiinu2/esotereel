@@ -21,7 +21,11 @@ default_key = "ctrl+space"
     assert_eq!(parsed.actions[0].entry, "play");
     assert_eq!(parsed.actions[0].script.as_deref(), Some("actions/play.rhai"));
     assert_eq!(
-        parsed.actions[0].placements,
+        parsed.actions[0]
+            .placements
+            .iter()
+            .map(|rule| rule.placement)
+            .collect::<Vec<_>>(),
         vec![
             ActionPlacement::TimelineToolbar,
             ActionPlacement::TimelineContext
@@ -325,4 +329,48 @@ fn std_actions_load_and_clip_split_script_enqueues_split() {
         }
         other => panic!("unexpected packets: {other:?}"),
     }
+}
+
+#[test]
+fn placement_condition_filters_by_target_tags() {
+    let text = r##"
+[[actions]]
+id = "split"
+label = "Split"
+script = "actions/group.rhai"
+placements = ["timeline_toolbar", { where = "timeline_context", when = "#clip" }]
+
+[[actions]]
+id = "add"
+label = "Add"
+script = "actions/group.rhai"
+placements = [{ where = "timeline_context", when = "#layer OR #clip" }]
+
+[[actions]]
+id = "bad_tag"
+label = "Bad"
+script = "actions/group.rhai"
+placements = [{ where = "timeline_context", when = "#clpi" }]
+"##;
+    let parsed = ActionSpec::parse_toml(text, "std", None).unwrap();
+    // 未知タグのアクションだけ無効化される。
+    assert_eq!(parsed.actions.len(), 2, "{:?}", parsed.errors);
+    assert_eq!(parsed.errors.len(), 1, "{:?}", parsed.errors);
+    assert!(parsed.errors[0].contains("#clpi"), "{:?}", parsed.errors);
+
+    let split = &parsed.actions[0];
+    let clip: EnumSet<PlacementTag> = [PlacementTag::Clip].into_iter().collect();
+    let layer: EnumSet<PlacementTag> = [PlacementTag::Layer].into_iter().collect();
+    assert!(split.visible_in(ActionPlacement::TimelineContext, clip));
+    assert!(!split.visible_in(ActionPlacement::TimelineContext, layer));
+    // 無条件の placement はタグによらず表示される。
+    assert!(split.visible_in(ActionPlacement::TimelineToolbar, EnumSet::empty()));
+
+    let add = &parsed.actions[1];
+    assert!(add.visible_in(ActionPlacement::TimelineContext, clip));
+    assert!(add.visible_in(ActionPlacement::TimelineContext, layer));
+    assert!(!add.visible_in(
+        ActionPlacement::TimelineContext,
+        [PlacementTag::Empty].into_iter().collect()
+    ));
 }

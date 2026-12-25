@@ -65,6 +65,8 @@ void TimelineCanvasWidget::contextMenuEvent(QContextMenuEvent *e) {
     this->updateSnapshot();
 
     QPoint pos = e->pos();
+    // placements の when 条件へ渡す対象タグ。既定は対象なし。
+    QStringList targetTags = {QStringLiteral("empty")};
     ActionInvocation invocation;
     invocation.timelineId = this->timelineId;
     invocation.tick = this->playhead;
@@ -88,6 +90,9 @@ void TimelineCanvasWidget::contextMenuEvent(QContextMenuEvent *e) {
                     const FfiLayerRow &row = rows[rowIdx];
                     if (row.timeline_id == this->timelineId) {
                         invocation.layerId = row.node_id;
+                        targetTags = {row.node_kind == FfiLayerRowKind::Folder
+                                          ? QStringLiteral("folder")
+                                          : QStringLiteral("layer")};
                         if (row.node_kind == FfiLayerRowKind::Folder) {
                             invocation.parentFolderId = row.node_id;
                         } else if (row.node_kind == FfiLayerRowKind::Layer) {
@@ -100,6 +105,7 @@ void TimelineCanvasWidget::contextMenuEvent(QContextMenuEvent *e) {
         } else {
             auto [clip, layerId] = this->findClipAt(project, pos);
             if (clip.isValid()) {
+                targetTags = {QStringLiteral("clip")};
                 invocation.layerId = layerId;
                 if (!this->selectedClipIds.contains(clip.id())) {
                     invocation.clipIds = {clip.id()};
@@ -112,6 +118,9 @@ void TimelineCanvasWidget::contextMenuEvent(QContextMenuEvent *e) {
                     if (rowIdx >= 0 && static_cast<size_t>(rowIdx) < rows.size() &&
                         rows[rowIdx].timeline_id == this->timelineId) {
                         invocation.layerId = rows[rowIdx].node_id;
+                        targetTags = {rows[rowIdx].node_kind == FfiLayerRowKind::Folder
+                                          ? QStringLiteral("folder")
+                                          : QStringLiteral("layer")};
                     }
                 }
             }
@@ -119,7 +128,8 @@ void TimelineCanvasWidget::contextMenuEvent(QContextMenuEvent *e) {
     }
 
     QMenu menu(this);
-    auto actionsResult = Actions::list(windowState.state, QStringLiteral("timeline_context"));
+    auto actionsResult =
+        Actions::list(windowState.state, QStringLiteral("timeline_context"), targetTags);
     if (actionsResult.isError()) {
         qWarning() << "TimelineCanvasWidget: failed to load context actions:"
                    << QString::fromStdString(*actionsResult.getError());

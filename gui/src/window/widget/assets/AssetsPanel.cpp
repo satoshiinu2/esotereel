@@ -1012,32 +1012,17 @@ void AssetsPanel::onViewToggled(bool canvasView) {
 void AssetsPanel::showContextMenu(int assetIndex, const QString &folder,
                                   const QPoint &globalPos) {
     // 項目は actions レジストリ（assets_context 配置）から作る。
-    // 対象（アセット／フォルダ／空き領域）での出し分けと有効・無効は
-    // std アクションの id で判定し、未知のプラグインアクションは
-    // どの対象でも出す。
+    // 対象（アセット／フォルダ／空き領域）での出し分けは placements の
+    // when 条件が担い、ここでは対象タグを渡すだけ。有効・無効の判定は
+    // 従来どおり std アクションの id で行う。
     const bool hasAsset = assetIndex >= 0 && assetIndex < entries.size();
     const bool hasFolder = !hasAsset && !folder.isEmpty();
-    auto appliesToTarget = [hasAsset, hasFolder](const QString &id) {
-        if (id == QStringLiteral("std:asset_rename") || id == QStringLiteral("std:asset_remove") ||
-            id == QStringLiteral("std:asset_relink") ||
-            id == QStringLiteral("std:asset_convert_to_managed")) {
-            return hasAsset;
-        }
-        if (id == QStringLiteral("std:expand_clip_template")) {
-            // 展開先（レイヤー・位置）が要るため、入口はタイムライン
-            // へのドロップだけにする。
-            return false;
-        }
-        if (id == QStringLiteral("std:asset_folder_rename") ||
-            id == QStringLiteral("std:asset_folder_move") ||
-            id == QStringLiteral("std:asset_folder_delete")) {
-            return hasFolder;
-        }
-        return true;
-    };
+    const QStringList targetTags = {hasAsset ? QStringLiteral("asset")
+                                    : hasFolder ? QStringLiteral("folder")
+                                                : QStringLiteral("empty")};
 
     QMenu menu(this);
-    auto actionsResult = Actions::list(state, QStringLiteral("assets_context"));
+    auto actionsResult = Actions::list(state, QStringLiteral("assets_context"), targetTags);
     if (actionsResult.isError()) {
         qWarning() << "AssetsPanel: failed to load context actions:"
                    << QString::fromStdString(*actionsResult.getError());
@@ -1048,9 +1033,6 @@ void AssetsPanel::showContextMenu(int assetIndex, const QString &folder,
     }
     bool separatorPending = false;
     for (const ActionInfo &action : actionsResult.unwrap()) {
-        if (!appliesToTarget(action.id)) {
-            continue;
-        }
         const bool globalGroup = action.id == QStringLiteral("std:assets_find_missing") ||
                                  action.id == QStringLiteral("std:assets_rescan");
         if (globalGroup && !menu.isEmpty() && !separatorPending) {

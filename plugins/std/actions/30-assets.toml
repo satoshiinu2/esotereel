@@ -1,22 +1,22 @@
 [[actions]]
 id = "asset_rename"
 label = "Rename"
-placements = ["assets_context"]
+placements = [{ where = "assets_context", when = "#asset" }]
 
 [[actions]]
 id = "asset_remove"
 label = "Remove"
-placements = ["assets_context"]
+placements = [{ where = "assets_context", when = "#asset" }]
 
 [[actions]]
 id = "asset_relink"
 label = "Relink..."
-placements = ["assets_context"]
+placements = [{ where = "assets_context", when = "#asset" }]
 
 [[actions]]
 id = "asset_convert_to_managed"
 label = "Convert to Managed"
-placements = ["assets_context"]
+placements = [{ where = "assets_context", when = "#asset" }]
 
 [[actions]]
 id = "assets_find_missing"
@@ -37,17 +37,17 @@ placements = ["assets_context"]
 [[actions]]
 id = "asset_folder_rename"
 label = "Rename Folder..."
-placements = ["assets_context"]
+placements = [{ where = "assets_context", when = "#folder" }]
 
 [[actions]]
 id = "asset_folder_move"
 label = "Move Folder..."
-placements = ["assets_context"]
+placements = [{ where = "assets_context", when = "#folder" }]
 
 [[actions]]
 id = "asset_folder_delete"
 label = "Delete Folder"
-placements = ["assets_context"]
+placements = [{ where = "assets_context", when = "#folder" }]
 
 [[actions]]
 id = "assets_back"

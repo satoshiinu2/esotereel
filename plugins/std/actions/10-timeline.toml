@@ -29,12 +29,12 @@ placements = ["timeline_toolbar", "timeline_context"]
 [[actions]]
 id = "add_clip"
 label = "Add clip from file..."
-placements = ["timeline_context"]
+placements = [{ where = "timeline_context", when = "#layer OR #clip" }]
 
 [[actions]]
 id = "clip_split"
 label = "Split"
 icon = ":/icons/lucide/scissors.svg"
 tooltip = "Split at playhead"
-placements = ["timeline_toolbar", "timeline_context"]
+placements = ["timeline_toolbar", { where = "timeline_context", when = "#clip" }]
 default_key = "S"

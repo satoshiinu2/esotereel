@@ -67,7 +67,10 @@ struct ActionInvocation {
 class Actions {
   public:
     // placement が空なら全アクション、そうでなければその配置のレイアウト順。
-    static Result<QVector<ActionInfo>> list(ClientState *state, const QString &placement);
+    // tags はメニュー対象のタグ名（"clip" / "layer" / "folder" / "asset" /
+    // "empty"）で、placements の when 条件が偽のアクションは除かれる。
+    static Result<QVector<ActionInfo>> list(ClientState *state, const QString &placement,
+                                            const QStringList &tags = {});
     static Result<QVector<PanelInfo>> panels(ClientState *state);
     static Result<QStringList> errors(ClientState *state);
     static Result<QVector<HostEffect>> execute(ClientState *state, const QString &actionId,

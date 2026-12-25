@@ -23,7 +23,7 @@ pub(super) struct ActionRaw {
     pub(super) script: Option<String>,
     /// 省略はエラー（action だけ無効化）なので Option で受けます。
     #[serde(default)]
-    pub(super) placements: Option<Vec<String>>,
+    pub(super) placements: Option<Vec<PlacementRaw>>,
     #[serde(default)]
     pub(super) action_type: Option<String>,
     #[serde(default)]
@@ -41,4 +41,51 @@ pub struct PanelRaw {
     pub kind: String,
     #[serde(default)]
     pub dock_position: Option<String>,
+}
+
+/// `placements` の1要素です。文字列省略形（無条件）と
+/// `{ where = "...", when = "#clip" }` のテーブル形を受け付けます。
+/// テーブル形の未知キーはタイプミスとしてエラーにします。
+#[derive(Debug)]
+pub(super) enum PlacementRaw {
+    Simple(String),
+    Table {
+        where_: String,
+        when: Option<String>,
+    },
+}
+
+impl<'de> serde::Deserialize<'de> for PlacementRaw {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        use serde::de::Error;
+
+        let value = toml::Value::deserialize(deserializer)?;
+        match value {
+            toml::Value::String(text) => Ok(PlacementRaw::Simple(text)),
+            toml::Value::Table(mut table) => {
+                let where_ = match table.remove("where") {
+                    Some(toml::Value::String(text)) => text,
+                    Some(_) => return Err(D::Error::custom("placement `where` must be a string")),
+                    None => return Err(D::Error::custom("placement table requires `where`")),
+                };
+                let when = match table.remove("when") {
+                    Some(toml::Value::String(text)) => Some(text),
+                    Some(_) => return Err(D::Error::custom("placement `when` must be a string")),
+                    None => None,
+                };
+                if let Some(key) = table.keys().next() {
+                    return Err(D::Error::custom(format!(
+                        "unknown placement key `{key}`: expected `where` or `when`"
+                    )));
+                }
+                Ok(PlacementRaw::Table { where_, when })
+            }
+            _ => Err(D::Error::custom(
+                "placement must be a string or a `{ where, when }` table",
+            )),
+        }
+    }
 }

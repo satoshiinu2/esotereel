@@ -101,13 +101,23 @@ InvocationArgs packInvocation(const ActionInvocation &invocation) {
 
 } // namespace
 
-Result<QVector<ActionInfo>> Actions::list(ClientState *state, const QString &placement) {
+Result<QVector<ActionInfo>> Actions::list(ClientState *state, const QString &placement,
+                                          const QStringList &tags) {
     if (!state) {
         return Result<QVector<ActionInfo>>::err("State is null");
     }
     QByteArray placementUtf8 = placement.toUtf8();
+    QVector<QByteArray> tagUtf8;
+    QVector<RawStringView> tagViews;
+    for (const QString &tag : tags) {
+        tagUtf8.append(tag.toUtf8());
+    }
+    for (const QByteArray &utf8 : tagUtf8) {
+        tagViews.append(StringView::fromQUtf8String(utf8));
+    }
     auto result = esotereel_gui_helper::actions_list(
-        *state, StringView::fromQUtf8String(placementUtf8));
+        *state, StringView::fromQUtf8String(placementUtf8), tagViews.data(),
+        static_cast<size_t>(tagViews.size()));
     if (!result.is_ok) {
         return Result<QVector<ActionInfo>>::err(OwnedString::intoStdString(result.value.err));
     }
