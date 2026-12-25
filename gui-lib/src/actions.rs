@@ -1055,9 +1055,17 @@ impl ClientState {
                     );
                 }
             }
+            let empty_tags = HashSet::new();
             for rule in rules {
                 let entry = placement_entry(rule);
-                if !rule.matches(&tags) {
+                // 常設配置（ツールバー／ナビバー）は文脈タグなしで列挙されるため、
+                // when は空タグで、args フィルタは適用なしで判定します。
+                let permanent = matches!(
+                    rule.placement,
+                    ActionPlacement::TimelineToolbar | ActionPlacement::AssetsNav
+                );
+                let rule_tags = if permanent { &empty_tags } else { &tags };
+                if !rule.matches(rule_tags) {
                     if let Some(when) = &rule.when {
                         reasons.push(format!(
                             "hidden in {entry}: when `{}` is false for the current context",
@@ -1073,7 +1081,7 @@ impl ClientState {
                     }
                     continue;
                 }
-                if !args_available(spec, rule.placement, &tags) {
+                if !permanent && !args_available(spec, rule.placement, &tags) {
                     reasons.push(format!(
                         "hidden in {entry}: declared args [{}] cannot be supplied here",
                         spec.args.join(", ")
