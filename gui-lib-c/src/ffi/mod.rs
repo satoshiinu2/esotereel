@@ -5,6 +5,7 @@ pub(crate) use esotereel_gui_lib::logger::log_if_panicked;
 pub mod actions;
 pub mod array;
 pub mod arrayview;
+pub mod clip_drag;
 pub mod commands;
 pub mod debug_streams;
 pub mod field_value;

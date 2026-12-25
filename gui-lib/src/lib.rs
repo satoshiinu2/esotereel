@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod actions;
+pub mod clip_drag;
 pub mod clip_property;
 pub mod commands;
 pub mod debug_streams;
