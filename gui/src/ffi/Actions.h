@@ -22,6 +22,7 @@ struct ActionInfo {
     QString icon;
     QString actionType;
     QStringList placements;
+    QString category;
     QString defaultKey;
     QString key;
 };

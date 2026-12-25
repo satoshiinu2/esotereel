@@ -4,7 +4,7 @@
 
 class QComboBox;
 class QListWidget;
-class QTableWidget;
+class QTreeWidget;
 
 namespace esotereel::window {
 struct WindowGState;
@@ -33,7 +33,7 @@ class ActionsSettingsWidget : public QWidget {
     QComboBox *layerCombo;
     QComboBox *placementCombo;
     QListWidget *layoutList;
-    QTableWidget *keyTable;
+    QTreeWidget *keyTree;
     bool reloading = false;
 };
 

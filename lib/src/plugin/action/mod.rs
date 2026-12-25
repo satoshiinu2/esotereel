@@ -257,6 +257,42 @@ pub struct ActionSpec {
     /// エントリ関数の引数数（1 = `fn name(ctx)`、2 = `fn name(ctx, arg)`）。
     /// スクリプト読み込み時に確定します。
     pub entry_arity: usize,
+    /// 階層カテゴリ（スラッシュ区切りパス。例: `Timeline/Clip`）。
+    /// 設定画面のツリー表示に使います。id とは独立です。
+    pub category: String,
+}
+
+/// 定義ファイルの stem から既定カテゴリを作ります。番号プレフィックス
+/// （`10-timeline` の `10-`）を外し、`-` / `_` を空白に変えて各語の
+/// 先頭を大文字にします（`10-timeline` → `Timeline`）。
+pub fn category_from_file_stem(stem: &str) -> String {
+    let stem = stem.trim_start_matches(|c: char| c.is_ascii_digit());
+    let stem = stem.trim_start_matches(['-', '_']);
+    let words: Vec<String> = stem
+        .split(['-', '_'])
+        .filter(|word| !word.is_empty())
+        .map(|word| {
+            let mut chars = word.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect();
+    if words.is_empty() {
+        "General".to_string()
+    } else {
+        words.join(" ")
+    }
+}
+
+/// 明示カテゴリを検証・正規化します（各セグメントを trim）。
+fn normalize_category(text: &str) -> anyhow::Result<String> {
+    let segments: Vec<&str> = text.split('/').map(str::trim).collect();
+    if segments.iter().any(|segment| segment.is_empty()) {
+        anyhow::bail!("invalid category `{text}`: segments must not be empty");
+    }
+    Ok(segments.join("/"))
 }
 
 /// アクション引数の語彙です。GUI が事実として渡せるものだけを置きます。
@@ -279,6 +315,7 @@ impl ActionSpec {
         text: &str,
         plugin_id: &str,
         default_script: Option<&str>,
+        default_category: Option<&str>,
     ) -> anyhow::Result<ParsedActions> {
         let parsed: parse::ActionsFile = toml::from_str(text)
             .map_err(|e| anyhow::anyhow!("failed to parse actions TOML in {plugin_id}: {e}"))?;
@@ -286,7 +323,7 @@ impl ActionSpec {
         let mut out = ParsedActions::default();
         let mut seen: HashSet<NamespacedID> = HashSet::new();
         for raw in parsed.actions {
-            match Self::parse_action(raw, plugin_id, default_script) {
+            match Self::parse_action(raw, plugin_id, default_script, default_category) {
                 Ok(spec) => {
                     if seen.insert(spec.id.clone()) {
                         out.actions.push(spec);
@@ -320,6 +357,7 @@ impl ActionSpec {
         raw: ActionRaw,
         plugin_id: &str,
         default_script: Option<&str>,
+        default_category: Option<&str>,
     ) -> anyhow::Result<ActionSpec> {
         let id = NamespacedID::new(plugin_id, &raw.id)?;
         let action_type = match raw.action_type.as_deref() {
@@ -364,6 +402,11 @@ impl ActionSpec {
                 (String::new(), None, Some(panel))
             }
         };
+        let category = match raw.category.as_deref() {
+            Some(text) => normalize_category(text)
+                .map_err(|e| anyhow::anyhow!("action `{id}` disabled: {e}"))?,
+            None => default_category.unwrap_or("General").to_string(),
+        };
         let args = raw.args.unwrap_or_default();
         for arg in &args {
             if !ACTION_ARG_NAMES.contains(&arg.as_str()) {
@@ -393,6 +436,7 @@ impl ActionSpec {
             default_key,
             args,
             entry_arity: 1,
+            category,
         })
     }
 }

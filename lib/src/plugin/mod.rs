@@ -547,10 +547,14 @@ impl Plugin {
             let default_script = path
                 .file_stem()
                 .map(|stem| format!("actions/{}.rhai", stem.to_string_lossy()));
+            let default_category = path
+                .file_stem()
+                .map(|stem| action::category_from_file_stem(&stem.to_string_lossy()));
             let parsed = match ActionSpec::parse_toml(
                 &text,
                 &manifest.id,
                 default_script.as_deref(),
+                default_category.as_deref(),
             ) {
                 Ok(parsed) => parsed,
                 Err(error) => {

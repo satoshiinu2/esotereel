@@ -33,6 +33,10 @@ pub(super) struct ActionRaw {
     /// GUI から受け取る引数の宣言（`args = ["clip", "time"]`）。
     #[serde(default)]
     pub(super) args: Option<Vec<String>>,
+    /// 階層カテゴリ（`category = "Timeline/Clip"`）。省略時は
+    /// 定義ファイル名から自動決定します。
+    #[serde(default)]
+    pub(super) category: Option<String>,
 }
 
 /// `manifest.toml` の `[[panels]]` 生構造体です。

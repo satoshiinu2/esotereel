@@ -10,7 +10,8 @@
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
-#include <QTableWidget>
+#include <QMap>
+#include <QTreeWidget>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -57,12 +58,12 @@ ActionsSettingsWidget::ActionsSettingsWidget(WindowGState &windowState, QWidget 
     mainLayout->addLayout(layoutButtons);
 
     mainLayout->addWidget(new QLabel(tr("Keybindings:")));
-    keyTable = new QTableWidget();
-    keyTable->setColumnCount(4);
-    keyTable->setHorizontalHeaderLabels({tr("Action"), tr("Key"), tr("Default"), tr("Reset")});
-    keyTable->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    keyTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-    mainLayout->addWidget(keyTable);
+    keyTree = new QTreeWidget();
+    keyTree->setColumnCount(4);
+    keyTree->setHeaderLabels({tr("Action"), tr("Key"), tr("Default"), tr("Reset")});
+    keyTree->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    keyTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    mainLayout->addWidget(keyTree);
 
     connect(layerCombo, &QComboBox::currentIndexChanged, this, [this]() { reload(); });
     connect(placementCombo, &QComboBox::currentIndexChanged, this, [this]() { reloadLayout(); });
@@ -177,13 +178,31 @@ void ActionsSettingsWidget::reloadKeybindings() {
         return;
     }
     const auto actions = all.unwrap();
-    keyTable->setRowCount(actions.size());
-    for (int row = 0; row < actions.size(); ++row) {
-        const ActionInfo &info = actions[row];
-        auto *labelItem = new QTableWidgetItem(info.label);
-        labelItem->setFlags(Qt::ItemIsEnabled);
-        labelItem->setToolTip(info.id);
-        keyTable->setItem(row, 0, labelItem);
+    keyTree->clear();
+    // category（スラッシュ区切りパス）でツリー化する。登録順を保つため
+    // カテゴリノードは初出順に作る。
+    QMap<QString, QTreeWidgetItem *> categoryItems;
+    auto categoryItem = [this, &categoryItems](const QString &category) {
+        QTreeWidgetItem *parent = nullptr;
+        QString path;
+        for (const QString &segment : category.split(QLatin1Char('/'))) {
+            path = path.isEmpty() ? segment : path + QLatin1Char('/') + segment;
+            auto it = categoryItems.find(path);
+            if (it == categoryItems.end()) {
+                auto *item = parent ? new QTreeWidgetItem(parent, {segment})
+                                    : new QTreeWidgetItem(keyTree, {segment});
+                item->setFlags(Qt::ItemIsEnabled);
+                it = categoryItems.insert(path, item);
+            }
+            parent = it.value();
+        }
+        return parent;
+    };
+    for (const ActionInfo &info : actions) {
+        QTreeWidgetItem *parent = categoryItem(info.category);
+        auto *item = new QTreeWidgetItem(parent, {info.label, QString(), info.defaultKey});
+        item->setFlags(Qt::ItemIsEnabled);
+        item->setToolTip(0, info.id);
 
         auto *keyEdit = new QKeySequenceEdit(QKeySequence(info.key));
         const QString actionId = info.id;
@@ -195,11 +214,7 @@ void ActionsSettingsWidget::reloadKeybindings() {
             }
             QTimer::singleShot(0, this, [this]() { reloadKeybindings(); });
         });
-        keyTable->setCellWidget(row, 1, keyEdit);
-
-        auto *defaultItem = new QTableWidgetItem(info.defaultKey);
-        defaultItem->setFlags(Qt::ItemIsEnabled);
-        keyTable->setItem(row, 2, defaultItem);
+        keyTree->setItemWidget(item, 1, keyEdit);
 
         auto *resetButton = new QPushButton(tr("Reset"));
         connect(resetButton, &QPushButton::clicked, this, [this, actionId]() {
@@ -209,8 +224,9 @@ void ActionsSettingsWidget::reloadKeybindings() {
             }
             QTimer::singleShot(0, this, [this]() { reloadKeybindings(); });
         });
-        keyTable->setCellWidget(row, 3, resetButton);
+        keyTree->setItemWidget(item, 3, resetButton);
     }
+    keyTree->expandAll();
 }
 
 } // namespace esotereel::window::dialog

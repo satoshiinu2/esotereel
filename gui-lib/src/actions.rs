@@ -66,6 +66,7 @@ pub struct ActionInfo {
     pub icon: String,
     pub action_type: String,
     pub placements: Vec<String>,
+    pub category: String,
     pub default_key: String,
     /// 現在のキー割り当て。未割り当てなら空文字列。
     pub key: String,
@@ -393,6 +394,7 @@ impl ClientState {
                 }
                 names
             },
+            category: spec.category.clone(),
             default_key: spec.default_key.clone().unwrap_or_default(),
             key: keys.get(&spec.id).cloned().unwrap_or_default(),
         }
@@ -715,7 +717,7 @@ label = "Split"
 script = "actions/group.rhai"
 placements = ["timeline_toolbar"]
 "#;
-        let parsed = ActionSpec::parse_toml(text, "std", None).unwrap();
+        let parsed = ActionSpec::parse_toml(text, "std", None, None).unwrap();
         ActionRegistry::from_plugin_actions(parsed.actions, Vec::new(), Vec::new())
     }
 
@@ -820,7 +822,7 @@ label = "Split"
 script = "actions/group.rhai"
 placements = [{ where = "timeline_context", when = "#clip" }]
 "##;
-        let parsed = ActionSpec::parse_toml(text, "std", None).unwrap();
+        let parsed = ActionSpec::parse_toml(text, "std", None, None).unwrap();
         let registry =
             ActionRegistry::from_plugin_actions(parsed.actions, Vec::new(), Vec::new());
         let split = NamespacedID::parse("std:split").unwrap();
@@ -905,7 +907,7 @@ script = "actions/group.rhai"
 args = ["clip", "time"]
 placements = ["timeline_context"]
 "#;
-        let parsed = ActionSpec::parse_toml(text, "std", None).unwrap();
+        let parsed = ActionSpec::parse_toml(text, "std", None, None).unwrap();
         let spec = &parsed.actions[0];
         let clip_tags: HashSet<String> = ["clip".to_string()].into_iter().collect();
         let layer_tags: HashSet<String> = ["layer".to_string()].into_iter().collect();

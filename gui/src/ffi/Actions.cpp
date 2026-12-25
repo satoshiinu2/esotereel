@@ -25,6 +25,7 @@ ActionInfo convertAction(FfiActionInfo ffi) {
     info.actionType = takeString(ffi.action_type);
     const QString placements = takeString(ffi.placements);
     info.placements = placements.isEmpty() ? QStringList() : placements.split(",");
+    info.category = takeString(ffi.category);
     info.defaultKey = takeString(ffi.default_key);
     info.key = takeString(ffi.key);
     return info;

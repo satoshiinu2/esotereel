@@ -16,12 +16,14 @@ default_key = "Ctrl+Shift+Z"
 
 [[actions]]
 id = "add_layer"
+category = "Timeline/Layer"
 label = "Add Layer"
 icon = ":/icons/lucide/layers.svg"
 placements = ["timeline_toolbar", "timeline_context"]
 
 [[actions]]
 id = "add_folder"
+category = "Timeline/Layer"
 label = "Add Folder"
 icon = ":/icons/lucide/folder-plus.svg"
 placements = ["timeline_toolbar", "timeline_context"]
@@ -34,6 +36,7 @@ placements = [{ where = "timeline_context", when = "#layer OR #clip" }]
 
 [[actions]]
 id = "clip_split"
+category = "Timeline/Clip"
 label = "Split"
 args = ["clip", "time"]
 icon = ":/icons/lucide/scissors.svg"

@@ -1,23 +1,27 @@
 [[actions]]
 id = "asset_rename"
+category = "Assets/Asset"
 args = ["asset"]
 label = "Rename"
 placements = [{ where = "assets_context", when = "#asset" }]
 
 [[actions]]
 id = "asset_remove"
+category = "Assets/Asset"
 args = ["asset"]
 label = "Remove"
 placements = [{ where = "assets_context", when = "#asset" }]
 
 [[actions]]
 id = "asset_relink"
+category = "Assets/Asset"
 args = ["asset"]
 label = "Relink..."
 placements = [{ where = "assets_context", when = "#asset" }]
 
 [[actions]]
 id = "asset_convert_to_managed"
+category = "Assets/Asset"
 args = ["asset"]
 label = "Convert to Managed"
 placements = [{ where = "assets_context", when = "#asset" }]
@@ -35,29 +39,34 @@ default_key = "F5"
 
 [[actions]]
 id = "asset_folder_new"
+category = "Assets/Folder"
 label = "New Folder"
 placements = ["assets_context"]
 
 [[actions]]
 id = "asset_folder_rename"
+category = "Assets/Folder"
 args = ["folder"]
 label = "Rename Folder..."
 placements = [{ where = "assets_context", when = "#folder" }]
 
 [[actions]]
 id = "asset_folder_move"
+category = "Assets/Folder"
 args = ["folder"]
 label = "Move Folder..."
 placements = [{ where = "assets_context", when = "#folder" }]
 
 [[actions]]
 id = "asset_folder_delete"
+category = "Assets/Folder"
 args = ["folder"]
 label = "Delete Folder"
 placements = [{ where = "assets_context", when = "#folder" }]
 
 [[actions]]
 id = "assets_back"
+category = "Assets/Navigation"
 label = "Back"
 tooltip = "Back"
 placements = ["assets_nav"]
@@ -65,6 +74,7 @@ default_key = "Alt+Left"
 
 [[actions]]
 id = "assets_forward"
+category = "Assets/Navigation"
 label = "Forward"
 tooltip = "Forward"
 placements = ["assets_nav"]
@@ -72,6 +82,7 @@ default_key = "Alt+Right"
 
 [[actions]]
 id = "assets_up"
+category = "Assets/Navigation"
 label = "Up"
 tooltip = "Up"
 placements = ["assets_nav"]
@@ -79,6 +90,7 @@ default_key = "Alt+Up"
 
 [[actions]]
 id = "assets_toggle_view"
+category = "Assets/Navigation"
 label = "Toggle View"
 tooltip = "Toggle View"
 placements = ["assets_nav"]

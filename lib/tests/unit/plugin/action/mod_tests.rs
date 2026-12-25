@@ -14,7 +14,7 @@ script = "actions/play.rhai"
 placements = ["timeline_toolbar", "timeline_context"]
 default_key = "ctrl+space"
 "#;
-    let parsed = ActionSpec::parse_toml(text, "std", None).unwrap();
+    let parsed = ActionSpec::parse_toml(text, "std", None, None).unwrap();
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
     assert_eq!(parsed.actions.len(), 1);
     assert_eq!(parsed.actions[0].id.full(), "std:play");
@@ -66,7 +66,7 @@ id = "no_script"
 label = "No script"
 placements = ["timeline_toolbar"]
 "#;
-    let parsed = ActionSpec::parse_toml(text, "std", None).unwrap();
+    let parsed = ActionSpec::parse_toml(text, "std", None, None).unwrap();
     assert_eq!(parsed.actions.len(), 2);
     assert_eq!(parsed.actions[0].id.full(), "std:ok");
     // 空 placements はキー割り当て専用として有効。
@@ -85,7 +85,7 @@ action_type = "open_panel"
 panel = "about"
 placements = ["timeline_toolbar"]
 "#;
-    let parsed = ActionSpec::parse_toml(text, "std", None).unwrap();
+    let parsed = ActionSpec::parse_toml(text, "std", None, None).unwrap();
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
     assert_eq!(parsed.actions[0].action_type, ActionType::OpenPanel);
     assert_eq!(
@@ -110,7 +110,7 @@ script = "actions/undo.rhai"
 placements = ["timeline_toolbar"]
 default_key = "Ctrl+Z"
 "#;
-    let parsed = ActionSpec::parse_toml(text, "std", None).unwrap();
+    let parsed = ActionSpec::parse_toml(text, "std", None, None).unwrap();
     ActionRegistry::from_plugin_actions(parsed.actions, Vec::new(), Vec::new())
 }
 
@@ -154,7 +154,7 @@ label = "A"
 script = "actions/a.rhai"
 placements = ["timeline_toolbar"]
 "#;
-    let parsed = ActionSpec::parse_toml(text, "std", None).unwrap();
+    let parsed = ActionSpec::parse_toml(text, "std", None, None).unwrap();
     let mut store = ActionStore::from_plugin_actions(parsed.actions, Vec::new(), Vec::new());
     let a = NamespacedID::new("std", "a").unwrap();
     assert_eq!(
@@ -353,7 +353,7 @@ label = "Bad"
 script = "actions/group.rhai"
 placements = [{ where = "timeline_context", when = "#clpi" }]
 "##;
-    let parsed = ActionSpec::parse_toml(text, "std", None).unwrap();
+    let parsed = ActionSpec::parse_toml(text, "std", None, None).unwrap();
     // タグ語彙は開いているため、未知タグでも無効化されない
     // （GUI がそのタグを渡さない限り表示されないだけ）。
     assert_eq!(parsed.actions.len(), 3, "{:?}", parsed.errors);
@@ -405,7 +405,7 @@ script = "actions/group.rhai"
 args = ["selection"]
 placements = ["timeline_context"]
 "#;
-    let parsed = ActionSpec::parse_toml(text, "std", None).unwrap();
+    let parsed = ActionSpec::parse_toml(text, "std", None, None).unwrap();
     assert_eq!(parsed.actions.len(), 1, "{:?}", parsed.errors);
     assert_eq!(parsed.actions[0].args, vec!["clip", "time"]);
     assert_eq!(parsed.errors.len(), 1, "{:?}", parsed.errors);
@@ -436,4 +436,41 @@ placements = ["timeline_context"]
     let map = arg.as_map_ref().unwrap();
     assert!(map["clip"].is_unit());
     assert!(map["time"].is_unit());
+}
+
+#[test]
+fn action_category_explicit_and_default() {
+    assert_eq!(category_from_file_stem("10-timeline"), "Timeline");
+    assert_eq!(category_from_file_stem("30-assets"), "Assets");
+    assert_eq!(category_from_file_stem("my-group_file"), "My Group File");
+    assert_eq!(category_from_file_stem("10"), "General");
+
+    let text = r#"
+[[actions]]
+id = "split"
+label = "Split"
+script = "actions/group.rhai"
+category = "Timeline / Clip"
+placements = ["timeline_context"]
+
+[[actions]]
+id = "undo"
+label = "Undo"
+script = "actions/group.rhai"
+placements = ["timeline_toolbar"]
+
+[[actions]]
+id = "bad"
+label = "Bad"
+script = "actions/group.rhai"
+category = "Timeline//Clip"
+placements = ["timeline_toolbar"]
+"#;
+    let parsed = ActionSpec::parse_toml(text, "std", None, Some("Timeline")).unwrap();
+    assert_eq!(parsed.actions.len(), 2, "{:?}", parsed.errors);
+    // 明示指定が優先され、セグメントは trim される。
+    assert_eq!(parsed.actions[0].category, "Timeline/Clip");
+    // 省略時は定義ファイル由来の既定値。
+    assert_eq!(parsed.actions[1].category, "Timeline");
+    assert_eq!(parsed.errors.len(), 1, "{:?}", parsed.errors);
 }

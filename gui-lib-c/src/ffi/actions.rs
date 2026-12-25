@@ -27,6 +27,7 @@ pub struct FfiActionInfo {
     pub action_type: FfiOwnedString,
     /// 表示場所のカンマ区切り。
     pub placements: FfiOwnedString,
+    pub category: FfiOwnedString,
     pub default_key: FfiOwnedString,
     /// 現在のキー割り当て。未割り当てなら空文字列。
     pub key: FfiOwnedString,
@@ -41,6 +42,7 @@ impl From<&ActionInfo> for FfiActionInfo {
             icon: FfiOwnedString::from_string(info.icon.clone()),
             action_type: FfiOwnedString::from_string(info.action_type.clone()),
             placements: FfiOwnedString::from_string(info.placements.join(",")),
+            category: FfiOwnedString::from_string(info.category.clone()),
             default_key: FfiOwnedString::from_string(info.default_key.clone()),
             key: FfiOwnedString::from_string(info.key.clone()),
         }
