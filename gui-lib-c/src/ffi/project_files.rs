@@ -12,7 +12,7 @@ use std::{
 
 use esotereel_gui_lib::{
     AssetRef, EsotereelError, LayerId, TimelineId, TimelineTick, VersionStatus,
-    project_files::{AssetAvailability, AssetLocation, AssetSearchStatus},
+    project_files::{AssetAvailability, AssetLocation, AssetSearchStatus, asset_video_thumbnail},
     state::ClientState,
 };
 
@@ -461,6 +461,43 @@ pub struct CAssetEntry {
 }
 
 pub type CAssetEntryArrayResult = FfiResult<FfiArray<CAssetEntry>>;
+
+/// 動画アセットの代表フレームサムネイル（RGBA8888）です。
+/// `width == 0` は取得できなかったことを表します。
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CAssetThumbnail {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: FfiArray<u8>,
+}
+
+/// ローカルファイルとして読める動画の代表フレームを返します。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn asset_video_thumbnail_ffi(
+    path: FfiStringView,
+    max_dimension: u32,
+) -> FfiResult<CAssetThumbnail> {
+    fn inner(path: FfiStringView, max_dimension: u32) -> anyhow::Result<CAssetThumbnail> {
+        Ok(match asset_video_thumbnail(path.as_str()?, max_dimension) {
+            Some(thumbnail) => CAssetThumbnail {
+                width: thumbnail.width,
+                height: thumbnail.height,
+                rgba: FfiArray::from_vec(thumbnail.rgba),
+            },
+            None => CAssetThumbnail {
+                width: 0,
+                height: 0,
+                rgba: FfiArray::from_vec(Vec::new()),
+            },
+        })
+    }
+    match catch_unwind(AssertUnwindSafe(|| inner(path, max_dimension))) {
+        Ok(Ok(v)) => FfiResult::ok(v),
+        Ok(Err(e)) => FfiResult::err(e),
+        Err(panic) => FfiResult::err_panic(panic),
+    }
+}
 
 /// サーバーから同期されたアセット表を、同期された表示順のまま
 /// 返します（第2段のアセット一覧表示用）。

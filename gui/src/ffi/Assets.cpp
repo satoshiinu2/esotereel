@@ -1,5 +1,6 @@
 #include "Assets.h"
 #include "ClientState.h"
+#include "Array.h"
 #include "StringView.h"
 #include <algorithm>
 
@@ -96,6 +97,28 @@ Result<QStringList> Assets::takeTreeNotices(ClientState *state) {
         result, [](const esotereel_gui_helper::FfiOwnedString &owned) {
             return OwnedString::intoQString(owned);
         });
+}
+
+QImage Assets::videoThumbnail(const QString &path, int maxDimension) {
+    const QByteArray pathUtf8 = path.toUtf8();
+    auto result = esotereel_gui_helper::asset_video_thumbnail_ffi(
+        StringView::fromQUtf8String(pathUtf8), static_cast<uint32_t>(std::max(1, maxDimension)));
+    if (!result.is_ok) {
+        OwnedString::free(result.value.err);
+        return QImage();
+    }
+    auto thumbnail = result.value.ok;
+    QImage image;
+    if (thumbnail.width > 0 && thumbnail.height > 0 &&
+        Array::size(thumbnail.rgba) ==
+            static_cast<size_t>(thumbnail.width) * thumbnail.height * 4) {
+        image = QImage(Array::data(thumbnail.rgba), static_cast<int>(thumbnail.width),
+                       static_cast<int>(thumbnail.height),
+                       static_cast<qsizetype>(thumbnail.width) * 4, QImage::Format_RGBA8888)
+                    .copy();
+    }
+    Array::free(thumbnail.rgba);
+    return image;
 }
 
 } // namespace esotereel

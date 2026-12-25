@@ -22,6 +22,19 @@ pub use esotereel_lib::{
     responces::{AssetSearchOutcome, AssetSearchStatus},
 };
 
+/// 動画アセットの代表フレームサムネイル（RGBA8888）です。
+pub use esotereel_lib::decode::thumbnail::Thumbnail as AssetThumbnail;
+
+/// ローカルファイルとして読める動画の代表フレームを返します。
+/// 読めない・映像が無い場合は `None` です（呼び出し側は種別
+/// アイコンへフォールバックします）。
+pub fn asset_video_thumbnail(path: &str, max_dimension: u32) -> Option<AssetThumbnail> {
+    esotereel_lib::decode::thumbnail::video_thumbnail(
+        std::path::Path::new(path),
+        max_dimension,
+    )
+}
+
 /// 同期済みアセット1件と、クリップから使用中かどうかです。
 pub struct SyncedAsset {
     pub entry: AssetEntry,

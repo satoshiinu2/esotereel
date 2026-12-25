@@ -7,4 +7,5 @@
 pub mod growing;
 pub mod probe;
 pub mod streamplayer;
+pub mod thumbnail;
 pub mod videostreamer;

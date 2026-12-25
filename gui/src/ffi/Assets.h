@@ -2,6 +2,7 @@
 
 #include "Result.h"
 #include "esotereel_gui_helper.h"
+#include <QImage>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -62,6 +63,9 @@ class Assets {
     // 再発見検索の結果を取り出す（取り出すと空になる）。
     // 結果がまだ無ければ nullopt。
     static Result<std::optional<QVector<AssetSearchOutcome>>> takeSearchResult(ClientState *state);
+    // ローカルファイルとして読める動画の代表フレーム（長辺 maxDimension 以下）。
+    // 読めなければ null の QImage。
+    static QImage videoThumbnail(const QString &path, int maxDimension);
 };
 
 } // namespace esotereel
