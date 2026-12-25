@@ -109,7 +109,7 @@ fn render_frame(ctx, props) {
 
 ## 4. アクションコンテキスト（ActionContext）
 
-アクションスクリプトとプラグイン共通スクリプトでは、描画用とは別のコンテキストが渡されます。エントリ関数は `ctx` の 1 引数で呼ばれます（標準プラグインの `actions/undo.rhai`）。
+アクションスクリプトとプラグイン共通スクリプトでは、描画用とは別のコンテキストが渡されます。エントリ関数は `ctx` の 1 引数で呼ばれます（標準プラグインの `actions/10-timeline.rhai`）。
 
 ```rhai
 fn undo(ctx) {
@@ -225,20 +225,28 @@ scope = "user_only"
 - 設定値は、スコープに応じてユーザーの設定ファイルかプロジェクトフォルダの `settings.toml` に、名前空間付き ID をキーとして保存されます（`user_only` はユーザー設定のみ、`project_only` はプロジェクト設定のみ、`overridable` はどちらの層にも保存できます）
 - プラグインが読み込まれる前に設定ファイルに書かれていた値は保持され、プラグインの読み込み後に適用されます
 
-### 5.2 actions.toml と actions / panels
+### 5.2 actions/ と panels
 
-アクションは `actions.toml` に `[[actions]]` として宣言します。ツールバー・コンテキストメニュー・キー入力は、すべて同じアクション実行経路を通ります。実行場所は常にクライアントです。
+アクションは `actions/` 配下の TOML ファイルに `[[actions]]` として宣言します（clips / components と同じ方式）。ファイルはファイル名順に読まれ、1 ファイルに何件書いても構いません。登録順（ファイル名順、ファイル内は宣言順）が配置の既定表示順になります。スクリプトは定義ファイルと同名の `.rhai` に関数としてまとめます（例: `actions/timeline.toml` + `actions/timeline.rhai`）。ツールバー・コンテキストメニュー・キー入力は、すべて同じアクション実行経路を通ります。実行場所は常にクライアントです。
 
 ```toml
+# actions/timeline.toml
 [[actions]]
 id = "undo"
 label = "Undo"
 tooltip = "Undo"
-action = "undo"
-script = "actions/undo.rhai"
 placements = ["timeline_toolbar"]
 default_key = "Ctrl+Z"
+```
 
+```rhai
+// actions/timeline.rhai
+fn undo(ctx) {
+    ctx.project.request_undo();
+}
+```
+
+```toml
 [[actions]]
 id = "about"
 label = "About"
@@ -252,15 +260,15 @@ placements = ["timeline_context"]
 | `id` | 文字列 | ○ | アクションのローカル ID（名前空間付き ID になります） |
 | `label` | 文字列 | ○ | 表示ラベル |
 | `action_type` | 文字列 | ― | `"run_script"`（既定）または `"open_panel"` |
-| `action` | 文字列 | run_script 時 ○ | 呼ぶ関数名 |
-| `script` | 文字列 | run_script 時 ○ | このアクション専用のスクリプト（1 action = 1 ファイル）。プラグインルートからの相対パス。同一プラグイン内の他 `.rhai` の関数は共通スクリプトとして呼べます |
+| `entry` | 文字列 | ― | 呼ぶ関数名。省略時はローカル ID と同名 |
+| `script` | 文字列 | ― | エントリ関数を持つスクリプト。省略時は定義ファイルと同名の `.rhai`。明示する場合はプラグインルートからの相対パス。同一プラグイン内の他 `.rhai` の関数は共通スクリプトとして呼べます |
 | `panel` | 文字列 | open_panel 時 ○ | 開くパネルのローカル ID |
 | `placements` | 文字列配列 | ○ | 配置先。`timeline_toolbar` / `timeline_context` / `assets_context`（アセットパネル右クリック）/ `assets_nav`（アセットパネル ナビゲーションバー）のいずれか。省略はエラー。空配列 `[]` はキー割り当て専用で、どこにも表示されません |
 | `default_key` | 文字列 | ― | 既定キー（例: `"Ctrl+Z"`, `"S"`, `"Space"`） |
 | `tooltip` | 文字列 | ― | ツールチップ。省略時は空 |
 | `icon` | 文字列 | ― | アイコンのパス（任意）。SVG はテーマ色で tint されます。未指定ならテキストのみ表示 |
 
-不正なアクション（placements 省略・未知の配置・スクリプト欠落・コンパイル失敗など）は、そのアクションだけが無効化され、エラーとして通知されます。プラグイン全体は読み込まれます。
+不正なアクション（placements 省略・未知の配置・スクリプト欠落・コンパイル失敗・entry 関数不在など）は、そのアクションだけが無効化され、エラーとして通知されます。プラグイン全体は読み込まれます。
 
 キー割り当てと配置の表示・並び順は、設定ダイアログの Actions タブで User / Project 層ごとに編集できます（Project が User を上書き）。保存先は設定キー `core:actions.keybindings`（アクション ID → キー、空文字で無効化）と `core:actions.layout.<placement>`（表示するアクション ID の順序付きリスト）です。割り当て競合や不正なキー表記はエラーとして表示され、黙って上書きされません。
 
