@@ -184,6 +184,59 @@ fn placement_entry(rule: &PlacementRule) -> String {
     }
 }
 
+/// ルールを上書き設定へ保存する値へ戻します。`when` / `menu` /
+/// `group` が無ければ文字列省略形、あればテーブル形です。
+fn rule_to_override_value(rule: &PlacementRule) -> FieldValue {
+    if rule.when.is_none() && rule.menu.is_none() && rule.group.is_none() {
+        return FieldValue::String(AsRef::<str>::as_ref(&rule.placement).to_string());
+    }
+    let mut map = BTreeMap::from([(
+        "where".to_string(),
+        FieldValue::String(AsRef::<str>::as_ref(&rule.placement).to_string()),
+    )]);
+    if let Some(when) = &rule.when {
+        map.insert(
+            "when".to_string(),
+            FieldValue::String(when.source().to_string()),
+        );
+    }
+    if let Some(menu) = &rule.menu {
+        map.insert("menu".to_string(), FieldValue::String(menu.clone()));
+    }
+    if let Some(group) = &rule.group {
+        map.insert("group".to_string(), FieldValue::String(group.clone()));
+    }
+    FieldValue::Map(map)
+}
+
+/// 編集 UI のチェックリスト（配置名列）を完全置換の上書き値へ変換
+/// します。既存の実効ルールと同じ配置先が残っている場合は、その
+/// ルールをそのまま引き継ぎ、`when` 条件式やメニューの `group` を
+/// 静かに落としません。新しく付けた配置は条件なしで追加します。
+fn placement_entries_override(
+    existing: &[PlacementRule],
+    entries: &[&str],
+) -> anyhow::Result<Vec<FieldValue>> {
+    let mut items = Vec::new();
+    for entry in entries {
+        let probe = if let Some(menu) = entry.strip_prefix("menu:") {
+            PlacementRule::parse_full("menu", None, Some(menu), None)?
+        } else {
+            PlacementRule::parse(entry, None)?
+        };
+        let kept: Vec<&PlacementRule> = existing
+            .iter()
+            .filter(|rule| same_placement_target(rule, &probe))
+            .collect();
+        if kept.is_empty() {
+            items.push(rule_to_override_value(&probe));
+        } else {
+            items.extend(kept.into_iter().map(rule_to_override_value));
+        }
+    }
+    Ok(items)
+}
+
 /// 上書き1要素（文字列省略形／`{ where, when }` テーブル形）を検証します。
 fn parse_override_rule(value: &FieldValue) -> anyhow::Result<PlacementRule> {
     match value {
@@ -930,8 +983,9 @@ impl ClientState {
     /// 指定層でアクション上書きの1フィールドを変更します。
     /// `field` は key / placements / category / label / icon です。
     /// placements の値はカンマ区切りの配置名列（`timeline_toolbar` /
-    /// `menu:file` 形式）で、完全置換として保存します（when 式は
-    /// 引き継ぎません。手書き設定のパッチ形式は編集 UI では作りません）。
+    /// `menu:file` 形式）で、完全置換として保存します。残っている
+    /// 配置の `when` 式とメニューの `group` は既存の実効ルールから
+    /// 引き継ぎます（手書き設定のパッチ形式は編集 UI では作りません）。
     pub fn actions_set_override(
         &self,
         layer: Layer,
@@ -955,23 +1009,25 @@ impl ClientState {
                 FieldValue::String(normalized)
             }
             "placements" => {
-                let mut items = Vec::new();
-                for entry in value.split(',').map(str::trim).filter(|e| !e.is_empty()) {
-                    if let Some(menu) = entry.strip_prefix("menu:") {
-                        let menu = normalize_menu_id(menu)?;
-                        items.push(FieldValue::Map(BTreeMap::from([
-                            ("where".to_string(), FieldValue::String("menu".to_string())),
-                            ("menu".to_string(), FieldValue::String(menu)),
-                        ])));
-                    } else {
-                        parse_placement(entry)?;
-                        items.push(FieldValue::String(entry.to_string()));
-                    }
-                }
-                // 検証（未知メニュー等は保存前に弾く）。
-                let rules = parse_override_rules(&items)?;
+                let entries: Vec<&str> = value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|e| !e.is_empty())
+                    .collect();
                 let store = self.actions_arc();
                 let store = store.read_or_err()?;
+                // 残っている配置は既存の実効ルールを引き継ぎ、
+                // `when` / `group` を落としません。
+                let existing = match store.registry.get(&id) {
+                    Some(spec) => {
+                        let (overrides, _) = self.action_overrides(&store.registry)?;
+                        effective_placements(spec, &overrides).to_vec()
+                    }
+                    None => Vec::new(),
+                };
+                let items = placement_entries_override(&existing, &entries)?;
+                // 検証（未知メニュー等は保存前に弾く）。
+                let rules = parse_override_rules(&items)?;
                 for rule in &rules {
                     if let Some(menu) = &rule.menu {
                         if !store.registry.has_menu(menu) {
@@ -1389,5 +1445,29 @@ placements = ["timeline_context"]
         assert_eq!(over.label.as_deref(), Some("Cut"));
         assert_eq!(over.icon.as_deref(), Some(":/icons/cut.svg"));
         assert!(over.placements.is_none());
+    }
+    #[test]
+    fn placement_entries_override_keeps_when_and_group() {
+        let existing = vec![
+            PlacementRule::parse_full("timeline_context", Some("#clip"), None, None)
+                .unwrap(),
+            PlacementRule::parse_full("menu", None, Some("window"), Some("panels"))
+                .unwrap(),
+            PlacementRule::parse("timeline_toolbar", None).unwrap(),
+        ];
+        // timeline_toolbar のチェックを外し、assets_context を新規追加。
+        let items = placement_entries_override(
+            &existing,
+            &["timeline_context", "menu:window", "assets_context"],
+        )
+        .unwrap();
+        let rules = parse_override_rules(&items).unwrap();
+        assert_eq!(rules.len(), 3);
+        assert!(rules[0].matches(&HashSet::from(["clip".to_string()])));
+        assert!(!rules[0].matches(&HashSet::new()));
+        assert_eq!(rules[1].menu.as_deref(), Some("window"));
+        assert_eq!(rules[1].group.as_deref(), Some("panels"));
+        assert_eq!(rules[2].placement, ActionPlacement::AssetsContext);
+        assert!(rules[2].when.is_none());
     }
 }

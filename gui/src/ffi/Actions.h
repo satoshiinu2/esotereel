@@ -115,6 +115,7 @@ class Actions {
                                                 const QStringList &tags = {});
     // field: key / placements / category / label / icon。
     // placements の値はカンマ区切り配置名（menu:file 形式含む）で完全置換。
+    // 残っている配置の when / group は既存ルールから引き継がれる。
     static Result<void> setOverride(ClientState *state, uint8_t layer, const QString &actionId,
                                     const QString &field, const QString &value);
     // field が空なら全フィールドを既定に戻す。

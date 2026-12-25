@@ -324,7 +324,7 @@ placements = ["timeline_context"]
 
 配置の表示・並び順（レイアウト）は placement ごとの順序でありアクション単位ではないため、統合せず設定キー `core:actions.layout.<placement>`（表示するアクション ID の順序付きリスト）のままです。メニュー配置にはレイアウト設定は無く、登録順に並びます。
 
-設定ダイアログの Actions タブでは、Layout（表示・並び順）、Actions（category ツリーから1アクションを選んで key / placements / category / label / icon を編集。上書き中の項目には `(overridden)` と表示され、項目ごと・全部をデフォルトへ戻せます）、Diagnostics（後述）の3つを編集・確認できます。placements の編集は置き場所の一覧から選ぶ形で、完全置換として保存されます（`when` 式は引き継がれません。パッチ形式は手書き設定でのみ作れます）。
+設定ダイアログの Actions タブでは、Layout（表示・並び順）、Actions（category ツリーから1アクションを選んで key / placements / category / label / icon を編集。上書き中の項目には `(overridden)` と表示され、項目ごと・全部をデフォルトへ戻せます）、Diagnostics（後述）の3つを編集・確認できます。placements の編集は置き場所の一覧から選ぶ形で、完全置換として保存されます。残っている配置の `when` 式とメニューの `group` は既存の実効ルールから引き継がれるため、UI 保存で条件式が静かに消えることはありません（パッチ形式は手書き設定でのみ作れます）。
 
 ### 5.3 menus/ とメニューバー
 
