@@ -587,6 +587,29 @@ pub fn copy_asset_tree(from_project: &Path, to_project: &Path) -> anyhow::Result
 /// Managed の実体はコピーし（元の場所のファイルは消しません）、
 /// External は参照ファイルを作ります。実体が見つからない Managed は
 /// 通知してそのまま残します。
+/// ツリー相対パスがテンプレート付属素材ディレクトリ配下かどうかです。
+fn tree_path_in_template_assets(tree_path: &str) -> bool {
+    tree_path
+        .split('/')
+        .any(|component| is_template_assets_dir_name(component))
+}
+
+/// 付属素材ディレクトリ配下のツリー相対パスから、テンプレートが
+/// 置かれているフォルダ（付属ディレクトリの親）を取り出します。
+fn template_folder_of_tree_path(tree_path: &str) -> String {
+    let mut folder = String::new();
+    for component in tree_path.split('/') {
+        if is_template_assets_dir_name(component) {
+            break;
+        }
+        if !folder.is_empty() {
+            folder.push('/');
+        }
+        folder.push_str(component);
+    }
+    folder
+}
+
 pub fn materialize_asset_tree(
     project_dir: &Path,
     registry: &mut AssetRegistry,
@@ -594,6 +617,36 @@ pub fn materialize_asset_tree(
     let before = registry.snapshot();
     let root = ensure_asset_tree(project_dir)?;
     let mut notices = Vec::new();
+    // 過去の実体化で付属素材ディレクトリ配下が tree_path に入った
+    // エントリを治癒します。付属素材はスキャン対象外なので、
+    // tree_path を持たせると毎回 Missing 扱いになります。
+    let contaminated: Vec<AssetEntry> = registry
+        .iter()
+        .filter(|entry| {
+            entry
+                .tree_path
+                .as_deref()
+                .is_some_and(tree_path_in_template_assets)
+        })
+        .cloned()
+        .collect();
+    for entry in contaminated {
+        let tree_path = entry.tree_path.clone().unwrap_or_default();
+        let folder = template_folder_of_tree_path(&tree_path);
+        if matches!(
+            entry.source,
+            AssetAvailability::Available(AssetLocation::Managed { .. })
+        ) {
+            registry.relink(
+                entry.id,
+                AssetLocation::Managed {
+                    path: root.join(&tree_path),
+                },
+            )?;
+        }
+        registry.set_entry_placement(entry.id, folder, None)?;
+        registry.set_derived_state(entry.id, false, entry.size_mismatch);
+    }
     let pending: Vec<AssetEntry> = registry
         .iter()
         .filter(|entry| entry.tree_path.is_none())
@@ -610,9 +663,32 @@ pub fn materialize_asset_tree(
         fs::create_dir_all(&dir)?;
         match &entry.source {
             AssetAvailability::Available(AssetLocation::Managed { path }) => {
+                // 素材込みテンプレート展開で登録されたエントリは、実体が
+                // 付属素材ディレクトリ配下にありスキャン対象外です。
+                // tree_path を持たせず、そのままにします。
+                let companion_candidate = path.parent().and_then(|parent| {
+                    let dir_name = parent.file_name()?.to_str()?;
+                    if !is_template_assets_dir_name(dir_name) {
+                        return None;
+                    }
+                    let file_name = path.file_name()?;
+                    Some(dir.join(dir_name).join(file_name))
+                });
                 if let Some(relative) = tree_rel_string(&root, path) {
-                    let folder = folder_of_tree_path(&relative).to_string();
-                    registry.set_entry_placement(entry.id, folder, Some(relative))?;
+                    if !tree_path_in_template_assets(&relative) {
+                        let folder = folder_of_tree_path(&relative).to_string();
+                        registry.set_entry_placement(entry.id, folder, Some(relative))?;
+                    }
+                } else if let Some(candidate) =
+                    companion_candidate.filter(|candidate| candidate.is_file())
+                {
+                    // Save As・複製・移動で絶対パスが古くなった場合は、
+                    // 現在のプロジェクト側の付属素材へ付け替えます
+                    // （通常アセットとしてコピーしません）。
+                    registry.relink(
+                        entry.id,
+                        AssetLocation::Managed { path: candidate },
+                    )?;
                 } else if path.is_file() {
                     let file_name = path
                         .file_name()
@@ -788,10 +864,10 @@ pub fn scan_asset_tree(
     let vanished: Vec<AssetEntry> = registry
         .iter()
         .filter(|entry| {
-            entry
-                .tree_path
-                .as_ref()
-                .is_some_and(|tree_path| !seen_tree_paths.contains(tree_path))
+            entry.tree_path.as_ref().is_some_and(|tree_path| {
+                !seen_tree_paths.contains(tree_path)
+                    && !tree_path_in_template_assets(tree_path)
+            })
         })
         .cloned()
         .collect();
