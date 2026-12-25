@@ -14,6 +14,7 @@ pub mod debug_streams;
 pub mod internal_server;
 pub mod logger;
 pub mod network;
+pub mod panels;
 pub mod project_files;
 pub mod project_query;
 pub mod render;

@@ -6,6 +6,7 @@
 #include "esotereel_gui_helper.h"
 #include "ActionHost.h"
 #include "ffi/Actions.h"
+#include "ffi/Panels.h"
 #include "ffi/ProjectFiles.h"
 #include "ffi/Requests.h"
 #include "ffi/project/CommandQueue.h"
@@ -49,32 +50,17 @@
 namespace esotereel::window {
 namespace {
 
-// 組み込みパネルの安定 ID です。表示名（label）や dock 登録名ではなく
-// この ID で識別します（label 上書きで壊れないため）。
-// dock 登録名 -> パネル ID
-const QMap<QString, QString> &builtinPanelIds() {
-    static const QMap<QString, QString> ids = {
-        {QStringLiteral("Preview"), QStringLiteral("preview")},
-        {QStringLiteral("Timeline"), QStringLiteral("timeline")},
-        {QStringLiteral("Assets"), QStringLiteral("assets")},
-        {QStringLiteral("Clip Properties"), QStringLiteral("clip_properties")},
-        {QStringLiteral("DebugStreams"), QStringLiteral("debug_streams")},
-    };
-    return ids;
-}
-
-// パネル表示切替アクション ID -> パネル ID（チェック状態表示用）
-const QMap<QString, QString> &togglePanelActionIds() {
-    static const QMap<QString, QString> ids = {
-        {QStringLiteral("std:toggle_preview_panel"), QStringLiteral("preview")},
-        {QStringLiteral("std:toggle_timeline_panel"), QStringLiteral("timeline")},
-        {QStringLiteral("std:toggle_assets_panel"), QStringLiteral("assets")},
-        {QStringLiteral("std:toggle_clip_properties_panel"),
-         QStringLiteral("clip_properties")},
-        {QStringLiteral("std:toggle_debug_streams_panel"),
-         QStringLiteral("debug_streams")},
-    };
-    return ids;
+ads::DockWidgetArea panelArea(const QString &area) {
+    if (area == QStringLiteral("left")) {
+        return ads::LeftDockWidgetArea;
+    }
+    if (area == QStringLiteral("right")) {
+        return ads::RightDockWidgetArea;
+    }
+    if (area == QStringLiteral("bottom")) {
+        return ads::BottomDockWidgetArea;
+    }
+    return ads::TopDockWidgetArea;
 }
 
 // anchor を含むスプリッタの各エリアへ希望サイズを割り当てる。
@@ -122,59 +108,102 @@ void MainWindow::setupDockManager() {
 
 void MainWindow::setupWidgets(WidgetManager &widgetManager) {
     // 配置: 左 Assets / 中央 Preview（大きめ）/ 右 Clip Properties、
-    // Timeline は下段全幅。
-    // Preview widget（中央）
-#ifdef ESOTEREEL_ENABLE_GPU_PREVIEW
-    this->previewWidget =
-        widgetManager.createWidget<GpuPreviewWidget>("Preview", ads::TopDockWidgetArea, &windowState);
-#else
-    auto *previewPlaceholder = new QLabel(
-        tr("GPU preview is disabled.\nConfigure with -DESOTEREEL_ENABLE_GPU_PREVIEW=ON to enable it."));
-    previewPlaceholder->setAlignment(Qt::AlignCenter);
-    widgetManager.createDock(previewPlaceholder, "Preview", ads::TopDockWidgetArea);
-#endif
-
-    // Timeline widget
-    this->timelineWidget =
-        widgetManager.createWidget<TimelineWidget>("Timeline", ads::BottomDockWidgetArea, windowState, 0);
-
+    // Timeline は下段全幅。定義は gui-lib のパネルレジストリへ申告し、
+    // dock 作成と Window メニューはレジストリを見て行います。
+    // 中身（Qt ウィジェット）の対応表だけが GUI 側に残ります。
+    const QVector<PanelDefinition> definitions = {
+        {QStringLiteral("core:preview"), tr("Preview"), QString(),
+         QStringLiteral("top"), true, true},
+        {QStringLiteral("core:timeline"), tr("Timeline"), QString(),
+         QStringLiteral("bottom"), true, true},
 #if SHOW_DEBUG_STREAMS
-    // Debug Streams widget (hidden by default)
-    this->debugStreamsWidget = widgetManager.createWidgetWithReferenceAndVisible<DebugStreamsWidget>(
-        "DebugStreams", ads::RightDockWidgetArea, widgetManager.getDock("Preview"), false, &windowState);
+        {QStringLiteral("core:debug_streams"), tr("Debug Streams"), QString(),
+         QStringLiteral("right"), true, false},
 #endif
+        {QStringLiteral("core:clip_properties"), tr("Clip Properties"), QString(),
+         QStringLiteral("right"), true, true},
+        {QStringLiteral("core:assets"), tr("Assets"), QString(),
+         QStringLiteral("left"), true, true},
+    };
+    auto registered = Panels::registerPanels(windowState.state, definitions);
+    if (registered.isError()) {
+        qWarning() << "MainWindow: failed to register panels:"
+                   << QString::fromStdString(*registered.getError());
+    }
+    QVector<PanelDefinition> panels = definitions;
+    auto listed = Panels::list(windowState.state);
+    if (listed.isOk() && !listed.unwrap().isEmpty()) {
+        panels = listed.unwrap();
+    }
 
-    // Clip Properties panel (requires CommandQueue)（右）
     this->commandQueue = new esotereel::CommandQueue(windowState.state);
-    this->clipPropertiesPanel = new ClipPropertiesPanel(windowState.state, *this->commandQueue);
-    widgetManager.createDock(clipPropertiesPanel, "Clip Properties", ads::RightDockWidgetArea,
-                             widgetManager.getDock("Preview"));
+    const QMap<QString, std::function<QWidget *()>> factories = {
+        {QStringLiteral("core:preview"),
+         [this]() -> QWidget * {
+#ifdef ESOTEREEL_ENABLE_GPU_PREVIEW
+             this->previewWidget = new GpuPreviewWidget(&windowState);
+             return this->previewWidget;
+#else
+             return new QLabel(
+                 tr("GPU preview is disabled.\nConfigure with "
+                    "-DESOTEREEL_ENABLE_GPU_PREVIEW=ON to enable it."));
+#endif
+         }},
+        {QStringLiteral("core:timeline"),
+         [this]() -> QWidget * {
+             this->timelineWidget = new TimelineWidget(windowState, 0);
+             return this->timelineWidget;
+         }},
+#if SHOW_DEBUG_STREAMS
+        {QStringLiteral("core:debug_streams"),
+         [this]() -> QWidget * {
+             this->debugStreamsWidget = new DebugStreamsWidget(&windowState);
+             return this->debugStreamsWidget;
+         }},
+#endif
+        {QStringLiteral("core:clip_properties"),
+         [this]() -> QWidget * {
+             this->clipPropertiesPanel =
+                 new ClipPropertiesPanel(windowState.state, *this->commandQueue);
+             return this->clipPropertiesPanel;
+         }},
+        {QStringLiteral("core:assets"),
+         [this]() -> QWidget * {
+             this->assetsPanel = new AssetsPanel(windowState);
+             return this->assetsPanel;
+         }},
+    };
 
-    // Assets panel (synced asset table from the server)（左）
-    this->assetsPanel = new AssetsPanel(windowState);
-    widgetManager.createDock(assetsPanel, "Assets", ads::LeftDockWidgetArea,
-                             widgetManager.getDock("Preview"));
+    for (const PanelDefinition &definition : panels) {
+        auto factory = factories.value(definition.id);
+        if (!factory) {
+            continue;
+        }
+        const ads::DockWidgetArea area = panelArea(definition.defaultArea);
+        // 左右パネルは Preview のエリアを基準に割ります。
+        ads::CDockWidget *reference = nullptr;
+        if (area == ads::LeftDockWidgetArea || area == ads::RightDockWidgetArea) {
+            reference = widgetManager.getDock(QStringLiteral("core:preview"));
+        }
+        widgetManager.createDock(factory(), definition.id, definition.label, area,
+                                 reference, definition.defaultVisible,
+                                 definition.closable);
+    }
+    docks = widgetManager.docks();
 
     // 初期サイズ: Preview を大きく取り、左右パネルは控えめにする。
     // スプリッタの実サイズはウィンドウ表示後に確定するため、
     // イベントループ開始後に適用する。
-    auto *previewDock = widgetManager.getDock("Preview");
-    auto *timelineDock = widgetManager.getDock("Timeline");
-    auto *propertiesDock = widgetManager.getDock("Clip Properties");
-    auto *assetsDock = widgetManager.getDock("Assets");
+    auto *previewDock = docks.value(QStringLiteral("core:preview"));
+    auto *timelineDock = docks.value(QStringLiteral("core:timeline"));
+    auto *propertiesDock = docks.value(QStringLiteral("core:clip_properties"));
+    auto *assetsDock = docks.value(QStringLiteral("core:assets"));
     QTimer::singleShot(0, this, [previewDock, timelineDock, propertiesDock, assetsDock]() {
         applySplitterSizes(assetsDock, {{assetsDock->dockAreaWidget(), 260},
                                         {previewDock->dockAreaWidget(), 720},
                                         {propertiesDock->dockAreaWidget(), 300}});
         applySplitterSizes(timelineDock, {{timelineDock->dockAreaWidget(), 240}});
     });
-
-    for (auto it = builtinPanelIds().constBegin(); it != builtinPanelIds().constEnd();
-         ++it) {
-        if (auto *dock = widgetManager.getDock(it.key())) {
-            docks.insert(it.value(), dock);
-        }
-    }
 
     // default timeline
     this->windowState.focusedTimeline = timelineWidget;
@@ -244,10 +273,37 @@ void MainWindow::populateMenu(const QString &menuId, QMenu *menu) {
                    << QString::fromStdString(*actionsResult.getError());
         return;
     }
+    // Window メニューのパネル項目はレジストリから自動生成します。
+    bool hasPanelItems = false;
+    if (menuId == QStringLiteral("window")) {
+        auto panelsResult = Panels::list(windowState.state);
+        if (panelsResult.isOk()) {
+            for (const PanelDefinition &definition : panelsResult.unwrap()) {
+                auto *dock = docks.value(definition.id, nullptr);
+                if (!dock) {
+                    continue;
+                }
+                QAction *panelAction = menu->addAction(definition.label);
+                if (!definition.icon.isEmpty()) {
+                    panelAction->setIcon(QIcon(definition.icon));
+                }
+                panelAction->setCheckable(true);
+                panelAction->setChecked(dock->isVisible());
+                const QString panelId = definition.id;
+                connect(panelAction, &QAction::triggered, this, [this, panelId]() {
+                    applyPanelRequest(panelId, HostEffect::PanelOperation::Toggle);
+                });
+                hasPanelItems = true;
+            }
+        }
+    }
     QString previousGroup;
     bool first = true;
     for (const ActionInfo &action : actionsResult.unwrap()) {
         if (!first && action.menuGroup != previousGroup) {
+            menu->addSeparator();
+        }
+        if (first && hasPanelItems) {
             menu->addSeparator();
         }
         first = false;
@@ -261,13 +317,6 @@ void MainWindow::populateMenu(const QString &menuId, QMenu *menu) {
             menuAction->setIcon(QIcon(action.icon));
         }
         menuAction->setToolTip(action.tooltip);
-        // パネル表示切替はチェック状態を現在の表示に合わせます。
-        // 識別は label ではなくアクション ID 経由のパネル ID です。
-        const QString panelId = togglePanelActionIds().value(action.id);
-        if (auto *dock = panelId.isEmpty() ? nullptr : docks.value(panelId, nullptr)) {
-            menuAction->setCheckable(true);
-            menuAction->setChecked(dock->isVisible());
-        }
         const QString actionId = action.id;
         connect(menuAction, &QAction::triggered, this, [this, actionId]() {
             ActionInvocation invocation;
@@ -300,13 +349,6 @@ void MainWindow::runHostCommand(const QString &command) {
         showRecoveryDialog();
     } else if (command == QStringLiteral("open_settings")) {
         openSettingsDialog();
-    } else if (command.startsWith(QStringLiteral("toggle_panel:"))) {
-        const QString panelId = command.mid(QStringLiteral("toggle_panel:").size());
-        if (auto *dock = docks.value(panelId, nullptr)) {
-            dock->toggleView(!dock->isVisible());
-        } else {
-            qWarning() << "MainWindow: unknown panel for toggle:" << panelId;
-        }
     } else if (command == QStringLiteral("reset_window_layout")) {
         if (!initialLayoutState.isEmpty()) {
             dockManager->restoreState(initialLayoutState);
@@ -321,6 +363,30 @@ void MainWindow::runHostCommand(const QString &command) {
     } else {
         qWarning() << "MainWindow: unknown host command:" << command;
     }
+}
+
+void MainWindow::applyPanelRequest(const QString &panelId,
+                                   HostEffect::PanelOperation operation) {
+    auto *dock = docks.value(panelId, nullptr);
+    if (!dock) {
+        qWarning() << "MainWindow: unknown panel:" << panelId;
+        return;
+    }
+    switch (operation) {
+    case HostEffect::PanelOperation::Open:
+        dock->toggleView(true);
+        break;
+    case HostEffect::PanelOperation::Close:
+        dock->toggleView(false);
+        break;
+    case HostEffect::PanelOperation::Toggle:
+        dock->toggleView(!dock->isVisible());
+        break;
+    }
+}
+
+void MainWindow::reloadPanels() {
+    QTimer::singleShot(0, this, [this]() { rebuildMenus(); });
 }
 
 MainWindow::MainWindow(ClientState &network, QWidget *parent) : QMainWindow(parent), windowState{&network} {
@@ -508,6 +574,10 @@ void MainWindow::saveProjectAs() {
 void MainWindow::setupActions() {
     windowState.openPanel = [this](const QString &panelId) { openPanel(panelId); };
     windowState.hostCommand = [this](const QString &command) { runHostCommand(command); };
+    windowState.panelRequest = [this](const QString &panelId,
+                                      HostEffect::PanelOperation operation) {
+        applyPanelRequest(panelId, operation);
+    };
     QTimer::singleShot(0, this, [this]() {
         initialLayoutState = dockManager->saveState();
     });

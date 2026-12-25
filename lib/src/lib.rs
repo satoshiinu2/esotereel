@@ -32,6 +32,7 @@ use crate::decode::{streamplayer::StreamPlayer, videostreamer::VideoStreamer};
 pub mod decode;
 pub mod dirs;
 pub mod network;
+pub mod panel;
 pub mod plugin;
 pub mod prebootstrap;
 pub mod project;

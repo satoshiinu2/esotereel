@@ -73,6 +73,20 @@ HostEffect convertEffect(FfiHostEffect ffi) {
     case esotereel_gui_helper::FfiHostEffectKind::HostCommand:
         effect.kind = HostEffect::Kind::HostCommand;
         break;
+    case esotereel_gui_helper::FfiHostEffectKind::Panel:
+        effect.kind = HostEffect::Kind::Panel;
+        break;
+    }
+    switch (ffi.operation) {
+    case esotereel_gui_helper::FfiPanelOperation::Open:
+        effect.operation = HostEffect::PanelOperation::Open;
+        break;
+    case esotereel_gui_helper::FfiPanelOperation::Close:
+        effect.operation = HostEffect::PanelOperation::Close;
+        break;
+    case esotereel_gui_helper::FfiPanelOperation::Toggle:
+        effect.operation = HostEffect::PanelOperation::Toggle;
+        break;
     }
     effect.value = ffi.value;
     effect.id = takeString(ffi.id);

@@ -666,6 +666,9 @@ bool AssetsPanel::executeAssetAction(const QString &actionId, ActionInvocation i
                                    } else if (effect.kind == HostEffect::Kind::OpenPanel &&
                                               windowState.openPanel) {
                                        windowState.openPanel(effect.id);
+                                   } else if (effect.kind == HostEffect::Kind::Panel &&
+                                              windowState.panelRequest) {
+                                       windowState.panelRequest(effect.id, effect.operation);
                                    } else {
                                        qWarning() << "AssetsPanel: unhandled host effect"
                                                   << static_cast<int>(effect.kind) << effect.id;

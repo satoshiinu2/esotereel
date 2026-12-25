@@ -1,6 +1,7 @@
 use std::sync::{Arc, Mutex, RwLock};
 
 use crate::{
+    panel::{PanelOperation, PanelRequest},
     plugin::{NamespacedID, property::PropertyPath},
     project::{
         Project,
@@ -61,9 +62,12 @@ pub enum HostEffect {
     /// 履歴は GUI ローカル状態なので、適用は GUI 側で行います。
     AssetPanelNav(AssetNavKind),
     /// GUI ローカルのホストコマンド（プロジェクトを開く、設定を開く、
-    /// パネル表示切替、レイアウト リセット、新規ウィンドウ等）。
+    /// レイアウト リセット、新規ウィンドウ等）。
     /// コマンド名の解釈は GUI 側で行い、未知の名前は GUI が警告します。
+    /// パネル操作は文字列ではなく [`HostEffect::Panel`] を使います。
     HostCommand(String),
+    /// 組み込みパネルの開く／閉じる／トグル要求（型付き）。
+    Panel(PanelRequest),
 }
 
 /// アセットパネルの表示移動の種別です。
@@ -585,6 +589,18 @@ pub(super) fn register_action_api(engine: &mut rhai::Engine) {
                 Box::<rhai::EvalAltResult>::from(format!("invalid panel id `{panel_id}`: {e}"))
             })?;
             ctx.push_effect(HostEffect::OpenPanel(panel_id))
+        },
+    );
+    engine.register_fn(
+        "host_panel",
+        |ctx: &mut PluginActionContext, panel_id: &str, operation: &str| {
+            let panel = NamespacedID::parse(panel_id).map_err(|e| {
+                Box::<rhai::EvalAltResult>::from(format!("invalid panel id `{panel_id}`: {e}"))
+            })?;
+            let operation = PanelOperation::parse(operation).map_err(|e| {
+                Box::<rhai::EvalAltResult>::from(format!("{e:#}"))
+            })?;
+            ctx.push_effect(HostEffect::Panel(PanelRequest { panel, operation }))
         },
     );
 }

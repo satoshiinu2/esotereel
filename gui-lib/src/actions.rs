@@ -119,6 +119,11 @@ pub enum GuiHostEffect {
     /// アセットパネルの表示移動（"back" / "forward" / "up" / "toggle_view"）。
     AssetPanelNav(String),
     HostCommand(String),
+    /// 組み込みパネルの開く／閉じる／トグル要求（型付き）。
+    Panel {
+        panel_id: String,
+        operation: esotereel_lib::panel::PanelOperation,
+    },
 }
 
 const OVERRIDES_KEY: &NamespacedID = &declared::ACTIONS_OVERRIDES;
@@ -848,6 +853,12 @@ impl ClientState {
                 }
                 HostEffect::HostCommand(command) => {
                     gui_effects.push(GuiHostEffect::HostCommand(command));
+                }
+                HostEffect::Panel(request) => {
+                    gui_effects.push(GuiHostEffect::Panel {
+                        panel_id: request.panel.full().to_string(),
+                        operation: request.operation,
+                    });
                 }
             }
         }

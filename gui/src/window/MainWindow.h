@@ -1,5 +1,6 @@
 #pragma once
 #include "ffi/Requests.h"
+#include "ffi/Actions.h"
 #include "ffi/project/CommandQueue.h"
 #include <DockManager.h>
 #include <QAction>
@@ -48,6 +49,8 @@ struct WindowGState {
     std::function<void(const QString &)> openPanel;
     // ctx.host_command の適用先（MainWindow が設定します）。
     std::function<void(const QString &)> hostCommand;
+    // 型付きパネル操作要求の適用先（MainWindow が設定します）。
+    std::function<void(const QString &, HostEffect::PanelOperation)> panelRequest;
 };
 
 class MainWindow : public QMainWindow {
@@ -94,6 +97,12 @@ class MainWindow : public QMainWindow {
     void rebuildMenus();
     void populateMenu(const QString &menuId, QMenu *menu);
     void runHostCommand(const QString &command);
+    void applyPanelRequest(const QString &panelId, HostEffect::PanelOperation operation);
+  public:
+    // パネルレジストリ変更通知（メインスレッドへキューしてメニューを作り直す）。
+    void reloadPanels();
+
+  private:
     void setupActions();
     void openPanel(const QString &panelId);
 

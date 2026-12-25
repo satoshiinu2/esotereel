@@ -127,6 +127,26 @@ pub enum FfiHostEffectKind {
     AddClipFromFile = 3,
     AssetPanelNav = 4,
     HostCommand = 5,
+    Panel = 6,
+}
+
+/// パネル操作の種別です（`Panel` 効果でのみ意味を持ちます）。
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FfiPanelOperation {
+    Open = 0,
+    Close = 1,
+    Toggle = 2,
+}
+
+impl From<esotereel_gui_lib::panels::PanelOperation> for FfiPanelOperation {
+    fn from(operation: esotereel_gui_lib::panels::PanelOperation) -> Self {
+        match operation {
+            esotereel_gui_lib::panels::PanelOperation::Open => Self::Open,
+            esotereel_gui_lib::panels::PanelOperation::Close => Self::Close,
+            esotereel_gui_lib::panels::PanelOperation::Toggle => Self::Toggle,
+        }
+    }
 }
 
 #[repr(C)]
@@ -139,6 +159,8 @@ pub struct FfiHostEffect {
     pub timeline_id: u64,
     pub layer_id: u64,
     pub position: i64,
+    /// Panel 効果の操作種別（それ以外では Toggle）。
+    pub operation: FfiPanelOperation,
 }
 
 impl From<&GuiHostEffect> for FfiHostEffect {
@@ -151,6 +173,7 @@ impl From<&GuiHostEffect> for FfiHostEffect {
                 timeline_id: 0,
                 layer_id: 0,
                 position: 0,
+                operation: FfiPanelOperation::Toggle,
             },
             GuiHostEffect::TogglePlayback => Self {
                 kind: FfiHostEffectKind::TogglePlayback,
@@ -159,6 +182,7 @@ impl From<&GuiHostEffect> for FfiHostEffect {
                 timeline_id: 0,
                 layer_id: 0,
                 position: 0,
+                operation: FfiPanelOperation::Toggle,
             },
             GuiHostEffect::OpenPanel(id) => Self {
                 kind: FfiHostEffectKind::OpenPanel,
@@ -167,6 +191,7 @@ impl From<&GuiHostEffect> for FfiHostEffect {
                 timeline_id: 0,
                 layer_id: 0,
                 position: 0,
+                operation: FfiPanelOperation::Toggle,
             },
             GuiHostEffect::AddClipFromFile {
                 timeline_id,
@@ -179,6 +204,7 @@ impl From<&GuiHostEffect> for FfiHostEffect {
                 timeline_id: *timeline_id,
                 layer_id: *layer_id,
                 position: *position,
+                operation: FfiPanelOperation::Toggle,
             },
             GuiHostEffect::AssetPanelNav(kind) => Self {
                 kind: FfiHostEffectKind::AssetPanelNav,
@@ -187,6 +213,7 @@ impl From<&GuiHostEffect> for FfiHostEffect {
                 timeline_id: 0,
                 layer_id: 0,
                 position: 0,
+                operation: FfiPanelOperation::Toggle,
             },
             GuiHostEffect::HostCommand(command) => Self {
                 kind: FfiHostEffectKind::HostCommand,
@@ -195,6 +222,19 @@ impl From<&GuiHostEffect> for FfiHostEffect {
                 timeline_id: 0,
                 layer_id: 0,
                 position: 0,
+                operation: FfiPanelOperation::Toggle,
+            },
+            GuiHostEffect::Panel {
+                panel_id,
+                operation,
+            } => Self {
+                kind: FfiHostEffectKind::Panel,
+                value: 0.0,
+                id: FfiOwnedString::from_string(panel_id.clone()),
+                timeline_id: 0,
+                layer_id: 0,
+                position: 0,
+                operation: (*operation).into(),
             },
         }
     }

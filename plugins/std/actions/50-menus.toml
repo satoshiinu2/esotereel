@@ -32,36 +32,6 @@ label = "Settings..."
 placements = [{ where = "menu", menu = "edit", group = "settings" }]
 
 [[actions]]
-id = "toggle_preview_panel"
-category = "Window"
-label = "Preview"
-placements = [{ where = "menu", menu = "window", group = "panels" }]
-
-[[actions]]
-id = "toggle_timeline_panel"
-category = "Window"
-label = "Timeline"
-placements = [{ where = "menu", menu = "window", group = "panels" }]
-
-[[actions]]
-id = "toggle_assets_panel"
-category = "Window"
-label = "Assets"
-placements = [{ where = "menu", menu = "window", group = "panels" }]
-
-[[actions]]
-id = "toggle_clip_properties_panel"
-category = "Window"
-label = "Clip Properties"
-placements = [{ where = "menu", menu = "window", group = "panels" }]
-
-[[actions]]
-id = "toggle_debug_streams_panel"
-category = "Window"
-label = "Debug Streams"
-placements = [{ where = "menu", menu = "window", group = "panels" }]
-
-[[actions]]
 id = "reset_window_layout"
 category = "Window"
 label = "Reset Layout"

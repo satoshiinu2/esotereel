@@ -339,7 +339,11 @@ label = "Export"
 
 アクションは placements の `{ where = "menu", menu = "file/my-plugin/export", group = "io" }` で入るメニューを指します。`group` は区切りグループで、グループが変わる境界に区切り線が引かれます。存在しないメニューを指すアクション、親メニューが無いサブメニューは、そのものだけ無効化されてエラーとして通知されます（全プラグイン読み込み後に解決されます）。`when` 条件と `args` 宣言の表示フィルタは文脈メニューと同じ規則で、メニューバーでは対象なし（`#empty`）として評価されます。placements 上書き（完全置換・パッチ）もメニュー項目に効きます。
 
-ウィンドウ管理（パネル表示切替、レイアウト リセット、新規ウィンドウ）やプロジェクトを開く／保存、設定を開くといった GUI ローカル操作は、特別扱いせず std アクションとして定義され、`ctx.host_command("open_project")` のようなホスト効果で GUI へ依頼します。パネル表示切替は `ctx.host_command("toggle_panel:<panel-id>")` で、組み込みパネルの ID は `preview` / `timeline` / `assets` / `clip_properties` / `debug_streams` です（表示名ではなく安定 ID で識別します）。チェック状態は、メニューを開く時点で現在の表示状態に合わせられます。macOS のネイティブメニューバーでの振る舞いは Qt 標準の `QMenuBar` に任せており、実機未確認です。
+ウィンドウ管理（レイアウト リセット、新規ウィンドウ）やプロジェクトを開く／保存、設定を開くといった GUI ローカル操作は、特別扱いせず std アクションとして定義され、`ctx.host_command("open_project")` のようなホスト効果で GUI へ依頼します。macOS のネイティブメニューバーでの振る舞いは Qt 標準の `QMenuBar` に任せており、実機未確認です。
+
+組み込みパネルはパネルレジストリで管理します。層分けは gui（Qt ウィジェットの実体と対応表）→ gui-lib（レジストリ本体、登録・解決）→ lib（`PanelDefinition` 等の定義型だけ）で、アクションと同じくクライアントだけの概念です（サーバー側には持ちません）。GUI が起動時に使えるパネル定義（安定 ID、label、icon、既定ドック位置、closable、既定表示）を gui-lib へ一方向に申告し、変化通知は `on_panels_changed` コールバック1本（`on_actions_changed` と同じ形）です。dock 作成、Window メニューのパネル項目（チェック状態付き）、レイアウト保存・復元はすべてレジストリと安定 ID（`core:preview` / `core:timeline` / `core:assets` / `core:clip_properties` / `core:debug_streams`）基準で、表示名や label 上書きに影響されません。Window メニューのパネル項目は std アクションの手書き列挙ではなくレジストリから自動生成されます。
+
+スクリプトからパネルを操作するときは、文字列の `host_command` ではなく型付き要求 `ctx.host_panel("core:assets", "toggle")`（操作は `open` / `close` / `toggle`）を使います。
 
 ### 5.4 診断表示
 

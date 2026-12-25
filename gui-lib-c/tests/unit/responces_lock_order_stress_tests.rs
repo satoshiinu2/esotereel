@@ -37,6 +37,7 @@ fn make_state() -> Arc<ClientState> {
         on_connected: Arc::new(|| {}),
         on_assets_changed: Arc::new(|| {}),
         on_actions_changed: Arc::new(|| {}),
+        on_panels_changed: Arc::new(|| {}),
     };
     // ClientState::new はセッションマーカーを data_dir へ書くため、実データ
     // ディレクトリではなくプロセス専用の一時ワークディレクトリを使う。

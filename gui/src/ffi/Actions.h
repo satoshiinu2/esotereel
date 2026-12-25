@@ -56,8 +56,19 @@ struct PanelInfo {
 };
 
 struct HostEffect {
-    enum class Kind { ZoomBy, TogglePlayback, OpenPanel, AddClipFromFile, AssetPanelNav, HostCommand };
+    enum class Kind {
+        ZoomBy,
+        TogglePlayback,
+        OpenPanel,
+        AddClipFromFile,
+        AssetPanelNav,
+        HostCommand,
+        Panel
+    };
+    enum class PanelOperation { Open, Close, Toggle };
     Kind kind;
+    // Panel 効果の操作種別（id がパネル ID）。
+    PanelOperation operation = PanelOperation::Toggle;
     double value = 0.0;
     QString id;
     // AddClipFromFile の追加先（それ以外では未使用）。

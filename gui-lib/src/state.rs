@@ -43,6 +43,10 @@ pub struct ClientCallbacks {
     /// bootstrap スレッドから呼ばれるため、GUI 側でメインスレッドへ
     /// キューしてツールバー等を作り直す。
     pub on_actions_changed: Arc<dyn Fn() + Send + Sync>,
+    /// パネルレジストリが差し替わった通知（`on_actions_changed` と
+    /// 同じ形）。GUI 側でメインスレッドへキューして Window メニュー
+    /// 等を作り直す。
+    pub on_panels_changed: Arc<dyn Fn() + Send + Sync>,
 }
 
 pub struct ClientState {
@@ -70,6 +74,10 @@ pub struct ClientState {
     pub settings: Arc<RwLock<SettingsStore>>,
     /// アクションストア。settings と同じくストア単位の `RwLock` で保護する。
     pub actions: Arc<RwLock<ActionStore>>,
+
+    /// パネルレジストリ。GUI が起動時に申告し、Window メニュー生成や
+    /// パネル解決が見る。クライアントだけの概念でサーバーには無い。
+    pub panels: Arc<crate::panels::SharedPanelRegistry>,
 
     pub gui_callbacks: ClientCallbacks,
 
@@ -243,6 +251,7 @@ impl ClientState {
             last_stream_fetch: DashMap::new(),
             settings: Arc::new(RwLock::new(settings)),
             actions: Arc::new(RwLock::new(ActionStore::default())),
+            panels: Arc::new(RwLock::new(crate::panels::PanelRegistry::default())),
             media_fetch_cache: Arc::new(MediaFetchCache::default()),
             gui_callbacks,
             async_error: Arc::new(Mutex::new(VecDeque::new())),
