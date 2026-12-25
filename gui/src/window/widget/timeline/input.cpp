@@ -97,6 +97,12 @@ void TimelineCanvasWidget::mouseMoveEvent(QMouseEvent *e) {
         this->dragState = this->onDragStarted(e, this->firstClickPos.value());
     }
 
+    if (std::holds_alternative<DragClip>(this->dragState) && !rect().contains(e->pos())) {
+        // パネル外へ出たら QDrag（別パネル・別ウィンドウ）へ切り替える。
+        this->startExternalClipDrag(e);
+        return;
+    }
+
     if (!std::holds_alternative<DragNone>(this->dragState)) {
         this->onDragContinue(e);
     }

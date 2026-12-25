@@ -31,6 +31,7 @@ namespace esotereel::window {
 
 class AssetIconGridWidget;
 struct WindowGState;
+struct ClipDragPayload;
 
 // Assets パネルからタイムラインへのドラッグで使う MIME 型。
 // ペイロードは CAssetRef の16バイトを文字列化せずそのまま載せる。
@@ -116,6 +117,8 @@ class AssetsPanel : public QWidget {
     void handleDragLeave(QDragLeaveEvent *event);
     void handleDrop(QDropEvent *event, QTreeWidgetItem *targetItem);
     void registerDroppedFiles(const QStringList &paths, const QString &folder);
+    // クリップドロップをテンプレートとして保存する（自動命名＋素材込み選択）。
+    void saveDroppedClipsAsTemplate(const ClipDragPayload &payload, const QString &folder);
     void setDropHighlighted(bool highlighted);
 
     WindowGState &windowState;

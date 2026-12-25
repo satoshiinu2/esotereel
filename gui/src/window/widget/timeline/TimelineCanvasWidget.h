@@ -34,6 +34,7 @@
 #include "ffi/project/RenderRows.h"
 #include "ffi/project/Timeline.h"
 #include "window/MainWindow.h"
+#include "window/widget/timeline/ClipDragMime.h"
 #include "window/widget/timeline/drag.h"
 #include "window/widget/timeline/drop.h"
 #include "window/widget/timeline/resize.h"
@@ -136,6 +137,7 @@ class TimelineCanvasWidget : public QWidget {
 
     friend bool esotereel::window::handleVideoFileDrop(TimelineCanvasWidget *canvas, const QDropEvent *event);
     friend bool esotereel::window::handleAssetDrop(TimelineCanvasWidget *canvas, const QDropEvent *event);
+    friend bool esotereel::window::handleClipDrop(TimelineCanvasWidget *canvas, const QDropEvent *event);
 
   private:
     // objects
@@ -162,6 +164,8 @@ class TimelineCanvasWidget : public QWidget {
     // ガード取得前に refreshSnapThreshold() で読み直してここに保持する。
     int snapThresholdPx = 12;
     CommandQueue commandQueue;
+    // 境界反転バッジ（ドラッグ中だけ表示）。
+    ClipDragBadge *dragBadge = nullptr;
 
     // functions
     QColor getLabelBgColor() const noexcept;
@@ -173,6 +177,13 @@ class TimelineCanvasWidget : public QWidget {
     // ドロップ位置から (frame, layerId) を解決する。置けない位置なら nullopt。
     // 内部で updateSnapshot() を呼ぶため、Project ガード保持中には呼ばないこと。
     std::optional<std::pair<TimelineTick, LayerId>> resolveDropTarget(const QPoint &localPos);
+    // クリップドロップ用。別タイムラインの行も対象にし、行の
+    // タイムライン ID も返す。
+    std::optional<std::tuple<TimelineTick, LayerId, TimelineId>>
+    resolveClipDropTarget(const QPoint &localPos);
+    // クリップドラッグがウィジェット外へ出たら QDrag（パネル間・
+    // ウィンドウ間）へ切り替える。
+    void startExternalClipDrag(QMouseEvent *e);
 
     void drawLayers(const Project &project, QPainter &p, const QRect &r) const;
     QColor rowContentBackgroundColor(size_t rowIdx) const noexcept;

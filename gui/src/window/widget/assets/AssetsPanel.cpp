@@ -1,5 +1,6 @@
 #include "AssetsPanel.h"
 #include "ffi/Actions.h"
+#include "ffi/ClipDrag.h"
 #include "ffi/ClientState.h"
 #include "ffi/Requests.h"
 #include "ffi/SettingsFiles.h"
@@ -7,6 +8,7 @@
 #include "window/MainWindow.h"
 #include "window/FlowLayout.h"
 #include "window/widget/TintedIcon.h"
+#include "window/widget/timeline/ClipDragMime.h"
 #include "window/widget/timeline/drop.h"
 
 #include <QContextMenuEvent>
@@ -22,7 +24,10 @@
 #include <QImageReader>
 #include <QHeaderView>
 #include <QInputDialog>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QLabel>
+#include <QRadioButton>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
@@ -216,6 +221,7 @@ class AssetIconGridWidget : public QWidget {
     // ドロップ。folder が空なら現在フォルダへのドロップ。
     std::function<void(const QByteArray &payload, const QString &folder)> assetRefDropped;
     std::function<void(const QStringList &paths, const QString &folder)> filesDropped;
+    std::function<void(const ClipDragPayload &payload, const QString &folder)> clipsDropped;
 
     void setItems(QVector<Item> newItems, int selectedIndex) {
         items = std::move(newItems);
@@ -388,6 +394,12 @@ class AssetIconGridWidget : public QWidget {
             folder = items[index].folderPath;
         }
         event->acceptProposedAction();
+        if (auto payload = clipDragPayloadFromMime(mimeData)) {
+            if (clipsDropped) {
+                clipsDropped(*payload, folder);
+            }
+            return;
+        }
         if (mimeData->hasFormat(QString::fromLatin1(kAssetRefMimeType))) {
             if (assetRefDropped) {
                 assetRefDropped(mimeData->data(QString::fromLatin1(kAssetRefMimeType)), folder);
@@ -408,7 +420,8 @@ class AssetIconGridWidget : public QWidget {
 
     static bool canDrop(const QMimeData *mimeData) {
         return mimeData &&
-               (mimeData->hasFormat(QString::fromLatin1(kAssetRefMimeType)) ||
+               (clipDragPayloadFromMime(mimeData).has_value() ||
+                mimeData->hasFormat(QString::fromLatin1(kAssetRefMimeType)) ||
                 !extractDropFilePaths(mimeData).isEmpty());
     }
 
@@ -574,6 +587,9 @@ AssetsPanel::AssetsPanel(WindowGState &windowState, QWidget *parent)
     };
     grid->filesDropped = [this](const QStringList &paths, const QString &folder) {
         registerDroppedFiles(paths, folder.isEmpty() ? currentFolder : folder);
+    };
+    grid->clipsDropped = [this](const ClipDragPayload &payload, const QString &folder) {
+        saveDroppedClipsAsTemplate(payload, folder.isEmpty() ? currentFolder : folder);
     };
 
     emptyHintLabel = new QLabel(tr("Drop files here to register them as assets"), this);
@@ -912,6 +928,9 @@ bool AssetsPanel::canRegisterDrop(const QMimeData *mimeData, bool allowFolderDra
     if (!mimeData) {
         return false;
     }
+    if (clipDragPayloadFromMime(mimeData).has_value()) {
+        return true;
+    }
     if (mimeData->hasFormat(QString::fromLatin1(kAssetRefMimeType))) {
         return true;
     }
@@ -954,6 +973,11 @@ void AssetsPanel::handleDrop(QDropEvent *event, QTreeWidgetItem *targetItem) {
     QString folder = currentFolder;
     if (targetItem) {
         folder = targetItem->data(0, kRoleFolder).toString();
+    }
+    if (auto payload = clipDragPayloadFromMime(mimeData)) {
+        event->acceptProposedAction();
+        saveDroppedClipsAsTemplate(*payload, folder);
+        return;
     }
     if (mimeData->hasFormat(QString::fromLatin1(kAssetFolderMimeType))) {
         // フォルダドラッグはツリー上だけ受ける。落とした先の
@@ -999,6 +1023,46 @@ void AssetsPanel::handleDrop(QDropEvent *event, QTreeWidgetItem *targetItem) {
     }
     event->acceptProposedAction();
     registerDroppedFiles(paths, folder);
+}
+
+void AssetsPanel::saveDroppedClipsAsTemplate(const ClipDragPayload &payload,
+                                             const QString &folder) {
+    const QString ownProjectId = ClipDrag::projectId(state).unwrapOr(QString());
+    if (ownProjectId.isEmpty() || payload.projectId != ownProjectId) {
+        QMessageBox::information(
+            this, tr("Save Template"),
+            tr("Clips from another project cannot be saved as a template here yet. "
+               "Drop them on a timeline instead."));
+        return;
+    }
+    // 自動命名（後からリネーム可能）＋素材込み／参照の選択だけ聞く。
+    const QString autoName = payload.name.isEmpty() ? QStringLiteral("Clip") : payload.name;
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Save as Template"));
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->addWidget(new QLabel(
+        tr("Save as template \"%1\" in %2?").arg(autoName, folder.isEmpty() ? QStringLiteral("assets/") : folder),
+        &dialog));
+    auto *includeRadio = new QRadioButton(tr("Include asset files"), &dialog);
+    auto *referenceRadio = new QRadioButton(tr("Reference assets only"), &dialog);
+    referenceRadio->setChecked(true);
+    layout->addWidget(includeRadio);
+    layout->addWidget(referenceRadio);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    ActionInvocation invocation;
+    invocation.timelineId = payload.timelineId;
+    invocation.clipIds = payload.clipIds;
+    invocation.name = autoName;
+    invocation.assetFolder = folder;
+    invocation.includeAssets = includeRadio->isChecked();
+    ActionHost::execute(windowState, this, QStringLiteral("std:save_clip_template"), invocation,
+                        [](const HostEffect &) {});
 }
 
 void AssetsPanel::registerDroppedFiles(const QStringList &paths, const QString &folder) {

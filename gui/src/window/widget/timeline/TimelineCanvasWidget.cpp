@@ -1,5 +1,6 @@
 #include "TimelineCanvasWidget.h"
 #include "ffi/ClientState.h"
+#include "ffi/ClipDrag.h"
 #include "ffi/Requests.h"
 #include "ffi/project/Clip.h"
 #include "ffi/project/CommandQueue.h"
@@ -15,6 +16,7 @@ TimelineCanvasWidget::TimelineCanvasWidget(WindowGState &windowState, size_t tim
     vScrollBar = new QScrollBar(Qt::Vertical, this);
     setMouseTracking(true); // ホバーでリサイズカーソルを出すため
     setAcceptDrops(true); // 外部ファイルのドラッグドロップを受け付ける
+    dragBadge = new ClipDragBadge(this);
 
     connect(hScrollBar, &QScrollBar::valueChanged, [this](int val) {
         this->scroll.setX(val);
@@ -60,7 +62,9 @@ bool hasAssetRefDrop(const QMimeData *mimeData) {
 }
 
 void TimelineCanvasWidget::dragEnterEvent(QDragEnterEvent *e) {
-    if (e->mimeData()->hasUrls() || hasAssetRefDrop(e->mimeData())) {
+    if (clipDragPayloadFromMime(e->mimeData()).has_value()) {
+        e->acceptProposedAction();
+    } else if (e->mimeData()->hasUrls() || hasAssetRefDrop(e->mimeData())) {
         e->acceptProposedAction();
     } else {
         e->ignore();
@@ -68,7 +72,28 @@ void TimelineCanvasWidget::dragEnterEvent(QDragEnterEvent *e) {
 }
 
 void TimelineCanvasWidget::dragMoveEvent(QDragMoveEvent *e) {
-    if (e->mimeData()->hasUrls() || hasAssetRefDrop(e->mimeData())) {
+    if (auto payload = clipDragPayloadFromMime(e->mimeData())) {
+        const QString ownProjectId = ClipDrag::projectId(windowState.state).unwrapOr(QString());
+        const bool sameProject = !ownProjectId.isEmpty() && payload->projectId == ownProjectId;
+        const ClipDropMode mode = ClipDrag::dropMode(
+            sameProject, e->modifiers() & Qt::ControlModifier,
+            e->modifiers() & Qt::ShiftModifier, e->modifiers() & Qt::AltModifier);
+        // 境界反転バッジ: 既定が move→copy に反転する境界を文言で示す。
+        dragBadge->showAt(e->position().toPoint(),
+                          clipDragBadgeText(mode, sameProject,
+                                            static_cast<int>(payload->clipIds.size())));
+        if (mode == ClipDropMode::Link) {
+            // ミラークリップは現行モデルで未対応（組成クリップの
+            // Mirror のみ）。受け付けず、バッジで理由を示す。
+            dragBadge->showAt(e->position().toPoint(),
+                              QStringLiteral("Link (mirror) is not supported yet"));
+            e->ignore();
+            return;
+        }
+        e->setDropAction(mode == ClipDropMode::Move && !sameProject ? Qt::MoveAction
+                                                                     : Qt::CopyAction);
+        e->accept();
+    } else if (e->mimeData()->hasUrls() || hasAssetRefDrop(e->mimeData())) {
         e->acceptProposedAction();
     } else {
         e->ignore();
@@ -76,11 +101,31 @@ void TimelineCanvasWidget::dragMoveEvent(QDragMoveEvent *e) {
 }
 
 void TimelineCanvasWidget::dragLeaveEvent(QDragLeaveEvent *e) {
+    dragBadge->hideBadge();
     QWidget::dragLeaveEvent(e);
 }
 
 void TimelineCanvasWidget::dropEvent(QDropEvent *e) {
-    if (e->mimeData()->hasUrls()) {
+    dragBadge->hideBadge();
+    if (clipDragPayloadFromMime(e->mimeData()).has_value()) {
+        if (handleClipDrop(this, e)) {
+            // 送り側削除が要る場合（別プロジェクトへの移動強制）だけ
+            // Move を返し、それ以外は Copy（送り側は何もしない）。
+            const QString ownProjectId =
+                ClipDrag::projectId(windowState.state).unwrapOr(QString());
+            auto payload = clipDragPayloadFromMime(e->mimeData());
+            const bool sameProject =
+                payload && !ownProjectId.isEmpty() && payload->projectId == ownProjectId;
+            const ClipDropMode mode = ClipDrag::dropMode(
+                sameProject, e->modifiers() & Qt::ControlModifier,
+                e->modifiers() & Qt::ShiftModifier, e->modifiers() & Qt::AltModifier);
+            e->setDropAction(mode == ClipDropMode::Move && !sameProject ? Qt::MoveAction
+                                                                         : Qt::CopyAction);
+            e->accept();
+        } else {
+            e->ignore();
+        }
+    } else if (e->mimeData()->hasUrls()) {
         handleVideoFileDrop(this, e);
         e->acceptProposedAction();
     } else if (hasAssetRefDrop(e->mimeData())) {
