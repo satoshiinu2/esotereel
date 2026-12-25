@@ -4,7 +4,7 @@ label = "Undo"
 icon = ":/icons/lucide/undo-2.svg"
 tooltip = "Undo"
 action = "undo"
-script = "actions/undo.rhai"
+script = "actions/10-timeline.rhai"
 placements = ["timeline_toolbar"]
 default_key = "Ctrl+Z"
 
@@ -14,7 +14,7 @@ label = "Redo"
 icon = ":/icons/lucide/redo-2.svg"
 tooltip = "Redo"
 action = "redo"
-script = "actions/redo.rhai"
+script = "actions/10-timeline.rhai"
 placements = ["timeline_toolbar"]
 default_key = "Ctrl+Shift+Z"
 
@@ -23,7 +23,7 @@ id = "add_layer"
 label = "Add Layer"
 icon = ":/icons/lucide/layers.svg"
 action = "add_layer"
-script = "actions/add_layer.rhai"
+script = "actions/10-timeline.rhai"
 placements = ["timeline_toolbar", "timeline_context"]
 
 [[actions]]
@@ -31,14 +31,14 @@ id = "add_folder"
 label = "Add Folder"
 icon = ":/icons/lucide/folder-plus.svg"
 action = "add_folder"
-script = "actions/add_folder.rhai"
+script = "actions/10-timeline.rhai"
 placements = ["timeline_toolbar", "timeline_context"]
 
 [[actions]]
 id = "add_clip"
 label = "Add clip from file..."
 action = "add_clip"
-script = "actions/add_clip.rhai"
+script = "actions/10-timeline.rhai"
 placements = ["timeline_context"]
 
 [[actions]]
@@ -47,7 +47,7 @@ label = "Split"
 icon = ":/icons/lucide/scissors.svg"
 tooltip = "Split at playhead"
 action = "clip_split"
-script = "actions/clip_split.rhai"
+script = "actions/10-timeline.rhai"
 placements = ["timeline_toolbar", "timeline_context"]
 default_key = "S"
 
@@ -55,7 +55,7 @@ default_key = "S"
 id = "zoom_in"
 label = "Zoom In"
 action = "zoom_in"
-script = "actions/zoom_in.rhai"
+script = "actions/20-playback.rhai"
 placements = []
 default_key = "Ctrl+="
 
@@ -63,7 +63,7 @@ default_key = "Ctrl+="
 id = "zoom_out"
 label = "Zoom Out"
 action = "zoom_out"
-script = "actions/zoom_out.rhai"
+script = "actions/20-playback.rhai"
 placements = []
 default_key = "Ctrl+-"
 
@@ -72,7 +72,7 @@ id = "toggle_playback"
 label = "Play/Pause"
 icon = ":/icons/lucide/play.svg"
 action = "toggle_playback"
-script = "actions/toggle_playback.rhai"
+script = "actions/20-playback.rhai"
 placements = ["timeline_toolbar"]
 default_key = "Space"
 
@@ -81,42 +81,42 @@ default_key = "Space"
 id = "asset_rename"
 label = "Rename"
 action = "asset_rename"
-script = "actions/asset_rename.rhai"
+script = "actions/30-assets.rhai"
 placements = ["assets_context"]
 
 [[actions]]
 id = "asset_remove"
 label = "Remove"
 action = "asset_remove"
-script = "actions/asset_remove.rhai"
+script = "actions/30-assets.rhai"
 placements = ["assets_context"]
 
 [[actions]]
 id = "asset_relink"
 label = "Relink..."
 action = "asset_relink"
-script = "actions/asset_relink.rhai"
+script = "actions/30-assets.rhai"
 placements = ["assets_context"]
 
 [[actions]]
 id = "asset_convert_to_managed"
 label = "Convert to Managed"
 action = "asset_convert_to_managed"
-script = "actions/asset_convert_to_managed.rhai"
+script = "actions/30-assets.rhai"
 placements = ["assets_context"]
 
 [[actions]]
 id = "assets_find_missing"
 label = "Find Missing..."
 action = "assets_find_missing"
-script = "actions/assets_find_missing.rhai"
+script = "actions/30-assets.rhai"
 placements = ["assets_context"]
 
 [[actions]]
 id = "assets_rescan"
 label = "Rescan"
 action = "assets_rescan"
-script = "actions/assets_rescan.rhai"
+script = "actions/30-assets.rhai"
 placements = ["assets_context"]
 default_key = "F5"
 
@@ -124,28 +124,28 @@ default_key = "F5"
 id = "asset_folder_new"
 label = "New Folder"
 action = "asset_folder_new"
-script = "actions/asset_folder_new.rhai"
+script = "actions/30-assets.rhai"
 placements = ["assets_context"]
 
 [[actions]]
 id = "asset_folder_rename"
 label = "Rename Folder..."
 action = "asset_folder_rename"
-script = "actions/asset_folder_rename.rhai"
+script = "actions/30-assets.rhai"
 placements = ["assets_context"]
 
 [[actions]]
 id = "asset_folder_move"
 label = "Move Folder..."
 action = "asset_folder_move"
-script = "actions/asset_folder_move.rhai"
+script = "actions/30-assets.rhai"
 placements = ["assets_context"]
 
 [[actions]]
 id = "asset_folder_delete"
 label = "Delete Folder"
 action = "asset_folder_delete"
-script = "actions/asset_folder_delete.rhai"
+script = "actions/30-assets.rhai"
 placements = ["assets_context"]
 
 [[actions]]
@@ -153,7 +153,7 @@ id = "assets_back"
 label = "Back"
 tooltip = "Back"
 action = "assets_back"
-script = "actions/assets_back.rhai"
+script = "actions/30-assets.rhai"
 placements = ["assets_nav"]
 default_key = "Alt+Left"
 
@@ -162,7 +162,7 @@ id = "assets_forward"
 label = "Forward"
 tooltip = "Forward"
 action = "assets_forward"
-script = "actions/assets_forward.rhai"
+script = "actions/30-assets.rhai"
 placements = ["assets_nav"]
 default_key = "Alt+Right"
 
@@ -171,7 +171,7 @@ id = "assets_up"
 label = "Up"
 tooltip = "Up"
 action = "assets_up"
-script = "actions/assets_up.rhai"
+script = "actions/30-assets.rhai"
 placements = ["assets_nav"]
 default_key = "Alt+Up"
 
@@ -180,19 +180,19 @@ id = "assets_toggle_view"
 label = "Toggle View"
 tooltip = "Toggle View"
 action = "assets_toggle_view"
-script = "actions/assets_toggle_view.rhai"
+script = "actions/30-assets.rhai"
 placements = ["assets_nav"]
 
 [[actions]]
 id = "save_clip_template"
 label = "Save Selected Clips as Template..."
 action = "save_clip_template"
-script = "actions/save_clip_template.rhai"
+script = "actions/40-templates.rhai"
 placements = ["timeline_context"]
 
 [[actions]]
 id = "expand_clip_template"
 label = "Expand Template"
 action = "expand_clip_template"
-script = "actions/expand_clip_template.rhai"
+script = "actions/40-templates.rhai"
 placements = ["assets_context"]
