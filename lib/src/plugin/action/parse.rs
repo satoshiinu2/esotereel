@@ -1,4 +1,4 @@
-//! `actions.toml` の生 TOML デシリアライズ構造体です。
+//! `actions/*.toml` の生 TOML デシリアライズ構造体です。
 
 #[derive(Debug, serde::Deserialize)]
 pub(super) struct ActionsFile {
@@ -14,9 +14,11 @@ pub(super) struct ActionRaw {
     pub(super) tooltip: Option<String>,
     #[serde(default)]
     pub(super) icon: Option<String>,
-    /// エントリ関数名（素の文字列）。
+    /// エントリ関数名（素の文字列）。省略時はローカル ID と同名です。
     #[serde(default)]
-    pub(super) action: Option<String>,
+    pub(super) entry: Option<String>,
+    /// スクリプトのプラグインルート相対パス。省略時は定義ファイルと
+    /// 同名（同 stem）の `.rhai` です。
     #[serde(default)]
     pub(super) script: Option<String>,
     /// 省略はエラー（action だけ無効化）なので Option で受けます。

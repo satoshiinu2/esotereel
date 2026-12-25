@@ -9,16 +9,17 @@ fn parse_action_with_placements_and_default_key() {
 [[actions]]
 id = "play"
 label = "Play"
-action = "play"
+entry = "play"
 script = "actions/play.rhai"
 placements = ["timeline_toolbar", "timeline_context"]
 default_key = "ctrl+space"
 "#;
-    let parsed = ActionSpec::parse_toml(text, "std").unwrap();
+    let parsed = ActionSpec::parse_toml(text, "std", None).unwrap();
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
     assert_eq!(parsed.actions.len(), 1);
     assert_eq!(parsed.actions[0].id.full(), "std:play");
-    assert_eq!(parsed.actions[0].action, "play");
+    assert_eq!(parsed.actions[0].entry, "play");
+    assert_eq!(parsed.actions[0].script.as_deref(), Some("actions/play.rhai"));
     assert_eq!(
         parsed.actions[0].placements,
         vec![
@@ -35,27 +36,23 @@ fn invalid_actions_are_disabled_individually() {
 [[actions]]
 id = "ok"
 label = "OK"
-action = "ok"
 script = "actions/ok.rhai"
 placements = ["timeline_toolbar"]
 
 [[actions]]
 id = "no_placements"
 label = "No placements"
-action = "x"
 script = "actions/x.rhai"
 
 [[actions]]
 id = "bad_placement"
 label = "Bad placement"
-action = "x"
 script = "actions/x.rhai"
 placements = ["nowhere"]
 
 [[actions]]
 id = "key_only"
 label = "Key only"
-action = "x"
 script = "actions/x.rhai"
 placements = []
 default_key = "Ctrl+K"
@@ -63,10 +60,9 @@ default_key = "Ctrl+K"
 [[actions]]
 id = "no_script"
 label = "No script"
-action = "x"
 placements = ["timeline_toolbar"]
 "#;
-    let parsed = ActionSpec::parse_toml(text, "std").unwrap();
+    let parsed = ActionSpec::parse_toml(text, "std", None).unwrap();
     assert_eq!(parsed.actions.len(), 2);
     assert_eq!(parsed.actions[0].id.full(), "std:ok");
     // 空 placements はキー割り当て専用として有効。
@@ -85,7 +81,7 @@ action_type = "open_panel"
 panel = "about"
 placements = ["timeline_toolbar"]
 "#;
-    let parsed = ActionSpec::parse_toml(text, "std").unwrap();
+    let parsed = ActionSpec::parse_toml(text, "std", None).unwrap();
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
     assert_eq!(parsed.actions[0].action_type, ActionType::OpenPanel);
     assert_eq!(
@@ -99,7 +95,6 @@ fn registry_with_split_and_undo() -> ActionRegistry {
 [[actions]]
 id = "split"
 label = "Split"
-action = "split"
 script = "actions/split.rhai"
 placements = ["timeline_context"]
 default_key = "S"
@@ -107,12 +102,11 @@ default_key = "S"
 [[actions]]
 id = "undo"
 label = "Undo"
-action = "undo"
 script = "actions/undo.rhai"
 placements = ["timeline_toolbar"]
 default_key = "Ctrl+Z"
 "#;
-    let parsed = ActionSpec::parse_toml(text, "std").unwrap();
+    let parsed = ActionSpec::parse_toml(text, "std", None).unwrap();
     ActionRegistry::from_plugin_actions(parsed.actions, Vec::new(), Vec::new())
 }
 
@@ -153,11 +147,10 @@ fn layout_rejects_unknown_and_undeclared_placement() {
 [[actions]]
 id = "a"
 label = "A"
-action = "a"
 script = "actions/a.rhai"
 placements = ["timeline_toolbar"]
 "#;
-    let parsed = ActionSpec::parse_toml(text, "std").unwrap();
+    let parsed = ActionSpec::parse_toml(text, "std", None).unwrap();
     let mut store = ActionStore::from_plugin_actions(parsed.actions, Vec::new(), Vec::new());
     let a = NamespacedID::new("std", "a").unwrap();
     assert_eq!(
@@ -202,14 +195,16 @@ fn action_script_loading_via_loader() {
         "id = \"action-test\"\nname = \"Action Script Test\"\nversion = \"0.1.0\"\n",
     )
     .unwrap();
+    // グループ方式: 定義 actions/group.toml と同名の group.rhai。
+    // script / entry 省略時は同名スクリプトとローカル ID 同名関数に解決される。
     fs::write(
-        dir.join("actions").join("play.rhai"),
+        dir.join("actions").join("group.rhai"),
         "fn play(ctx) { return (); }\n",
     )
     .unwrap();
     fs::write(
-        dir.join("actions.toml"),
-        "[[actions]]\nid = \"play\"\nlabel = \"Play\"\naction = \"play\"\nscript = \"actions/play.rhai\"\nplacements = [\"timeline_toolbar\"]\n",
+        dir.join("actions").join("group.toml"),
+        "[[actions]]\nid = \"play\"\nlabel = \"Play\"\nplacements = [\"timeline_toolbar\"]\n\n[[actions]]\nid = \"missing_entry\"\nlabel = \"Missing\"\nplacements = [\"timeline_toolbar\"]\n",
     )
     .unwrap();
 
@@ -224,6 +219,9 @@ fn action_script_loading_via_loader() {
         "action script should be callable: {result:?}"
     );
     assert_eq!(loader.get_actions().len(), 1);
+    // entry 関数が無いアクションだけ無効化され、理由が残る。
+    assert_eq!(loader.action_errors().len(), 1, "{:?}", loader.action_errors());
+    assert!(loader.action_errors()[0].contains("missing_entry"));
 
     let _ = fs::remove_dir_all(&dir);
 }

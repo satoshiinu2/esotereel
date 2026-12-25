@@ -1,0 +1,9 @@
+[[actions]]
+id = "save_clip_template"
+label = "Save Selected Clips as Template..."
+placements = ["timeline_context"]
+
+[[actions]]
+id = "expand_clip_template"
+label = "Expand Template"
+placements = ["assets_context"]

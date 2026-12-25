@@ -1,7 +1,9 @@
 //! アクション（旧ツールバーボタン）の統一レジストリです。
 //!
-//! 1 action = id / label / tooltip / icon / action（エントリ関数名の素の
-//! 文字列）/ script / placements / action_type / 既定キーです。実行は
+//! 1 action = id / label / tooltip / icon / entry（エントリ関数名の素の
+//! 文字列）/ script / placements / action_type / 既定キーです。定義は
+//! `actions/` 配下の TOML にグループ単位で置き、スクリプトも同じ
+//! グループの `.rhai` に関数としてまとめます。実行は
 //! クライアントだけで行い、サーバー実行経路はありません。
 //!
 //! 解析エラーはプラグイン全体を落とさず、その action だけを無効化して
@@ -134,10 +136,12 @@ pub struct ActionSpec {
     pub tooltip: String,
     #[serde(default)]
     pub icon: Option<String>,
-    /// エントリ関数名（素の文字列）。`open_panel` では空です。
-    pub action: String,
-    /// このアクション専用の Rhai スクリプト（プラグインディレクトリからの
-    /// 相対パス）。`run_script` では必須、`open_panel` では持ちません。
+    /// エントリ関数名（素の文字列）。省略時はローカル ID と同名に解決
+    /// されます。`open_panel` では空です。
+    pub entry: String,
+    /// エントリ関数を持つ Rhai スクリプト（プラグインディレクトリからの
+    /// 相対パス）。省略時は定義ファイルと同名の `.rhai` に解決されます。
+    /// `open_panel` では持ちません。
     #[serde(default)]
     pub script: Option<String>,
     /// 表示場所。省略はエラー（その action だけ無効化）です。
@@ -152,7 +156,7 @@ pub struct ActionSpec {
     pub default_key: Option<String>,
 }
 
-/// `actions.toml` の解析結果です。無効化された action の理由は
+/// `actions/*.toml` の解析結果です。無効化された action の理由は
 /// `errors` に残ります。
 #[derive(Debug, Default)]
 pub struct ParsedActions {
@@ -161,14 +165,21 @@ pub struct ParsedActions {
 }
 
 impl ActionSpec {
-    pub fn parse_toml(text: &str, plugin_id: &str) -> anyhow::Result<ParsedActions> {
+    /// `default_script` は `script` 省略時に使うプラグインルート相対
+    /// パス（定義ファイルと同名の `.rhai`）です。`None` のときは
+    /// `script` 省略がエラーになります。
+    pub fn parse_toml(
+        text: &str,
+        plugin_id: &str,
+        default_script: Option<&str>,
+    ) -> anyhow::Result<ParsedActions> {
         let parsed: parse::ActionsFile = toml::from_str(text)
             .map_err(|e| anyhow::anyhow!("failed to parse actions TOML in {plugin_id}: {e}"))?;
 
         let mut out = ParsedActions::default();
         let mut seen: HashSet<NamespacedID> = HashSet::new();
         for raw in parsed.actions {
-            match Self::parse_action(raw, plugin_id) {
+            match Self::parse_action(raw, plugin_id, default_script) {
                 Ok(spec) => {
                     if seen.insert(spec.id.clone()) {
                         out.actions.push(spec);
@@ -183,7 +194,11 @@ impl ActionSpec {
         Ok(out)
     }
 
-    fn parse_action(raw: ActionRaw, plugin_id: &str) -> anyhow::Result<ActionSpec> {
+    fn parse_action(
+        raw: ActionRaw,
+        plugin_id: &str,
+        default_script: Option<&str>,
+    ) -> anyhow::Result<ActionSpec> {
         let id = NamespacedID::new(plugin_id, &raw.id)?;
         let action_type = match raw.action_type.as_deref() {
             None => ActionType::RunScript,
@@ -209,15 +224,20 @@ impl ActionSpec {
                 parsed_placements.push(placement);
             }
         }
-        let (action, script, panel) = match action_type {
+        let (entry, script, panel) = match action_type {
             ActionType::RunScript => {
-                let action = raw.action.ok_or_else(|| {
-                    anyhow::anyhow!("action `{id}` disabled: action (entry function) is required")
-                })?;
-                let script = raw.script.ok_or_else(|| {
-                    anyhow::anyhow!("action `{id}` disabled: script is required for run_script")
-                })?;
-                (action, Some(script), None)
+                let entry = raw
+                    .entry
+                    .unwrap_or_else(|| id.local_id().to_string());
+                let script = raw
+                    .script
+                    .or_else(|| default_script.map(str::to_string))
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "action `{id}` disabled: script is required for run_script"
+                        )
+                    })?;
+                (entry, Some(script), None)
             }
             ActionType::OpenPanel => {
                 let panel = raw.panel.ok_or_else(|| {
@@ -240,7 +260,7 @@ impl ActionSpec {
             label: raw.label,
             tooltip: raw.tooltip.unwrap_or_default(),
             icon: raw.icon,
-            action,
+            entry,
             script,
             placements: parsed_placements,
             action_type,

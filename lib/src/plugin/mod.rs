@@ -1,7 +1,7 @@
 //! プラグインシステムのモジュールです。
 //!
 //! プラグインは `manifest.toml`、`settings.toml`、`clips/`、`components/`、`shaders/`、
-//! `actions.toml`、`script.rhai` で構成され、`PluginLoader` によりディスクから読み込まれます。
+//! `actions/`、`script.rhai` で構成され、`PluginLoader` によりディスクから読み込まれます。
 //! 各プラグインは `ClipKind`（クリップ種別）、`ComponentDefinition`（コンポーネント定義）、
 //! `PropertySchema`（プロパティスキーマ）、Rhai スクリプトを登録します。
 //!
@@ -389,10 +389,12 @@ impl Plugin {
             &component_definitions,
             &component_scripts,
         )?;
-        let parsed_actions = Self::load_actions(&manifest, &dir.join("actions.toml"))?;
+        let parsed_actions = Self::load_actions(&manifest, &dir.join("actions"));
         let mut action_errors = parsed_actions.errors;
         let mut actions = Vec::new();
         let mut action_scripts = HashMap::new();
+        // 同じグループスクリプトを参照するアクションでコンパイル結果を共有する。
+        let mut compiled_cache: HashMap<PathBuf, Result<CompiledScript, String>> = HashMap::new();
         for action in parsed_actions.actions {
             if action.action_type == ActionType::RunScript {
                 let Some(script_rel) = &action.script else {
@@ -403,19 +405,37 @@ impl Plugin {
                     continue;
                 };
                 let path = dir.join(script_rel);
-                match CompiledScript::compile(dir, &path) {
-                    Ok(compiled) => {
-                        action_scripts.insert(action.id.clone(), compiled);
-                    }
+                let compiled = compiled_cache
+                    .entry(path.clone())
+                    .or_insert_with(|| {
+                        CompiledScript::compile(dir, &path).map_err(|error| format!("{error:#}"))
+                    })
+                    .clone();
+                let compiled = match compiled {
+                    Ok(compiled) => compiled,
                     Err(error) => {
                         action_errors.push(format!(
-                            "action `{}` disabled: failed to compile script `{}`: {error:#}",
+                            "action `{}` disabled: failed to compile script `{}`: {error}",
                             action.id,
                             path.display()
                         ));
                         continue;
                     }
+                };
+                let has_entry = compiled
+                    .ast
+                    .iter_functions()
+                    .any(|func| func.name == action.entry && func.params.len() == 1);
+                if !has_entry {
+                    action_errors.push(format!(
+                        "action `{}` disabled: entry function `{}` not found in script `{}`",
+                        action.id,
+                        action.entry,
+                        path.display()
+                    ));
+                    continue;
                 }
+                action_scripts.insert(action.id.clone(), compiled);
             }
             actions.push(action);
         }
@@ -482,21 +502,72 @@ impl Plugin {
         Ok(schema)
     }
 
-    fn load_actions(
-        manifest: &PluginManifest,
-        actions_path: &Path,
-    ) -> anyhow::Result<ParsedActions> {
-        if !actions_path.exists() {
-            return Ok(ParsedActions::default());
+    /// actions/ 配下の全TOMLからアクション定義を集める。登録順は
+    /// ファイル名順、ファイル内は宣言順です。壊れたファイルや重複 ID は
+    /// その分だけ無効化してエラー一覧に残します。
+    fn load_actions(manifest: &PluginManifest, actions_dir: &Path) -> ParsedActions {
+        let mut out = ParsedActions::default();
+        if !actions_dir.exists() {
+            return out;
         }
-        let text = std::fs::read_to_string(actions_path).with_context(|| {
-            format!(
-                "failed to read actions schema at {}",
-                actions_path.display()
-            )
-        })?;
-        ActionSpec::parse_toml(&text, &manifest.id)
-            .with_context(|| format!("invalid actions schema for plugin `{}`", manifest.id))
+        let entries = match std::fs::read_dir(actions_dir) {
+            Ok(entries) => entries,
+            Err(error) => {
+                out.errors.push(format!(
+                    "failed to read actions directory {}: {error}",
+                    actions_dir.display()
+                ));
+                return out;
+            }
+        };
+        let mut toml_paths: Vec<PathBuf> = entries
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "toml"))
+            .collect();
+        toml_paths.sort();
+
+        for path in toml_paths {
+            let text = match std::fs::read_to_string(&path) {
+                Ok(text) => text,
+                Err(error) => {
+                    out.errors.push(format!(
+                        "failed to read action definitions at {}: {error}",
+                        path.display()
+                    ));
+                    continue;
+                }
+            };
+            // script 省略時は定義ファイルと同名の .rhai を使う。
+            let default_script = path
+                .file_stem()
+                .map(|stem| format!("actions/{}.rhai", stem.to_string_lossy()));
+            let parsed = match ActionSpec::parse_toml(
+                &text,
+                &manifest.id,
+                default_script.as_deref(),
+            ) {
+                Ok(parsed) => parsed,
+                Err(error) => {
+                    out.errors.push(format!(
+                        "invalid action definitions in `{}` for plugin `{}`: {error:#}",
+                        path.display(),
+                        manifest.id
+                    ));
+                    continue;
+                }
+            };
+            out.errors.extend(parsed.errors);
+            for action in parsed.actions {
+                if out.actions.iter().any(|existing| existing.id == action.id) {
+                    out.errors
+                        .push(format!("duplicate action id `{}` disabled", action.id));
+                    continue;
+                }
+                out.actions.push(action);
+            }
+        }
+        out
     }
 
     /// manifest の `[[panels]]` を解決します。不正なパネルはその

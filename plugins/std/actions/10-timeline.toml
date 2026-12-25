@@ -1,0 +1,40 @@
+[[actions]]
+id = "undo"
+label = "Undo"
+icon = ":/icons/lucide/undo-2.svg"
+tooltip = "Undo"
+placements = ["timeline_toolbar"]
+default_key = "Ctrl+Z"
+
+[[actions]]
+id = "redo"
+label = "Redo"
+icon = ":/icons/lucide/redo-2.svg"
+tooltip = "Redo"
+placements = ["timeline_toolbar"]
+default_key = "Ctrl+Shift+Z"
+
+[[actions]]
+id = "add_layer"
+label = "Add Layer"
+icon = ":/icons/lucide/layers.svg"
+placements = ["timeline_toolbar", "timeline_context"]
+
+[[actions]]
+id = "add_folder"
+label = "Add Folder"
+icon = ":/icons/lucide/folder-plus.svg"
+placements = ["timeline_toolbar", "timeline_context"]
+
+[[actions]]
+id = "add_clip"
+label = "Add clip from file..."
+placements = ["timeline_context"]
+
+[[actions]]
+id = "clip_split"
+label = "Split"
+icon = ":/icons/lucide/scissors.svg"
+tooltip = "Split at playhead"
+placements = ["timeline_toolbar", "timeline_context"]
+default_key = "S"

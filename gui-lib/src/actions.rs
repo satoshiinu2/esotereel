@@ -147,7 +147,7 @@ impl ActionExecutor {
                 )
                 .map_err(|e| Box::<EvalAltResult>::from(e.to_string()))?;
                 script
-                    .call::<Dynamic>(&engine, &spec.action, (ctx,))
+                    .call::<Dynamic>(&engine, &spec.entry, (ctx,))
                     .map_err(|e| Box::<EvalAltResult>::from(format!("{e:#}")))
             }
         }

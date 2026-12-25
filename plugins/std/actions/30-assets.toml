@@ -1,0 +1,77 @@
+[[actions]]
+id = "asset_rename"
+label = "Rename"
+placements = ["assets_context"]
+
+[[actions]]
+id = "asset_remove"
+label = "Remove"
+placements = ["assets_context"]
+
+[[actions]]
+id = "asset_relink"
+label = "Relink..."
+placements = ["assets_context"]
+
+[[actions]]
+id = "asset_convert_to_managed"
+label = "Convert to Managed"
+placements = ["assets_context"]
+
+[[actions]]
+id = "assets_find_missing"
+label = "Find Missing..."
+placements = ["assets_context"]
+
+[[actions]]
+id = "assets_rescan"
+label = "Rescan"
+placements = ["assets_context"]
+default_key = "F5"
+
+[[actions]]
+id = "asset_folder_new"
+label = "New Folder"
+placements = ["assets_context"]
+
+[[actions]]
+id = "asset_folder_rename"
+label = "Rename Folder..."
+placements = ["assets_context"]
+
+[[actions]]
+id = "asset_folder_move"
+label = "Move Folder..."
+placements = ["assets_context"]
+
+[[actions]]
+id = "asset_folder_delete"
+label = "Delete Folder"
+placements = ["assets_context"]
+
+[[actions]]
+id = "assets_back"
+label = "Back"
+tooltip = "Back"
+placements = ["assets_nav"]
+default_key = "Alt+Left"
+
+[[actions]]
+id = "assets_forward"
+label = "Forward"
+tooltip = "Forward"
+placements = ["assets_nav"]
+default_key = "Alt+Right"
+
+[[actions]]
+id = "assets_up"
+label = "Up"
+tooltip = "Up"
+placements = ["assets_nav"]
+default_key = "Alt+Up"
+
+[[actions]]
+id = "assets_toggle_view"
+label = "Toggle View"
+tooltip = "Toggle View"
+placements = ["assets_nav"]

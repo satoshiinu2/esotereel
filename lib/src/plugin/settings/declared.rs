@@ -243,7 +243,7 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
         },
         SettingKeyInfo {
             // アクション id -> キー割り当て（空文字列で割り当て解除）。
-            // 既定キーは actions.toml 側の default_key が持ち、ここは上書きだけ。
+            // 既定キーは actions/*.toml 側の default_key が持ち、ここは上書きだけ。
             key: ACTIONS_KEYBINDINGS,
             scope: SettingScope::Overridable,
             kind: FieldTypeKind::Map {
