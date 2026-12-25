@@ -49,6 +49,34 @@
 namespace esotereel::window {
 namespace {
 
+// 組み込みパネルの安定 ID です。表示名（label）や dock 登録名ではなく
+// この ID で識別します（label 上書きで壊れないため）。
+// dock 登録名 -> パネル ID
+const QMap<QString, QString> &builtinPanelIds() {
+    static const QMap<QString, QString> ids = {
+        {QStringLiteral("Preview"), QStringLiteral("preview")},
+        {QStringLiteral("Timeline"), QStringLiteral("timeline")},
+        {QStringLiteral("Assets"), QStringLiteral("assets")},
+        {QStringLiteral("Clip Properties"), QStringLiteral("clip_properties")},
+        {QStringLiteral("DebugStreams"), QStringLiteral("debug_streams")},
+    };
+    return ids;
+}
+
+// パネル表示切替アクション ID -> パネル ID（チェック状態表示用）
+const QMap<QString, QString> &togglePanelActionIds() {
+    static const QMap<QString, QString> ids = {
+        {QStringLiteral("std:toggle_preview_panel"), QStringLiteral("preview")},
+        {QStringLiteral("std:toggle_timeline_panel"), QStringLiteral("timeline")},
+        {QStringLiteral("std:toggle_assets_panel"), QStringLiteral("assets")},
+        {QStringLiteral("std:toggle_clip_properties_panel"),
+         QStringLiteral("clip_properties")},
+        {QStringLiteral("std:toggle_debug_streams_panel"),
+         QStringLiteral("debug_streams")},
+    };
+    return ids;
+}
+
 // anchor を含むスプリッタの各エリアへ希望サイズを割り当てる。
 // 希望値の無いエリア（非表示の DebugStreams など）は現在のサイズを保つ。
 void applySplitterSizes(ads::CDockWidget *anchor,
@@ -141,12 +169,10 @@ void MainWindow::setupWidgets(WidgetManager &widgetManager) {
         applySplitterSizes(timelineDock, {{timelineDock->dockAreaWidget(), 240}});
     });
 
-    for (const QString &name :
-         {QStringLiteral("Preview"), QStringLiteral("Timeline"),
-          QStringLiteral("DebugStreams"), QStringLiteral("Clip Properties"),
-          QStringLiteral("Assets")}) {
-        if (auto *dock = widgetManager.getDock(name)) {
-            docks.insert(name, dock);
+    for (auto it = builtinPanelIds().constBegin(); it != builtinPanelIds().constEnd();
+         ++it) {
+        if (auto *dock = widgetManager.getDock(it.key())) {
+            docks.insert(it.value(), dock);
         }
     }
 
@@ -236,7 +262,9 @@ void MainWindow::populateMenu(const QString &menuId, QMenu *menu) {
         }
         menuAction->setToolTip(action.tooltip);
         // パネル表示切替はチェック状態を現在の表示に合わせます。
-        if (auto *dock = docks.value(action.label, nullptr)) {
+        // 識別は label ではなくアクション ID 経由のパネル ID です。
+        const QString panelId = togglePanelActionIds().value(action.id);
+        if (auto *dock = panelId.isEmpty() ? nullptr : docks.value(panelId, nullptr)) {
             menuAction->setCheckable(true);
             menuAction->setChecked(dock->isVisible());
         }
@@ -273,11 +301,11 @@ void MainWindow::runHostCommand(const QString &command) {
     } else if (command == QStringLiteral("open_settings")) {
         openSettingsDialog();
     } else if (command.startsWith(QStringLiteral("toggle_panel:"))) {
-        const QString name = command.mid(QStringLiteral("toggle_panel:").size());
-        if (auto *dock = docks.value(name, nullptr)) {
+        const QString panelId = command.mid(QStringLiteral("toggle_panel:").size());
+        if (auto *dock = docks.value(panelId, nullptr)) {
             dock->toggleView(!dock->isVisible());
         } else {
-            qWarning() << "MainWindow: unknown panel for toggle:" << name;
+            qWarning() << "MainWindow: unknown panel for toggle:" << panelId;
         }
     } else if (command == QStringLiteral("reset_window_layout")) {
         if (!initialLayoutState.isEmpty()) {
