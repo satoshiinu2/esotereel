@@ -157,12 +157,18 @@ call the interface change out in the description.
 Names are split by layer, not unified into one case everywhere:
 
 - **Surface names use kebab-case**: names people write and read as
-  vocabulary — tags in expressions (`#has-video-stream`), IDs, and
+  vocabulary — tags in expressions (`#has-video-stream`) and
   documentation file names (`data-flow.md`).
 - **Internal and configuration names use snake_case**: TOML keys
   (`[[kinds.asset_candidate]]`), setting keys
   (`core:clip.canvas_width`), and enum values in config/manifest files
   (`timeline_toolbar`, `user_only`, `run_script`).
+- **`NamespacedID` follows Rust crate naming**: the `plugin_id` part is
+  a package name, so kebab-case (`std`, `action-test`); the `local_id`
+  part is a module path, so snake_case with `.`/`:` hierarchy
+  (`std:clip_split`, `core:clip.canvas_width`, `std:video:media`).
+  Uppercase is not allowed in either part. This is enforced by
+  `NamespacedID` validation, not just convention.
 
 The reason is that the two layers are read differently: surface names
 appear inside expressions and prose, where hyphens read as part of the

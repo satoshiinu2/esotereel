@@ -76,8 +76,10 @@ pub struct NamespacedID {
 impl NamespacedID {
     /// `plugin_id:local_id` 形式の新しい `NamespacedID` を作成します。
     ///
-    /// 入力は ASCII 英字・数字・`.` `_` `-` `:` のみを含む必要があります
-    /// （`local_id` には `:` を含む階層形も使えます）。
+    /// case は Rust のクレート名の慣習に合わせます。`plugin_id` は
+    /// パッケージ名相当で kebab-case（小文字・数字・`-`）、`local_id` は
+    /// モジュールパス相当で snake_case（小文字・数字・`_`、階層は `.` と
+    /// `:`）です。大文字は使えません。
     /// 不正な場合は panicになります
     pub const fn from_static(full: &'static str, split: usize) -> Self {
         if !Self::is_valid_full(full, split) {
@@ -91,13 +93,16 @@ impl NamespacedID {
 
     /// `plugin_id:local_id` 形式の新しい `NamespacedID` を作成します。
     ///
-    /// 入力は ASCII 英字・数字・`.` `_` `-` `:` のみを含む必要があります
-    /// （`local_id` には `:` を含む階層形も使えます）。
+    /// case の規則は `from_static` と同じです（`plugin_id` は kebab-case、
+    /// `local_id` は snake_case、大文字不可）。
     /// 不正な場合は `anyhow::bail!` でエラーを返します。
     pub fn new(plugin_id: &str, local_id: &str) -> anyhow::Result<Self> {
         let full = format!("{plugin_id}:{local_id}");
         if !Self::is_valid_full(&full, plugin_id.len()) {
-            anyhow::bail!("invalid id: {plugin_id}:{local_id}");
+            anyhow::bail!(
+                "invalid id: {plugin_id}:{local_id} (plugin_id must be kebab-case, \
+                 local_id must be snake_case, lowercase only)"
+            );
         }
         Ok(Self {
             full: Cow::Owned(full),
@@ -105,8 +110,14 @@ impl NamespacedID {
         })
     }
 
-    const fn is_valid_part(b: &[u8]) -> bool {
-        const_regex::match_regex!(r"^[a-zA-Z0-9_.:-]+$", b)
+    /// パッケージ名相当の kebab-case（小文字・数字・`-`）。
+    const fn is_valid_plugin_id(b: &[u8]) -> bool {
+        const_regex::match_regex!(r"^[a-z0-9-]+$", b)
+    }
+
+    /// モジュールパス相当の snake_case（小文字・数字・`_`、階層は `.` と `:`）。
+    const fn is_valid_local_id(b: &[u8]) -> bool {
+        const_regex::match_regex!(r"^[a-z0-9_.:]+$", b)
     }
 
     const fn is_valid_full(full: &str, split: usize) -> bool {
@@ -116,7 +127,7 @@ impl NamespacedID {
         }
         let (plugin, rest) = b.split_at(split);
         let (_colon, local) = rest.split_at(1);
-        Self::is_valid_part(plugin) && Self::is_valid_part(local)
+        Self::is_valid_plugin_id(plugin) && Self::is_valid_local_id(local)
     }
 
     /// `plugin_id:local_id` 形式の文字列をパースして `NamespacedID` を作成します。
