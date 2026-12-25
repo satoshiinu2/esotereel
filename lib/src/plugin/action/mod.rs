@@ -14,9 +14,6 @@ use std::{
     str::FromStr,
 };
 
-use enumset::EnumSetType;
-pub use enumset::EnumSet;
-
 use crate::plugin::{
     NamespacedID,
     action::parse::{ActionRaw, PlacementRaw},
@@ -67,48 +64,23 @@ impl ActionPlacement {
     }
 }
 
-/// placements の `when` 条件式で使える対象タグです。
+/// placements の `when` 条件式で使う対象タグです。
 ///
-/// 語彙はここで固定します。GUI はメニュー構築時に対象のタグ集合を作って
-/// 渡し、条件が偽のアクションはその placement では表示されません。
-/// 新しいタグを足すときは、GUI 側でそのタグを付ける条件も同時に
-/// 決めてください。
-#[derive(Debug, EnumSetType, AsRefStr, EnumString, VariantArray)]
-#[strum(serialize_all = "kebab_case")]
-pub enum PlacementTag {
-    /// タイムライン上のクリップが対象。
-    Clip,
-    /// タイムラインのレイヤー行が対象。
-    Layer,
-    /// フォルダー（タイムラインのフォルダー行／アセットフォルダー）が対象。
-    Folder,
-    /// アセットパネルのアセットが対象。
-    Asset,
-    /// 特定の対象が無い（空き領域）。
-    Empty,
-}
-
-impl PlacementTag {
-    /// `#clip` 形式の表記です。
-    pub fn as_display_str(self) -> String {
-        format!("#{}", self.as_ref())
-    }
-
-    /// 全タグの集合です。レイアウト編集のように条件によらず全件を
-    /// 見せたい場面で使います。
-    pub fn all() -> EnumSet<Self> {
-        EnumSet::all()
-    }
-}
-
-impl std::fmt::Display for PlacementTag {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_ref())
-    }
-}
+/// タグは素の文字列で、語彙は開いています。GUI がメニュー構築時に
+/// 対象のタグ集合（文字列集合）を作って渡し、条件が偽のアクションは
+/// その placement では表示されません。プラグインは自由に新しいタグを
+/// 書けますが、GUI がそのタグを事実として渡さない限り条件は真に
+/// なりません。未知タグの警告やエラーはありません（タイプミスは
+/// 静かに残ります）。
+///
+/// GUI が現在渡すタグは `clip`（タイムライン上のクリップ）/ `layer`
+/// （レイヤー行）/ `folder`（タイムラインのフォルダー行・アセット
+/// フォルダー）/ `asset`（アセットパネルのアセット）/ `empty`
+/// （特定の対象が無い空き領域）です。
+pub type PlacementTag = String;
 
 impl ParseableAtom for PlacementTag {
-    type Facts = EnumSet<PlacementTag>;
+    type Facts = HashSet<PlacementTag>;
 
     fn parse_atom(word: &str, source: &str) -> anyhow::Result<Self> {
         let Some(tag_name) = word.strip_prefix('#') else {
@@ -116,20 +88,16 @@ impl ParseableAtom for PlacementTag {
                 "invalid atom `{word}` in placement condition `{source}`: expected a tag (`#clip`)"
             );
         };
-        PlacementTag::from_str(tag_name).map_err(|_| {
-            let known = PlacementTag::VARIANTS
-                .iter()
-                .map(|tag| tag.as_display_str())
-                .collect::<Vec<_>>()
-                .join(", ");
-            anyhow::anyhow!(
-                "unknown tag `#{tag_name}` in placement condition `{source}` (known tags: {known})"
-            )
-        })
+        if tag_name.is_empty() {
+            anyhow::bail!(
+                "invalid atom `{word}` in placement condition `{source}`: tag name is empty"
+            );
+        }
+        Ok(tag_name.to_string())
     }
 
     fn matches(&self, facts: &Self::Facts) -> bool {
-        facts.contains(*self)
+        facts.contains(self)
     }
 }
 
@@ -141,7 +109,7 @@ pub struct PlacementCondition {
 }
 
 impl PlacementCondition {
-    /// 式文字列をパースします。未知の `#` タグはエラーです。
+    /// 式文字列をパースします。タグ名の検証はしません。
     pub fn parse(source: &str) -> anyhow::Result<Self> {
         let node = parse_expr(source)?;
         Ok(Self {
@@ -156,8 +124,8 @@ impl PlacementCondition {
     }
 
     /// 対象タグ集合に対して式を評価します。
-    pub fn evaluate(&self, tags: EnumSet<PlacementTag>) -> bool {
-        self.node.evaluate(&tags).is_some()
+    pub fn evaluate(&self, tags: &HashSet<PlacementTag>) -> bool {
+        self.node.evaluate(tags).is_some()
     }
 }
 
@@ -171,7 +139,7 @@ pub struct PlacementRule {
 
 impl PlacementRule {
     /// 定義側・ユーザー上書き側で共通の検証です。未知の placement や
-    /// 未知タグの `when` はエラーにします。
+    /// 不正な `when` 式はエラーにします（タグ名自体は検証しません）。
     pub fn parse(where_: &str, when: Option<&str>) -> anyhow::Result<Self> {
         let placement = ActionPlacement::from_str(where_).map_err(|_| {
             anyhow::anyhow!(
@@ -187,7 +155,7 @@ impl PlacementRule {
         Ok(Self { placement, when })
     }
 
-    pub fn matches(&self, tags: EnumSet<PlacementTag>) -> bool {
+    pub fn matches(&self, tags: &HashSet<PlacementTag>) -> bool {
         self.when
             .as_ref()
             .is_none_or(|condition| condition.evaluate(tags))
@@ -332,7 +300,7 @@ impl ActionSpec {
 
     /// 対象タグ集合のもとでその placement に表示されるかです。
     /// 同じ placement のルールが複数あれば、いずれかが真なら表示します。
-    pub fn visible_in(&self, placement: ActionPlacement, tags: EnumSet<PlacementTag>) -> bool {
+    pub fn visible_in(&self, placement: ActionPlacement, tags: &HashSet<PlacementTag>) -> bool {
         self.placements
             .iter()
             .any(|rule| rule.placement == placement && rule.matches(tags))

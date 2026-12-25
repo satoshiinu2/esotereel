@@ -353,24 +353,32 @@ script = "actions/group.rhai"
 placements = [{ where = "timeline_context", when = "#clpi" }]
 "##;
     let parsed = ActionSpec::parse_toml(text, "std", None).unwrap();
-    // 未知タグのアクションだけ無効化される。
-    assert_eq!(parsed.actions.len(), 2, "{:?}", parsed.errors);
-    assert_eq!(parsed.errors.len(), 1, "{:?}", parsed.errors);
-    assert!(parsed.errors[0].contains("#clpi"), "{:?}", parsed.errors);
+    // タグ語彙は開いているため、未知タグでも無効化されない
+    // （GUI がそのタグを渡さない限り表示されないだけ）。
+    assert_eq!(parsed.actions.len(), 3, "{:?}", parsed.errors);
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
 
     let split = &parsed.actions[0];
-    let clip: EnumSet<PlacementTag> = [PlacementTag::Clip].into_iter().collect();
-    let layer: EnumSet<PlacementTag> = [PlacementTag::Layer].into_iter().collect();
-    assert!(split.visible_in(ActionPlacement::TimelineContext, clip));
-    assert!(!split.visible_in(ActionPlacement::TimelineContext, layer));
+    let clip: HashSet<PlacementTag> = ["clip".to_string()].into_iter().collect();
+    let layer: HashSet<PlacementTag> = ["layer".to_string()].into_iter().collect();
+    assert!(split.visible_in(ActionPlacement::TimelineContext, &clip));
+    assert!(!split.visible_in(ActionPlacement::TimelineContext, &layer));
     // 無条件の placement はタグによらず表示される。
-    assert!(split.visible_in(ActionPlacement::TimelineToolbar, EnumSet::empty()));
+    assert!(split.visible_in(ActionPlacement::TimelineToolbar, &HashSet::new()));
 
     let add = &parsed.actions[1];
-    assert!(add.visible_in(ActionPlacement::TimelineContext, clip));
-    assert!(add.visible_in(ActionPlacement::TimelineContext, layer));
+    assert!(add.visible_in(ActionPlacement::TimelineContext, &clip));
+    assert!(add.visible_in(ActionPlacement::TimelineContext, &layer));
     assert!(!add.visible_in(
         ActionPlacement::TimelineContext,
-        [PlacementTag::Empty].into_iter().collect()
+        &["empty".to_string()].into_iter().collect()
+    ));
+
+    // GUI が渡せば未知だったタグでも一致する。
+    let bad_tag = &parsed.actions[2];
+    assert!(!bad_tag.visible_in(ActionPlacement::TimelineContext, &clip));
+    assert!(bad_tag.visible_in(
+        ActionPlacement::TimelineContext,
+        &["clpi".to_string()].into_iter().collect()
     ));
 }

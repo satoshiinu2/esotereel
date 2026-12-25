@@ -7,7 +7,7 @@
 
 use esotereel_lib::util::result::EsotereelError;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     str::FromStr,
     sync::{Arc, RwLock},
 };
@@ -17,7 +17,7 @@ use esotereel_lib::{
         NamespacedID, PluginLoader, PluginPermission,
         action::{
             ActionPlacement, ActionRegistry, ActionSpec, ActionStore, ActionType, PanelSpec,
-            EnumSet, PlacementRule, PlacementTag, VariantArray, normalize_key_binding,
+            PlacementRule, VariantArray, normalize_key_binding,
         },
         property::value::FieldValue,
         script::{
@@ -52,22 +52,9 @@ fn parse_placement(text: &str) -> anyhow::Result<ActionPlacement> {
     })
 }
 
-fn parse_placement_tags(tags: &[String]) -> anyhow::Result<EnumSet<PlacementTag>> {
-    let mut set = EnumSet::empty();
-    for tag in tags {
-        let parsed = PlacementTag::from_str(tag).map_err(|_| {
-            anyhow::anyhow!(
-                "unknown placement tag `{tag}`: expected {}",
-                PlacementTag::VARIANTS
-                    .iter()
-                    .map(|variant| AsRef::<str>::as_ref(variant))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        })?;
-        set.insert(parsed);
-    }
-    Ok(set)
+/// GUI が渡したタグ名の集合です。語彙は開いているため検証しません。
+fn placement_tag_set(tags: &[String]) -> HashSet<String> {
+    tags.iter().cloned().collect()
 }
 
 /// GUI へ返すアクション定義（現在のキー割り当て付き）です。
@@ -417,7 +404,7 @@ impl ClientState {
         tags: &[String],
     ) -> anyhow::Result<Vec<ActionInfo>> {
         let placement = parse_placement(placement)?;
-        let tags = parse_placement_tags(tags)?;
+        let tags = placement_tag_set(tags);
         let store = self.actions_arc();
         let store = store.read_or_err()?;
         let keys = self.current_keys(&store.registry)?;
@@ -464,7 +451,7 @@ impl ClientState {
             .filter(|spec| {
                 effective_placements(spec, &overrides)
                     .iter()
-                    .any(|rule| rule.placement == placement && rule.matches(tags))
+                    .any(|rule| rule.placement == placement && rule.matches(&tags))
             })
             .map(|spec| {
                 self.action_info(spec, effective_placements(spec, &overrides), &keys)
@@ -729,8 +716,8 @@ placements = ["timeline_toolbar"]
         let rules = &overrides[&split];
         assert_eq!(rules.len(), 1);
         assert_eq!(rules[0].placement, ActionPlacement::TimelineContext);
-        assert!(rules[0].matches([PlacementTag::Clip].into_iter().collect()));
-        assert!(!rules[0].matches(EnumSet::empty()));
+        assert!(rules[0].matches(&HashSet::from(["clip".to_string()])));
+        assert!(!rules[0].matches(&HashSet::new()));
 
         let (overrides, errors) = resolve_placement_overrides(
             override_value(vec![("std:split", FieldValue::Array(Vec::new()))]),
@@ -746,14 +733,6 @@ placements = ["timeline_toolbar"]
         let split = NamespacedID::parse("std:split").unwrap();
         for bad in [
             FieldValue::Array(vec![FieldValue::String("nowhere".into())]),
-            FieldValue::Array(vec![FieldValue::Map(
-                [
-                    ("where".to_string(), FieldValue::String("timeline_context".into())),
-                    ("when".to_string(), FieldValue::String("#clpi".into())),
-                ]
-                .into_iter()
-                .collect(),
-            )]),
             FieldValue::String("timeline_context".into()),
         ] {
             let (overrides, errors) = resolve_placement_overrides(
@@ -827,8 +806,8 @@ placements = [{ where = "timeline_context", when = "#clip" }]
         assert_eq!(rules.len(), 2);
         assert!(rules.iter().any(|rule| {
             rule.placement == ActionPlacement::TimelineContext
-                && rule.matches([PlacementTag::Clip].into_iter().collect())
-                && !rule.matches(EnumSet::empty())
+                && rule.matches(&HashSet::from(["clip".to_string()]))
+                && !rule.matches(&HashSet::new())
         }));
 
         // remove → set → add の順で適用される。
@@ -852,7 +831,7 @@ placements = [{ where = "timeline_context", when = "#clip" }]
         assert!(declares(rules, ActionPlacement::AssetsContext));
         assert!(rules.iter().any(|rule| {
             rule.placement == ActionPlacement::TimelineContext
-                && rule.matches(EnumSet::empty())
+                && rule.matches(&HashSet::new())
         }));
 
         // set は既存の where を差し替える（when の付け替え）。
@@ -863,8 +842,8 @@ placements = [{ where = "timeline_context", when = "#clip" }]
         assert!(errors.is_empty(), "{errors:?}");
         let rules = &overrides[&split];
         assert_eq!(rules.len(), 1);
-        assert!(!rules[0].matches([PlacementTag::Clip].into_iter().collect()));
-        assert!(rules[0].matches([PlacementTag::Layer].into_iter().collect()));
+        assert!(!rules[0].matches(&HashSet::from(["clip".to_string()])));
+        assert!(rules[0].matches(&HashSet::from(["layer".to_string()])));
 
         // 不正なパッチはそのアクションだけ無視される。
         for bad in [
