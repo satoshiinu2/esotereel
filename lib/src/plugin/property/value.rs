@@ -62,6 +62,9 @@ pub enum FieldTypeKind {
         value_kind: Box<FieldTypeKind>,
         known_keys: Option<Vec<String>>,
     },
+    /// 任意の TOML 値。構造の検証は利用側が行う設定
+    /// （例: placements 上書きの文字列／テーブル混合配列）用です。
+    Any,
 }
 
 /// プロパティ値の実体を表す列挙体です。
@@ -365,6 +368,9 @@ impl FieldTypeKind {
                 Ok(FieldValue::Map(values))
             }
 
+            // Any: 構造検証は利用側に任せ、汎用変換だけ行う
+            (FieldTypeKind::Any, value) => Self::any_from_toml(value),
+
             // 型不一致
             (expected_kind, actual_val) => Err(ConvertError::TypeMismatch {
                 expected: match expected_kind {
@@ -378,10 +384,38 @@ impl FieldTypeKind {
                     FieldTypeKind::Color => "String (Hex/Color)",
                     FieldTypeKind::Array { .. } => "Array",
                     FieldTypeKind::Map { .. } | FieldTypeKind::Group { .. } => "Table",
+                    FieldTypeKind::Any => "Any",
                 },
                 got: actual_val.type_str().to_string(),
             }),
         }
+    }
+
+    fn any_from_toml(value: &toml::Value) -> Result<FieldValue, ConvertError> {
+        Ok(match value {
+            toml::Value::Boolean(b) => FieldValue::Bool(*b),
+            toml::Value::Integer(i) => FieldValue::Int(*i),
+            toml::Value::Float(f) => FieldValue::Float(*f),
+            toml::Value::String(s) => FieldValue::String(s.clone()),
+            toml::Value::Array(items) => FieldValue::Array(
+                items
+                    .iter()
+                    .map(Self::any_from_toml)
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            toml::Value::Table(table) => FieldValue::Map(
+                table
+                    .iter()
+                    .map(|(key, value)| Ok((key.clone(), Self::any_from_toml(value)?)))
+                    .collect::<Result<BTreeMap<_, _>, ConvertError>>()?,
+            ),
+            toml::Value::Datetime(datetime) => {
+                return Err(ConvertError::TypeMismatch {
+                    expected: "Any (without datetime)",
+                    got: format!("Datetime({datetime})"),
+                });
+            }
+        })
     }
 
     // 補助関数: `#RRGGBBAA` または `#RRGGBB` の文字列から RgbaColor へ変換

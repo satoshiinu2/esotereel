@@ -143,6 +143,7 @@ impl FieldTypeKind {
                 }
                 Ok(())
             }
+            (FieldTypeKind::Any, _) => Ok(()),
             _ => anyhow::bail!("value type does not match the declared setting kind"),
         }
     }
@@ -228,10 +229,36 @@ impl FieldTypeKind {
                 }
                 toml::Value::Table(map)
             }
+            (Kind::Any, value) => any_to_toml(value)?,
             _ => anyhow::bail!("field value does not match its setting kind"),
         };
         Ok(value)
     }
+}
+
+fn any_to_toml(value: &FieldValue) -> anyhow::Result<toml::Value> {
+    Ok(match value {
+        FieldValue::Bool(value) => toml::Value::Boolean(*value),
+        FieldValue::Int(value) => toml::Value::Integer(*value),
+        FieldValue::Float(value) => toml::Value::Float(*value),
+        FieldValue::Enum(value) | FieldValue::String(value) => {
+            toml::Value::String(value.clone())
+        }
+        FieldValue::Array(values) => toml::Value::Array(
+            values
+                .iter()
+                .map(any_to_toml)
+                .collect::<anyhow::Result<Vec<_>>>()?,
+        ),
+        FieldValue::Map(values) => {
+            let mut map = toml::map::Map::new();
+            for (key, value) in values {
+                map.insert(key.clone(), any_to_toml(value)?);
+            }
+            toml::Value::Table(map)
+        }
+        _ => anyhow::bail!("field value cannot be written as a generic setting value"),
+    })
 }
 
 /// 層ファイルへキーを書き込みます（`None` でそのキーを削除＝既定値へ

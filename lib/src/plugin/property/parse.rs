@@ -161,6 +161,8 @@ impl FieldTypeKind {
             FieldTypeKind::Array { .. } => FieldValue::Array(Vec::new()),
 
             FieldTypeKind::Map { .. } => FieldValue::Map(BTreeMap::new()),
+
+            FieldTypeKind::Any => FieldValue::Map(BTreeMap::new()),
             FieldTypeKind::Group { fields, .. } => FieldValue::Map(
                 fields
                     .iter()

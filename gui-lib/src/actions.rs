@@ -7,7 +7,7 @@
 
 use esotereel_lib::util::result::EsotereelError;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     str::FromStr,
     sync::{Arc, RwLock},
 };
@@ -17,7 +17,7 @@ use esotereel_lib::{
         NamespacedID, PluginLoader, PluginPermission,
         action::{
             ActionPlacement, ActionRegistry, ActionSpec, ActionStore, ActionType, PanelSpec,
-            EnumSet, PlacementTag, VariantArray, normalize_key_binding,
+            EnumSet, PlacementRule, PlacementTag, VariantArray, normalize_key_binding,
         },
         property::value::FieldValue,
         script::{
@@ -100,6 +100,46 @@ pub enum GuiHostEffect {
 }
 
 const KEYBINDINGS_KEY: &NamespacedID = &declared::ACTIONS_KEYBINDINGS;
+const PLACEMENTS_KEY: &NamespacedID = &declared::ACTIONS_PLACEMENTS;
+
+/// 上書きがあればそれ、無ければ定義側 placements です。
+fn effective_placements<'a>(
+    spec: &'a ActionSpec,
+    overrides: &'a HashMap<NamespacedID, Vec<PlacementRule>>,
+) -> &'a [PlacementRule] {
+    overrides
+        .get(&spec.id)
+        .map(Vec::as_slice)
+        .unwrap_or(&spec.placements)
+}
+
+fn declares(rules: &[PlacementRule], placement: ActionPlacement) -> bool {
+    rules.iter().any(|rule| rule.placement == placement)
+}
+
+/// 上書き1要素（文字列省略形／`{ where, when }` テーブル形）を検証します。
+fn parse_override_rule(value: &FieldValue) -> anyhow::Result<PlacementRule> {
+    match value {
+        FieldValue::String(text) => PlacementRule::parse(text, None),
+        FieldValue::Map(map) => {
+            let where_ = match map.get("where") {
+                Some(FieldValue::String(text)) => text,
+                Some(_) => anyhow::bail!("placement `where` must be a string"),
+                None => anyhow::bail!("placement table requires `where`"),
+            };
+            let when = match map.get("when") {
+                Some(FieldValue::String(text)) => Some(text.as_str()),
+                Some(_) => anyhow::bail!("placement `when` must be a string"),
+                None => None,
+            };
+            if let Some(key) = map.keys().find(|key| *key != "where" && *key != "when") {
+                anyhow::bail!("unknown placement key `{key}`: expected `where` or `when`");
+            }
+            PlacementRule::parse(where_, when)
+        }
+        _ => anyhow::bail!("placement must be a string or a `{{ where, when }}` table"),
+    }
+}
 
 /// `ctx.actions(id)` の再帰実行器です。状態全体は持たず、実行に必要な
 /// 共有ハンドルだけを持ちます。
@@ -184,6 +224,58 @@ impl ActionInvoker for ActionExecutor {
     }
 }
 
+/// 設定値を placements 上書きへ解決します。不正な上書きはその
+/// アクション分だけ無視し、理由をエラー一覧へ返します。存在しない
+/// アクション ID への上書きは無視します。
+fn resolve_placement_overrides(
+    value: Option<FieldValue>,
+    registry: &ActionRegistry,
+) -> (HashMap<NamespacedID, Vec<PlacementRule>>, Vec<String>) {
+    let mut overrides = HashMap::new();
+    let mut errors = Vec::new();
+    let Some(FieldValue::Map(map)) = value else {
+        return (overrides, errors);
+    };
+    for (id_text, value) in map {
+        let id = match NamespacedID::parse(&id_text) {
+            Ok(id) => id,
+            Err(error) => {
+                errors.push(format!(
+                    "placements override for `{id_text}` ignored: {error:#}"
+                ));
+                continue;
+            }
+        };
+        if registry.get(&id).is_none() {
+            continue;
+        }
+        let FieldValue::Array(items) = value else {
+            errors.push(format!(
+                "placements override for `{id}` ignored: value must be an array"
+            ));
+            continue;
+        };
+        let mut rules = Vec::new();
+        let mut valid = true;
+        for item in &items {
+            match parse_override_rule(item) {
+                Ok(rule) => rules.push(rule),
+                Err(error) => {
+                    errors.push(format!(
+                        "placements override for `{id}` ignored: {error:#}"
+                    ));
+                    valid = false;
+                    break;
+                }
+            }
+        }
+        if valid {
+            overrides.insert(id, rules);
+        }
+    }
+    (overrides, errors)
+}
+
 impl ClientState {
     fn keybinding_overrides(&self) -> anyhow::Result<BTreeMap<String, String>> {
         let value = self.settings_get_value(KEYBINDINGS_KEY)?;
@@ -198,10 +290,26 @@ impl ClientState {
         Ok(out)
     }
 
+    /// placements 上書き（`core:actions.placements`）を解決します。
+    /// 参照時に解決するので設定変更が即時反映されます。不正な上書きは
+    /// そのアクション分だけ無視して定義側へ戻し、理由をエラー一覧へ
+    /// 返します。存在しないアクション ID への上書きは無視します
+    /// （設定からは消しません）。
+    fn placement_overrides(
+        &self,
+        registry: &ActionRegistry,
+    ) -> anyhow::Result<(HashMap<NamespacedID, Vec<PlacementRule>>, Vec<String>)> {
+        Ok(resolve_placement_overrides(
+            self.settings_get_value(PLACEMENTS_KEY)?,
+            registry,
+        ))
+    }
+
     fn action_info(
         &self,
         spec: &ActionSpec,
-        keys: &std::collections::HashMap<NamespacedID, String>,
+        placements: &[PlacementRule],
+        keys: &HashMap<NamespacedID, String>,
     ) -> ActionInfo {
         ActionInfo {
             id: spec.id.full().to_string(),
@@ -211,7 +319,7 @@ impl ClientState {
             action_type: spec.action_type.as_str().to_string(),
             placements: {
                 let mut names: Vec<String> = Vec::new();
-                for rule in &spec.placements {
+                for rule in placements {
                     let name = AsRef::<str>::as_ref(&rule.placement).to_string();
                     if !names.contains(&name) {
                         names.push(name);
@@ -236,11 +344,14 @@ impl ClientState {
         let store = self.actions_arc();
         let store = store.read_or_err()?;
         let keys = self.current_keys(&store.registry)?;
+        let (overrides, _) = self.placement_overrides(&store.registry)?;
         Ok(store
             .registry
             .actions()
             .iter()
-            .map(|spec| self.action_info(spec, &keys))
+            .map(|spec| {
+                self.action_info(spec, effective_placements(spec, &overrides), &keys)
+            })
             .collect())
     }
 
@@ -262,6 +373,7 @@ impl ClientState {
         let store = self.actions_arc();
         let store = store.read_or_err()?;
         let keys = self.current_keys(&store.registry)?;
+        let (overrides, _) = self.placement_overrides(&store.registry)?;
         let ids = match self.settings_get_value(&placement.layout_key())? {
             Some(FieldValue::Array(items)) => {
                 let mut ids = Vec::new();
@@ -274,10 +386,9 @@ impl ClientState {
                     ids.push(NamespacedID::parse(&text)?);
                 }
                 ids.retain(|id| {
-                    let keep = store
-                        .registry
-                        .get(id)
-                        .is_some_and(|spec| spec.declares_placement(placement));
+                    let keep = store.registry.get(id).is_some_and(|spec| {
+                        declares(effective_placements(spec, &overrides), placement)
+                    });
                     if !keep {
                         log::warn!(
                             "ignoring stale action `{id}` in {} layout",
@@ -288,13 +399,28 @@ impl ClientState {
                 });
                 ids
             }
-            _ => store.get_layout(placement),
+            // 未設定なら登録順のうち、実効 placements がこの配置を含むもの全部。
+            _ => store
+                .registry
+                .actions()
+                .iter()
+                .filter(|spec| {
+                    declares(effective_placements(spec, &overrides), placement)
+                })
+                .map(|spec| spec.id.clone())
+                .collect(),
         };
         Ok(ids
             .iter()
             .filter_map(|id| store.registry.get(id))
-            .filter(|spec| spec.visible_in(placement, tags))
-            .map(|spec| self.action_info(spec, &keys))
+            .filter(|spec| {
+                effective_placements(spec, &overrides)
+                    .iter()
+                    .any(|rule| rule.placement == placement && rule.matches(tags))
+            })
+            .map(|spec| {
+                self.action_info(spec, effective_placements(spec, &overrides), &keys)
+            })
             .collect())
     }
 
@@ -305,11 +431,15 @@ impl ClientState {
         Ok(store.registry.panels().to_vec())
     }
 
-    /// 無効化された action / panel の理由一覧を返します。
+    /// 無効化された action / panel と、不正な placements 上書きの
+    /// 理由一覧を返します。
     pub fn actions_errors(&self) -> anyhow::Result<Vec<String>> {
         let store = self.actions_arc();
         let store = store.read_or_err()?;
-        Ok(store.registry.errors.clone())
+        let mut errors = store.registry.errors.clone();
+        let (_, override_errors) = self.placement_overrides(&store.registry)?;
+        errors.extend(override_errors);
+        Ok(errors)
     }
 
     fn executor(&self) -> ActionExecutor {
@@ -418,11 +548,15 @@ impl ClientState {
         {
             let store = self.actions_arc();
             let store = store.read_or_err()?;
-            let mut check = ActionStore::from_plugin_actions(
-                store.registry.actions().to_vec(),
-                store.registry.panels().to_vec(),
-                Vec::new(),
-            );
+            let (overrides, _) = self.placement_overrides(&store.registry)?;
+            let mut specs = store.registry.actions().to_vec();
+            for spec in &mut specs {
+                if let Some(rules) = overrides.get(&spec.id) {
+                    spec.placements = rules.clone();
+                }
+            }
+            let mut check =
+                ActionStore::from_plugin_actions(specs, store.registry.panels().to_vec(), Vec::new());
             check.set_layout(placement, parsed)?;
         }
         let value = FieldValue::Array(ids.into_iter().map(FieldValue::String).collect());
@@ -496,5 +630,101 @@ impl ClientState {
         let mut layer_map = self.layer_keybindings(layer)?;
         layer_map.remove(id.full());
         self.save_layer_keybindings(layer, layer_map)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn registry() -> ActionRegistry {
+        let text = r#"
+[[actions]]
+id = "split"
+label = "Split"
+script = "actions/group.rhai"
+placements = ["timeline_toolbar"]
+"#;
+        let parsed = ActionSpec::parse_toml(text, "std", None).unwrap();
+        ActionRegistry::from_plugin_actions(parsed.actions, Vec::new(), Vec::new())
+    }
+
+    fn override_value(entries: Vec<(&str, FieldValue)>) -> Option<FieldValue> {
+        Some(FieldValue::Map(
+            entries
+                .into_iter()
+                .map(|(id, value)| (id.to_string(), value))
+                .collect(),
+        ))
+    }
+
+    #[test]
+    fn placements_override_replaces_and_empty_hides() {
+        let registry = registry();
+        let split = NamespacedID::parse("std:split").unwrap();
+
+        let (overrides, errors) = resolve_placement_overrides(
+            override_value(vec![(
+                "std:split",
+                FieldValue::Array(vec![FieldValue::Map(
+                    [
+                        ("where".to_string(), FieldValue::String("timeline_context".into())),
+                        ("when".to_string(), FieldValue::String("#clip".into())),
+                    ]
+                    .into_iter()
+                    .collect(),
+                )]),
+            )]),
+            &registry,
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        let rules = &overrides[&split];
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].placement, ActionPlacement::TimelineContext);
+        assert!(rules[0].matches([PlacementTag::Clip].into_iter().collect()));
+        assert!(!rules[0].matches(EnumSet::empty()));
+
+        let (overrides, errors) = resolve_placement_overrides(
+            override_value(vec![("std:split", FieldValue::Array(Vec::new()))]),
+            &registry,
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(overrides[&split].len(), 0);
+    }
+
+    #[test]
+    fn invalid_placements_override_falls_back_with_error() {
+        let registry = registry();
+        let split = NamespacedID::parse("std:split").unwrap();
+        for bad in [
+            FieldValue::Array(vec![FieldValue::String("nowhere".into())]),
+            FieldValue::Array(vec![FieldValue::Map(
+                [
+                    ("where".to_string(), FieldValue::String("timeline_context".into())),
+                    ("when".to_string(), FieldValue::String("#clpi".into())),
+                ]
+                .into_iter()
+                .collect(),
+            )]),
+            FieldValue::String("timeline_context".into()),
+        ] {
+            let (overrides, errors) = resolve_placement_overrides(
+                override_value(vec![("std:split", bad)]),
+                &registry,
+            );
+            assert!(!overrides.contains_key(&split), "{overrides:?}");
+            assert_eq!(errors.len(), 1, "{errors:?}");
+        }
+
+        // 存在しないアクションへの上書きはエラーなく無視される。
+        let (overrides, errors) = resolve_placement_overrides(
+            override_value(vec![(
+                "std:missing",
+                FieldValue::Array(vec![FieldValue::String("timeline_toolbar".into())]),
+            )]),
+            &registry,
+        );
+        assert!(overrides.is_empty());
+        assert!(errors.is_empty(), "{errors:?}");
     }
 }

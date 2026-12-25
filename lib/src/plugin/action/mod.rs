@@ -170,6 +170,23 @@ pub struct PlacementRule {
 }
 
 impl PlacementRule {
+    /// 定義側・ユーザー上書き側で共通の検証です。未知の placement や
+    /// 未知タグの `when` はエラーにします。
+    pub fn parse(where_: &str, when: Option<&str>) -> anyhow::Result<Self> {
+        let placement = ActionPlacement::from_str(where_).map_err(|_| {
+            anyhow::anyhow!(
+                "unknown placement `{where_}`: expected {}",
+                ActionPlacement::VARIANTS
+                    .iter()
+                    .map(|variant| AsRef::<str>::as_ref(variant))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })?;
+        let when = when.map(PlacementCondition::parse).transpose()?;
+        Ok(Self { placement, when })
+    }
+
     pub fn matches(&self, tags: EnumSet<PlacementTag>) -> bool {
         self.when
             .as_ref()
@@ -341,24 +358,9 @@ impl ActionSpec {
                 PlacementRaw::Simple(text) => (text, None),
                 PlacementRaw::Table { where_, when } => (where_, when.as_deref()),
             };
-            let placement = ActionPlacement::from_str(text).map_err(|_| {
-                anyhow::anyhow!(
-                    "action `{id}` disabled: unknown placement `{text}`: expected {}",
-                    ActionPlacement::VARIANTS
-                        .iter()
-                        .map(|variant| AsRef::<str>::as_ref(variant))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-            })?;
-            let when = when
-                .map(|source| {
-                    PlacementCondition::parse(source).map_err(|error| {
-                        anyhow::anyhow!("action `{id}` disabled: {error:#}")
-                    })
-                })
-                .transpose()?;
-            parsed_placements.push(PlacementRule { placement, when });
+            let rule = PlacementRule::parse(text, when)
+                .map_err(|error| anyhow::anyhow!("action `{id}` disabled: {error:#}"))?;
+            parsed_placements.push(rule);
         }
         let (entry, script, panel) = match action_type {
             ActionType::RunScript => {

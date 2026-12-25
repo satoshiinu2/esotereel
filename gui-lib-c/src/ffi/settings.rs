@@ -62,7 +62,9 @@ fn settings_field_type(kind: &FieldTypeKind) -> SettingsFieldType {
         FieldTypeKind::FilePath { .. } => SettingsFieldType::FilePath,
         FieldTypeKind::Color => SettingsFieldType::Color,
         FieldTypeKind::Array { .. } => SettingsFieldType::Array,
-        FieldTypeKind::Map { .. } | FieldTypeKind::Group { .. } => SettingsFieldType::Map,
+        FieldTypeKind::Map { .. } | FieldTypeKind::Group { .. } | FieldTypeKind::Any => {
+            SettingsFieldType::Map
+        }
     }
 }
 

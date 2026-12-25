@@ -49,6 +49,9 @@ pub const MEDIA_KIND_ORDER: NamespacedID = namespaced_id!(CORE_NAMESPACE, "media
 pub const ACTIONS_KEYBINDINGS: NamespacedID =
     namespaced_id!(CORE_NAMESPACE, "actions.keybindings");
 
+pub const ACTIONS_PLACEMENTS: NamespacedID =
+    namespaced_id!(CORE_NAMESPACE, "actions.placements");
+
 pub const ACTIONS_LAYOUT_TIMELINE_TOOLBAR: NamespacedID =
     namespaced_id!(CORE_NAMESPACE, "actions.layout.timeline_toolbar");
 
@@ -253,6 +256,23 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             default_value: Some(FieldValue::Map(Default::default())),
             category: vec!["Actions".to_string()],
             label: "Action keybindings (action id -> key)".to_string(),
+            prebootstraped: false,
+        },
+        SettingKeyInfo {
+            // アクション id -> placements 上書き（定義側を完全に置き換える）。
+            // 要素は文字列省略形と { where, when } テーブル形の混合を許すため
+            // Any で受け、構造検証は利用側（gui-lib）が行う。
+            key: ACTIONS_PLACEMENTS,
+            scope: SettingScope::Overridable,
+            kind: FieldTypeKind::Map {
+                value_kind: Box::new(FieldTypeKind::Array {
+                    item_kind: Box::new(FieldTypeKind::Any),
+                }),
+                known_keys: None,
+            },
+            default_value: Some(FieldValue::Map(Default::default())),
+            category: vec!["Actions".to_string()],
+            label: "Action placements override (action id -> placements)".to_string(),
             prebootstraped: false,
         },
         SettingKeyInfo {
