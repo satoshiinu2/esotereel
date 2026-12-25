@@ -219,6 +219,9 @@ void MainWindow::openSettingsDialog() {
     dialog::SettingsDialog settingsDialog(windowState, this);
     settingsDialog.exec();
     reloadActionToolbars();
+    if (assetsPanel) {
+        assetsPanel->reload();
+    }
     // 画質設定が変わっていたらプレビューの描画サイズを作り直す。
     if (previewWidget) {
         previewWidget->refreshPreviewQuality();

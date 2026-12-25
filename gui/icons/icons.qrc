@@ -11,5 +11,11 @@
         <file alias="lucide/folder-plus.svg">lucide/folder-plus.svg</file>
         <file alias="lucide/scissors.svg">lucide/scissors.svg</file>
         <file alias="lucide/play.svg">lucide/play.svg</file>
+        <file alias="lucide/folder.svg">lucide/folder.svg</file>
+        <file alias="lucide/file.svg">lucide/file.svg</file>
+        <file alias="lucide/image.svg">lucide/image.svg</file>
+        <file alias="lucide/film.svg">lucide/film.svg</file>
+        <file alias="lucide/music.svg">lucide/music.svg</file>
+        <file alias="lucide/layout-template.svg">lucide/layout-template.svg</file>
     </qresource>
 </RCC>

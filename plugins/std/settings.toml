@@ -13,3 +13,11 @@ label = "Snap Threshold"
 default = 12
 kind = { type = "int", min = 0, max = 100 }
 scope = "user_only"
+
+[[fields]]
+key = "assets.native_icon_source"
+category = ["Assets"]
+label = "Asset icon source"
+default = "custom"
+kind = { type = "enum", options = ["custom", "native"] }
+scope = "user_only"

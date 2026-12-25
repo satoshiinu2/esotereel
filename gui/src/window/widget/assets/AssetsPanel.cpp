@@ -2,6 +2,7 @@
 #include "ffi/Actions.h"
 #include "ffi/ClientState.h"
 #include "ffi/Requests.h"
+#include "ffi/SettingsFiles.h"
 #include "window/ActionHost.h"
 #include "window/MainWindow.h"
 #include "window/FlowLayout.h"
@@ -16,7 +17,9 @@
 #include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QFileDialog>
+#include <QFileIconProvider>
 #include <QFileInfo>
+#include <QImageReader>
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QLabel>
@@ -181,75 +184,90 @@ QString folderLeafName(const QString &folder) {
 
 } // namespace
 
-// 2Dビュー（デスクトップみたいな自由配置）のキャンバス。
-// フォルダとアセットを箱で描き、アセットはドラッグで自由に置ける。
-// 離した位置が座標として保存され、フォルダの箱の上で離すと移動になる。
-// フォルダのダブルクリックで中へ入る。スクロールは外側の
-// QScrollArea が担い、キャンバス自体は中身の広がりに合わせて伸びる。
-class AssetCanvasWidget : public QWidget {
+// アセットのアイコン表示（ファイルマネージャ風グリッド）。
+// フォルダとアセットをアイコン／サムネイル＋名前（最大2行）で並べる。
+// 選択、フォルダのダブルクリック移動、右クリックメニュー、アセットの
+// ドラッグ（タイムラインへの追加とフォルダへの移動）に対応する。
+// スクロールは外側の QScrollArea が担い、幅に合わせて列数が変わる。
+class AssetIconGridWidget : public QWidget {
   public:
-    struct Box {
+    struct Item {
         bool isFolder = false;
         QString label;
         QString folderPath;
         int assetIndex = -1;
         bool missing = false;
-        QPointF position;
+        QPixmap icon;
     };
 
-    explicit AssetCanvasWidget(QWidget *parent = nullptr) : QWidget(parent) {
-        setMinimumSize(320, 240);
+    explicit AssetIconGridWidget(QWidget *parent = nullptr) : QWidget(parent) {
+        setMinimumSize(220, 240);
+        setAcceptDrops(true);
     }
 
     std::function<void(int assetIndex)> assetSelected;
-    std::function<void(int assetIndex, double x, double y)> assetPositionChanged;
-    std::function<void(int assetIndex, const QString &folder)> assetDroppedOnFolder;
     std::function<void(const QString &folder)> folderOpened;
     // 右クリック。アセットなら assetIndex、フォルダなら folder、
     // 空き領域なら assetIndex = -1 かつ folder 空。
     std::function<void(int assetIndex, const QString &folder, const QPoint &globalPos)>
         contextMenuRequested;
-    // タイムラインへのドラッグ用。アセット ID と、ドラッグアウト判定に
-    // 使うスクロール表示領域をパネル側から渡す。
+    // タイムラインへのドラッグ用のアセット ID。
     std::function<std::optional<std::array<uint8_t, 16>>(int assetIndex)> assetRefForIndex;
-    QWidget *dragOutViewport = nullptr;
+    // ドロップ。folder が空なら現在フォルダへのドロップ。
+    std::function<void(const QByteArray &payload, const QString &folder)> assetRefDropped;
+    std::function<void(const QStringList &paths, const QString &folder)> filesDropped;
 
-    void setBoxes(QVector<Box> newBoxes, int selectedIndex) {
-        boxes = std::move(newBoxes);
+    void setItems(QVector<Item> newItems, int selectedIndex) {
+        items = std::move(newItems);
         selectedAssetIndex = selectedIndex;
-        resizeToContent();
+        updateGeometryForWidth(width());
         update();
     }
 
   protected:
+    void resizeEvent(QResizeEvent *event) override {
+        QWidget::resizeEvent(event);
+        updateGeometryForWidth(event->size().width());
+    }
+
     void paintEvent(QPaintEvent *event) override {
         Q_UNUSED(event);
         QPainter painter(this);
         painter.fillRect(rect(), palette().color(QPalette::Base));
-        for (const Box &box : boxes) {
-            const QRectF rect(box.position, QSizeF(kBoxWidth, kBoxHeight));
-            const bool selected = !box.isFolder && box.assetIndex == selectedAssetIndex;
-            painter.setPen(selected ? palette().color(QPalette::Highlight)
-                                    : palette().color(QPalette::Mid));
-            painter.setBrush(box.isFolder ? palette().color(QPalette::AlternateBase)
-                                          : palette().color(QPalette::Button));
-            painter.drawRoundedRect(rect, 6, 6);
-            painter.setPen(box.missing ? palette().color(QPalette::Disabled, QPalette::Text)
-                                       : palette().color(QPalette::Text));
-            const QString title = box.isFolder ? box.label + QStringLiteral("/") : box.label;
-            painter.drawText(rect.adjusted(8, 6, -8, -24), Qt::AlignLeft | Qt::AlignTop,
-                             painter.fontMetrics().elidedText(title, Qt::ElideMiddle,
-                                                              static_cast<int>(kBoxWidth) - 16));
-            if (!box.isFolder) {
-                painter.setPen(palette().color(QPalette::PlaceholderText));
-                painter.drawText(rect.adjusted(8, 30, -8, -6), Qt::AlignLeft | Qt::AlignTop,
-                                 box.missing ? tr("Missing") : QString());
-            }
-        }
-        if (boxes.isEmpty()) {
+        if (items.isEmpty()) {
             painter.setPen(palette().color(QPalette::PlaceholderText));
             painter.drawText(rect(), Qt::AlignCenter,
                              tr("Drop files here to register them as assets"));
+            return;
+        }
+        const int columns = columnCount(width());
+        for (int i = 0; i < items.size(); ++i) {
+            const Item &item = items[i];
+            const QRect cell = cellRect(i, columns);
+            const bool selected = !item.isFolder && item.assetIndex == selectedAssetIndex;
+            if (selected) {
+                QColor highlight = palette().color(QPalette::Highlight);
+                highlight.setAlpha(64);
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(highlight);
+                painter.drawRoundedRect(cell.adjusted(2, 2, -2, -2), 8, 8);
+            }
+            if (!item.icon.isNull()) {
+                const QSize iconSize = item.icon.size() / item.icon.devicePixelRatio();
+                const QPoint iconPos(cell.x() + (cell.width() - iconSize.width()) / 2,
+                                     cell.y() + kPadding + (kIconArea - iconSize.height()) / 2);
+                painter.drawPixmap(iconPos, item.icon);
+            }
+            painter.setPen(item.missing ? palette().color(QPalette::Disabled, QPalette::Text)
+                                        : palette().color(QPalette::Text));
+            const QRect nameRect(cell.x() + 4, cell.y() + kPadding + kIconArea + 2,
+                                 cell.width() - 8, kNameHeight);
+            drawName(painter, nameRect, item.label);
+            if (item.missing) {
+                painter.setPen(palette().color(QPalette::PlaceholderText));
+                painter.drawText(QRect(cell.x() + 4, nameRect.bottom() + 1, cell.width() - 8, 14),
+                                 Qt::AlignHCenter | Qt::AlignTop, tr("Missing"));
+            }
         }
     }
 
@@ -257,7 +275,8 @@ class AssetCanvasWidget : public QWidget {
         if (event->button() != Qt::LeftButton) {
             return;
         }
-        const int index = boxAt(event->pos());
+        const int index = itemAt(event->pos());
+        dragItemIndex = -1;
         if (index < 0) {
             selectedAssetIndex = -1;
             if (assetSelected) {
@@ -266,150 +285,190 @@ class AssetCanvasWidget : public QWidget {
             update();
             return;
         }
-        const Box &box = boxes[index];
-        if (!box.isFolder) {
-            selectedAssetIndex = box.assetIndex;
-            dragBoxIndex = index;
-            dragOffset = event->position() - box.position;
+        const Item &item = items[index];
+        if (!item.isFolder) {
+            selectedAssetIndex = item.assetIndex;
+            dragItemIndex = index;
             dragStart = event->position();
-            dragStartBoxPosition = box.position;
-            dragging = false;
             if (assetSelected) {
-                assetSelected(box.assetIndex);
+                assetSelected(item.assetIndex);
             }
             update();
         }
     }
 
     void mouseMoveEvent(QMouseEvent *event) override {
-        if (dragBoxIndex < 0) {
+        if (dragItemIndex < 0 || !(event->buttons() & Qt::LeftButton)) {
             return;
         }
-        if (!dragging && (event->position() - dragStart).manhattanLength() < 4) {
+        if ((event->position() - dragStart).manhattanLength() < 8) {
             return;
         }
-        dragging = true;
-        // 表示領域の外へ出たら、内部の自由配置ではなくタイムライン等
-        // へのドラッグ（アセット参照 MIME）に切り替える。欠落アセット
-        // はドラッグアウトしない（ツリーと同じ扱い）。
-        const Box &dragBox = boxes[dragBoxIndex];
-        if (dragOutViewport && assetRefForIndex && !dragBox.missing &&
-            !dragOutViewport->rect().contains(
-                dragOutViewport->mapFromGlobal(event->globalPosition().toPoint()))) {
-            const auto ref = assetRefForIndex(dragBox.assetIndex);
-            if (ref.has_value()) {
-                auto *mime = new QMimeData;
-                mime->setData(QString::fromLatin1(kAssetRefMimeType),
-                              QByteArray(reinterpret_cast<const char *>(ref->data()),
-                                         static_cast<qsizetype>(ref->size())));
-                auto *drag = new QDrag(this);
-                drag->setMimeData(mime);
-                // 内部配置は保存せず元の位置へ戻す。
-                boxes[dragBoxIndex].position = dragStartBoxPosition;
-                dragBoxIndex = -1;
-                dragging = false;
-                resizeToContent();
-                update();
-                drag->exec(Qt::CopyAction);
-                return;
-            }
+        const Item item = items[dragItemIndex];
+        dragItemIndex = -1;
+        // 欠落アセットはドラッグしない（ツリーと同じ扱い）。
+        if (item.missing || !assetRefForIndex) {
+            return;
         }
-        Box &box = boxes[dragBoxIndex];
-        box.position = event->position() - dragOffset;
-        box.position.setX(std::max(0.0, box.position.x()));
-        box.position.setY(std::max(0.0, box.position.y()));
-        resizeToContent();
-        update();
+        const auto ref = assetRefForIndex(item.assetIndex);
+        if (!ref.has_value()) {
+            return;
+        }
+        auto *mime = new QMimeData;
+        mime->setData(QString::fromLatin1(kAssetRefMimeType),
+                      QByteArray(reinterpret_cast<const char *>(ref->data()),
+                                 static_cast<qsizetype>(ref->size())));
+        auto *drag = new QDrag(this);
+        drag->setMimeData(mime);
+        if (!item.icon.isNull()) {
+            drag->setPixmap(item.icon);
+            drag->setHotSpot(QPoint(item.icon.width() / 2, item.icon.height() / 2));
+        }
+        drag->exec(Qt::CopyAction);
     }
 
     void mouseReleaseEvent(QMouseEvent *event) override {
-        if (event->button() != Qt::LeftButton || dragBoxIndex < 0) {
-            return;
-        }
-        const Box box = boxes[dragBoxIndex];
-        dragBoxIndex = -1;
-        if (!dragging) {
-            return;
-        }
-        dragging = false;
-        const QPointF center = box.position + QPointF(kBoxWidth / 2, kBoxHeight / 2);
-        for (const Box &candidate : boxes) {
-            if (!candidate.isFolder) {
-                continue;
-            }
-            const QRectF rect(candidate.position, QSizeF(kBoxWidth, kBoxHeight));
-            if (rect.contains(center)) {
-                if (assetDroppedOnFolder) {
-                    assetDroppedOnFolder(box.assetIndex, candidate.folderPath);
-                }
-                return;
-            }
-        }
-        if (assetPositionChanged) {
-            assetPositionChanged(box.assetIndex, box.position.x(), box.position.y());
-        }
+        Q_UNUSED(event);
+        dragItemIndex = -1;
     }
 
     void contextMenuEvent(QContextMenuEvent *event) override {
         if (!contextMenuRequested) {
             return;
         }
-        const int index = boxAt(event->pos());
+        const int index = itemAt(event->pos());
         if (index < 0) {
             contextMenuRequested(-1, QString(), event->globalPos());
             return;
         }
-        const Box &box = boxes[index];
-        if (box.isFolder) {
-            contextMenuRequested(-1, box.folderPath, event->globalPos());
+        const Item &item = items[index];
+        if (item.isFolder) {
+            contextMenuRequested(-1, item.folderPath, event->globalPos());
         } else {
-            contextMenuRequested(box.assetIndex, QString(), event->globalPos());
+            contextMenuRequested(item.assetIndex, QString(), event->globalPos());
         }
     }
 
     void mouseDoubleClickEvent(QMouseEvent *event) override {
-        const int index = boxAt(event->pos());
+        const int index = itemAt(event->pos());
         if (index < 0) {
             return;
         }
-        const Box &box = boxes[index];
-        if (box.isFolder && folderOpened) {
-            folderOpened(box.folderPath);
+        const Item &item = items[index];
+        if (item.isFolder && folderOpened) {
+            folderOpened(item.folderPath);
+        }
+    }
+
+    void dragEnterEvent(QDragEnterEvent *event) override {
+        if (canDrop(event->mimeData())) {
+            event->acceptProposedAction();
+        } else {
+            event->ignore();
+        }
+    }
+
+    void dragMoveEvent(QDragMoveEvent *event) override {
+        if (canDrop(event->mimeData())) {
+            event->acceptProposedAction();
+        } else {
+            event->ignore();
+        }
+    }
+
+    void dropEvent(QDropEvent *event) override {
+        const QMimeData *mimeData = event->mimeData();
+        if (!mimeData || !canDrop(mimeData)) {
+            event->ignore();
+            return;
+        }
+        QString folder;
+        const int index = itemAt(event->position().toPoint());
+        if (index >= 0 && items[index].isFolder) {
+            folder = items[index].folderPath;
+        }
+        event->acceptProposedAction();
+        if (mimeData->hasFormat(QString::fromLatin1(kAssetRefMimeType))) {
+            if (assetRefDropped) {
+                assetRefDropped(mimeData->data(QString::fromLatin1(kAssetRefMimeType)), folder);
+            }
+            return;
+        }
+        if (filesDropped) {
+            filesDropped(extractDropFilePaths(mimeData), folder);
         }
     }
 
   private:
-    static constexpr double kBoxWidth = 132;
-    static constexpr double kBoxHeight = 64;
+    static constexpr int kCellWidth = 108;
+    static constexpr int kCellHeight = 132;
+    static constexpr int kPadding = 8;
+    static constexpr int kIconArea = 76;
+    static constexpr int kNameHeight = 32;
 
-    int boxAt(const QPointF &point) const {
-        for (int i = static_cast<int>(boxes.size()) - 1; i >= 0; --i) {
-            const QRectF rect(boxes[i].position, QSizeF(kBoxWidth, kBoxHeight));
-            if (rect.contains(point)) {
-                return i;
+    static bool canDrop(const QMimeData *mimeData) {
+        return mimeData &&
+               (mimeData->hasFormat(QString::fromLatin1(kAssetRefMimeType)) ||
+                !extractDropFilePaths(mimeData).isEmpty());
+    }
+
+    int columnCount(int widgetWidth) const {
+        return std::max(1, widgetWidth / kCellWidth);
+    }
+
+    QRect cellRect(int index, int columns) const {
+        return QRect((index % columns) * kCellWidth, (index / columns) * kCellHeight, kCellWidth,
+                     kCellHeight);
+    }
+
+    int itemAt(const QPoint &point) const {
+        const int columns = columnCount(width());
+        const int column = point.x() / kCellWidth;
+        const int row = point.y() / kCellHeight;
+        if (column < 0 || column >= columns || row < 0) {
+            return -1;
+        }
+        const int index = row * columns + column;
+        return index < items.size() ? index : -1;
+    }
+
+    void updateGeometryForWidth(int widgetWidth) {
+        const int columns = columnCount(widgetWidth);
+        const int rows = items.isEmpty()
+                             ? 1
+                             : static_cast<int>((items.size() + columns - 1) / columns);
+        setMinimumHeight(std::max(240, rows * kCellHeight + kPadding));
+    }
+
+    // 名前を最大2行で描く。2行目に入り切らない分は省略する。
+    static void drawName(QPainter &painter, const QRect &rect, const QString &name) {
+        const QFontMetrics metrics = painter.fontMetrics();
+        const int lineHeight = metrics.lineSpacing();
+        QString rest = name;
+        for (int line = 0; line < 2 && !rest.isEmpty(); ++line) {
+            const QRect lineRect(rect.x(), rect.y() + line * lineHeight, rect.width(), lineHeight);
+            if (metrics.horizontalAdvance(rest) <= rect.width()) {
+                painter.drawText(lineRect, Qt::AlignHCenter | Qt::AlignTop, rest);
+                return;
             }
+            if (line == 1) {
+                painter.drawText(lineRect, Qt::AlignHCenter | Qt::AlignTop,
+                                 metrics.elidedText(rest, Qt::ElideRight, rect.width()));
+                return;
+            }
+            int fit = rest.size();
+            while (fit > 0 && metrics.horizontalAdvance(rest.left(fit)) > rect.width()) {
+                --fit;
+            }
+            painter.drawText(lineRect, Qt::AlignHCenter | Qt::AlignTop, rest.left(fit));
+            rest = rest.mid(fit);
         }
-        return -1;
     }
 
-    void resizeToContent() {
-        double maxX = 320;
-        double maxY = 240;
-        for (const Box &box : boxes) {
-            maxX = std::max(maxX, box.position.x() + kBoxWidth + 16);
-            maxY = std::max(maxY, box.position.y() + kBoxHeight + 16);
-        }
-        setMinimumSize(static_cast<int>(maxX), static_cast<int>(maxY));
-        resize(static_cast<int>(maxX), static_cast<int>(maxY));
-    }
-
-    QVector<Box> boxes;
+    QVector<Item> items;
     int selectedAssetIndex = -1;
-    int dragBoxIndex = -1;
-    bool dragging = false;
-    QPointF dragOffset;
+    int dragItemIndex = -1;
     QPointF dragStart;
-    QPointF dragStartBoxPosition;
 };
 
 AssetsPanel::AssetsPanel(WindowGState &windowState, QWidget *parent)
@@ -481,42 +540,40 @@ AssetsPanel::AssetsPanel(WindowGState &windowState, QWidget *parent)
     }
     viewStack->addWidget(tree);
 
-    canvas = new AssetCanvasWidget(this);
-    canvasScroll = new QScrollArea(this);
-    canvasScroll->setWidget(canvas);
-    canvasScroll->setWidgetResizable(false);
-    canvasScroll->setAcceptDrops(true);
-    viewStack->addWidget(canvasScroll);
+    grid = new AssetIconGridWidget(this);
+    gridScroll = new QScrollArea(this);
+    gridScroll->setWidget(grid);
+    gridScroll->setWidgetResizable(true);
+    gridScroll->setAcceptDrops(true);
+    viewStack->addWidget(gridScroll);
     mainLayout->addWidget(viewStack, 1);
 
-    canvas->assetSelected = [this](int assetIndex) {
-        canvasSelectedIndex = assetIndex;
+    grid->assetSelected = [this](int assetIndex) {
+        gridSelectedIndex = assetIndex;
         updateButtonStates();
     };
-    canvas->assetPositionChanged = [this](int assetIndex, double x, double y) {
-        if (assetIndex < 0 || assetIndex >= entries.size()) {
-            return;
-        }
-        this->state->requests().setAssetPosition(entries[assetIndex].id, x, y);
-    };
-    canvas->assetDroppedOnFolder = [this](int assetIndex, const QString &folder) {
-        if (assetIndex < 0 || assetIndex >= entries.size()) {
-            return;
-        }
-        this->state->requests().moveAsset(entries[assetIndex].id, folder);
-    };
-    canvas->folderOpened = [this](const QString &folder) { navigateTo(folder); };
-    canvas->contextMenuRequested = [this](int assetIndex, const QString &folder,
-                                          const QPoint &globalPos) {
+    grid->folderOpened = [this](const QString &folder) { navigateTo(folder); };
+    grid->contextMenuRequested = [this](int assetIndex, const QString &folder,
+                                        const QPoint &globalPos) {
         showContextMenu(assetIndex, folder, globalPos);
     };
-    canvas->dragOutViewport = canvasScroll->viewport();
-    canvas->assetRefForIndex =
+    grid->assetRefForIndex =
         [this](int assetIndex) -> std::optional<std::array<uint8_t, 16>> {
         if (assetIndex < 0 || assetIndex >= entries.size()) {
             return std::nullopt;
         }
         return entries[assetIndex].id;
+    };
+    grid->assetRefDropped = [this](const QByteArray &payload, const QString &folder) {
+        if (payload.size() != 16) {
+            return;
+        }
+        std::array<uint8_t, 16> id{};
+        std::copy(payload.begin(), payload.end(), id.begin());
+        this->state->requests().moveAsset(id, folder.isEmpty() ? currentFolder : folder);
+    };
+    grid->filesDropped = [this](const QStringList &paths, const QString &folder) {
+        registerDroppedFiles(paths, folder.isEmpty() ? currentFolder : folder);
     };
 
     emptyHintLabel = new QLabel(tr("Drop files here to register them as assets"), this);
@@ -545,8 +602,8 @@ void AssetsPanel::setCurrentFolder(const QString &folder) {
     currentFolder = folder;
     folderLabel->setText(folder.isEmpty() ? QStringLiteral("assets/")
                                           : QStringLiteral("assets/") + folder + QStringLiteral("/"));
-    canvasSelectedIndex = -1;
-    rebuildCanvas();
+    gridSelectedIndex = -1;
+    rebuildGrid();
     updateButtonStates();
 }
 
@@ -575,7 +632,7 @@ void AssetsPanel::applyNavEffect(const QString &kind) {
     } else if (kind == QStringLiteral("up")) {
         navigateTo(parentFolderOf(currentFolder));
     } else if (kind == QStringLiteral("toggle_view")) {
-        onViewToggled(viewStack->currentWidget() != canvasScroll);
+        onViewToggled(viewStack->currentWidget() != gridScroll);
         refreshNavIcons();
     } else {
         qWarning() << "AssetsPanel: unknown navigation effect" << kind;
@@ -618,7 +675,7 @@ void AssetsPanel::reload() {
                              : QStringLiteral("assets/") + currentFolder + QStringLiteral("/"));
     emptyHintLabel->setVisible(entries.isEmpty());
     rebuildTree();
-    rebuildCanvas();
+    rebuildGrid();
     updateButtonStates();
     consumeSearchResult();
     consumeTreeNotices();
@@ -689,43 +746,145 @@ void AssetsPanel::rebuildTree() {
     }
 }
 
-void AssetsPanel::rebuildCanvas() {
-    QVector<AssetCanvasWidget::Box> boxes;
-    int autoIndex = 0;
-    auto autoPosition = [&autoIndex]() {
-        const QPointF position(16 + (autoIndex % 4) * 148, 16 + (autoIndex / 4) * 80);
-        ++autoIndex;
-        return position;
+namespace {
+
+// アイコン表示のアイコン辺（論理ピクセル）。
+constexpr int kGridIconSize = 64;
+
+enum class AssetIconKind { Folder, Image, Video, Audio, Template, File };
+
+AssetIconKind iconKindForName(const QString &name) {
+    const QString lower = name.toLower();
+    if (lower.endsWith(QStringLiteral(".esotemplate"))) {
+        return AssetIconKind::Template;
+    }
+    const QString suffix = QFileInfo(lower).suffix();
+    static const QStringList imageSuffixes = {QStringLiteral("png"), QStringLiteral("jpg"),
+                                              QStringLiteral("jpeg"), QStringLiteral("gif"),
+                                              QStringLiteral("webp"), QStringLiteral("bmp")};
+    static const QStringList videoSuffixes = {QStringLiteral("mp4"), QStringLiteral("mov"),
+                                              QStringLiteral("mkv"), QStringLiteral("webm"),
+                                              QStringLiteral("avi"), QStringLiteral("m4v")};
+    static const QStringList audioSuffixes = {QStringLiteral("mp3"), QStringLiteral("wav"),
+                                              QStringLiteral("flac"), QStringLiteral("ogg"),
+                                              QStringLiteral("m4a"), QStringLiteral("aac")};
+    if (imageSuffixes.contains(suffix)) {
+        return AssetIconKind::Image;
+    }
+    if (videoSuffixes.contains(suffix)) {
+        return AssetIconKind::Video;
+    }
+    if (audioSuffixes.contains(suffix)) {
+        return AssetIconKind::Audio;
+    }
+    return AssetIconKind::File;
+}
+
+QString customIconPath(AssetIconKind kind) {
+    switch (kind) {
+    case AssetIconKind::Folder:
+        return QStringLiteral(":/icons/lucide/folder.svg");
+    case AssetIconKind::Image:
+        return QStringLiteral(":/icons/lucide/image.svg");
+    case AssetIconKind::Video:
+        return QStringLiteral(":/icons/lucide/film.svg");
+    case AssetIconKind::Audio:
+        return QStringLiteral(":/icons/lucide/music.svg");
+    case AssetIconKind::Template:
+        return QStringLiteral(":/icons/lucide/layout-template.svg");
+    case AssetIconKind::File:
+        return QStringLiteral(":/icons/lucide/file.svg");
+    }
+    return QStringLiteral(":/icons/lucide/file.svg");
+}
+
+// 画像・GIF のサムネイル。読めなければ null。
+QPixmap imageThumbnail(const QString &path) {
+    QImageReader reader(path);
+    reader.setAutoTransform(true);
+    const QSize original = reader.size();
+    if (original.isValid()) {
+        reader.setScaledSize(original.scaled(kGridIconSize, kGridIconSize, Qt::KeepAspectRatio));
+    }
+    const QImage image = reader.read();
+    if (image.isNull()) {
+        return QPixmap();
+    }
+    return QPixmap::fromImage(image.scaled(kGridIconSize, kGridIconSize, Qt::KeepAspectRatio,
+                                           Qt::SmoothTransformation));
+}
+
+} // namespace
+
+void AssetsPanel::rebuildGrid() {
+    // アイコン源は設定で切り替える。custom は同梱アイコン＋サムネイル、
+    // native はフォルダ／種別アイコンを OS から取る（サムネイルは共通）。
+    bool nativeIcons = false;
+    if (auto source =
+            SettingsFiles::getValue(state, QStringLiteral("std:assets.native_icon_source"));
+        !source.isError()) {
+        nativeIcons = source.unwrap().asEnum().value_or("custom") == "native";
+    }
+    QFileIconProvider iconProvider;
+
+    auto kindIcon = [&](AssetIconKind kind, const QString &path) {
+        if (nativeIcons) {
+            const QIcon icon = kind == AssetIconKind::Folder
+                                   ? iconProvider.icon(QFileIconProvider::Folder)
+                                   : iconProvider.icon(QFileInfo(path));
+            if (!icon.isNull()) {
+                return icon.pixmap(kGridIconSize, kGridIconSize);
+            }
+        }
+        return tintedIcon(customIconPath(kind), palette())
+            .pixmap(kGridIconSize, kGridIconSize);
     };
+
+    QVector<AssetIconGridWidget::Item> items;
     for (const QString &folder : folders) {
         if (parentFolderOf(folder) != currentFolder) {
             continue;
         }
-        AssetCanvasWidget::Box box;
-        box.isFolder = true;
-        box.label = folderLeafName(folder);
-        box.folderPath = folder;
-        box.position = autoPosition();
-        boxes.append(box);
+        AssetIconGridWidget::Item item;
+        item.isFolder = true;
+        item.label = folderLeafName(folder);
+        item.folderPath = folder;
+        item.icon = kindIcon(AssetIconKind::Folder, QString());
+        items.append(item);
     }
     for (int index = 0; index < entries.size(); ++index) {
         const AssetEntry &entry = entries[index];
         if (entry.folder != currentFolder) {
             continue;
         }
-        AssetCanvasWidget::Box box;
-        box.label = entry.name;
-        box.folderPath = entry.folder;
-        box.assetIndex = index;
-        box.missing = entry.availability == 2;
-        if (entry.position.has_value()) {
-            box.position = QPointF(entry.position->first, entry.position->second);
-        } else {
-            box.position = autoPosition();
+        AssetIconGridWidget::Item item;
+        item.label = entry.name;
+        item.folderPath = entry.folder;
+        item.assetIndex = index;
+        item.missing = entry.availability == 2;
+        const AssetIconKind kind = iconKindForName(entry.name);
+        // サムネイルはローカルで読める実ファイルだけ。欠落や
+        // サーバー側にしか無い素材は種別アイコンへ落とす。
+        QPixmap thumbnail;
+        if (!item.missing && (kind == AssetIconKind::Image || kind == AssetIconKind::Video)) {
+            const QString cacheKey =
+                entry.path + QLatin1Char('|') +
+                QString::number(entry.fingerprintSize.value_or(0));
+            const auto cached = thumbnailCache.find(cacheKey);
+            if (cached != thumbnailCache.end()) {
+                thumbnail = cached.value();
+            } else {
+                thumbnail = kind == AssetIconKind::Image
+                                ? imageThumbnail(entry.path)
+                                : QPixmap::fromImage(
+                                      Assets::videoThumbnail(entry.path, kGridIconSize));
+                thumbnailCache.insert(cacheKey, thumbnail);
+            }
         }
-        boxes.append(box);
+        item.icon = thumbnail.isNull() ? kindIcon(kind, entry.path) : thumbnail;
+        items.append(item);
     }
-    canvas->setBoxes(boxes, canvasSelectedIndex);
+    grid->setItems(items, gridSelectedIndex);
 }
 
 void AssetsPanel::dragEnterEvent(QDragEnterEvent *event) {
@@ -903,7 +1062,7 @@ void AssetsPanel::followFolderRelocation(const QString &oldFolder, const QString
 }
 
 QString AssetsPanel::targetFolder() const {
-    if (viewStack->currentWidget() == canvasScroll) {
+    if (viewStack->currentWidget() == gridScroll) {
         return currentFolder;
     }
     QTreeWidgetItem *item = tree->currentItem();
@@ -965,14 +1124,14 @@ void AssetsPanel::buildNavBar() {
 }
 
 void AssetsPanel::refreshNavIcons() {
-    const bool canvasView = viewStack && viewStack->currentWidget() == canvasScroll;
+    const bool gridView = viewStack && viewStack->currentWidget() == gridScroll;
     const QMap<QString, QString> iconPaths = {
         {QStringLiteral("std:assets_back"), QStringLiteral(":/icons/lucide/chevron-left.svg")},
         {QStringLiteral("std:assets_forward"),
          QStringLiteral(":/icons/lucide/chevron-right.svg")},
         {QStringLiteral("std:assets_up"), QStringLiteral(":/icons/lucide/chevron-up.svg")},
         {QStringLiteral("std:assets_toggle_view"),
-         canvasView ? QStringLiteral(":/icons/lucide/list.svg")
+         gridView ? QStringLiteral(":/icons/lucide/list.svg")
                     : QStringLiteral(":/icons/lucide/layout-grid.svg")},
     };
     for (auto it = navButtons.begin(); it != navButtons.end(); ++it) {
@@ -989,6 +1148,7 @@ void AssetsPanel::changeEvent(QEvent *event) {
     QWidget::changeEvent(event);
     if (event->type() == QEvent::PaletteChange) {
         refreshNavIcons();
+        rebuildGrid();
     }
 }
 
@@ -1000,11 +1160,11 @@ void AssetsPanel::onNewFolderIn(const QString &parent) {
     runContextAction(QStringLiteral("std:asset_folder_new"), -1, parent);
 }
 
-void AssetsPanel::onViewToggled(bool canvasView) {
-    viewStack->setCurrentWidget(canvasView ? static_cast<QWidget *>(canvasScroll)
+void AssetsPanel::onViewToggled(bool gridView) {
+    viewStack->setCurrentWidget(gridView ? static_cast<QWidget *>(gridScroll)
                                            : static_cast<QWidget *>(tree));
-    if (canvasView) {
-        rebuildCanvas();
+    if (gridView) {
+        rebuildGrid();
     }
     updateButtonStates();
 }

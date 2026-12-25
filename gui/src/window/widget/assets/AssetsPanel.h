@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QMap>
+#include <QPixmap>
 #include <QPoint>
 #include <QStringList>
 #include <QVector>
@@ -28,7 +29,7 @@ struct HostEffect;
 
 namespace esotereel::window {
 
-class AssetCanvasWidget;
+class AssetIconGridWidget;
 struct WindowGState;
 
 // Assets パネルからタイムラインへのドラッグで使う MIME 型。
@@ -41,14 +42,14 @@ inline constexpr char kAssetFolderMimeType[] = "application/x-esotereel-asset-fo
 
 // サーバーから同期されたアセットフォルダツリーを表示するドックパネル。
 // 実ディレクトリはサーバー機のプロジェクトフォルダ直下 assets/ にあり、
-// このパネルは同期されたツリー（フォルダ所属・2D座標）を見るだけ。
-// 変更（フォルダ作成・改名・移動・削除、アセット移動・座標変更・
-// 再スキャン）は要求として送り、結果は次の同期で反映される。
+// このパネルは同期されたツリー（フォルダ所属）を見るだけ。
+// 変更（フォルダ作成・改名・移動・削除、アセット移動・再スキャン）は
+// 要求として送り、結果は次の同期で反映される。
 //
-// 表示はツリーと、デスクトップみたいな2Dビュー（自由配置＋スクロール）
-// の切り替え。2Dビューの座標はプロジェクト保存で全クライアント共有。
-// アセット／フォルダへの操作は右クリックメニューに集約し、ボタンは
-// 新規フォルダと表示切り替えだけ残す。
+// 表示はツリーと、ファイルマネージャ風のアイコン表示（グリッド＋
+// スクロール）の切り替え。旧2D自由配置の座標データは保存側に残るが
+// 表示には使わない。アセット／フォルダへの操作は右クリックメニューに
+// 集約し、ボタンは新規フォルダと表示切り替えだけ残す。
 class AssetsPanel : public QWidget {
     Q_OBJECT
 
@@ -71,13 +72,13 @@ class AssetsPanel : public QWidget {
 
   private:
     void rebuildTree();
-    void rebuildCanvas();
+    void rebuildGrid();
     void updateButtonStates();
     // ナビゲーションバー（assets_nav 配置のアクションから作る）。
     void buildNavBar();
     void refreshNavIcons();
     // ドロップ／新規フォルダの対象フォルダ。選択中のフォルダ、
-    // 選択中アセットの所属、2Dビューの現在フォルダの順で決める。
+    // 選択中アセットの所属、アイコン表示の現在フォルダの順で決める。
     QString targetFolder() const;
     void setCurrentFolder(const QString &folder);
     // フォルダ移動（履歴に積む）。戻る・進む・上へは applyNavEffect。
@@ -91,7 +92,7 @@ class AssetsPanel : public QWidget {
 
     void onNewFolderClicked();
     void onNewFolderIn(const QString &parent);
-    void onViewToggled(bool canvasView);
+    void onViewToggled(bool gridView);
     // 右クリックメニュー。対象に応じて項目を出し分ける。
     // assetIndex >= 0 ならアセット、folder が空でなければフォルダ、
     // どちらでもなければ空き領域のメニュー。
@@ -121,18 +122,20 @@ class AssetsPanel : public QWidget {
     ClientState *state;
     QVector<AssetEntry> entries;
     QStringList folders;
-    // 2Dビューで開いているフォルダ（相対パス、ルートは空）。
+    // アイコン表示で開いているフォルダ（相対パス、ルートは空）。
     QString currentFolder;
     // フォルダ移動の履歴（GUI ローカル状態、プロジェクト同期しない）。
     QStringList backStack;
     QStringList forwardStack;
-    // 2Dビューで選択中のアセット（entries の添字、無ければ -1）。
-    int canvasSelectedIndex = -1;
+    // アイコン表示で選択中のアセット（entries の添字、無ければ -1）。
+    int gridSelectedIndex = -1;
+    // サムネイルのキャッシュ（パス＋サイズ → 画像。null は取得失敗）。
+    QMap<QString, QPixmap> thumbnailCache;
 
     QStackedWidget *viewStack = nullptr;
     QTreeWidget *tree;
-    QScrollArea *canvasScroll;
-    AssetCanvasWidget *canvas;
+    QScrollArea *gridScroll;
+    AssetIconGridWidget *grid;
     QLabel *folderLabel;
     QLabel *emptyHintLabel;
     QPushButton *newFolderButton;
