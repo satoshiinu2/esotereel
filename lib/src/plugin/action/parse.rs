@@ -59,6 +59,8 @@ pub(super) enum PlacementRaw {
     Table {
         where_: String,
         when: Option<String>,
+        menu: Option<String>,
+        group: Option<String>,
     },
 }
 
@@ -83,12 +85,27 @@ impl<'de> serde::Deserialize<'de> for PlacementRaw {
                     Some(_) => return Err(D::Error::custom("placement `when` must be a string")),
                     None => None,
                 };
+                let menu = match table.remove("menu") {
+                    Some(toml::Value::String(text)) => Some(text),
+                    Some(_) => return Err(D::Error::custom("placement `menu` must be a string")),
+                    None => None,
+                };
+                let group = match table.remove("group") {
+                    Some(toml::Value::String(text)) => Some(text),
+                    Some(_) => return Err(D::Error::custom("placement `group` must be a string")),
+                    None => None,
+                };
                 if let Some(key) = table.keys().next() {
                     return Err(D::Error::custom(format!(
-                        "unknown placement key `{key}`: expected `where` or `when`"
+                        "unknown placement key `{key}`: expected `where`, `when`, `menu` or `group`"
                     )));
                 }
-                Ok(PlacementRaw::Table { where_, when })
+                Ok(PlacementRaw::Table {
+                    where_,
+                    when,
+                    menu,
+                    group,
+                })
             }
             _ => Err(D::Error::custom(
                 "placement must be a string or a `{ where, when }` table",

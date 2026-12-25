@@ -5,7 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use esotereel_gui_lib::{
     EsotereelError, TimelineId,
-    actions::{ActionInfo, GuiHostEffect},
+    actions::{ActionDiagnostic, ActionInfo, GuiHostEffect, MenuInfo},
     settings::Layer,
 };
 
@@ -31,6 +31,55 @@ pub struct FfiActionInfo {
     pub default_key: FfiOwnedString,
     /// 現在のキー割り当て。未割り当てなら空文字列。
     pub key: FfiOwnedString,
+    pub default_label: FfiOwnedString,
+    pub default_category: FfiOwnedString,
+    pub default_icon: FfiOwnedString,
+    /// 上書き中フィールドのカンマ区切り。
+    pub overridden_fields: FfiOwnedString,
+    /// 実効 placements のカンマ区切り（`menu:file` 形式含む）。
+    pub placement_entries: FfiOwnedString,
+    pub default_placement_entries: FfiOwnedString,
+    pub menu_group: FfiOwnedString,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct FfiMenuInfo {
+    pub id: FfiOwnedString,
+    pub label: FfiOwnedString,
+    pub parent: FfiOwnedString,
+}
+
+impl From<&MenuInfo> for FfiMenuInfo {
+    fn from(info: &MenuInfo) -> Self {
+        Self {
+            id: FfiOwnedString::from_string(info.id.clone()),
+            label: FfiOwnedString::from_string(info.label.clone()),
+            parent: FfiOwnedString::from_string(info.parent.clone()),
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct FfiActionDiagnostic {
+    pub id: FfiOwnedString,
+    pub label: FfiOwnedString,
+    /// 表示される配置のカンマ区切り。
+    pub visible_in: FfiOwnedString,
+    /// 理由の改行区切り。
+    pub reasons: FfiOwnedString,
+}
+
+impl From<&ActionDiagnostic> for FfiActionDiagnostic {
+    fn from(info: &ActionDiagnostic) -> Self {
+        Self {
+            id: FfiOwnedString::from_string(info.id.clone()),
+            label: FfiOwnedString::from_string(info.label.clone()),
+            visible_in: FfiOwnedString::from_string(info.visible_in.join(",")),
+            reasons: FfiOwnedString::from_string(info.reasons.join("\n")),
+        }
+    }
 }
 
 impl From<&ActionInfo> for FfiActionInfo {
@@ -45,6 +94,15 @@ impl From<&ActionInfo> for FfiActionInfo {
             category: FfiOwnedString::from_string(info.category.clone()),
             default_key: FfiOwnedString::from_string(info.default_key.clone()),
             key: FfiOwnedString::from_string(info.key.clone()),
+            default_label: FfiOwnedString::from_string(info.default_label.clone()),
+            default_category: FfiOwnedString::from_string(info.default_category.clone()),
+            default_icon: FfiOwnedString::from_string(info.default_icon.clone()),
+            overridden_fields: FfiOwnedString::from_string(info.overridden_fields.join(",")),
+            placement_entries: FfiOwnedString::from_string(info.placement_entries.join(",")),
+            default_placement_entries: FfiOwnedString::from_string(
+                info.default_placement_entries.join(","),
+            ),
+            menu_group: FfiOwnedString::from_string(info.menu_group.clone()),
         }
     }
 }
@@ -68,6 +126,7 @@ pub enum FfiHostEffectKind {
     OpenPanel = 2,
     AddClipFromFile = 3,
     AssetPanelNav = 4,
+    HostCommand = 5,
 }
 
 #[repr(C)]
@@ -125,6 +184,14 @@ impl From<&GuiHostEffect> for FfiHostEffect {
                 kind: FfiHostEffectKind::AssetPanelNav,
                 value: 0.0,
                 id: FfiOwnedString::from_string(kind.clone()),
+                timeline_id: 0,
+                layer_id: 0,
+                position: 0,
+            },
+            GuiHostEffect::HostCommand(command) => Self {
+                kind: FfiHostEffectKind::HostCommand,
+                value: 0.0,
+                id: FfiOwnedString::from_string(command.clone()),
                 timeline_id: 0,
                 layer_id: 0,
                 position: 0,
@@ -564,5 +631,151 @@ pub unsafe extern "C" fn actions_reset_keybinding(
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, layer, action_id))) {
         Ok(r) => FfiResultVoid::from_result(r),
         Err(panic) => FfiResultVoid::err_panic(panic),
+    }
+}
+
+fn string_views(tags: *const FfiStringView, tags_len: usize) -> anyhow::Result<Vec<String>> {
+    let views: &[FfiStringView] = if tags.is_null() || tags_len == 0 {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(tags, tags_len) }
+    };
+    views
+        .iter()
+        .map(|view| view.as_str().map(str::to_string))
+        .collect()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn actions_menus(
+    ptr_state: *const ClientStateHandle,
+) -> FfiResult<FfiArray<FfiMenuInfo>> {
+    fn inner(
+        ptr_state: *const ClientStateHandle,
+    ) -> anyhow::Result<FfiArray<FfiMenuInfo>> {
+        let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
+        Ok(FfiArray::from_vec(
+            state.actions_menus()?.iter().map(FfiMenuInfo::from).collect(),
+        ))
+    }
+    match catch_unwind(AssertUnwindSafe(|| inner(ptr_state))) {
+        Ok(Ok(v)) => FfiResult::ok(v),
+        Ok(Err(e)) => FfiResult::err(e),
+        Err(panic) => FfiResult::err_panic(panic),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn actions_list_menu(
+    ptr_state: *const ClientStateHandle,
+    menu_id: FfiStringView,
+    tags: *const FfiStringView,
+    tags_len: usize,
+) -> FfiResult<FfiArray<FfiActionInfo>> {
+    fn inner(
+        ptr_state: *const ClientStateHandle,
+        menu_id: FfiStringView,
+        tags: *const FfiStringView,
+        tags_len: usize,
+    ) -> anyhow::Result<FfiArray<FfiActionInfo>> {
+        let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
+        let tags = string_views(tags, tags_len)?;
+        Ok(FfiArray::from_vec(
+            state
+                .actions_for_menu(menu_id.as_str()?, &tags)?
+                .iter()
+                .map(FfiActionInfo::from)
+                .collect(),
+        ))
+    }
+    match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, menu_id, tags, tags_len))) {
+        Ok(Ok(v)) => FfiResult::ok(v),
+        Ok(Err(e)) => FfiResult::err(e),
+        Err(panic) => FfiResult::err_panic(panic),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn actions_set_override(
+    ptr_state: *const ClientStateHandle,
+    layer: u8,
+    action_id: FfiStringView,
+    field: FfiStringView,
+    value: FfiStringView,
+) -> FfiResultVoid {
+    fn inner(
+        ptr_state: *const ClientStateHandle,
+        layer: u8,
+        action_id: FfiStringView,
+        field: FfiStringView,
+        value: FfiStringView,
+    ) -> anyhow::Result<()> {
+        ClientStateHandle::checked_from_ptr(ptr_state)?.actions_set_override(
+            Layer::from_index(layer)?,
+            action_id.as_str()?,
+            field.as_str()?,
+            value.as_str()?,
+        )
+    }
+    match catch_unwind(AssertUnwindSafe(|| {
+        inner(ptr_state, layer, action_id, field, value)
+    })) {
+        Ok(r) => FfiResultVoid::from_result(r),
+        Err(panic) => FfiResultVoid::err_panic(panic),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn actions_reset_override(
+    ptr_state: *const ClientStateHandle,
+    layer: u8,
+    action_id: FfiStringView,
+    field: FfiStringView,
+) -> FfiResultVoid {
+    fn inner(
+        ptr_state: *const ClientStateHandle,
+        layer: u8,
+        action_id: FfiStringView,
+        field: FfiStringView,
+    ) -> anyhow::Result<()> {
+        ClientStateHandle::checked_from_ptr(ptr_state)?.actions_reset_override(
+            Layer::from_index(layer)?,
+            action_id.as_str()?,
+            field.as_str()?,
+        )
+    }
+    match catch_unwind(AssertUnwindSafe(|| {
+        inner(ptr_state, layer, action_id, field)
+    })) {
+        Ok(r) => FfiResultVoid::from_result(r),
+        Err(panic) => FfiResultVoid::err_panic(panic),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn actions_diagnostics(
+    ptr_state: *const ClientStateHandle,
+    tags: *const FfiStringView,
+    tags_len: usize,
+) -> FfiResult<FfiArray<FfiActionDiagnostic>> {
+    fn inner(
+        ptr_state: *const ClientStateHandle,
+        tags: *const FfiStringView,
+        tags_len: usize,
+    ) -> anyhow::Result<FfiArray<FfiActionDiagnostic>> {
+        let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
+        let tags = string_views(tags, tags_len)?;
+        Ok(FfiArray::from_vec(
+            state
+                .actions_diagnostics(&tags)?
+                .iter()
+                .map(FfiActionDiagnostic::from)
+                .collect(),
+        ))
+    }
+    match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, tags, tags_len))) {
+        Ok(Ok(v)) => FfiResult::ok(v),
+        Ok(Err(e)) => FfiResult::err(e),
+        Err(panic) => FfiResult::err_panic(panic),
     }
 }

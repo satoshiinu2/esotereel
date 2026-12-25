@@ -40,7 +40,7 @@ pub struct ActionInvocation {
     /// テンプレート保存で素材を含めるかどうか（GUI が選択）。
     pub include_assets: Option<bool>,
     /// 呼び出し経路。`toolbar` / `context_menu` / `keybinding` /
-    /// `drop` / `script`（`ctx.actions` 経由）。スクリプトからは
+    /// `menu` / `drop` / `script`（`ctx.actions` 経由）。スクリプトからは
     /// `ctx.trigger` で読めます。未設定は空文字列です。
     pub trigger: String,
 }
@@ -60,6 +60,10 @@ pub enum HostEffect {
     /// アセットパネルの表示移動（戻る・進む・上へ・表示切替）。
     /// 履歴は GUI ローカル状態なので、適用は GUI 側で行います。
     AssetPanelNav(AssetNavKind),
+    /// GUI ローカルのホストコマンド（プロジェクトを開く、設定を開く、
+    /// パネル表示切替、レイアウト リセット、新規ウィンドウ等）。
+    /// コマンド名の解釈は GUI 側で行い、未知の名前は GUI が警告します。
+    HostCommand(String),
 }
 
 /// アセットパネルの表示移動の種別です。
@@ -561,6 +565,17 @@ pub(super) fn register_action_api(engine: &mut rhai::Engine) {
                 Box::<rhai::EvalAltResult>::from(format!("invalid asset navigation `{kind}`: {e}"))
             })?;
             ctx.push_effect(HostEffect::AssetPanelNav(kind))
+        },
+    );
+    engine.register_fn(
+        "host_command",
+        |ctx: &mut PluginActionContext, command: &str| {
+            if command.trim().is_empty() {
+                return Err(Box::<rhai::EvalAltResult>::from(
+                    "host command must not be empty",
+                ));
+            }
+            ctx.push_effect(HostEffect::HostCommand(command.to_string()))
         },
     );
     engine.register_fn(

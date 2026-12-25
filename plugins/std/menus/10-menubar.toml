@@ -1,0 +1,22 @@
+# トップレベルメニューは固定で、std が定義します。プラグインは
+# 既存メニューへの項目追加と、file/<plugin-id>/... 形式の
+# サブメニュー作成ができます。
+[[menus]]
+id = "file"
+label = "File"
+
+[[menus]]
+id = "edit"
+label = "Edit"
+
+[[menus]]
+id = "view"
+label = "View"
+
+[[menus]]
+id = "window"
+label = "Window"
+
+[[menus]]
+id = "help"
+label = "Help"

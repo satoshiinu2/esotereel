@@ -61,6 +61,9 @@ pub const ACTIONS_LAYOUT_ASSETS_CONTEXT: NamespacedID =
 pub const ACTIONS_LAYOUT_ASSETS_NAV: NamespacedID =
     namespaced_id!(CORE_NAMESPACE, "actions.layout.assets_nav");
 
+pub const ACTIONS_LAYOUT_MENU: NamespacedID =
+    namespaced_id!(CORE_NAMESPACE, "actions.layout.menu");
+
 /// 宣言済みの全組み込みキーを返します。
 pub fn declared_keys() -> Vec<SettingKeyInfo> {
     vec![
@@ -304,6 +307,17 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             default_value: None,
             category: vec!["Actions".to_string()],
             label: "Action layout (assets_nav)".to_string(),
+            prebootstraped: false,
+        },
+        SettingKeyInfo {
+            key: ACTIONS_LAYOUT_MENU,
+            scope: SettingScope::Overridable,
+            kind: FieldTypeKind::Array {
+                item_kind: Box::new(FieldTypeKind::String),
+            },
+            default_value: None,
+            category: vec!["Actions".to_string()],
+            label: "Action layout (menu)".to_string(),
             prebootstraped: false,
         },
     ]

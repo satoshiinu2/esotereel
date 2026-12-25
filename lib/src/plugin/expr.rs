@@ -13,6 +13,19 @@ pub enum Node<A: ParseableAtom> {
 }
 
 impl<A: ParseableAtom> Node<A> {
+    /// 式に現れる原子を出現順に集めます（診断表示用）。
+    pub fn atoms(&self) -> Vec<A> {
+        match self {
+            Node::Atom(atom) => vec![atom.clone()],
+            Node::Not(inner) => inner.atoms(),
+            Node::And(left, right) | Node::Or(left, right) => {
+                let mut atoms = left.atoms();
+                atoms.extend(right.atoms());
+                atoms
+            }
+        }
+    }
+
     pub(crate) fn evaluate(&self, facts: &A::Facts) -> Option<Vec<A>> {
         match self {
             Node::Atom(atom) => atom.matches(facts).then(|| vec![atom.clone()]),

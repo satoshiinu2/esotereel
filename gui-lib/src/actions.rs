@@ -16,8 +16,9 @@ use esotereel_lib::{
     plugin::{
         NamespacedID, PluginLoader, PluginPermission,
         action::{
-            ActionPlacement, ActionRegistry, ActionSpec, ActionStore, ActionType, PanelSpec,
-            PlacementRule, VariantArray, normalize_key_binding,
+            ActionPlacement, ActionRegistry, ActionSpec, ActionStore, ActionType, MenuSpec,
+            PanelSpec, PlacementRule, VariantArray, normalize_category, normalize_key_binding,
+            normalize_menu_id,
         },
         property::value::FieldValue,
         script::{
@@ -70,6 +71,38 @@ pub struct ActionInfo {
     pub default_key: String,
     /// 現在のキー割り当て。未割り当てなら空文字列。
     pub key: String,
+    /// 定義側デフォルト（編集 UI の差分表示用）。
+    pub default_label: String,
+    pub default_category: String,
+    pub default_icon: String,
+    /// 上書きされているフィールド名（key / placements / category /
+    /// label / icon）。
+    pub overridden_fields: Vec<String>,
+    /// 実効 placements の編集用表現（`timeline_toolbar` /
+    /// `menu:file` 形式。when 式は含みません）。
+    pub placement_entries: Vec<String>,
+    pub default_placement_entries: Vec<String>,
+    /// メニュー一覧取得時に、そのメニューでの区切りグループ。
+    pub menu_group: String,
+}
+
+/// GUI へ返すメニュー階層定義です。
+#[derive(Debug, Clone)]
+pub struct MenuInfo {
+    pub id: String,
+    pub label: String,
+    pub parent: String,
+}
+
+/// 診断表示の1行です。
+#[derive(Debug, Clone)]
+pub struct ActionDiagnostic {
+    pub id: String,
+    pub label: String,
+    /// 現在の文脈で表示される配置（`menu:file` 形式含む）。
+    pub visible_in: Vec<String>,
+    /// 出ていない理由・注意の一覧（空なら問題なし）。
+    pub reasons: Vec<String>,
 }
 
 /// GUI が適用するホスト効果です。
@@ -85,6 +118,7 @@ pub enum GuiHostEffect {
     },
     /// アセットパネルの表示移動（"back" / "forward" / "up" / "toggle_view"）。
     AssetPanelNav(String),
+    HostCommand(String),
 }
 
 const OVERRIDES_KEY: &NamespacedID = &declared::ACTIONS_OVERRIDES;
@@ -136,6 +170,20 @@ fn declares(rules: &[PlacementRule], placement: ActionPlacement) -> bool {
     rules.iter().any(|rule| rule.placement == placement)
 }
 
+/// パッチの一致判定です。メニュー配置はメニュー id まで含めて
+/// 一致とみなします。
+fn same_placement_target(a: &PlacementRule, b: &PlacementRule) -> bool {
+    a.placement == b.placement && a.menu == b.menu
+}
+
+/// placements の編集・診断用表現です（`menu:file` 形式）。
+fn placement_entry(rule: &PlacementRule) -> String {
+    match &rule.menu {
+        Some(menu) => format!("menu:{menu}"),
+        None => AsRef::<str>::as_ref(&rule.placement).to_string(),
+    }
+}
+
 /// 上書き1要素（文字列省略形／`{ where, when }` テーブル形）を検証します。
 fn parse_override_rule(value: &FieldValue) -> anyhow::Result<PlacementRule> {
     match value {
@@ -151,12 +199,27 @@ fn parse_override_rule(value: &FieldValue) -> anyhow::Result<PlacementRule> {
                 Some(_) => anyhow::bail!("placement `when` must be a string"),
                 None => None,
             };
-            if let Some(key) = map.keys().find(|key| *key != "where" && *key != "when") {
-                anyhow::bail!("unknown placement key `{key}`: expected `where` or `when`");
+            let menu = match map.get("menu") {
+                Some(FieldValue::String(text)) => Some(text.as_str()),
+                Some(_) => anyhow::bail!("placement `menu` must be a string"),
+                None => None,
+            };
+            let group = match map.get("group") {
+                Some(FieldValue::String(text)) => Some(text.as_str()),
+                Some(_) => anyhow::bail!("placement `group` must be a string"),
+                None => None,
+            };
+            if let Some(key) = map
+                .keys()
+                .find(|key| !matches!(key.as_str(), "where" | "when" | "menu" | "group"))
+            {
+                anyhow::bail!(
+                    "unknown placement key `{key}`: expected `where`, `when`, `menu` or `group`"
+                );
             }
-            PlacementRule::parse(where_, when)
+            PlacementRule::parse_full(where_, when, menu, group)
         }
-        _ => anyhow::bail!("placement must be a string or a `{{ where, when }}` table"),
+        _ => anyhow::bail!("placement must be a string or a `{{ where, when, menu, group }}` table"),
     }
 }
 
@@ -283,8 +346,15 @@ fn apply_placement_patch(
             let FieldValue::String(text) = item else {
                 anyhow::bail!("placements patch `remove` must be an array of placement names");
             };
-            let placement = parse_placement(text)?;
-            rules.retain(|rule| rule.placement != placement);
+            // `menu:file` 形式ならそのメニューだけ、`menu` なら
+            // メニュー配置全部を外します。
+            if let Some(menu) = text.strip_prefix("menu:") {
+                let menu = normalize_menu_id(menu)?;
+                rules.retain(|rule| rule.menu.as_deref() != Some(menu.as_str()));
+            } else {
+                let placement = parse_placement(text)?;
+                rules.retain(|rule| rule.placement != placement);
+            }
         }
     }
     if let Some(value) = patch.get("set") {
@@ -292,7 +362,7 @@ fn apply_placement_patch(
             anyhow::bail!("placements patch `set` must be an array");
         };
         for rule in parse_override_rules(items)? {
-            rules.retain(|existing| existing.placement != rule.placement);
+            rules.retain(|existing| !same_placement_target(existing, &rule));
             rules.push(rule);
         }
     }
@@ -301,7 +371,7 @@ fn apply_placement_patch(
             anyhow::bail!("placements patch `add` must be an array");
         };
         for rule in parse_override_rules(items)? {
-            if !declares(&rules, rule.placement) {
+            if !rules.iter().any(|existing| same_placement_target(existing, &rule)) {
                 rules.push(rule);
             }
         }
@@ -457,6 +527,33 @@ impl ClientState {
                 .unwrap_or_else(|| spec.category.clone()),
             default_key: spec.default_key.clone().unwrap_or_default(),
             key: keys.get(&spec.id).cloned().unwrap_or_default(),
+            default_label: spec.label.clone(),
+            default_category: spec.category.clone(),
+            default_icon: spec.icon.clone().unwrap_or_default(),
+            overridden_fields: {
+                let mut fields = Vec::new();
+                if let Some(over) = over {
+                    if over.key.is_some() {
+                        fields.push("key".to_string());
+                    }
+                    if over.placements.is_some() {
+                        fields.push("placements".to_string());
+                    }
+                    if over.category.is_some() {
+                        fields.push("category".to_string());
+                    }
+                    if over.label.is_some() {
+                        fields.push("label".to_string());
+                    }
+                    if over.icon.is_some() {
+                        fields.push("icon".to_string());
+                    }
+                }
+                fields
+            },
+            placement_entries: placements.iter().map(placement_entry).collect(),
+            default_placement_entries: spec.placements.iter().map(placement_entry).collect(),
+            menu_group: String::new(),
         }
     }
 
@@ -570,6 +667,56 @@ impl ClientState {
         Ok(store.registry.panels().to_vec())
     }
 
+    /// メニュー階層定義を登録順に返します。
+    pub fn actions_menus(&self) -> anyhow::Result<Vec<MenuInfo>> {
+        let store = self.actions_arc();
+        let store = store.read_or_err()?;
+        Ok(store
+            .registry
+            .menus()
+            .iter()
+            .map(|menu: &MenuSpec| MenuInfo {
+                id: menu.id.clone(),
+                label: menu.label.clone(),
+                parent: menu.parent_id().unwrap_or_default().to_string(),
+            })
+            .collect())
+    }
+
+    /// 指定メニューに入るアクションを登録順に返します。when 条件と
+    /// args 宣言の表示フィルタは文脈メニューと同じ規則です。
+    /// 上書き（完全置換・パッチ）も効きます。
+    pub fn actions_for_menu(
+        &self,
+        menu_id: &str,
+        tags: &[String],
+    ) -> anyhow::Result<Vec<ActionInfo>> {
+        let menu_id = normalize_menu_id(menu_id)?;
+        let tags = placement_tag_set(tags);
+        let store = self.actions_arc();
+        let store = store.read_or_err()?;
+        let keys = self.current_keys(&store.registry)?;
+        let (overrides, _) = self.action_overrides(&store.registry)?;
+        let mut infos = Vec::new();
+        for spec in store.registry.actions() {
+            let rules = effective_placements(spec, &overrides);
+            let Some(rule) = rules.iter().find(|rule| {
+                rule.placement == ActionPlacement::Menu
+                    && rule.menu.as_deref() == Some(menu_id.as_str())
+                    && rule.matches(&tags)
+            }) else {
+                continue;
+            };
+            if !args_available(spec, ActionPlacement::Menu, &tags) {
+                continue;
+            }
+            let mut info = self.action_info(spec, rules, overrides.get(&spec.id), &keys);
+            info.menu_group = rule.group.clone().unwrap_or_default();
+            infos.push(info);
+        }
+        Ok(infos)
+    }
+
     /// 無効化された action / panel と、不正なアクション上書きの
     /// 理由一覧を返します。
     pub fn actions_errors(&self) -> anyhow::Result<Vec<String>> {
@@ -645,6 +792,9 @@ impl ClientState {
                 }
                 HostEffect::AssetPanelNav(kind) => {
                     gui_effects.push(GuiHostEffect::AssetPanelNav(kind.as_str().to_string()));
+                }
+                HostEffect::HostCommand(command) => {
+                    gui_effects.push(GuiHostEffect::HostCommand(command));
                 }
             }
         }
@@ -774,15 +924,199 @@ impl ClientState {
 
     /// 指定層のキー割り当て上書きを1件消します（既定に戻ります）。
     pub fn actions_reset_keybinding(&self, layer: Layer, action_id: &str) -> anyhow::Result<()> {
+        self.actions_reset_override(layer, action_id, "key")
+    }
+
+    /// 指定層でアクション上書きの1フィールドを変更します。
+    /// `field` は key / placements / category / label / icon です。
+    /// placements の値はカンマ区切りの配置名列（`timeline_toolbar` /
+    /// `menu:file` 形式）で、完全置換として保存します（when 式は
+    /// 引き継ぎません。手書き設定のパッチ形式は編集 UI では作りません）。
+    pub fn actions_set_override(
+        &self,
+        layer: Layer,
+        action_id: &str,
+        field: &str,
+        value: &str,
+    ) -> anyhow::Result<()> {
+        let id = NamespacedID::parse(action_id)?;
+        let stored = match field {
+            "key" => {
+                let normalized = if value.trim().is_empty() {
+                    String::new()
+                } else {
+                    normalize_key_binding(value)?
+                };
+                let store = self.actions_arc();
+                let store = store.read_or_err()?;
+                let mut effective = self.keybinding_overrides(&store.registry)?;
+                effective.insert(id.full().to_string(), normalized.clone());
+                store.registry.resolve_keybindings(&effective)?;
+                FieldValue::String(normalized)
+            }
+            "placements" => {
+                let mut items = Vec::new();
+                for entry in value.split(',').map(str::trim).filter(|e| !e.is_empty()) {
+                    if let Some(menu) = entry.strip_prefix("menu:") {
+                        let menu = normalize_menu_id(menu)?;
+                        items.push(FieldValue::Map(BTreeMap::from([
+                            ("where".to_string(), FieldValue::String("menu".to_string())),
+                            ("menu".to_string(), FieldValue::String(menu)),
+                        ])));
+                    } else {
+                        parse_placement(entry)?;
+                        items.push(FieldValue::String(entry.to_string()));
+                    }
+                }
+                // 検証（未知メニュー等は保存前に弾く）。
+                let rules = parse_override_rules(&items)?;
+                let store = self.actions_arc();
+                let store = store.read_or_err()?;
+                for rule in &rules {
+                    if let Some(menu) = &rule.menu {
+                        if !store.registry.has_menu(menu) {
+                            anyhow::bail!("menu `{menu}` does not exist");
+                        }
+                    }
+                }
+                FieldValue::Array(items)
+            }
+            "category" => FieldValue::String(normalize_category(value)?),
+            "label" => {
+                if value.trim().is_empty() {
+                    anyhow::bail!("`label` must not be empty");
+                }
+                FieldValue::String(value.to_string())
+            }
+            "icon" => FieldValue::String(value.to_string()),
+            other => anyhow::bail!(
+                "unknown override field `{other}`: expected key, placements, category, label or icon"
+            ),
+        };
+        let mut layer_map = self.layer_overrides(layer)?;
+        let entry = layer_map
+            .entry(id.full().to_string())
+            .or_insert_with(|| FieldValue::Map(BTreeMap::new()));
+        if !matches!(entry, FieldValue::Map(_)) {
+            *entry = FieldValue::Map(BTreeMap::new());
+        }
+        if let FieldValue::Map(fields) = entry {
+            fields.insert(field.to_string(), stored);
+        }
+        self.save_layer_overrides(layer, layer_map)
+    }
+
+    /// 指定層のアクション上書きを消します。`field` が空なら全フィールド、
+    /// そうでなければそのフィールドだけ既定に戻します。
+    pub fn actions_reset_override(
+        &self,
+        layer: Layer,
+        action_id: &str,
+        field: &str,
+    ) -> anyhow::Result<()> {
         let id = NamespacedID::parse(action_id)?;
         let mut layer_map = self.layer_overrides(layer)?;
-        if let Some(FieldValue::Map(fields)) = layer_map.get_mut(id.full()) {
-            fields.remove("key");
+        if field.is_empty() {
+            layer_map.remove(id.full());
+        } else if let Some(FieldValue::Map(fields)) = layer_map.get_mut(id.full()) {
+            fields.remove(field);
             if fields.is_empty() {
                 layer_map.remove(id.full());
             }
         }
         self.save_layer_overrides(layer, layer_map)
+    }
+
+    /// 診断表示用に、各アクションが現在の文脈でどこに出て、なぜ
+    /// 出ていないかを計算します。開いたときだけ呼ぶ想定で、実行時の
+    /// 警告は増やしません。`tags` は文脈タグ（右クリック対象相当）です。
+    pub fn actions_diagnostics(&self, tags: &[String]) -> anyhow::Result<Vec<ActionDiagnostic>> {
+        let tags = placement_tag_set(tags);
+        let store = self.actions_arc();
+        let store = store.read_or_err()?;
+        let (overrides, override_errors) = self.action_overrides(&store.registry)?;
+        // GUI が出し得るタグ（診断ビュー内でのみ未知タグ判定に使います）。
+        const KNOWN_TAGS: [&str; 5] = ["clip", "layer", "folder", "asset", "empty"];
+        let mut diagnostics = Vec::new();
+        for spec in store.registry.actions() {
+            let over = overrides.get(&spec.id);
+            let rules = effective_placements(spec, &overrides);
+            let mut reasons = Vec::new();
+            let mut visible_in = Vec::new();
+            if rules.is_empty() {
+                if over.is_some_and(|over| over.placements.is_some()) {
+                    reasons.push(
+                        "placements is empty because of a user override (hidden everywhere)"
+                            .to_string(),
+                    );
+                } else {
+                    reasons.push(
+                        "placements is empty in the definition (keybinding only)".to_string(),
+                    );
+                }
+            }
+            for rule in rules {
+                let entry = placement_entry(rule);
+                if !rule.matches(&tags) {
+                    if let Some(when) = &rule.when {
+                        reasons.push(format!(
+                            "hidden in {entry}: when `{}` is false for the current context",
+                            when.source()
+                        ));
+                        for tag in when.tags() {
+                            if !KNOWN_TAGS.contains(&tag.as_str()) {
+                                reasons.push(format!(
+                                    "when in {entry} uses tag `#{tag}`, which the GUI never supplies"
+                                ));
+                            }
+                        }
+                    }
+                    continue;
+                }
+                if !args_available(spec, rule.placement, &tags) {
+                    reasons.push(format!(
+                        "hidden in {entry}: declared args [{}] cannot be supplied here",
+                        spec.args.join(", ")
+                    ));
+                    continue;
+                }
+                if !visible_in.contains(&entry) {
+                    visible_in.push(entry);
+                }
+            }
+            // 定義側にあった配置が上書きで消えたもの。
+            if over.is_some_and(|over| over.placements.is_some()) {
+                for rule in &spec.placements {
+                    let entry = placement_entry(rule);
+                    if !rules.iter().any(|r| placement_entry(r) == entry) {
+                        reasons.push(format!("removed from {entry} by a user override"));
+                    }
+                }
+            }
+            for error in &override_errors {
+                if error.contains(spec.id.full()) {
+                    reasons.push(format!("invalid override ignored: {error}"));
+                }
+            }
+            diagnostics.push(ActionDiagnostic {
+                id: spec.id.full().to_string(),
+                label: over
+                    .and_then(|over| over.label.clone())
+                    .unwrap_or_else(|| spec.label.clone()),
+                visible_in,
+                reasons,
+            });
+        }
+        // 無効化されたアクション（entry 欠落・未知メニュー等）も行として出す。
+        for error in &store.registry.errors {
+            diagnostics.push(ActionDiagnostic {
+                id: String::new(),
+                label: "(disabled)".to_string(),
+                visible_in: Vec::new(),
+                reasons: vec![error.clone()],
+            });
+        }
+        Ok(diagnostics)
     }
 }
 

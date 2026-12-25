@@ -625,12 +625,13 @@ impl HostState for ClientState {
     type NetworkHandler = ClientNetworkHandler;
 
     fn apply_extra_plugin_fields(&self) -> anyhow::Result<()> {
-        let (schemas, plugin_actions, panels, action_errors) = {
+        let (schemas, plugin_actions, panels, menus, action_errors) = {
             let loader = self.plugin_loader.read_or_err()?;
             (
                 loader.get_settings_schemas().to_vec(),
                 loader.get_actions().to_vec(),
                 loader.get_panels().to_vec(),
+                loader.get_menus().to_vec(),
                 loader.action_errors().to_vec(),
             )
         };
@@ -661,7 +662,12 @@ impl HostState for ClientState {
 
         {
             let mut actions = self.actions.write_or_err()?;
-            *actions = ActionStore::from_plugin_actions(plugin_actions, panels, action_errors);
+            *actions = ActionStore::from_plugin_actions_and_menus(
+                plugin_actions,
+                panels,
+                menus,
+                action_errors,
+            );
         }
         // GUI は bootstrap と並行して構築されるため、構築時点では
         // レジストリが空のことがある。差し替え後に通知して作り直させる。

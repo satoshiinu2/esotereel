@@ -474,3 +474,65 @@ placements = ["timeline_toolbar"]
     assert_eq!(parsed.actions[1].category, "Timeline");
     assert_eq!(parsed.errors.len(), 1, "{:?}", parsed.errors);
 }
+
+#[test]
+fn menu_hierarchy_rules_and_unknown_menu_disables_action() {
+    // トップレベルは std のみ。プラグインのサブメニューは
+    // file/<plugin-id>/... 形式でなければならない。
+    let std_menus = MenuSpec::parse_toml(
+        "[[menus]]\nid = \"file\"\nlabel = \"File\"\n[[menus]]\nid = \"file/export\"\nlabel = \"Export\"\n",
+        "std",
+    )
+    .unwrap();
+    assert_eq!(std_menus.menus.len(), 2, "{:?}", std_menus.errors);
+
+    let plugin_menus = MenuSpec::parse_toml(
+        "[[menus]]\nid = \"tools\"\nlabel = \"Tools\"\n\
+         [[menus]]\nid = \"file/other\"\nlabel = \"Other\"\n\
+         [[menus]]\nid = \"file/my-plugin/tools\"\nlabel = \"Tools\"\n",
+        "my-plugin",
+    )
+    .unwrap();
+    assert_eq!(plugin_menus.menus.len(), 1, "{:?}", plugin_menus.errors);
+    assert_eq!(plugin_menus.errors.len(), 2, "{:?}", plugin_menus.errors);
+
+    // 存在しないメニューを指すアクションは無効化される。
+    let text = r#"
+[[actions]]
+id = "export"
+label = "Export"
+script = "actions/group.rhai"
+placements = [{ where = "menu", menu = "file/export", group = "io" }]
+
+[[actions]]
+id = "lost"
+label = "Lost"
+script = "actions/group.rhai"
+placements = [{ where = "menu", menu = "file/nope" }]
+
+[[actions]]
+id = "no_menu_id"
+label = "No Menu"
+script = "actions/group.rhai"
+placements = [{ where = "menu" }]
+"#;
+    let parsed = ActionSpec::parse_toml(text, "std", None, None).unwrap();
+    assert_eq!(parsed.actions.len(), 2, "{:?}", parsed.errors);
+    let registry = ActionRegistry::from_plugin_actions_and_menus(
+        parsed.actions,
+        Vec::new(),
+        std_menus.menus,
+        Vec::new(),
+    );
+    assert_eq!(registry.actions().len(), 1, "{:?}", registry.errors);
+    assert_eq!(registry.actions()[0].id.local_id(), "export");
+    assert_eq!(
+        registry.actions()[0].placements[0].menu.as_deref(),
+        Some("file/export")
+    );
+    assert_eq!(
+        registry.actions()[0].placements[0].group.as_deref(),
+        Some("io")
+    );
+    assert!(registry.has_menu("file/export"));
+}

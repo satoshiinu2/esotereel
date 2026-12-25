@@ -121,6 +121,13 @@ void ActionHost::applyTimelineEffect(WindowGState &windowState, TimelineCanvasWi
             // アセットパネル側の効果。タイムライン経由では適用先が無い。
             qWarning() << "ActionHost: asset panel navigation from timeline:" << effect.id;
             break;
+        case HostEffect::Kind::HostCommand:
+            if (windowState.hostCommand) {
+                windowState.hostCommand(effect.id);
+            } else {
+                qWarning() << "ActionHost: no host command handler for" << effect.id;
+            }
+            break;
         }
 }
 

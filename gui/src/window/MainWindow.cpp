@@ -4,6 +4,7 @@
 #include "dialog/project/RecoveryDialog.h"
 #include "dialog/settings/SettingsDialog.h"
 #include "esotereel_gui_helper.h"
+#include "ActionHost.h"
 #include "ffi/Actions.h"
 #include "ffi/ProjectFiles.h"
 #include "ffi/Requests.h"
@@ -25,6 +26,7 @@
 #include <QHBoxLayout>
 #include <QFileInfo>
 #include <QHash>
+#include <QIcon>
 #include <QInputDialog>
 #include <QLabel>
 #include <QMenuBar>
@@ -139,6 +141,15 @@ void MainWindow::setupWidgets(WidgetManager &widgetManager) {
         applySplitterSizes(timelineDock, {{timelineDock->dockAreaWidget(), 240}});
     });
 
+    for (const QString &name :
+         {QStringLiteral("Preview"), QStringLiteral("Timeline"),
+          QStringLiteral("DebugStreams"), QStringLiteral("Clip Properties"),
+          QStringLiteral("Assets")}) {
+        if (auto *dock = widgetManager.getDock(name)) {
+            docks.insert(name, dock);
+        }
+    }
+
     // default timeline
     this->windowState.focusedTimeline = timelineWidget;
 }
@@ -151,28 +162,137 @@ void MainWindow::setupConnections() {
             });
 }
 
-void MainWindow::setupMenus(WidgetManager &widgetManager) {
-    QMenu *fileMenu = menuBar()->addMenu(tr("File"));
-    QAction *openAction = fileMenu->addAction(tr("Open Project..."));
-    connect(openAction, &QAction::triggered, this, &MainWindow::openProject);
-    QAction *saveAction = fileMenu->addAction(tr("Save Project"));
-    connect(saveAction, &QAction::triggered, this, &MainWindow::saveProject);
-    QAction *saveAsAction = fileMenu->addAction(tr("Save Project As..."));
-    connect(saveAsAction, &QAction::triggered, this, &MainWindow::saveProjectAs);
-    fileMenu->addSeparator();
-    QAction *recoveryAction = fileMenu->addAction(tr("Autosave Recovery..."));
-    connect(recoveryAction, &QAction::triggered, this, &MainWindow::showRecoveryDialog);
+void MainWindow::setupMenus() {
+    rebuildMenus();
+}
 
-    QMenu *viewMenu = menuBar()->addMenu(tr("View"));
-    widgetManager.addToMenu(viewMenu, widgetManager.getDock("Preview"));
-    widgetManager.addToMenu(viewMenu, widgetManager.getDock("Timeline"));
-    widgetManager.addToMenu(viewMenu, widgetManager.getDock("DebugStreams"));
-    widgetManager.addToMenu(viewMenu, widgetManager.getDock("Clip Properties"));
-    widgetManager.addToMenu(viewMenu, widgetManager.getDock("Assets"));
+void MainWindow::rebuildMenus() {
+    menuBar()->clear();
+    auto menusResult = Actions::menus(windowState.state);
+    QVector<MenuInfo> menus;
+    if (menusResult.isOk()) {
+        menus = menusResult.unwrap();
+    }
+    if (menus.isEmpty()) {
+        // プラグイン読み込み前。読み込み完了通知で作り直します。
+        for (const QString &label :
+             {tr("File"), tr("Edit"), tr("View"), tr("Window"), tr("Help")}) {
+            menuBar()->addMenu(label);
+        }
+        return;
+    }
+    for (const MenuInfo &menu : menus) {
+        if (!menu.parent.isEmpty()) {
+            continue;
+        }
+        QMenu *top = menuBar()->addMenu(menu.label);
+        const QString menuId = menu.id;
+        connect(top, &QMenu::aboutToShow, this, [this, menuId, top]() {
+            populateMenu(menuId, top);
+        });
+    }
+}
 
-    QMenu *toolsMenu = menuBar()->addMenu(tr("Tools"));
-    QAction *settingsAction = toolsMenu->addAction(tr("Settings..."));
-    connect(settingsAction, &QAction::triggered, this, &MainWindow::openSettingsDialog);
+void MainWindow::populateMenu(const QString &menuId, QMenu *menu) {
+    menu->clear();
+    // サブメニュー（階層定義から）。
+    auto menusResult = Actions::menus(windowState.state);
+    if (menusResult.isOk()) {
+        for (const MenuInfo &child : menusResult.unwrap()) {
+            if (child.parent != menuId) {
+                continue;
+            }
+            QMenu *sub = menu->addMenu(child.label);
+            const QString childId = child.id;
+            connect(sub, &QMenu::aboutToShow, this, [this, childId, sub]() {
+                populateMenu(childId, sub);
+            });
+        }
+    }
+    // メニュー項目（placements 経由）。文脈タグは対象なしとして
+    // when / args フィルタを通します。
+    auto actionsResult =
+        Actions::listMenu(windowState.state, menuId, {QStringLiteral("empty")});
+    if (actionsResult.isError()) {
+        qWarning() << "MainWindow: failed to load menu actions for" << menuId << ":"
+                   << QString::fromStdString(*actionsResult.getError());
+        return;
+    }
+    QString previousGroup;
+    bool first = true;
+    for (const ActionInfo &action : actionsResult.unwrap()) {
+        if (!first && action.menuGroup != previousGroup) {
+            menu->addSeparator();
+        }
+        first = false;
+        previousGroup = action.menuGroup;
+        QString label = action.label;
+        if (!action.key.isEmpty()) {
+            label += QStringLiteral("\t%1").arg(action.key);
+        }
+        QAction *menuAction = menu->addAction(label);
+        if (!action.icon.isEmpty()) {
+            menuAction->setIcon(QIcon(action.icon));
+        }
+        menuAction->setToolTip(action.tooltip);
+        // パネル表示切替はチェック状態を現在の表示に合わせます。
+        if (auto *dock = docks.value(action.label, nullptr)) {
+            menuAction->setCheckable(true);
+            menuAction->setChecked(dock->isVisible());
+        }
+        const QString actionId = action.id;
+        connect(menuAction, &QAction::triggered, this, [this, actionId]() {
+            ActionInvocation invocation;
+            invocation.trigger = QStringLiteral("menu");
+            if (timelineWidget && timelineWidget->canvas) {
+                invocation.timelineId = timelineWidget->canvas->timelineId;
+                invocation.tick = timelineWidget->canvas->playhead;
+                invocation.clipIds.assign(timelineWidget->canvas->selectedClipIds.begin(),
+                                          timelineWidget->canvas->selectedClipIds.end());
+            }
+            if (timelineWidget && timelineWidget->canvas) {
+                ActionHost::execute(windowState, *timelineWidget->canvas, actionId, invocation);
+            }
+        });
+    }
+    if (menu->isEmpty()) {
+        QAction *empty = menu->addAction(tr("(empty)"));
+        empty->setEnabled(false);
+    }
+}
+
+void MainWindow::runHostCommand(const QString &command) {
+    if (command == QStringLiteral("open_project")) {
+        openProject();
+    } else if (command == QStringLiteral("save_project")) {
+        saveProject();
+    } else if (command == QStringLiteral("save_project_as")) {
+        saveProjectAs();
+    } else if (command == QStringLiteral("autosave_recovery")) {
+        showRecoveryDialog();
+    } else if (command == QStringLiteral("open_settings")) {
+        openSettingsDialog();
+    } else if (command.startsWith(QStringLiteral("toggle_panel:"))) {
+        const QString name = command.mid(QStringLiteral("toggle_panel:").size());
+        if (auto *dock = docks.value(name, nullptr)) {
+            dock->toggleView(!dock->isVisible());
+        } else {
+            qWarning() << "MainWindow: unknown panel for toggle:" << name;
+        }
+    } else if (command == QStringLiteral("reset_window_layout")) {
+        if (!initialLayoutState.isEmpty()) {
+            dockManager->restoreState(initialLayoutState);
+        }
+    } else if (command == QStringLiteral("new_window")) {
+        auto *window = new MainWindow(*windowState.state);
+        window->setAttribute(Qt::WA_DeleteOnClose);
+        window->show();
+    } else if (command == QStringLiteral("about")) {
+        QMessageBox::about(this, tr("About Esotereel"),
+                           tr("Esotereel\nA collaborative video editor."));
+    } else {
+        qWarning() << "MainWindow: unknown host command:" << command;
+    }
 }
 
 MainWindow::MainWindow(ClientState &network, QWidget *parent) : QMainWindow(parent), windowState{&network} {
@@ -186,7 +306,7 @@ MainWindow::MainWindow(ClientState &network, QWidget *parent) : QMainWindow(pare
     setupWidgets(widgetManager);
     setupActions();
     setupConnections();
-    setupMenus(widgetManager);
+    setupMenus();
 
     // バックグラウンドスレッドの非同期エラーを定期的に回収し、無言で
     // 失敗し続ける状態を避ける（checkAsyncError 参照）。
@@ -359,6 +479,10 @@ void MainWindow::saveProjectAs() {
 
 void MainWindow::setupActions() {
     windowState.openPanel = [this](const QString &panelId) { openPanel(panelId); };
+    windowState.hostCommand = [this](const QString &command) { runHostCommand(command); };
+    QTimer::singleShot(0, this, [this]() {
+        initialLayoutState = dockManager->saveState();
+    });
     auto errors = Actions::errors(windowState.state);
     if (errors.isOk()) {
         for (const QString &error : errors.unwrap()) {
@@ -370,6 +494,7 @@ void MainWindow::setupActions() {
 
 void MainWindow::reloadActionToolbars() {
     QTimer::singleShot(0, this, [this]() {
+        rebuildMenus();
         if (!timelineWidget) {
             return;
         }

@@ -5,6 +5,7 @@
 #include <QAction>
 #include <QMainWindow>
 #include <QMap>
+#include <QMenu>
 #include <QTimer>
 #include <functional>
 #include <cstddef>
@@ -45,6 +46,8 @@ struct WindowGState {
     CameraInfo *camera{};
     // open_panel アクションの表示先（MainWindow が設定します）。
     std::function<void(const QString &)> openPanel;
+    // ctx.host_command の適用先（MainWindow が設定します）。
+    std::function<void(const QString &)> hostCommand;
 };
 
 class MainWindow : public QMainWindow {
@@ -87,11 +90,16 @@ class MainWindow : public QMainWindow {
     void setupDockManager();
     void setupWidgets(WidgetManager &widgetManager);
     void setupConnections();
-    void setupMenus(WidgetManager &widgetManager);
+    void setupMenus();
+    void rebuildMenus();
+    void populateMenu(const QString &menuId, QMenu *menu);
+    void runHostCommand(const QString &command);
     void setupActions();
     void openPanel(const QString &panelId);
 
     ads::CDockManager *dockManager;
+    QMap<QString, ads::CDockWidget *> docks;
+    QByteArray initialLayoutState;
     QTimer *asyncErrorTimer;
     GpuPreviewWidget *previewWidget = nullptr;
     TimelineWidget *timelineWidget;

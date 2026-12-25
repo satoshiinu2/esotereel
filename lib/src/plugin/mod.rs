@@ -26,7 +26,7 @@ use rkyv::{Archive, CheckBytes, with::AsOwned};
 use crate::{
     dirs::Directories,
     plugin::{
-        action::{ActionSpec, ActionType, PanelKind, PanelRaw, PanelSpec, ParsedActions},
+        action::{ActionSpec, ActionType, MenuSpec, PanelKind, PanelRaw, PanelSpec, ParsedActions},
         clip::{
             ClipKindStore,
             component::{
@@ -366,7 +366,8 @@ pub struct Plugin {
     pub actions: Vec<ActionSpec>,
     pub action_scripts: HashMap<NamespacedID, CompiledScript>,
     pub panels: Vec<PanelSpec>,
-    /// 無効化された action / panel の理由です。
+    pub menus: Vec<MenuSpec>,
+    /// 無効化された action / panel / menu の理由です。
     pub action_errors: Vec<String>,
     pub script: Option<CompiledScript>,
     pub dir: PathBuf,
@@ -446,6 +447,8 @@ impl Plugin {
         }
         let (panels, panel_errors) = Self::load_panels(&manifest, dir);
         action_errors.extend(panel_errors);
+        let (menus, menu_errors) = Self::load_menus(&manifest, &dir.join("menus"));
+        action_errors.extend(menu_errors);
         for error in &action_errors {
             log::error!("plugin `{}`: {error}", manifest.id);
         }
@@ -471,6 +474,7 @@ impl Plugin {
             actions,
             action_scripts,
             panels,
+            menus,
             action_errors,
             script,
             dir: dir.to_path_buf(),
@@ -577,6 +581,63 @@ impl Plugin {
             }
         }
         out
+    }
+
+    /// menus/ 配下の全TOMLからメニュー階層定義を集める。登録順は
+    /// ファイル名順、ファイル内は宣言順です。壊れたファイルや不正な
+    /// メニューはその分だけ無効化してエラー一覧に残します。
+    fn load_menus(manifest: &PluginManifest, menus_dir: &Path) -> (Vec<MenuSpec>, Vec<String>) {
+        let mut menus = Vec::new();
+        let mut errors = Vec::new();
+        if !menus_dir.exists() {
+            return (menus, errors);
+        }
+        let entries = match std::fs::read_dir(menus_dir) {
+            Ok(entries) => entries,
+            Err(error) => {
+                errors.push(format!(
+                    "failed to read menus directory {}: {error}",
+                    menus_dir.display()
+                ));
+                return (menus, errors);
+            }
+        };
+        let mut toml_paths: Vec<PathBuf> = entries
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "toml"))
+            .collect();
+        toml_paths.sort();
+        for path in toml_paths {
+            let text = match std::fs::read_to_string(&path) {
+                Ok(text) => text,
+                Err(error) => {
+                    errors.push(format!(
+                        "failed to read menu definitions at {}: {error}",
+                        path.display()
+                    ));
+                    continue;
+                }
+            };
+            match MenuSpec::parse_toml(&text, &manifest.id) {
+                Ok(parsed) => {
+                    errors.extend(parsed.errors);
+                    for menu in parsed.menus {
+                        if menus.iter().any(|existing: &MenuSpec| existing.id == menu.id) {
+                            errors.push(format!("duplicate menu id `{}` disabled", menu.id));
+                            continue;
+                        }
+                        menus.push(menu);
+                    }
+                }
+                Err(error) => errors.push(format!(
+                    "invalid menu definitions in `{}` for plugin `{}`: {error:#}",
+                    path.display(),
+                    manifest.id
+                )),
+            }
+        }
+        (menus, errors)
     }
 
     /// manifest の `[[panels]]` を解決します。不正なパネルはその
@@ -1032,6 +1093,7 @@ pub struct PluginLoader {
     schemas_index: Vec<PropertySchema>,
     actions_index: Vec<ActionSpec>,
     panels_index: Vec<PanelSpec>,
+    menus_index: Vec<MenuSpec>,
     action_errors_index: Vec<String>,
 }
 
@@ -1051,6 +1113,7 @@ impl PluginLoader {
             schemas_index: Vec::new(),
             actions_index: Vec::new(),
             panels_index: Vec::new(),
+            menus_index: Vec::new(),
             action_errors_index: Vec::new(),
         }
     }
@@ -1264,6 +1327,7 @@ impl PluginLoader {
         let mut schemas_index: Vec<PropertySchema> = Vec::new();
         let mut actions_index: Vec<ActionSpec> = Vec::new();
         let mut panels_index: Vec<PanelSpec> = Vec::new();
+        let mut menus_index: Vec<MenuSpec> = Vec::new();
         let mut action_errors_index: Vec<String> = Vec::new();
 
         for (_, plugin) in &self.plugins {
@@ -1297,6 +1361,7 @@ impl PluginLoader {
 
             actions_index.extend(plugin.actions.iter().cloned());
             panels_index.extend(plugin.panels.iter().cloned());
+            menus_index.extend(plugin.menus.iter().cloned());
             action_errors_index.extend(plugin.action_errors.iter().cloned());
         }
 
@@ -1311,6 +1376,7 @@ impl PluginLoader {
         self.schemas_index = schemas_index;
         self.actions_index = actions_index;
         self.panels_index = panels_index;
+        self.menus_index = menus_index;
         self.action_errors_index = action_errors_index;
         if let Ok(mut cache) = self.resolved_definitions.write() {
             cache.clear();
@@ -1559,6 +1625,11 @@ impl PluginLoader {
     /// 全パネル仕様へのスライス参照を返します。
     pub fn get_panels(&self) -> &[PanelSpec] {
         &self.panels_index
+    }
+
+    /// 全メニュー階層定義へのスライス参照を返します。
+    pub fn get_menus(&self) -> &[MenuSpec] {
+        &self.menus_index
     }
 
     /// プラグイン共通の Rhai スクリプトを返します。

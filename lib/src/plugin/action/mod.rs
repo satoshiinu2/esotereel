@@ -26,7 +26,7 @@ pub use parse::PanelRaw;
 use strum::{AsRefStr, EnumString};
 pub use strum::VariantArray;
 
-/// アクションの表示場所です。名前はこの4つに固定します。
+/// アクションの表示場所です。名前はこの5つに固定します。
 #[derive(
     Debug,
     Clone,
@@ -49,6 +49,9 @@ pub enum ActionPlacement {
     AssetsContext,
     /// アセットパネルのナビゲーションバー。
     AssetsNav,
+    /// メニューバー。入るメニューは `menu` フィールド（スラッシュパス）で
+    /// 指します。
+    Menu,
 }
 
 impl ActionPlacement {
@@ -60,6 +63,9 @@ impl ActionPlacement {
             ActionPlacement::TimelineContext => declared::ACTIONS_LAYOUT_TIMELINE_CONTEXT,
             ActionPlacement::AssetsContext => declared::ACTIONS_LAYOUT_ASSETS_CONTEXT,
             ActionPlacement::AssetsNav => declared::ACTIONS_LAYOUT_ASSETS_NAV,
+            // メニューはメニュー id ごとに並ぶため単一レイアウトを持ちません。
+            // 設定キーは互換のため返すだけで、GUI は使いません。
+            ActionPlacement::Menu => declared::ACTIONS_LAYOUT_MENU,
         }
     }
 }
@@ -123,6 +129,11 @@ impl PlacementCondition {
         &self.source
     }
 
+    /// 式に現れるタグ名です（診断表示用）。
+    pub fn tags(&self) -> Vec<PlacementTag> {
+        self.node.atoms()
+    }
+
     /// 対象タグ集合に対して式を評価します。
     pub fn evaluate(&self, tags: &HashSet<PlacementTag>) -> bool {
         self.node.evaluate(tags).is_some()
@@ -135,12 +146,42 @@ impl PlacementCondition {
 pub struct PlacementRule {
     pub placement: ActionPlacement,
     pub when: Option<PlacementCondition>,
+    /// `where = "menu"` のとき入るメニュー id（スラッシュパス）。
+    pub menu: Option<String>,
+    /// メニュー内の区切りグループ。グループが変わる境界に区切り線を
+    /// 引きます（メニュー配置でのみ意味を持ちます）。
+    pub group: Option<String>,
+}
+
+/// メニュー id（スラッシュパス）を検証・正規化します。
+pub fn normalize_menu_id(text: &str) -> anyhow::Result<String> {
+    let segments: Vec<&str> = text.split('/').map(str::trim).collect();
+    if segments.iter().any(|segment| {
+        segment.is_empty()
+            || !segment
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+    }) {
+        anyhow::bail!(
+            "invalid menu id `{text}`: segments must be lowercase ascii, digits, `-` or `_`"
+        );
+    }
+    Ok(segments.join("/"))
 }
 
 impl PlacementRule {
     /// 定義側・ユーザー上書き側で共通の検証です。未知の placement や
     /// 不正な `when` 式はエラーにします（タグ名自体は検証しません）。
     pub fn parse(where_: &str, when: Option<&str>) -> anyhow::Result<Self> {
+        Self::parse_full(where_, when, None, None)
+    }
+
+    pub fn parse_full(
+        where_: &str,
+        when: Option<&str>,
+        menu: Option<&str>,
+        group: Option<&str>,
+    ) -> anyhow::Result<Self> {
         let placement = ActionPlacement::from_str(where_).map_err(|_| {
             anyhow::anyhow!(
                 "unknown placement `{where_}`: expected {}",
@@ -152,7 +193,35 @@ impl PlacementRule {
             )
         })?;
         let when = when.map(PlacementCondition::parse).transpose()?;
-        Ok(Self { placement, when })
+        let menu = match (placement, menu) {
+            (ActionPlacement::Menu, Some(menu)) => Some(normalize_menu_id(menu)?),
+            (ActionPlacement::Menu, None) => {
+                anyhow::bail!("placement `menu` requires a `menu` id (e.g. `menu = \"file\"` )")
+            }
+            (_, Some(_)) => {
+                anyhow::bail!("placement `menu` is only valid with `where = \"menu\"`")
+            }
+            (_, None) => None,
+        };
+        let group = match group {
+            Some(group) if placement == ActionPlacement::Menu => {
+                let group = group.trim();
+                if group.is_empty() {
+                    anyhow::bail!("placement `group` must not be empty");
+                }
+                Some(group.to_string())
+            }
+            Some(_) => {
+                anyhow::bail!("placement `group` is only valid with `where = \"menu\"`")
+            }
+            None => None,
+        };
+        Ok(Self {
+            placement,
+            when,
+            menu,
+            group,
+        })
     }
 
     pub fn matches(&self, tags: &HashSet<PlacementTag>) -> bool {
@@ -370,11 +439,21 @@ impl ActionSpec {
             .ok_or_else(|| anyhow::anyhow!("action `{id}` disabled: placements is required"))?;
         let mut parsed_placements = Vec::new();
         for raw_placement in &placements {
-            let (text, when) = match raw_placement {
-                PlacementRaw::Simple(text) => (text, None),
-                PlacementRaw::Table { where_, when } => (where_, when.as_deref()),
+            let (text, when, menu, group) = match raw_placement {
+                PlacementRaw::Simple(text) => (text, None, None, None),
+                PlacementRaw::Table {
+                    where_,
+                    when,
+                    menu,
+                    group,
+                } => (
+                    where_,
+                    when.as_deref(),
+                    menu.as_deref(),
+                    group.as_deref(),
+                ),
             };
-            let rule = PlacementRule::parse(text, when)
+            let rule = PlacementRule::parse_full(text, when, menu, group)
                 .map_err(|error| anyhow::anyhow!("action `{id}` disabled: {error:#}"))?;
             parsed_placements.push(rule);
         }
@@ -538,6 +617,92 @@ fn normalize_key_name(part: &str) -> Option<String> {
     Some(name.to_string())
 }
 
+
+/// トップレベルメニュー（固定、std が定義します）。
+pub const TOP_LEVEL_MENUS: [&str; 5] = ["file", "edit", "view", "window", "help"];
+
+/// メニューバー階層の1メニューです。id はスラッシュパス
+/// （`file` / `file/export`）で、プラグイン横断で共有される
+/// 名前空間です。トップレベルは std だけが定義でき、プラグインが
+/// 作るサブメニューは `file/<plugin-id>/...` の形で自分のプラグイン
+/// id を含めます（std は任意のサブメニューを作れます）。
+#[derive(Debug, Clone)]
+pub struct MenuSpec {
+    pub id: String,
+    pub label: String,
+    pub plugin_id: String,
+}
+
+impl MenuSpec {
+    pub fn parent_id(&self) -> Option<&str> {
+        self.id.rsplit_once('/').map(|(parent, _)| parent)
+    }
+
+    /// `menus/*.toml` の `[[menus]]` を解析します。不正なものは
+    /// そのメニューだけ無効化してエラー一覧に残します。
+    pub fn parse_toml(text: &str, plugin_id: &str) -> anyhow::Result<ParsedMenus> {
+        #[derive(serde::Deserialize)]
+        struct MenusFile {
+            #[serde(default)]
+            menus: Vec<MenuRaw>,
+        }
+        #[derive(serde::Deserialize)]
+        struct MenuRaw {
+            id: String,
+            label: String,
+        }
+        let parsed: MenusFile = toml::from_str(text)
+            .map_err(|e| anyhow::anyhow!("failed to parse menus TOML in {plugin_id}: {e}"))?;
+        let mut out = ParsedMenus::default();
+        for raw in parsed.menus {
+            match Self::validate(raw.id, raw.label, plugin_id) {
+                Ok(spec) => {
+                    if out.menus.iter().any(|menu| menu.id == spec.id) {
+                        out.errors
+                            .push(format!("duplicate menu id `{}` disabled", spec.id));
+                    } else {
+                        out.menus.push(spec);
+                    }
+                }
+                Err(error) => out.errors.push(format!("{error:#}")),
+            }
+        }
+        Ok(out)
+    }
+
+    fn validate(id: String, label: String, plugin_id: &str) -> anyhow::Result<Self> {
+        let id = normalize_menu_id(&id)
+            .map_err(|e| anyhow::anyhow!("menu disabled: {e}"))?;
+        if label.trim().is_empty() {
+            anyhow::bail!("menu `{id}` disabled: label must not be empty");
+        }
+        let segments: Vec<&str> = id.split('/').collect();
+        if segments.len() == 1 && plugin_id != "std" {
+            anyhow::bail!(
+                "menu `{id}` disabled: top-level menus are fixed and defined by std;                  add a submenu under an existing menu instead"
+            );
+        }
+        if segments.len() >= 2 && plugin_id != "std" && segments[1] != plugin_id {
+            anyhow::bail!(
+                "menu `{id}` disabled: plugin submenus must include the plugin id                  as the second segment (`{}/{plugin_id}/...`)",
+                segments[0]
+            );
+        }
+        Ok(Self {
+            id,
+            label,
+            plugin_id: plugin_id.to_string(),
+        })
+    }
+}
+
+/// `menus/*.toml` の解析結果です。
+#[derive(Debug, Default)]
+pub struct ParsedMenus {
+    pub menus: Vec<MenuSpec>,
+    pub errors: Vec<String>,
+}
+
 /// 「どんなアクションが存在しうるか」の一覧です。登録順を保持します。
 #[derive(Debug, Default)]
 pub struct ActionRegistry {
@@ -545,6 +710,7 @@ pub struct ActionRegistry {
     index: HashMap<NamespacedID, usize>,
     panels: Vec<PanelSpec>,
     panel_index: HashMap<NamespacedID, usize>,
+    menus: Vec<MenuSpec>,
     /// 無効化された action / panel の理由です。
     pub errors: Vec<String>,
 }
@@ -555,11 +721,60 @@ impl ActionRegistry {
         panels: Vec<PanelSpec>,
         errors: Vec<String>,
     ) -> Self {
+        Self::from_plugin_actions_and_menus(plugin_actions, panels, Vec::new(), errors)
+    }
+
+    pub fn from_plugin_actions_and_menus(
+        plugin_actions: Vec<ActionSpec>,
+        panels: Vec<PanelSpec>,
+        menus: Vec<MenuSpec>,
+        errors: Vec<String>,
+    ) -> Self {
         let mut registry = Self {
             errors,
             ..Self::default()
         };
+        let mut menus = menus;
+        // 親が子より先に解決されるよう階層の浅い順にします（同階層は登録順）。
+        menus.sort_by_key(|menu| menu.id.chars().filter(|c| *c == '/').count());
+        for menu in menus {
+            if registry.menus.iter().any(|existing| existing.id == menu.id) {
+                registry
+                    .errors
+                    .push(format!("duplicate menu id `{}` disabled", menu.id));
+                continue;
+            }
+            // 親メニューが無ければそのメニューだけ無効化します
+            // （全プラグイン読み込み後にここで解決します）。
+            if let Some(parent) = menu.parent_id() {
+                let parent_known = registry.menus.iter().any(|m| m.id == parent)
+                    || TOP_LEVEL_MENUS.contains(&parent);
+                if !parent_known {
+                    registry.errors.push(format!(
+                        "menu `{}` disabled: parent menu `{parent}` does not exist",
+                        menu.id
+                    ));
+                    continue;
+                }
+            }
+            registry.menus.push(menu);
+        }
         for spec in plugin_actions {
+            // 存在しないメニューを指すアクションは無効化します。
+            if let Some(rule) = spec.placements.iter().find(|rule| {
+                rule.placement == ActionPlacement::Menu
+                    && !rule
+                        .menu
+                        .as_deref()
+                        .is_some_and(|menu| registry.has_menu(menu))
+            }) {
+                registry.errors.push(format!(
+                    "action `{}` disabled: menu `{}` does not exist",
+                    spec.id,
+                    rule.menu.as_deref().unwrap_or_default()
+                ));
+                continue;
+            }
             if registry.index.contains_key(&spec.id) {
                 registry
                     .errors
@@ -592,6 +807,14 @@ impl ActionRegistry {
 
     pub fn panels(&self) -> &[PanelSpec] {
         &self.panels
+    }
+
+    pub fn menus(&self) -> &[MenuSpec] {
+        &self.menus
+    }
+
+    pub fn has_menu(&self, id: &str) -> bool {
+        self.menus.iter().any(|menu| menu.id == id)
     }
 
     pub fn get(&self, id: &NamespacedID) -> Option<&ActionSpec> {
@@ -676,6 +899,23 @@ impl ActionStore {
     ) -> Self {
         Self {
             registry: ActionRegistry::from_plugin_actions(plugin_actions, panels, errors),
+            layouts: HashMap::new(),
+        }
+    }
+
+    pub fn from_plugin_actions_and_menus(
+        plugin_actions: Vec<ActionSpec>,
+        panels: Vec<PanelSpec>,
+        menus: Vec<MenuSpec>,
+        errors: Vec<String>,
+    ) -> Self {
+        Self {
+            registry: ActionRegistry::from_plugin_actions_and_menus(
+                plugin_actions,
+                panels,
+                menus,
+                errors,
+            ),
             layouts: HashMap::new(),
         }
     }

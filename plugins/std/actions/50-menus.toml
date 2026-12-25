@@ -1,0 +1,80 @@
+[[actions]]
+id = "open_project"
+category = "File"
+label = "Open Project..."
+placements = [{ where = "menu", menu = "file", group = "project" }]
+default_key = "Ctrl+O"
+
+[[actions]]
+id = "save_project"
+category = "File"
+label = "Save Project"
+placements = [{ where = "menu", menu = "file", group = "project" }]
+default_key = "Ctrl+S"
+
+[[actions]]
+id = "save_project_as"
+category = "File"
+label = "Save Project As..."
+placements = [{ where = "menu", menu = "file", group = "project" }]
+default_key = "Ctrl+Shift+S"
+
+[[actions]]
+id = "autosave_recovery"
+category = "File"
+label = "Autosave Recovery..."
+placements = [{ where = "menu", menu = "file", group = "recovery" }]
+
+[[actions]]
+id = "open_settings"
+category = "Edit"
+label = "Settings..."
+placements = [{ where = "menu", menu = "edit", group = "settings" }]
+
+[[actions]]
+id = "toggle_preview_panel"
+category = "Window"
+label = "Preview"
+placements = [{ where = "menu", menu = "window", group = "panels" }]
+
+[[actions]]
+id = "toggle_timeline_panel"
+category = "Window"
+label = "Timeline"
+placements = [{ where = "menu", menu = "window", group = "panels" }]
+
+[[actions]]
+id = "toggle_assets_panel"
+category = "Window"
+label = "Assets"
+placements = [{ where = "menu", menu = "window", group = "panels" }]
+
+[[actions]]
+id = "toggle_clip_properties_panel"
+category = "Window"
+label = "Clip Properties"
+placements = [{ where = "menu", menu = "window", group = "panels" }]
+
+[[actions]]
+id = "toggle_debug_streams_panel"
+category = "Window"
+label = "Debug Streams"
+placements = [{ where = "menu", menu = "window", group = "panels" }]
+
+[[actions]]
+id = "reset_window_layout"
+category = "Window"
+label = "Reset Layout"
+placements = [{ where = "menu", menu = "window", group = "layout" }]
+
+[[actions]]
+id = "new_window"
+category = "Window"
+label = "New Window"
+placements = [{ where = "menu", menu = "window", group = "layout" }]
+
+[[actions]]
+id = "about"
+category = "Help"
+label = "About Esotereel"
+placements = [{ where = "menu", menu = "help", group = "about" }]

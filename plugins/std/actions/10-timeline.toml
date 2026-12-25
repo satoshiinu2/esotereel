@@ -3,7 +3,7 @@ id = "undo"
 label = "Undo"
 icon = ":/icons/lucide/undo-2.svg"
 tooltip = "Undo"
-placements = ["timeline_toolbar"]
+placements = ["timeline_toolbar", { where = "menu", menu = "edit", group = "history" }]
 default_key = "Ctrl+Z"
 
 [[actions]]
@@ -11,7 +11,7 @@ id = "redo"
 label = "Redo"
 icon = ":/icons/lucide/redo-2.svg"
 tooltip = "Redo"
-placements = ["timeline_toolbar"]
+placements = ["timeline_toolbar", { where = "menu", menu = "edit", group = "history" }]
 default_key = "Ctrl+Shift+Z"
 
 [[actions]]

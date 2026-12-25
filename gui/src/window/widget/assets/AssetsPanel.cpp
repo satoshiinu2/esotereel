@@ -660,6 +660,12 @@ bool AssetsPanel::executeAssetAction(const QString &actionId, ActionInvocation i
                                [this](const HostEffect &effect) {
                                    if (effect.kind == HostEffect::Kind::AssetPanelNav) {
                                        applyNavEffect(effect.id);
+                                   } else if (effect.kind == HostEffect::Kind::HostCommand &&
+                                              windowState.hostCommand) {
+                                       windowState.hostCommand(effect.id);
+                                   } else if (effect.kind == HostEffect::Kind::OpenPanel &&
+                                              windowState.openPanel) {
+                                       windowState.openPanel(effect.id);
                                    } else {
                                        qWarning() << "AssetsPanel: unhandled host effect"
                                                   << static_cast<int>(effect.kind) << effect.id;
