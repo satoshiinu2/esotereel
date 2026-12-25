@@ -233,6 +233,38 @@ pub fn command_to_history(
                 name,
             }
         }
+        CommandRequest::RemoveClips { clip_ids } => {
+            if clip_ids.is_empty() {
+                anyhow::bail!(EsotereelError::InvalidInput("remove request must contain at least one clip".to_string()));
+            }
+            let timeline = project
+                .timeline_mut(timeline_id)
+                .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+            let mut seen: HashSet<ClipId> = HashSet::new();
+            let mut entries = Vec::with_capacity(clip_ids.len());
+            for clip_id in clip_ids {
+                if !seen.insert(clip_id) {
+                    anyhow::bail!(EsotereelError::InvalidInput(format!("duplicate clip {clip_id} in remove request")));
+                }
+                let placement = timeline
+                    .get_placement(clip_id)
+                    .ok_or(EsotereelError::ClipNotFound(clip_id))?;
+                ensure_clip_body(timeline, clip_id)?;
+                let clip = timeline
+                    .get_clip(clip_id)
+                    .ok_or(EsotereelError::ClipNotFound(clip_id))?;
+                entries.push(CommandHistory::RemoveClip {
+                    clip_id,
+                    layer_id: placement.layer_id,
+                    position: placement.position,
+                    duration: placement.duration,
+                    kind_id: clip.kind_id.clone(),
+                    properties: clip.properties.clone(),
+                    shader_stack: clip.shader_stack().to_vec(),
+                });
+            }
+            CommandHistory::Batch { entries }
+        }
         CommandRequest::SetTimelineResolution { width, height } => {
             let timeline = project
                 .timeline_ref(timeline_id)
@@ -383,6 +415,14 @@ pub fn execute_command(
             )?;
             // 履歴のIDを実際のIDで更新
             *clip_id = Some(actual_clip_id);
+        }
+        CommandHistory::RemoveClip { clip_id, .. } => {
+            let timeline = project
+                .timeline_mut(timeline_id)
+                .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+            if timeline.remove_clip_by_id(*clip_id).is_none() {
+                return Err(EsotereelError::ClipNotFound(*clip_id).into());
+            }
         }
         CommandHistory::Batch { entries } => {
             for entry in entries.iter_mut() {
@@ -570,6 +610,29 @@ pub fn execute_command_undo(
             if let Some(id) = clip_id {
                 timeline.remove_clip_by_id(id);
             }
+        }
+        CommandHistory::RemoveClip {
+            clip_id,
+            layer_id,
+            position,
+            duration,
+            kind_id,
+            properties,
+            shader_stack,
+        } => {
+            let asset_ref_paths = resolve_asset_ref_paths(loader, &kind_id);
+            clip_add_core(
+                project,
+                timeline_id,
+                layer_id,
+                position,
+                duration,
+                kind_id,
+                properties,
+                shader_stack,
+                &asset_ref_paths,
+                Some(clip_id),
+            )?;
         }
         CommandHistory::Batch { entries } => {
             for entry in entries.into_iter().rev() {
@@ -843,6 +906,27 @@ pub fn history_entry_applicable(
             // スキーマ型ベースの解決を使う）。
             let asset_ref_paths = resolve_asset_ref_paths(loader, kind_id);
             properties_unchanged(&clip.properties, properties, &asset_ref_paths)
+        }
+        CommandHistory::RemoveClip {
+            clip_id,
+            layer_id,
+            position,
+            duration,
+            ..
+        } => {
+            let Some(timeline) = project.timeline_ref(timeline_id) else {
+                return false;
+            };
+            if undo {
+                timeline.get_placement(*clip_id).is_none()
+                    && timeline.can_place_clip_at(*layer_id, *position, *duration, &[])
+            } else {
+                timeline.get_placement(*clip_id).is_some_and(|placement| {
+                    placement.layer_id == *layer_id
+                        && placement.position == *position
+                        && placement.duration == *duration
+                })
+            }
         }
         CommandHistory::Batch { entries } => {
             batch_history_applicable(project, timeline_id, entries, direction, loader)

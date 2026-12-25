@@ -306,7 +306,20 @@ fn expand_clip_template(
     };
 
     register_template_assets(project, &project_dir, &template, &template_folder, &companion_dir)?;
+    expand_template_clips(state, client_id, project, &template, timeline_id, layer_id, position)
+}
 
+/// テンプレートのクリップ群を相対配置のまま展開します。アセット登録は
+/// 呼び出し側の責務で、重なりは全体失敗（部分展開しない）。
+fn expand_template_clips(
+    state: &Arc<ServerState>,
+    client_id: ClientId,
+    project: &mut Project,
+    template: &ClipTemplate,
+    timeline_id: TimelineId,
+    layer_id: LayerId,
+    position: TimelineTick,
+) -> anyhow::Result<()> {
     // 展開先レイヤーを決める。相対レイヤーが既存範囲を超えたら
     // ルート末尾へレイヤーを足す（Batch の一部として undo できる）。
     let mut entries: Vec<CommandHistory> = Vec::new();
@@ -481,4 +494,177 @@ fn resolve_reference_target(project_dir: &Path, asset: &TemplateAsset) -> PathBu
         }
     }
     PathBuf::from(asset.target.as_deref().unwrap_or_default())
+}
+
+pub fn handle_expand_clip_template_data(
+    state: &Arc<ServerState>,
+    client_id: ClientId,
+    template_json: &str,
+    timeline_id: TimelineId,
+    layer_id: LayerId,
+    position: TimelineTick,
+) {
+    let result = expand_clip_template_data(state, client_id, template_json, timeline_id, layer_id, position);
+    match result {
+        Ok(()) => {
+            state.project_dirty.store(true, Ordering::SeqCst);
+            broadcast_asset_updates(state);
+            state.network.notify_dirty();
+        }
+        Err(error) => send_failed(state, client_id, FailedOperation::ExpandClipTemplate, &error),
+    }
+}
+
+/// 別プロジェクトからのドロップ。参照アセットは copy-on-drop で
+/// `assets/imported/` へコピーし、UUID は新規採番してクリップ側の
+/// 参照も書き換える。実体が無い素材は欠落として登録し、既存の
+/// relink 経路に乗せる。
+fn expand_clip_template_data(
+    state: &Arc<ServerState>,
+    client_id: ClientId,
+    template_json: &str,
+    timeline_id: TimelineId,
+    layer_id: LayerId,
+    position: TimelineTick,
+) -> anyhow::Result<()> {
+    let mut template = ClipTemplate::from_json(template_json)?;
+    let project_dir = current_project_folder(state)
+        .ok_or_else(|| anyhow::anyhow!(EsotereelError::ProjectFolderNotSet))?;
+    let mut project_guard = state.project.write_or_err()?;
+    let project = project_guard
+        .as_mut()
+        .ok_or(EsotereelError::ProjectNotFound)?;
+
+    let imported_dir = assets_dir(&project_dir).join("imported");
+    let mut remap: HashMap<AssetRef, AssetRef> = HashMap::new();
+    for asset in &template.assets {
+        let new_id = AssetRef::new_v4();
+        remap.insert(asset.id, new_id);
+        let target = PathBuf::from(asset.target.as_deref().unwrap_or_default());
+        if target.is_file() {
+            fs::create_dir_all(&imported_dir)?;
+            let file_name = unique_file_name(&imported_dir, &asset.name);
+            let dest = imported_dir.join(&file_name);
+            fs::copy(&target, &dest)?;
+            let mut registry = project.assets_mut();
+            registry.add_managed(new_id, asset.name.clone(), dest)?;
+            registry.set_entry_placement(
+                new_id,
+                "imported".to_string(),
+                Some(format!("imported/{file_name}")),
+            )?;
+        } else {
+            let fingerprint = asset.size.map(|size| AssetFingerprint {
+                size,
+                hash: asset
+                    .hash
+                    .as_deref()
+                    .and_then(|hex| blake3::Hash::from_hex(hex).ok()),
+            });
+            {
+                let mut registry = project.assets_mut();
+                registry.add_missing(new_id, asset.name.clone(), target.clone(), fingerprint.clone())?;
+            }
+            let tree_path = create_reference_file(
+                &project_dir,
+                "imported",
+                new_id,
+                &target,
+                fingerprint.as_ref(),
+            )?;
+            let mut registry = project.assets_mut();
+            registry.set_entry_placement(new_id, "imported".to_string(), Some(tree_path))?;
+        }
+    }
+    template.remap_asset_refs(&remap);
+    expand_template_clips(state, client_id, project, &template, timeline_id, layer_id, position)
+}
+
+pub fn handle_transfer_clips(
+    state: &Arc<ServerState>,
+    client_id: ClientId,
+    from_timeline_id: TimelineId,
+    to_timeline_id: TimelineId,
+    clip_ids: &[u64],
+    layer_id: LayerId,
+    position: TimelineTick,
+    move_clips: bool,
+) {
+    let result = transfer_clips(
+        state,
+        client_id,
+        from_timeline_id,
+        to_timeline_id,
+        clip_ids,
+        layer_id,
+        position,
+        move_clips,
+    );
+    match result {
+        Ok(()) => {
+            state.project_dirty.store(true, Ordering::SeqCst);
+            state.network.notify_dirty();
+        }
+        Err(error) => send_failed(state, client_id, FailedOperation::TransferClips, &error),
+    }
+}
+
+/// 同一プロジェクト内のタイムライン間移動／複写。受け側の展開が
+/// 成功してから送り側を消すため、重なり等の失敗でクリップは失われない。
+fn transfer_clips(
+    state: &Arc<ServerState>,
+    client_id: ClientId,
+    from_timeline_id: TimelineId,
+    to_timeline_id: TimelineId,
+    clip_ids: &[u64],
+    layer_id: LayerId,
+    position: TimelineTick,
+    move_clips: bool,
+) -> anyhow::Result<()> {
+    let mut project_guard = state.project.write_or_err()?;
+    let project = project_guard
+        .as_mut()
+        .ok_or(EsotereelError::ProjectNotFound)?;
+    let template = project.clip_template(from_timeline_id, clip_ids, "transfer".to_string())?;
+    expand_template_clips(state, client_id, project, &template, to_timeline_id, layer_id, position)?;
+    if move_clips {
+        // 送り側の削除も履歴1エントリ（Batch）にする。
+        let mut entries = Vec::with_capacity(clip_ids.len());
+        {
+            let timeline = project
+                .timeline_mut(from_timeline_id)
+                .ok_or(EsotereelError::TimelineNotFound(from_timeline_id))?;
+            for clip_id in clip_ids {
+                let placement = timeline
+                    .get_placement(*clip_id)
+                    .ok_or(EsotereelError::ClipNotFound(*clip_id))?;
+                timeline.ensure_clip_loaded(*clip_id)?;
+                let clip = timeline
+                    .get_clip(*clip_id)
+                    .ok_or(EsotereelError::ClipNotFound(*clip_id))?;
+                entries.push(CommandHistory::RemoveClip {
+                    clip_id: *clip_id,
+                    layer_id: placement.layer_id,
+                    position: placement.position,
+                    duration: placement.duration,
+                    kind_id: clip.kind_id.clone(),
+                    properties: clip.properties.clone(),
+                    shader_stack: clip.shader_stack().to_vec(),
+                });
+            }
+        }
+        let loader = state.common.plugin_loader.read_or_err()?;
+        let mut histories = state.histories.lock_or_err()?;
+        let history = histories
+            .entry((client_id, from_timeline_id))
+            .or_insert_with(HistoryStack::default);
+        execute_command_with_history(
+            project,
+            from_timeline_id,
+            CommandHistory::Batch { entries },
+            history,
+            &loader,
+        )?;
+    }
+    Ok(())
 }

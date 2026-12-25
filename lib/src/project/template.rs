@@ -177,6 +177,36 @@ impl ClipTemplate {
         Ok(())
     }
 
+    /// JSON 文字列へ直列化します（ドラッグペイロード用）。
+    pub fn to_json(&self) -> anyhow::Result<String> {
+        Ok(serde_json::to_string(self)?)
+    }
+
+    /// JSON 文字列から読み込んで検証します（ドラッグペイロード用）。
+    pub fn from_json(text: &str) -> anyhow::Result<Self> {
+        let template: Self = serde_json::from_str(text)
+            .map_err(|error| anyhow::anyhow!(EsotereelError::InvalidInput(format!("invalid template payload: {error}"))))?;
+        template.validate()?;
+        Ok(template)
+    }
+
+    /// アセット参照を対応表で置き換えます。アセット記録側の ID も
+    /// 合わせて書き換えます。
+    pub fn remap_asset_refs(&mut self, map: &HashMap<AssetRef, AssetRef>) {
+        for clip in &mut self.clips {
+            for value in clip.properties.values_mut() {
+                if let ClipBindingValue::Static(value) = value {
+                    value.remap_asset_refs(map);
+                }
+            }
+        }
+        for asset in &mut self.assets {
+            if let Some(new_id) = map.get(&asset.id) {
+                asset.id = *new_id;
+            }
+        }
+    }
+
     /// クリップのプロパティが参照しているアセットの集合です。
     pub fn referenced_asset_refs(&self) -> HashSet<AssetRef> {
         let mut refs = HashSet::new();

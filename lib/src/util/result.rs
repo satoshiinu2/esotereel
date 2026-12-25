@@ -50,6 +50,7 @@ pub enum FailedOperation {
     SaveProject,
     SaveClipTemplate,
     ExpandClipTemplate,
+    TransferClips,
     Autosave,
 }
 
@@ -78,6 +79,7 @@ impl FailedOperation {
             FailedOperation::SaveProject => "save project",
             FailedOperation::SaveClipTemplate => "save clip template",
             FailedOperation::ExpandClipTemplate => "expand clip template",
+            FailedOperation::TransferClips => "transfer clips",
             FailedOperation::Autosave => "autosave",
         }
     }

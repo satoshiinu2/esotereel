@@ -237,6 +237,41 @@ pub fn on_request_receive(
                 *position,
             );
         }
+        ArchivedRequest::ExpandClipTemplateData {
+            template_json,
+            timeline_id,
+            layer_id,
+            position,
+        } => {
+            templates::handle_expand_clip_template_data(
+                state,
+                client_id,
+                template_json,
+                *timeline_id,
+                *layer_id,
+                *position,
+            );
+        }
+        ArchivedRequest::TransferClips {
+            from_timeline_id,
+            to_timeline_id,
+            clip_ids,
+            layer_id,
+            position,
+            move_clips,
+        } => {
+            let clip_ids: Vec<u64> = deserialize_validated(clip_ids);
+            templates::handle_transfer_clips(
+                state,
+                client_id,
+                *from_timeline_id,
+                *to_timeline_id,
+                &clip_ids,
+                *layer_id,
+                *position,
+                *move_clips,
+            );
+        }
         ArchivedRequest::SearchMissingAssets { asset_id, folder } => {
             let asset_id = asset_id.as_ref().map(|bytes| AssetRef::from_bytes(*bytes));
             let folder: Option<String> = deserialize_validated(folder);

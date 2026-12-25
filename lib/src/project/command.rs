@@ -203,6 +203,8 @@ pub enum CommandRequest {
     },
     /// タイムラインの解像度を設定します。
     SetTimelineResolution { width: u32, height: u32 },
+    /// 複数クリップを削除します。
+    RemoveClips { clip_ids: Vec<ClipId> },
 }
 
 /// コマンドの履歴エントリです。Undo/Redo で使用します。
@@ -278,6 +280,16 @@ pub enum CommandHistory {
         clip_id: ClipId,
         old_stack: Vec<ShaderStackEntry>,
         new_stack: Vec<ShaderStackEntry>,
+    },
+    /// クリップ削除の履歴。Undo で同じ ID・配置・内容へ戻します。
+    RemoveClip {
+        clip_id: ClipId,
+        layer_id: LayerId,
+        position: TimelineTick,
+        duration: TimelineTick,
+        kind_id: NamespacedID,
+        properties: HashMap<PropertyKey, ClipBindingValue>,
+        shader_stack: Vec<ShaderStackEntry>,
     },
     /// タイムライン解像度変更の履歴。
     SetTimelineResolution {

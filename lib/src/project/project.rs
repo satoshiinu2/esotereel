@@ -12,6 +12,7 @@ use crate::project::clip::ClipBindingValue;
 use crate::project::ids::{AssetRef, ClipId, IdGenerator, LayerFolderId, LayerId, TimelineId};
 use crate::project::kind_table::{KindTable, SharedKindTable, new_shared_kind_table};
 use crate::project::size::Resolution;
+use crate::project::template::{ClipTemplate, TemplateAsset, TemplateAssetMode, TemplateClip};
 use crate::project::timeline::{Timeline, TimelineMeta};
 use crate::util::result::EsotereelError;
 
@@ -188,6 +189,98 @@ impl Project {
         timeline.set_chunk_body_load_hook(self.chunk_body_load_hook.clone());
         self.timelines.insert(id, timeline);
         id
+    }
+
+    /// 選択クリップを相対配置のテンプレートへ直列化します。
+    ///
+    /// ドラッグペイロードの遅延生成用です。アセットは参照形式で記録し、
+    /// 参照先の絶対パスを持ちます（受け側が copy-on-drop するかは
+    /// 受け側の判断）。基準は最も上のレイヤーと最も早い開始位置です。
+    pub fn clip_template(
+        &mut self,
+        timeline_id: TimelineId,
+        clip_ids: &[u64],
+        name: String,
+    ) -> anyhow::Result<ClipTemplate> {
+        if clip_ids.is_empty() {
+            anyhow::bail!(EsotereelError::InvalidInput(
+                "no clips selected for the template".to_string()
+            ));
+        }
+        let (mut clips, referenced) = {
+            let timeline = self
+                .timeline_mut(timeline_id)
+                .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+            let layer_order: HashMap<LayerId, usize> = timeline
+                .iter_execution_order()
+                .enumerate()
+                .map(|(index, layer)| (layer.id, index))
+                .collect();
+            let mut placements = Vec::new();
+            for clip_id in clip_ids {
+                let placement = timeline
+                    .get_placement(*clip_id)
+                    .ok_or(EsotereelError::ClipNotFound(*clip_id))?;
+                timeline.ensure_clip_loaded(*clip_id)?;
+                placements.push((*clip_id, placement));
+            }
+            let base_layer = placements
+                .iter()
+                .map(|(_, placement)| layer_order[&placement.layer_id])
+                .min()
+                .unwrap_or(0);
+            let base_position = placements
+                .iter()
+                .map(|(_, placement)| placement.position)
+                .min()
+                .unwrap_or(0);
+            let mut clips = Vec::new();
+            let mut referenced: HashSet<AssetRef> = HashSet::new();
+            for (clip_id, placement) in placements {
+                let clip = timeline
+                    .get_clip(clip_id)
+                    .ok_or(EsotereelError::ClipNotFound(clip_id))?;
+                for value in clip.properties.values() {
+                    if let Some(value) = value.in_frame_of() {
+                        value.collect_asset_refs(&mut referenced);
+                    }
+                }
+                clips.push(TemplateClip {
+                    layer_offset: (layer_order[&placement.layer_id] - base_layer) as u32,
+                    position: placement.position - base_position,
+                    duration: placement.duration,
+                    kind_id: clip.kind_id.clone(),
+                    properties: clip.properties.clone(),
+                    shader_stack: clip.shader_stack().to_vec(),
+                });
+            }
+            clips.sort_by_key(|clip| (clip.layer_offset, clip.position));
+            (clips, referenced)
+        };
+        let _ = &mut clips;
+        let mut assets = Vec::new();
+        {
+            let registry = self.assets();
+            let mut referenced: Vec<AssetRef> = referenced.into_iter().collect();
+            referenced.sort();
+            for asset_id in referenced {
+                let entry = registry
+                    .get(asset_id)
+                    .cloned()
+                    .ok_or(EsotereelError::AssetNotFound(asset_id))?;
+                assets.push(TemplateAsset {
+                    id: asset_id,
+                    name: entry.name.clone(),
+                    mode: TemplateAssetMode::Reference,
+                    target: Some(entry.path().to_string_lossy().into_owned()),
+                    relative: None,
+                    file: None,
+                    size: entry.fingerprint.as_ref().map(|fingerprint| fingerprint.size),
+                    hash: entry.fingerprint.as_ref().and_then(|f| f.hash_hex()),
+                });
+            }
+        }
+        Ok(ClipTemplate::new(name, clips, assets))
     }
 
     /// 指定 ID のタイムラインへの不変参照を返します。存在しなければ `None`。

@@ -197,4 +197,26 @@ pub enum Request {
         layer_id: LayerId,
         position: TimelineTick,
     },
+    /// テンプレート形式のペイロード（JSON）をタイムラインへ展開する。
+    /// 別プロジェクトからのクリップドラッグ用で、参照アセットは
+    /// copy-on-drop（実体を `assets/imported/` へコピーし UUID を
+    /// 新規採番）する。undo は履歴1エントリ。
+    ExpandClipTemplateData {
+        template_json: String,
+        timeline_id: TimelineId,
+        layer_id: LayerId,
+        position: TimelineTick,
+    },
+    /// 同一プロジェクト内でクリップを別タイムラインへ移す／複写する。
+    /// 相対配置を保ち、レイヤーが足りなければ自動追加する。
+    /// `move_clips` が真なら送り側から削除する。undo は受け側で
+    /// 履歴1エントリ（移動の場合は送り側の削除も別エントリ）。
+    TransferClips {
+        from_timeline_id: TimelineId,
+        to_timeline_id: TimelineId,
+        clip_ids: Vec<u64>,
+        layer_id: LayerId,
+        position: TimelineTick,
+        move_clips: bool,
+    },
 }

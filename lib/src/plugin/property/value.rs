@@ -194,6 +194,29 @@ impl FieldValue {
             _ => {}
         }
     }
+
+    /// 値の中のアセット参照を対応表で置き換える（map / array の中も）。
+    /// 別プロジェクトへのドロップで UUID を新規採番するときに使う。
+    pub fn remap_asset_refs(&mut self, map: &std::collections::HashMap<AssetRef, AssetRef>) {
+        match self {
+            Self::AssetRef(asset_ref) => {
+                if let Some(new_ref) = map.get(asset_ref) {
+                    *asset_ref = *new_ref;
+                }
+            }
+            Self::Array(values) => {
+                for value in values {
+                    value.remap_asset_refs(map);
+                }
+            }
+            Self::Map(values) => {
+                for value in values.values_mut() {
+                    value.remap_asset_refs(map);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 impl FieldTypeKind {
