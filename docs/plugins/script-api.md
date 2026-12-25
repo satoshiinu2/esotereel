@@ -284,6 +284,15 @@ placements = ["timeline_context"]
 
 キー割り当てと配置の表示・並び順は、設定ダイアログの Actions タブで User / Project 層ごとに編集できます（Project が User を上書き）。保存先は設定キー `core:actions.keybindings`（アクション ID → キー、空文字で無効化）と `core:actions.layout.<placement>`（表示するアクション ID の順序付きリスト）です。割り当て競合や不正なキー表記はエラーとして表示され、黙って上書きされません。
 
+placements 自体も設定キー `core:actions.placements` でユーザー上書きできます。定義側の placements はデフォルト値で、上書きがあるアクションは定義側を完全に置き換えます（マージしません）。要素の形式は定義側と同じで、文字列省略形と `{ where, when }` テーブル形の両方が書けます。空配列は「どこにも出さない」です。レイアウト（並び順）とは直交します。
+
+```toml
+# settings.toml（ユーザー層／プロジェクト層）
+"core:actions.placements" = { "std:clip_split" = [{ where = "timeline_context", when = "#clip" }], "std:undo" = [] }
+```
+
+不正な上書き（未知の `where`、未知タグの `when`、型違い）は、そのアクションの上書きだけ無視されて定義側に戻り、理由がエラーとして表示されます。存在しないアクション ID への上書きは無視されますが、設定からは消えません。
+
 QML パネルは manifest.toml の `[[panels]]` で宣言します。
 
 ```toml
