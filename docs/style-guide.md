@@ -25,7 +25,7 @@
 ## 2. ドキュメント構造
 
 ### 2.1 ファイル命名規則
-- ファイル名は小文字のスネークケースを使用する（例: `data-flow.md`, `add-clip.md`）
+- ファイル名は小文字のケバブケースを使用する（例: `data-flow.md`, `add-clip.md`）。表に出る名前はケバブ、内部・設定はスネークという命名方針（CONTRIBUTING.md の Code style）に従う
 - ディレクトリ構造に従ってネストする（例: `docs/architecture/`）
 - 拡張子は `.md` を使用する（Markdown形式）
 

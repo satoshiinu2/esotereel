@@ -152,6 +152,26 @@ call the interface change out in the description.
 - The full rulebook for AI agents, including these rules, is in
   [AGENTS.md](AGENTS.md).
 
+### Naming case: kebab on the surface, snake inside
+
+Names are split by layer, not unified into one case everywhere:
+
+- **Surface names use kebab-case**: names people write and read as
+  vocabulary — tags in expressions (`#has-video-stream`), IDs, and
+  documentation file names (`data-flow.md`).
+- **Internal and configuration names use snake_case**: TOML keys
+  (`[[kinds.asset_candidate]]`), setting keys
+  (`core:clip.canvas_width`), and enum values in config/manifest files
+  (`timeline_toolbar`, `user_only`, `run_script`).
+
+The reason is that the two layers are read differently: surface names
+appear inside expressions and prose, where hyphens read as part of the
+word, while config keys follow TOML and Rust field conventions, where
+underscores are the norm. When adding a name, decide which layer it
+belongs to first; do not mix cases within one layer. In code this means
+`#[strum(serialize_all = "kebab_case")]` for surface vocabularies and
+`#[serde(rename_all = "snake_case")]` for config/manifest enums.
+
 ## Issues
 
 Report bugs as GitHub Issues. Include reproduction steps and what you
