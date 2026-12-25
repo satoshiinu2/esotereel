@@ -21,7 +21,10 @@ use std::path::Path;
 
 use anyhow::Context;
 
-use crate::plugin::property::value::{FieldTypeKind, FieldValue};
+use crate::plugin::{
+    NamespacedID,
+    property::value::{FieldTypeKind, FieldValue},
+};
 
 use super::registry::{Layer, SettingKeyInfo};
 
@@ -29,11 +32,11 @@ use super::registry::{Layer, SettingKeyInfo};
 #[derive(Debug, Default)]
 pub struct LayerValues {
     /// 宣言済みキーの値（キー文字列 → 値）。
-    pub values: HashMap<String, FieldValue>,
+    pub values: HashMap<NamespacedID, FieldValue>,
     /// 宣言済みキーに属さない最上位エントリ（キー文字列 → 生 TOML 値）。
     /// 書き込み時に保持します。`core:` で始まるキーはここに残ります
     /// （層ファイルでは読まず、PreBootstrapSettings が正です）。
-    pub pending: HashMap<String, toml::Value>,
+    pub pending: HashMap<NamespacedID, toml::Value>,
 }
 
 /// 層ファイル（`settings.toml`）を読みます。
@@ -55,39 +58,26 @@ pub fn read_layer_file(path: &Path, registry: &[SettingKeyInfo]) -> anyhow::Resu
     };
 
     // pending は最上位エントリをすべて引き継ぎ、宣言済みキーの分だけ削る。
-    let mut pending: HashMap<String, toml::Value> =
-        table.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    let mut pending: HashMap<NamespacedID, toml::Value> = table
+        .iter()
+        .filter_map(|(k, v)| NamespacedID::parse(k).ok().map(|key| (key, v.clone())))
+        .collect();
 
     for info in registry {
-        if info.core_backed {
+        if info.prebootstraped {
             // PreBootstrapSettings が正。層ファイルに書かれていても読まない。
             continue;
         }
-        let raw = if info.is_namespaced() {
-            table.get(&info.key)
-        } else {
-            let Some((section, leaf)) = info.key.split_once('.') else {
-                continue;
-            };
-            table.get(section).and_then(|s| s.get(leaf))
-        };
-        let Some(raw) = raw else {
+
+        let Some(raw) = table.get(info.key.full()) else {
             continue;
         };
+
         match info.kind.parse_toml_to(raw) {
             Ok(parsed) => {
                 out.values.insert(info.key.clone(), parsed);
                 // pending から消費した分を削る。
-                if info.is_namespaced() {
-                    pending.remove(&info.key);
-                } else if let Some((section, leaf)) = info.key.split_once('.') {
-                    if let Some(toml::Value::Table(section_table)) = pending.get_mut(section) {
-                        section_table.remove(leaf);
-                        if section_table.is_empty() {
-                            pending.remove(section);
-                        }
-                    }
-                }
+                pending.remove(&info.key);
             }
             Err(error) => {
                 log::warn!(
@@ -251,7 +241,7 @@ impl FieldTypeKind {
 /// フラットキーに書きます。値の型は `kind` で検証します。
 pub fn write_layer_value(
     path: &Path,
-    key: &str,
+    key: &NamespacedID,
     kind: &FieldTypeKind,
     value: Option<&FieldValue>,
 ) -> anyhow::Result<()> {
@@ -263,6 +253,7 @@ pub fn write_layer_value(
     } else {
         toml_edit::DocumentMut::new()
     };
+    let key = key.full();
     match value {
         Some(value) => {
             let toml_value = kind.value_to_toml(value)?;
@@ -329,8 +320,8 @@ fn toml_value_to_edit_value(value: toml::Value) -> toml_edit::Value {
 pub fn resolve_effective(
     registry: &[SettingKeyInfo],
     layers: &[(Layer, &LayerValues)],
-) -> HashMap<String, FieldValue> {
-    let mut out: HashMap<String, FieldValue> = HashMap::new();
+) -> HashMap<NamespacedID, FieldValue> {
+    let mut out: HashMap<NamespacedID, FieldValue> = HashMap::new();
     for info in registry {
         if let Some(default) = &info.default_value {
             out.insert(info.key.clone(), default.clone());

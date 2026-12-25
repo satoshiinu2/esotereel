@@ -47,8 +47,14 @@ pub enum ActionPlacement {
 
 impl ActionPlacement {
     /// この配置のレイアウトを保存する設定キーです。
-    pub fn layout_key(self) -> String {
-        format!("core:actions.layout.{}", AsRef::<str>::as_ref(&self))
+    pub fn layout_key(self) -> NamespacedID {
+        use crate::plugin::settings::declared;
+        match self {
+            ActionPlacement::TimelineToolbar => declared::ACTIONS_LAYOUT_TIMELINE_TOOLBAR,
+            ActionPlacement::TimelineContext => declared::ACTIONS_LAYOUT_TIMELINE_CONTEXT,
+            ActionPlacement::AssetsContext => declared::ACTIONS_LAYOUT_ASSETS_CONTEXT,
+            ActionPlacement::AssetsNav => declared::ACTIONS_LAYOUT_ASSETS_NAV,
+        }
     }
 }
 

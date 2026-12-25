@@ -12,7 +12,7 @@ use esotereel_lib::{
     },
     plugin::{
         PluginLoader, clip::component::Scheduler, property::value::FieldValue,
-        settings::SettingsStore,
+        settings::{SettingsStore, declared},
     },
     project::{
         Project, Resolution,
@@ -60,8 +60,8 @@ pub fn on_request_receive(
             // 無効な値なら既定解像度になります。
             let store = settings::load_settings_store(state);
             let initial_resolution = Resolution::new(
-                u32::try_from(store.effective_int("core:clip.canvas_width", 1920)).unwrap_or(0),
-                u32::try_from(store.effective_int("core:clip.canvas_height", 1080)).unwrap_or(0),
+                u32::try_from(store.effective_int(&declared::CLIP_CANVAS_WIDTH, 1920)).unwrap_or(0),
+                u32::try_from(store.effective_int(&declared::CLIP_CANVAS_HEIGHT, 1080)).unwrap_or(0),
             )
             .valid_or(Resolution::default());
             let timeline_key = new_project.insert_timeline(placeholder_fps, initial_resolution);
@@ -77,14 +77,14 @@ pub fn on_request_receive(
             // 警告を残す（実行時幅は CHUNK_TICKS 固定で、設定キーは
             // 新規プロジェクトの既定値として宣言されている）。
             if store.effective_int(
-                "chunk.default_width_ticks",
+                &declared::CHUNK_DEFAULT_WIDTH_TICKS,
                 esotereel_lib::project::chunk::CHUNK_TICKS,
             ) != esotereel_lib::project::chunk::CHUNK_TICKS
             {
                 log::warn!(
                     "settings chunk.default_width_ticks={} differs from the runtime chunk width {}; dynamic chunk width is not supported yet",
                     store.effective_int(
-                        "chunk.default_width_ticks",
+                        &declared::CHUNK_DEFAULT_WIDTH_TICKS,
                         esotereel_lib::project::chunk::CHUNK_TICKS
                     ),
                     esotereel_lib::project::chunk::CHUNK_TICKS
@@ -851,7 +851,7 @@ fn add_clip_from_asset(
         &kind_id,
         source_path,
         media,
-        store.effective_bool("clip.drop_fit_to_screen", false),
+        store.effective_bool(&declared::CLIP_DROP_FIT_TO_SCREEN, false),
         canvas,
     )?;
     // 文字列で渡されたアセット参照を確定させる葉は、スキーマの

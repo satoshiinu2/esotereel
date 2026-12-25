@@ -12,17 +12,22 @@
 //! このストアはメモリ上の値を保持し、FFI 側が prebootstrap ファイルへの
 //! 保存を行います。
 
+pub mod declared;
 mod layer_file;
 mod registry;
 
+pub use declared::declared_keys;
 pub use layer_file::{LayerValues, read_layer_file, resolve_effective, write_layer_value};
-pub use registry::{Layer, SettingKeyInfo, SettingScope, declared_keys};
+pub use registry::{Layer, SettingKeyInfo, SettingScope};
 
 use std::{collections::HashMap, path::Path};
 
 use anyhow::Context;
 
-use crate::plugin::property::{PropertySchema, value::FieldValue};
+use crate::plugin::{
+    NamespacedID,
+    property::{PropertySchema, value::FieldValue},
+};
 
 /// 設定ストアです。
 ///
@@ -33,7 +38,7 @@ pub struct SettingsStore {
     registry: Vec<SettingKeyInfo>,
     /// キー → `registry` 内の位置。表示順は `registry` の順序が正で、
     /// こちらはキー引きを線形探索にしないための副索引です。
-    registry_index: HashMap<String, usize>,
+    registry_index: HashMap<NamespacedID, usize>,
     user: LayerValues,
     project: LayerValues,
     /// `project` がどのプロジェクトフォルダから読んだものか。
@@ -80,7 +85,10 @@ impl SettingsStore {
                     field.key
                 )
             })?;
-            let key = field.key.address();
+            let key =
+                field.key.as_namespaced().cloned().ok_or_else(|| {
+                    anyhow::anyhow!("setting key {} must be namespaced", field.key)
+                })?;
             if self.registry_index.contains_key(&key)
                 || infos.iter().any(|info: &SettingKeyInfo| info.key == key)
             {
@@ -93,7 +101,7 @@ impl SettingsStore {
                 default_value: Some(field.default.clone()),
                 category: field.category.clone(),
                 label: field.label.clone(),
-                core_backed: false,
+                prebootstraped: false,
             });
         }
         for info in infos {
@@ -107,7 +115,7 @@ impl SettingsStore {
     }
 
     /// 保留中の生値を、レジストリにあるキーへ適用します。
-    fn apply_pending_for_key(&mut self, key: &str) {
+    fn apply_pending_for_key(&mut self, key: &NamespacedID) {
         let Some(&index) = self.registry_index.get(key) else {
             return;
         };
@@ -118,7 +126,7 @@ impl SettingsStore {
             };
             match info.kind.parse_toml_to(&raw) {
                 Ok(value) => {
-                    layer_values.values.insert(key.to_string(), value);
+                    layer_values.values.insert(key.clone(), value);
                 }
                 Err(error) => {
                     log::warn!("Ignoring invalid setting {key}: {error}");
@@ -128,7 +136,7 @@ impl SettingsStore {
     }
 
     /// レジストリからキー情報を引きます。
-    pub fn info(&self, key: &str) -> Option<&SettingKeyInfo> {
+    pub fn info(&self, key: &NamespacedID) -> Option<&SettingKeyInfo> {
         self.registry_index
             .get(key)
             .map(|&index| &self.registry[index])
@@ -143,7 +151,7 @@ impl SettingsStore {
             .with_context(|| format!("failed to load user settings from {}", path.display()))?;
         let mut user = fresh;
         for (key, value) in std::mem::take(&mut self.user.values) {
-            if self.info(&key).is_some_and(|info| info.core_backed) {
+            if self.info(&key).is_some_and(|info| info.prebootstraped) {
                 user.values.insert(key, value);
             }
         }
@@ -176,7 +184,7 @@ impl SettingsStore {
     /// 解決済みの実効値をすべて返します。
     /// ユーザー上書き設定（`core:media.kind_overrides`）を式→kind ID の列にします。
     pub fn kind_overrides(&self) -> Vec<(String, String)> {
-        match self.effective_value("core:media.kind_overrides") {
+        match self.effective_value(&declared::MEDIA_KIND_OVERRIDES) {
             Some(FieldValue::Map(entries)) => entries
                 .into_iter()
                 .filter_map(|(expression, value)| match value {
@@ -190,7 +198,7 @@ impl SettingsStore {
 
     /// 判別同点時の並び順設定（`core:media.kind_order`）を kind ID の列にします。
     pub fn kind_order(&self) -> Vec<String> {
-        match self.effective_value("core:media.kind_order") {
+        match self.effective_value(&declared::MEDIA_KIND_ORDER) {
             Some(FieldValue::Array(items)) => items
                 .into_iter()
                 .filter_map(|item| match item {
@@ -202,7 +210,7 @@ impl SettingsStore {
         }
     }
 
-    pub fn effective_values(&self) -> HashMap<String, FieldValue> {
+    pub fn effective_values(&self) -> HashMap<NamespacedID, FieldValue> {
         resolve_effective(
             &self.registry,
             &[(Layer::User, &self.user), (Layer::Project, &self.project)],
@@ -210,7 +218,7 @@ impl SettingsStore {
     }
 
     /// 指定キーの実効値を返します。未宣言のキーは `None` です。
-    pub fn effective_value(&self, key: &str) -> Option<FieldValue> {
+    pub fn effective_value(&self, key: &NamespacedID) -> Option<FieldValue> {
         let info = self.info(key)?;
         let mut value = info.default_value.clone();
         for (layer, values) in [(Layer::User, &self.user), (Layer::Project, &self.project)] {
@@ -226,7 +234,7 @@ impl SettingsStore {
     /// 指定キーの実効値を `i64` として返します。未宣言・未設定・型違いの
     /// キーはフォールバックを返します。サーバー側など、解決済みの
     /// 組み込みキーを読む場合に使います。
-    pub fn effective_int(&self, key: &str, fallback: i64) -> i64 {
+    pub fn effective_int(&self, key: &NamespacedID, fallback: i64) -> i64 {
         match self.effective_value(key) {
             Some(FieldValue::Int(value)) => value,
             _ => fallback,
@@ -235,7 +243,7 @@ impl SettingsStore {
 
     /// 指定キーの実効値を `bool` として返します。未宣言・未設定・型違いの
     /// キーはフォールバックを返します。
-    pub fn effective_bool(&self, key: &str, fallback: bool) -> bool {
+    pub fn effective_bool(&self, key: &NamespacedID, fallback: bool) -> bool {
         match self.effective_value(key) {
             Some(FieldValue::Bool(value)) => value,
             _ => fallback,
@@ -243,7 +251,7 @@ impl SettingsStore {
     }
 
     /// 指定した層の生値を返します。未設定・未宣言のキーは `None` です。
-    pub fn layer_value(&self, layer: Layer, key: &str) -> Option<FieldValue> {
+    pub fn layer_value(&self, layer: Layer, key: &NamespacedID) -> Option<FieldValue> {
         match layer {
             Layer::User => self.user.values.get(key).cloned(),
             Layer::Project => self.project.values.get(key).cloned(),
@@ -295,14 +303,14 @@ impl SettingsStore {
     pub fn set_layer_value(
         &mut self,
         layer: Layer,
-        key: &str,
+        key: &NamespacedID,
         value: FieldValue,
         file: &Path,
     ) -> anyhow::Result<()> {
         let info = self
             .info(key)
             .ok_or_else(|| anyhow::anyhow!("unknown setting key `{key}`"))?;
-        if info.core_backed {
+        if info.prebootstraped {
             anyhow::bail!(
                 "setting `{key}` is stored in the prebootstrap file, not in a layer file"
             );
@@ -314,10 +322,10 @@ impl SettingsStore {
         write_layer_value(file, key, &info.kind, Some(&value))?;
         match layer {
             Layer::User => {
-                self.user.values.insert(key.to_string(), value);
+                self.user.values.insert(info.key.clone(), value);
             }
             Layer::Project => {
-                self.project.values.insert(key.to_string(), value);
+                self.project.values.insert(info.key.clone(), value);
             }
         }
         Ok(())
@@ -328,13 +336,13 @@ impl SettingsStore {
     pub fn reset_layer_value(
         &mut self,
         layer: Layer,
-        key: &str,
+        key: &NamespacedID,
         file: &Path,
     ) -> anyhow::Result<()> {
         let info = self
             .info(key)
             .ok_or_else(|| anyhow::anyhow!("unknown setting key `{key}`"))?;
-        if info.core_backed {
+        if info.prebootstraped {
             anyhow::bail!(
                 "setting `{key}` is stored in the prebootstrap file, not in a layer file"
             );
@@ -358,12 +366,16 @@ impl SettingsStore {
     ///
     /// 起動時に PreBootstrapSettings から `core:log.*` の初期値を入れる場合と、
     /// FFI が `core:` キーを prebootstrap ファイルへ保存する場合に使います。
-    pub fn set_memory_value(&mut self, key: &str, value: FieldValue) -> anyhow::Result<()> {
+    pub fn set_memory_value(
+        &mut self,
+        key: &NamespacedID,
+        value: FieldValue,
+    ) -> anyhow::Result<()> {
         let info = self
             .info(key)
             .ok_or_else(|| anyhow::anyhow!("unknown setting key `{key}`"))?;
         info.kind.check_value(&value)?;
-        self.user.values.insert(key.to_string(), value);
+        self.user.values.insert(info.key.clone(), value);
         Ok(())
     }
 
@@ -371,7 +383,7 @@ impl SettingsStore {
     ///
     /// `core:` キーのリセットに使います（prebootstrap ファイルへの保存は
     /// 呼び出し側が行います）。
-    pub fn reset_memory_value(&mut self, key: &str) -> anyhow::Result<()> {
+    pub fn reset_memory_value(&mut self, key: &NamespacedID) -> anyhow::Result<()> {
         if self.info(key).is_none() {
             anyhow::bail!("unknown setting key `{key}`");
         }
@@ -393,20 +405,10 @@ impl SettingsStore {
     }
 }
 
-#[cfg(test)]
-#[path = "../../../tests/unit/settings_tests.rs"]
-mod tests;
-
-impl Default for SettingsStore {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 /// ある層から見た設定エントリ1件です。FFI の `CSetting` に対応します。
 #[derive(Debug, Clone)]
 pub struct ListedSetting {
-    pub key: String,
+    pub key: NamespacedID,
     pub scope: SettingScope,
     pub editable_here: bool,
     pub is_set: bool,
@@ -416,4 +418,14 @@ pub struct ListedSetting {
     pub category: Vec<String>,
     pub label: String,
     pub kind: crate::plugin::property::value::FieldTypeKind,
+}
+
+#[cfg(test)]
+#[path = "../../../tests/unit/settings_tests.rs"]
+mod tests;
+
+impl Default for SettingsStore {
+    fn default() -> Self {
+        Self::new()
+    }
 }

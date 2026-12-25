@@ -217,7 +217,8 @@ pub fn handle_save_project_as(state: &ServerState, client_id: ClientId, path: &s
             return Ok(target);
         }
         prepare_save_target(&target, project.id(), overwrite)?;
-        project.ensure_all_chunks_loaded()?;
+        // 未読みチャンクは実体化せず、現在のフォルダからファイル複製で
+        // 引き継ぐ（save 側がストア経由で行う）。
         // assets/ ツリーも一緒に移す。実体・参照ファイルが付いて
         // こないと、保存先で素材が欠落してしまう。
         let mut notices = Vec::new();

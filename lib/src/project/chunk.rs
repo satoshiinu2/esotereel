@@ -390,6 +390,28 @@ pub trait ChunkStore: std::fmt::Debug + Send + Sync {
         chunk_id: ChunkId,
         clips: &[(LayerId, Clip)],
     ) -> EsotereelResult<()>;
+
+    /// 実体を読まずに複製できる場合、その複製物のバイト数を返します。
+    ///
+    /// 別フォルダへの保存やオートセーブで、未読みチャンクを実体化せずに
+    /// 保存先へ引き継ぐための照会です。複製できないストアは `None` を
+    /// 返し、保存側は見える失敗にします。
+    fn preserved_chunk_size(&self, _chunk_id: ChunkId) -> Option<u64> {
+        None
+    }
+
+    /// 実体を読まずに `dest_path` へ複製し、複製したバイト数を返します。
+    ///
+    /// `preserved_chunk_size` が `Some` を返したチャンクに対してだけ
+    /// 呼ばれます。複製は保存先で中途半端なファイルが残らない形
+    /// （一時ファイル＋リネーム等）で行ってください。
+    fn copy_preserved_chunk(
+        &self,
+        _chunk_id: ChunkId,
+        _dest_path: &std::path::Path,
+    ) -> Option<EsotereelResult<u64>> {
+        None
+    }
 }
 
 /// チャンク実体を読み込んだ直後に呼ばれる変換フックです。

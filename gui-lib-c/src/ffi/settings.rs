@@ -18,7 +18,7 @@ use std::{
 };
 
 use esotereel_gui_lib::{
-    EsotereelError, FieldTypeKind, FieldValue, PropertySchema,
+    EsotereelError, FieldTypeKind, FieldValue, NamespacedID, PropertySchema,
     settings::{Layer, NumericRange, SettingScope},
     state::ClientState,
 };
@@ -173,18 +173,15 @@ pub extern "C" fn settings_list(
     ptr_state: *const ClientStateHandle,
     layer: u8,
 ) -> CSettingArrayResult {
-    fn inner(
-        ptr_state: *const ClientStateHandle,
-        layer: u8,
-    ) -> anyhow::Result<FfiArray<CSetting>> {
-        ClientStateHandle::checked_from_ptr(ptr_state)?;
-        let entries = ClientStateHandle::checked_from_ptr(ptr_state)?.settings_list(Layer::from_index(layer)?)?;
+    fn inner(ptr_state: *const ClientStateHandle, layer: u8) -> anyhow::Result<FfiArray<CSetting>> {
+        let entries =
+            ClientStateHandle::checked_from_ptr(ptr_state)?.settings_list(Layer::from_index(layer)?)?;
         let entries: Vec<CSetting> = entries
             .into_iter()
             .map(|entry| {
                 let range = NumericRange::from_kind(&entry.kind);
                 CSetting {
-                    key: FfiOwnedString::from_string(entry.key),
+                    key: FfiOwnedString::from_string(entry.key.full().to_string()),
                     category: FfiOwnedString::from_string(entry.category.join(" > ")),
                     label: FfiOwnedString::from_string(entry.label),
                     scope: CSettingScope::from(entry.scope),
@@ -222,8 +219,8 @@ pub unsafe extern "C" fn settings_get_value(
         ptr_state: *const ClientStateHandle,
         key: FfiStringView,
     ) -> anyhow::Result<Option<CFieldValue>> {
-        ClientStateHandle::checked_from_ptr(ptr_state)?;
-        let value = ClientStateHandle::checked_from_ptr(ptr_state)?.settings_get_value(key.as_str()?)?;
+        let key = NamespacedID::parse(key.as_str()?)?;
+        let value = ClientStateHandle::checked_from_ptr(ptr_state)?.settings_get_value(&key)?;
         Ok(value.map(|value| CFieldValue::wrap_ffi(&value)))
     }
 
@@ -246,11 +243,10 @@ pub unsafe extern "C" fn settings_set(
         key: FfiStringView,
         value: CFieldValue,
     ) -> anyhow::Result<()> {
-        ClientStateHandle::checked_from_ptr(ptr_state)?;
         let layer = Layer::from_index(layer)?;
-        let key = key.as_str()?;
+        let key = NamespacedID::parse(key.as_str()?)?;
         let value = value.unwrap_ffi()?;
-        ClientStateHandle::checked_from_ptr(ptr_state)?.settings_set(layer, key, value)
+        ClientStateHandle::checked_from_ptr(ptr_state)?.settings_set(layer, &key, value)
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, layer, key, value))) {
         Ok(r) => FfiResultVoid::from_result(r),
@@ -269,10 +265,9 @@ pub unsafe extern "C" fn settings_reset(
         layer: u8,
         key: FfiStringView,
     ) -> anyhow::Result<()> {
-        ClientStateHandle::checked_from_ptr(ptr_state)?;
         let layer = Layer::from_index(layer)?;
-        let key = key.as_str()?;
-        ClientStateHandle::checked_from_ptr(ptr_state)?.settings_reset(layer, key)
+        let key = NamespacedID::parse(key.as_str()?)?;
+        ClientStateHandle::checked_from_ptr(ptr_state)?.settings_reset(layer, &key)
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, layer, key))) {
         Ok(r) => FfiResultVoid::from_result(r),

@@ -25,7 +25,7 @@ use esotereel_lib::{
             Dynamic, EvalAltResult,
             action::{ActionInvocation, ActionInvoker, HostEffect, PluginActionContext},
         },
-        settings::Layer,
+        settings::{Layer, declared},
     },
     project::{Project, ids::TimelineId},
     state::{ActionEngineCache, CommonState},
@@ -82,7 +82,7 @@ pub enum GuiHostEffect {
     AssetPanelNav(String),
 }
 
-const KEYBINDINGS_KEY: &str = "core:actions.keybindings";
+const KEYBINDINGS_KEY: &NamespacedID = &declared::ACTIONS_KEYBINDINGS;
 
 /// `ctx.actions(id)` の再帰実行器です。状態全体は持たず、実行に必要な
 /// 共有ハンドルだけを持ちます。
