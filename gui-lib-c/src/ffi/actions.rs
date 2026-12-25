@@ -164,6 +164,7 @@ fn invocation(
     has_dest_folder: bool,
     include_assets: bool,
     has_include_assets: bool,
+    trigger: FfiStringView,
 ) -> anyhow::Result<esotereel_gui_lib::actions::ActionInvocationExport> {
     let clip_ids = if clip_ids.is_null() || clip_ids_len == 0 {
         Vec::new()
@@ -199,6 +200,7 @@ fn invocation(
             None
         },
         include_assets: has_include_assets.then_some(include_assets),
+        trigger: trigger.as_str()?.to_string(),
     })
 }
 
@@ -330,6 +332,7 @@ pub unsafe extern "C" fn actions_execute(
     has_dest_folder: bool,
     include_assets: bool,
     has_include_assets: bool,
+    trigger: FfiStringView,
 ) -> FfiResult<FfiArray<FfiHostEffect>> {
     fn inner(
         ptr_state: *const ClientStateHandle,
@@ -367,6 +370,7 @@ pub unsafe extern "C" fn actions_execute(
         has_dest_folder,
         include_assets,
         has_include_assets,
+        trigger,
     ) {
         Ok(invocation) => invocation,
         Err(e) => return FfiResult::err(e),
@@ -406,6 +410,7 @@ pub unsafe extern "C" fn actions_execute_key(
     has_dest_folder: bool,
     include_assets: bool,
     has_include_assets: bool,
+    trigger: FfiStringView,
 ) -> FfiResult<FfiKeyExecution> {
     fn inner(
         ptr_state: *const ClientStateHandle,
@@ -449,6 +454,7 @@ pub unsafe extern "C" fn actions_execute_key(
         has_dest_folder,
         include_assets,
         has_include_assets,
+        trigger,
     ) {
         Ok(invocation) => invocation,
         Err(e) => return FfiResult::err(e),

@@ -168,6 +168,7 @@ bool ActionHost::execute(WindowGState &windowState, TimelineCanvasWidget &canvas
 
 bool ActionHost::executeKey(WindowGState &windowState, TimelineCanvasWidget &canvas,
                             const QString &key, ActionInvocation invocation) {
+    invocation.trigger = QStringLiteral("keybinding");
     // 名前入力が要るアクションはキー経由でも同じ扱いにします。
     // 割り当て先が分からない段階では入力できないため、まず割り当てを
     // 引いてから実行する経路に寄せます。

@@ -314,8 +314,9 @@ fn std_actions_load_and_clip_split_script_enqueues_split() {
     let manifest = loader.plugin_manifest("std").unwrap().clone();
     let mut engine = crate::plugin::script::new_script_engine();
     crate::plugin::script::api::register_fn_for(&mut engine, &plugin_dir, &manifest);
+    let arg = context.action_arg();
     script
-        .call::<crate::plugin::script::Dynamic>(&engine, "clip_split", (context.clone(),))
+        .call::<crate::plugin::script::Dynamic>(&engine, "clip_split", (context.clone(), arg))
         .unwrap();
     match context.take_packets().as_slice() {
         [Request::Command { commands }] => {
@@ -381,4 +382,58 @@ placements = [{ where = "timeline_context", when = "#clpi" }]
         ActionPlacement::TimelineContext,
         &["clpi".to_string()].into_iter().collect()
     ));
+}
+
+#[test]
+fn action_args_declaration_and_arg_map() {
+    use std::sync::{Arc, RwLock};
+
+    use crate::plugin::script::action::{ActionInvocation, PluginActionContext};
+
+    let text = r#"
+[[actions]]
+id = "split"
+label = "Split"
+script = "actions/group.rhai"
+args = ["clip", "time"]
+placements = ["timeline_context"]
+
+[[actions]]
+id = "bad"
+label = "Bad"
+script = "actions/group.rhai"
+args = ["selection"]
+placements = ["timeline_context"]
+"#;
+    let parsed = ActionSpec::parse_toml(text, "std", None).unwrap();
+    assert_eq!(parsed.actions.len(), 1, "{:?}", parsed.errors);
+    assert_eq!(parsed.actions[0].args, vec!["clip", "time"]);
+    assert_eq!(parsed.errors.len(), 1, "{:?}", parsed.errors);
+
+    // arg はプロパティ形式で読め、渡されなかったものは unit。
+    // キーバインド経由では全引数が unit になる。
+    let make_context = |trigger: &str| {
+        PluginActionContext::new(
+            Arc::new(RwLock::new(None)),
+            0,
+            "std".to_owned(),
+            false,
+            false,
+        )
+        .with_invocation(ActionInvocation {
+            tick: Some(25),
+            clip_ids: vec![7],
+            trigger: trigger.to_string(),
+            ..ActionInvocation::default()
+        })
+    };
+    let arg = make_context("context_menu").action_arg();
+    let map = arg.as_map_ref().unwrap();
+    assert_eq!(map["clip"].as_int().unwrap(), 7);
+    assert_eq!(map["time"].as_int().unwrap(), 25);
+    assert!(map["asset"].is_unit());
+    let arg = make_context("keybinding").action_arg();
+    let map = arg.as_map_ref().unwrap();
+    assert!(map["clip"].is_unit());
+    assert!(map["time"].is_unit());
 }

@@ -1,20 +1,24 @@
 [[actions]]
 id = "asset_rename"
+args = ["asset"]
 label = "Rename"
 placements = [{ where = "assets_context", when = "#asset" }]
 
 [[actions]]
 id = "asset_remove"
+args = ["asset"]
 label = "Remove"
 placements = [{ where = "assets_context", when = "#asset" }]
 
 [[actions]]
 id = "asset_relink"
+args = ["asset"]
 label = "Relink..."
 placements = [{ where = "assets_context", when = "#asset" }]
 
 [[actions]]
 id = "asset_convert_to_managed"
+args = ["asset"]
 label = "Convert to Managed"
 placements = [{ where = "assets_context", when = "#asset" }]
 
@@ -36,16 +40,19 @@ placements = ["assets_context"]
 
 [[actions]]
 id = "asset_folder_rename"
+args = ["folder"]
 label = "Rename Folder..."
 placements = [{ where = "assets_context", when = "#folder" }]
 
 [[actions]]
 id = "asset_folder_move"
+args = ["folder"]
 label = "Move Folder..."
 placements = [{ where = "assets_context", when = "#folder" }]
 
 [[actions]]
 id = "asset_folder_delete"
+args = ["folder"]
 label = "Delete Folder"
 placements = [{ where = "assets_context", when = "#folder" }]
 

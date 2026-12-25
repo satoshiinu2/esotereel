@@ -79,6 +79,7 @@ auto convertArray(FfiArrayT &array, Convert convert) -> QVector<decltype(convert
 }
 
 struct InvocationArgs {
+    QByteArray triggerUtf8;
     QByteArray nameUtf8;
     QByteArray assetFolderUtf8;
     QByteArray pathUtf8;
@@ -88,6 +89,7 @@ struct InvocationArgs {
 
 InvocationArgs packInvocation(const ActionInvocation &invocation) {
     InvocationArgs args;
+    args.triggerUtf8 = invocation.trigger.toUtf8();
     args.nameUtf8 = invocation.name.value_or(QString()).toUtf8();
     args.assetFolderUtf8 = invocation.assetFolder.value_or(QString()).toUtf8();
     args.pathUtf8 = invocation.path.value_or(QString()).toUtf8();
@@ -172,7 +174,8 @@ Result<QVector<HostEffect>> Actions::execute(ClientState *state, const QString &
         invocation.assetFolder.has_value(), StringView::fromQUtf8String(args.pathUtf8),
         invocation.path.has_value(), StringView::fromQUtf8String(args.destFolderUtf8),
         invocation.destFolder.has_value(), invocation.includeAssets.value_or(false),
-        invocation.includeAssets.has_value());
+        invocation.includeAssets.has_value(),
+        StringView::fromQUtf8String(args.triggerUtf8));
     if (!result.is_ok) {
         return Result<QVector<HostEffect>>::err(OwnedString::intoStdString(result.value.err));
     }
@@ -198,7 +201,8 @@ Actions::executeKey(ClientState *state, const QString &key, const ActionInvocati
         invocation.assetFolder.has_value(), StringView::fromQUtf8String(args.pathUtf8),
         invocation.path.has_value(), StringView::fromQUtf8String(args.destFolderUtf8),
         invocation.destFolder.has_value(), invocation.includeAssets.value_or(false),
-        invocation.includeAssets.has_value());
+        invocation.includeAssets.has_value(),
+        StringView::fromQUtf8String(args.triggerUtf8));
     if (!result.is_ok) {
         return Result<std::optional<QVector<HostEffect>>>::err(
             OwnedString::intoStdString(result.value.err));

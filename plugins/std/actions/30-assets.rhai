@@ -1,4 +1,7 @@
-fn asset_rename(ctx) {
+fn asset_rename(ctx, arg) {
+    if arg.asset == () {
+        throw "asset_rename requires an asset";
+    }
     let name = ctx.name();
     if name == () {
         throw "asset_rename requires a name";
@@ -6,11 +9,17 @@ fn asset_rename(ctx) {
     ctx.assets.request_rename_asset(name);
 }
 
-fn asset_remove(ctx) {
+fn asset_remove(ctx, arg) {
+    if arg.asset == () {
+        throw "asset_remove requires an asset";
+    }
     ctx.assets.request_remove_asset();
 }
 
-fn asset_relink(ctx) {
+fn asset_relink(ctx, arg) {
+    if arg.asset == () {
+        throw "asset_relink requires an asset";
+    }
     let path = ctx.path();
     if path == () {
         throw "asset_relink requires a path";
@@ -18,7 +27,10 @@ fn asset_relink(ctx) {
     ctx.assets.request_relink_asset(path);
 }
 
-fn asset_convert_to_managed(ctx) {
+fn asset_convert_to_managed(ctx, arg) {
+    if arg.asset == () {
+        throw "asset_convert_to_managed requires an asset";
+    }
     ctx.assets.request_convert_asset_to_managed();
 }
 
@@ -38,7 +50,10 @@ fn asset_folder_new(ctx) {
     ctx.assets.request_create_asset_folder(name);
 }
 
-fn asset_folder_rename(ctx) {
+fn asset_folder_rename(ctx, arg) {
+    if arg.folder == () {
+        throw "asset_folder_rename requires a folder";
+    }
     let name = ctx.name();
     if name == () {
         throw "asset_folder_rename requires a name";
@@ -46,7 +61,10 @@ fn asset_folder_rename(ctx) {
     ctx.assets.request_rename_asset_folder(name);
 }
 
-fn asset_folder_move(ctx) {
+fn asset_folder_move(ctx, arg) {
+    if arg.folder == () {
+        throw "asset_folder_move requires a folder";
+    }
     let dest = ctx.dest_folder();
     if dest == () {
         throw "asset_folder_move requires a destination folder";
@@ -54,7 +72,10 @@ fn asset_folder_move(ctx) {
     ctx.assets.request_move_asset_folder(dest);
 }
 
-fn asset_folder_delete(ctx) {
+fn asset_folder_delete(ctx, arg) {
+    if arg.folder == () {
+        throw "asset_folder_delete requires a folder";
+    }
     ctx.assets.request_delete_asset_folder();
 }
 

@@ -68,6 +68,7 @@ void TimelineCanvasWidget::contextMenuEvent(QContextMenuEvent *e) {
     // placements の when 条件へ渡す対象タグ。既定は対象なし。
     QStringList targetTags = {QStringLiteral("empty")};
     ActionInvocation invocation;
+    invocation.trigger = QStringLiteral("context_menu");
     invocation.timelineId = this->timelineId;
     invocation.tick = this->playhead;
     invocation.clipIds.assign(this->selectedClipIds.begin(), this->selectedClipIds.end());

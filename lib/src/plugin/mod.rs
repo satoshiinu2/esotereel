@@ -395,7 +395,7 @@ impl Plugin {
         let mut action_scripts = HashMap::new();
         // 同じグループスクリプトを参照するアクションでコンパイル結果を共有する。
         let mut compiled_cache: HashMap<PathBuf, Result<CompiledScript, String>> = HashMap::new();
-        for action in parsed_actions.actions {
+        for mut action in parsed_actions.actions {
             if action.action_type == ActionType::RunScript {
                 let Some(script_rel) = &action.script else {
                     action_errors.push(format!(
@@ -422,11 +422,15 @@ impl Plugin {
                         continue;
                     }
                 };
-                let has_entry = compiled
-                    .ast
-                    .iter_functions()
-                    .any(|func| func.name == action.entry && func.params.len() == 1);
-                if !has_entry {
+                // `fn name(ctx)` と `fn name(ctx, arg)` の両方を受け付け、
+                // 両方あれば引数付きを優先します。
+                let entry_arity = [2, 1].into_iter().find(|arity| {
+                    compiled
+                        .ast
+                        .iter_functions()
+                        .any(|func| func.name == action.entry && func.params.len() == *arity)
+                });
+                let Some(entry_arity) = entry_arity else {
                     action_errors.push(format!(
                         "action `{}` disabled: entry function `{}` not found in script `{}`",
                         action.id,
@@ -434,7 +438,8 @@ impl Plugin {
                         path.display()
                     ));
                     continue;
-                }
+                };
+                action.entry_arity = entry_arity;
                 action_scripts.insert(action.id.clone(), compiled);
             }
             actions.push(action);

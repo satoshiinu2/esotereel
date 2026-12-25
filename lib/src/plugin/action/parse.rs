@@ -30,6 +30,9 @@ pub(super) struct ActionRaw {
     pub(super) panel: Option<String>,
     #[serde(default)]
     pub(super) default_key: Option<String>,
+    /// GUI から受け取る引数の宣言（`args = ["clip", "time"]`）。
+    #[serde(default)]
+    pub(super) args: Option<Vec<String>>,
 }
 
 /// `manifest.toml` の `[[panels]]` 生構造体です。

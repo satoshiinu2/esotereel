@@ -100,6 +100,26 @@ fn effective_placements<'a>(
         .unwrap_or(&spec.placements)
 }
 
+/// 宣言した引数をこの文脈で渡せるかです。タグが渡されていない
+/// （ツールバー等の常設表示）場合はフィルタしません。引数が
+/// 渡せない文脈では表示から外します（キーバインドは対象外です）。
+fn args_available(spec: &ActionSpec, placement: ActionPlacement, tags: &HashSet<String>) -> bool {
+    if tags.is_empty() {
+        return true;
+    }
+    spec.args.iter().all(|arg| match arg.as_str() {
+        "clip" | "clips" => tags.contains("clip"),
+        "layer" => tags.contains("layer") || tags.contains("clip") || tags.contains("folder"),
+        "asset" => tags.contains("asset"),
+        "folder" => tags.contains("folder") || tags.contains("asset"),
+        "time" => matches!(
+            placement,
+            ActionPlacement::TimelineToolbar | ActionPlacement::TimelineContext
+        ),
+        _ => false,
+    })
+}
+
 fn declares(rules: &[PlacementRule], placement: ActionPlacement) -> bool {
     rules.iter().any(|rule| rule.placement == placement)
 }
@@ -151,6 +171,7 @@ impl ActionExecutor {
         &self,
         id: &NamespacedID,
         parent: &PluginActionContext,
+        nested: bool,
     ) -> Result<Dynamic, Box<EvalAltResult>> {
         let spec = self
             .spec(id)
@@ -172,6 +193,12 @@ impl ActionExecutor {
             allow_cross_plugin,
             allow_property_read,
         );
+        // `ctx.actions` 経由の入れ子呼び出しは経路を script にします。
+        let ctx = if nested {
+            ctx.with_trigger("script")
+        } else {
+            ctx
+        };
         match spec.action_type {
             ActionType::OpenPanel => {
                 let panel = spec.panel.ok_or_else(|| {
@@ -190,9 +217,13 @@ impl ActionExecutor {
                     plugin_id,
                 )
                 .map_err(|e| Box::<EvalAltResult>::from(e.to_string()))?;
-                script
-                    .call::<Dynamic>(&engine, &spec.entry, (ctx,))
-                    .map_err(|e| Box::<EvalAltResult>::from(format!("{e:#}")))
+                if spec.entry_arity == 2 {
+                    let arg = ctx.action_arg();
+                    script.call::<Dynamic>(&engine, &spec.entry, (ctx, arg))
+                } else {
+                    script.call::<Dynamic>(&engine, &spec.entry, (ctx,))
+                }
+                .map_err(|e| Box::<EvalAltResult>::from(format!("{e:#}")))
             }
         }
     }
@@ -207,7 +238,7 @@ impl ActionInvoker for ActionExecutor {
         let id = NamespacedID::parse(action_id).map_err(|e| {
             Box::<EvalAltResult>::from(format!("invalid action id `{action_id}`: {e}"))
         })?;
-        self.execute(&id, ctx)
+        self.execute(&id, ctx, true)
     }
 }
 
@@ -449,9 +480,10 @@ impl ClientState {
             .iter()
             .filter_map(|id| store.registry.get(id))
             .filter(|spec| {
-                effective_placements(spec, &overrides)
-                    .iter()
-                    .any(|rule| rule.placement == placement && rule.matches(&tags))
+                args_available(spec, placement, &tags)
+                    && effective_placements(spec, &overrides)
+                        .iter()
+                        .any(|rule| rule.placement == placement && rule.matches(&tags))
             })
             .map(|spec| {
                 self.action_info(spec, effective_placements(spec, &overrides), &keys)
@@ -518,7 +550,7 @@ impl ClientState {
             allow_property_read,
         );
         executor
-            .execute(&id, &root)
+            .execute(&id, &root, false)
             .map_err(|e| anyhow::Error::msg(e.to_string()))?;
 
         for req in &context.take_packets() {
@@ -552,8 +584,11 @@ impl ClientState {
     pub fn actions_execute_key(
         &self,
         key: &str,
-        invocation: ActionInvocation,
+        mut invocation: ActionInvocation,
     ) -> anyhow::Result<Option<Vec<GuiHostEffect>>> {
+        // キーバインド経由は引数空（arg は全て unit）で、経路は
+        // ctx.trigger で判別します。
+        invocation.trigger = "keybinding".to_string();
         let normalized = normalize_key_binding(key)?;
         let by_key = {
             let store = self.actions_arc();
@@ -858,5 +893,37 @@ placements = [{ where = "timeline_context", when = "#clip" }]
             assert!(!overrides.contains_key(&split), "{overrides:?}");
             assert_eq!(errors.len(), 1, "{errors:?}");
         }
+    }
+
+    #[test]
+    fn args_declaration_filters_context_listing() {
+        let text = r#"
+[[actions]]
+id = "split"
+label = "Split"
+script = "actions/group.rhai"
+args = ["clip", "time"]
+placements = ["timeline_context"]
+"#;
+        let parsed = ActionSpec::parse_toml(text, "std", None).unwrap();
+        let spec = &parsed.actions[0];
+        let clip_tags: HashSet<String> = ["clip".to_string()].into_iter().collect();
+        let layer_tags: HashSet<String> = ["layer".to_string()].into_iter().collect();
+        assert!(args_available(
+            spec,
+            ActionPlacement::TimelineContext,
+            &clip_tags
+        ));
+        assert!(!args_available(
+            spec,
+            ActionPlacement::TimelineContext,
+            &layer_tags
+        ));
+        // タグなし（ツールバー等の常設表示）ではフィルタしない。
+        assert!(args_available(
+            spec,
+            ActionPlacement::TimelineToolbar,
+            &HashSet::new()
+        ));
     }
 }

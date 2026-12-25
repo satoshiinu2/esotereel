@@ -62,6 +62,8 @@ struct ActionInvocation {
     std::optional<QString> destFolder;
     // テンプレート保存で素材を含めるかどうか。
     std::optional<bool> includeAssets;
+    // 呼び出し経路（"toolbar" / "context_menu" / "keybinding" / "drop"）。
+    QString trigger;
 };
 
 class Actions {

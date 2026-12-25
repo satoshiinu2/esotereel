@@ -251,7 +251,17 @@ pub struct ActionSpec {
     pub panel: Option<NamespacedID>,
     /// 既定のキー割り当て（正規化済み表記）。未指定なら割り当てなし。
     pub default_key: Option<String>,
+    /// GUI から受け取る引数の宣言。宣言した引数を渡せない文脈では
+    /// placements 経由の表示から外れます（キーバインドは無効化しません）。
+    pub args: Vec<String>,
+    /// エントリ関数の引数数（1 = `fn name(ctx)`、2 = `fn name(ctx, arg)`）。
+    /// スクリプト読み込み時に確定します。
+    pub entry_arity: usize,
 }
+
+/// アクション引数の語彙です。GUI が事実として渡せるものだけを置きます。
+pub const ACTION_ARG_NAMES: [&str; 6] = ["clip", "clips", "layer", "asset", "folder", "time"];
+
 
 /// `actions/*.toml` の解析結果です。無効化された action の理由は
 /// `errors` に残ります。
@@ -354,6 +364,15 @@ impl ActionSpec {
                 (String::new(), None, Some(panel))
             }
         };
+        let args = raw.args.unwrap_or_default();
+        for arg in &args {
+            if !ACTION_ARG_NAMES.contains(&arg.as_str()) {
+                anyhow::bail!(
+                    "action `{id}` disabled: unknown arg `{arg}`: expected {}",
+                    ACTION_ARG_NAMES.join(", ")
+                );
+            }
+        }
         let default_key = match raw.default_key.as_deref() {
             None => None,
             Some(text) => Some(
@@ -372,6 +391,8 @@ impl ActionSpec {
             action_type,
             panel,
             default_key,
+            args,
+            entry_arity: 1,
         })
     }
 }

@@ -1056,6 +1056,7 @@ void AssetsPanel::saveDroppedClipsAsTemplate(const ClipDragPayload &payload,
         return;
     }
     ActionInvocation invocation;
+    invocation.trigger = QStringLiteral("drop");
     invocation.timelineId = payload.timelineId;
     invocation.clipIds = payload.clipIds;
     invocation.name = autoName;
@@ -1180,7 +1181,11 @@ void AssetsPanel::buildNavBar() {
         button->setToolTip(tooltip);
         const QString actionId = action.id;
         connect(button, &QPushButton::clicked, this,
-                [this, actionId]() { executeAssetAction(actionId, ActionInvocation{}); });
+                [this, actionId]() {
+                    ActionInvocation invocation;
+                    invocation.trigger = QStringLiteral("toolbar");
+                    executeAssetAction(actionId, invocation);
+                });
         navButtons.insert(actionId, button);
         navLayout->insertWidget(insertPos++, button);
     }
@@ -1293,6 +1298,7 @@ void AssetsPanel::runContextAction(const QString &actionId, int assetIndex,
                                    const QString &folder) {
     const bool hasAsset = assetIndex >= 0 && assetIndex < entries.size();
     ActionInvocation invocation;
+    invocation.trigger = QStringLiteral("context_menu");
     if (hasAsset) {
         invocation.assetId = entries[assetIndex].id;
         invocation.assetFolder = entries[assetIndex].folder;

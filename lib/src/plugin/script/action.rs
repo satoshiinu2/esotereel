@@ -39,6 +39,10 @@ pub struct ActionInvocation {
     pub dest_folder: Option<String>,
     /// テンプレート保存で素材を含めるかどうか（GUI が選択）。
     pub include_assets: Option<bool>,
+    /// 呼び出し経路。`toolbar` / `context_menu` / `keybinding` /
+    /// `drop` / `script`（`ctx.actions` 経由）。スクリプトからは
+    /// `ctx.trigger` で読めます。未設定は空文字列です。
+    pub trigger: String,
 }
 
 /// スクリプトがホスト（GUI）へ依頼する効果です。実行後に GUI が適用します。
@@ -172,6 +176,11 @@ impl PluginActionContext {
         self
     }
 
+    pub fn with_trigger(mut self, trigger: &str) -> Self {
+        self.invocation.trigger = trigger.to_string();
+        self
+    }
+
     pub fn with_invoker(mut self, invoker: Arc<dyn ActionInvoker>) -> Self {
         self.invoker = Some(invoker);
         self
@@ -179,6 +188,80 @@ impl PluginActionContext {
 
     pub fn invocation(&self) -> &ActionInvocation {
         &self.invocation
+    }
+
+    /// エントリ関数の第2引数 `arg` です。`arg.clip` のように読めます。
+    ///
+    /// 語彙は clip（対象クリップ ID）/ clips（対象クリップ ID の配列）/
+    /// layer（レイヤー ID）/ asset（アセット参照、型のまま）/ folder
+    /// （アセットフォルダーのプロジェクト相対パス）/ time（tick）です。
+    /// 渡されなかった引数は unit になり、アクセスしても落ちません。
+    /// キーバインド経由では全引数が unit です（選択状態から補完しません。
+    /// 経路の判別は `ctx.trigger` で行います）。
+    pub fn action_arg(&self) -> rhai::Dynamic {
+        let mut map = rhai::Map::new();
+        let empty = self.invocation.trigger == "keybinding";
+        let invocation = &self.invocation;
+        let clip = if empty {
+            rhai::Dynamic::UNIT
+        } else {
+            invocation
+                .clip_ids
+                .first()
+                .map(|id| rhai::Dynamic::from(*id as i64))
+                .unwrap_or(rhai::Dynamic::UNIT)
+        };
+        map.insert("clip".into(), clip);
+        let clips = if empty {
+            rhai::Dynamic::UNIT
+        } else {
+            rhai::Dynamic::from_array(
+                invocation
+                    .clip_ids
+                    .iter()
+                    .map(|id| rhai::Dynamic::from(*id as i64))
+                    .collect(),
+            )
+        };
+        map.insert("clips".into(), clips);
+        let layer = if empty {
+            rhai::Dynamic::UNIT
+        } else {
+            invocation
+                .layer_id
+                .map(|id| rhai::Dynamic::from(id as i64))
+                .unwrap_or(rhai::Dynamic::UNIT)
+        };
+        map.insert("layer".into(), layer);
+        let asset = if empty {
+            rhai::Dynamic::UNIT
+        } else {
+            invocation
+                .asset_id
+                .map(rhai::Dynamic::from)
+                .unwrap_or(rhai::Dynamic::UNIT)
+        };
+        map.insert("asset".into(), asset);
+        let folder = if empty {
+            rhai::Dynamic::UNIT
+        } else {
+            invocation
+                .asset_folder
+                .clone()
+                .map(rhai::Dynamic::from)
+                .unwrap_or(rhai::Dynamic::UNIT)
+        };
+        map.insert("folder".into(), folder);
+        let time = if empty {
+            rhai::Dynamic::UNIT
+        } else {
+            invocation
+                .tick
+                .map(rhai::Dynamic::from)
+                .unwrap_or(rhai::Dynamic::UNIT)
+        };
+        map.insert("time".into(), time);
+        rhai::Dynamic::from_map(map)
     }
 
     pub fn depth(&self) -> usize {
@@ -359,6 +442,12 @@ pub(super) fn register_action_api(engine: &mut rhai::Engine) {
             ctx.get_clip_property(clip_id, path)
         },
     );
+
+    // 呼び出し経路（"toolbar" / "context_menu" / "keybinding" /
+    // "drop" / "script"）。
+    engine.register_fn("trigger", |ctx: &mut PluginActionContext| {
+        ctx.invocation.trigger.clone()
+    });
 
     // 実行文脈の読み取り。無い値は unit を返します。
     engine.register_fn("timeline_id", |ctx: &mut PluginActionContext| {
