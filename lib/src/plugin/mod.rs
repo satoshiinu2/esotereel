@@ -21,7 +21,7 @@ use std::{
 
 use anyhow::Context;
 use log;
-use rkyv::{Archive, CheckBytes, bytecheck, with::AsOwned};
+use rkyv::{Archive, CheckBytes, with::AsOwned};
 
 use crate::{
     dirs::Directories,
@@ -61,10 +61,7 @@ pub mod wasm;
 ///
 /// プロパティ ID やコンポーネント ID など、システム内の識別子はすべてこの型を介して
 /// 表現し、ハードコードされたリテラル ID を使用しないこと（AGENTS.md 第9条）。
-#[derive(
-    Archive, rkyv::Deserialize, rkyv::Serialize, serde::Serialize, serde::Deserialize, Debug, Clone,
-)]
-#[archive_attr(derive(CheckBytes))]
+#[derive(Archive, rkyv::Deserialize, rkyv::Serialize, serde::Serialize, Debug, Clone)]
 pub struct NamespacedID {
     /// "plugin_id:local_id"
     #[with(AsOwned)]
@@ -205,6 +202,86 @@ impl std::hash::Hash for ArchivedNamespacedID {
 impl std::fmt::Display for NamespacedID {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.pad(&self.full)
+    }
+}
+
+/// serde の保存形式（`full` + `split` の構造体）は変えず、
+/// デシリアライズ時に case 規則を検証します。
+impl<'de> serde::Deserialize<'de> for NamespacedID {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        struct Repr {
+            full: String,
+            split: u16,
+        }
+
+        let repr = Repr::deserialize(deserializer)?;
+        if !Self::is_valid_full(&repr.full, repr.split as usize) {
+            return Err(serde::de::Error::custom(format!(
+                "invalid namespaced id `{}` (plugin_id must be kebab-case, \
+                 local_id must be snake_case, lowercase only)",
+                repr.full
+            )));
+        }
+        Ok(Self {
+            full: Cow::Owned(repr.full),
+            split: repr.split,
+        })
+    }
+}
+
+/// rkyv の検証で case 規則に反したときのエラーです。
+#[derive(Debug)]
+pub enum NamespacedIDCheckError<E> {
+    /// `full` フィールド自体の検証エラーです。
+    Full(E),
+    /// case 規則（plugin は kebab、local は snake、小文字のみ）に反しています。
+    InvalidCase,
+}
+
+impl<E: std::fmt::Display> std::fmt::Display for NamespacedIDCheckError<E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Full(error) => write!(f, "{error}"),
+            Self::InvalidCase => write!(
+                f,
+                "invalid namespaced id (plugin_id must be kebab-case, \
+                 local_id must be snake_case, lowercase only)"
+            ),
+        }
+    }
+}
+
+impl<E: std::error::Error + 'static> std::error::Error for NamespacedIDCheckError<E> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Full(error) => Some(error),
+            Self::InvalidCase => None,
+        }
+    }
+}
+
+/// derive の代わりに手書きし、フィールド検証の後に case 規則も強制します。
+impl<C> CheckBytes<C> for ArchivedNamespacedID
+where
+    C: rkyv::validation::ArchiveContext + ?Sized,
+    <C as rkyv::Fallible>::Error: std::error::Error,
+{
+    type Error = NamespacedIDCheckError<<rkyv::string::ArchivedString as CheckBytes<C>>::Error>;
+
+    unsafe fn check_bytes<'a>(
+        value: *const Self,
+        context: &mut C,
+    ) -> Result<&'a Self, Self::Error> {
+        let full = unsafe {
+            rkyv::string::ArchivedString::check_bytes(std::ptr::addr_of!((*value).full), context)
+        }
+        .map_err(NamespacedIDCheckError::Full)?;
+        let split = unsafe { (*value).split } as usize;
+        if !NamespacedID::is_valid_full(full.as_str(), split) {
+            return Err(NamespacedIDCheckError::InvalidCase);
+        }
+        Ok(unsafe { &*value })
     }
 }
 
