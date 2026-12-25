@@ -287,7 +287,7 @@ pub fn category_from_file_stem(stem: &str) -> String {
 }
 
 /// 明示カテゴリを検証・正規化します（各セグメントを trim）。
-fn normalize_category(text: &str) -> anyhow::Result<String> {
+pub fn normalize_category(text: &str) -> anyhow::Result<String> {
     let segments: Vec<&str> = text.split('/').map(str::trim).collect();
     if segments.iter().any(|segment| segment.is_empty()) {
         anyhow::bail!("invalid category `{text}`: segments must not be empty");

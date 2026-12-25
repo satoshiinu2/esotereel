@@ -301,22 +301,28 @@ placements = ["timeline_context"]
 
 呼び出し経路は `ctx.trigger` で読めます。値は `"toolbar"`（ツールバー／アセットナビバー）/ `"context_menu"`（右クリックメニュー）/ `"keybinding"`（キー割り当て）/ `"drop"`（ドロップ）/ `"script"`（`ctx.actions` 経由の入れ子呼び出し）です。キーバインド経由では引数は空で、`arg` の全プロパティが unit になります（選択状態からの補完はしません）。キーバインド自体は `args` 宣言があっても無効化されません。スクリプト側で `ctx.trigger` と unit 判定により分岐してください。
 
-キー割り当てと配置の表示・並び順は、設定ダイアログの Actions タブで User / Project 層ごとに編集できます（Project が User を上書き）。保存先は設定キー `core:actions.keybindings`（アクション ID → キー、空文字で無効化）と `core:actions.layout.<placement>`（表示するアクション ID の順序付きリスト）です。割り当て競合や不正なキー表記はエラーとして表示され、黙って上書きされません。
+アクションのユーザー変更は、設定キー `core:actions.overrides` に1アクション単位で統合されています（旧 `core:actions.keybindings` / `core:actions.placements` は廃止）。定義側がデフォルトで、上書きテーブルのフィールド単位で置き換えます。User / Project 層ごとに保存でき、Project が User を上書きします（層単位でマップ全体が置き換わります）。解決は参照時で、設定変更は即時反映されます。
 
-placements 自体も設定キー `core:actions.placements` でユーザー上書きできます。定義側の placements はデフォルト値です。要素の形式は定義側と同じで、文字列省略形と `{ where, when }` テーブル形の両方が書けます。レイアウト（並び順）とは直交します。
-
-値が配列の場合は完全置換です（空配列は「どこにも出さない」）。値がテーブルの場合は、定義側 placements へのパッチとして適用されます。完全置換は定義側の `when` 条件式も捨てるため、配置を足したり外したりするだけならパッチ形式を使ってください。
+| フィールド | 型 | 意味 |
+|------------|------|------|
+| `key` | 文字列 | キーバインド上書き。空文字列で割り当て解除 |
+| `placements` | 配列またはテーブル | 配置上書き（下記） |
+| `category` | 文字列 | 階層カテゴリの上書き |
+| `label` | 文字列 | 表示ラベルの上書き |
+| `icon` | 文字列 | アイコンパスの上書き。空文字列でアイコンなし |
 
 ```toml
 # settings.toml（ユーザー層／プロジェクト層）
-"core:actions.placements" = { "std:clip_split" = [{ where = "timeline_context", when = "#clip" }], "std:undo" = [] }
-# パッチ形式: 定義側の when を残したままツールバーへも出す／右クリックから外す／条件を付け替える
-"core:actions.placements" = { "std:clip_split" = { add = ["timeline_toolbar"] }, "std:add_layer" = { remove = ["timeline_context"] }, "std:asset_rename" = { set = [{ where = "assets_context", when = "#asset OR #folder" }] } }
+"core:actions.overrides" = { "std:clip_split" = { key = "Ctrl+Shift+S", label = "Cut", placements = { add = ["timeline_toolbar"] } }, "std:undo" = { placements = [] } }
 ```
+
+`placements` の要素形式は定義側と同じで、文字列省略形と `{ where, when }` テーブル形の両方が書けます。値が配列の場合は完全置換です（空配列は「どこにも出さない」）。値がテーブルの場合は、定義側 placements へのパッチとして適用されます。完全置換は定義側の `when` 条件式も捨てるため、配置を足したり外したりするだけならパッチ形式を使ってください。
 
 パッチのキーは `add` / `remove` / `set` で、併用できます。適用順序は `remove` → `set` → `add` です。`remove` は `where` が一致する要素を全て外します（要素は配置名の文字列）。`set` は `where` が一致する要素を全て差し替え、無ければ追加します。`add` は同じ `where` が既にあれば何もしません（既存の `when` を残すため。条件を変えたいときは `set` を使ってください）。
 
-不正な上書き（未知の `where`、不正な `when` 式、型違い、未知のパッチキー）は、そのアクションの上書きだけ無視されて定義側に戻り、理由がエラーとして表示されます。存在しないアクション ID への上書きは無視されますが、設定からは消えません。
+不正な上書き（未知のフィールド、未知の `where`、不正な `when` 式、型違い、未知のパッチキー）は、そのフィールドだけ無視されて定義側に戻り、理由がエラーとして表示されます。存在しないアクション ID への上書きは無視されますが、設定からは消えません。キー割り当ての競合や不正なキー表記もエラーとして表示され、黙って上書きされません。
+
+配置の表示・並び順（レイアウト）は placement ごとの順序でありアクション単位ではないため、統合せず設定キー `core:actions.layout.<placement>`（表示するアクション ID の順序付きリスト）のままです。キー割り当てとレイアウトは設定ダイアログの Actions タブで編集できます（キー編集は `core:actions.overrides` の `key` フィールドへ保存されます）。
 
 QML パネルは manifest.toml の `[[panels]]` で宣言します。
 
