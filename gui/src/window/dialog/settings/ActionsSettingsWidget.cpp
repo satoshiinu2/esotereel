@@ -3,25 +3,41 @@
 #include "window/MainWindow.h"
 
 #include <QComboBox>
+#include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QKeySequenceEdit>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QMap>
+#include <QSplitter>
+#include <QTabWidget>
 #include <QTreeWidget>
 #include <QTimer>
 #include <QVBoxLayout>
 
 namespace esotereel::window::dialog {
+namespace {
+
+// 編集フォームの1行（入力 + 上書きマーク + 項目リセット）を作ります。
+QHBoxLayout *fieldRow(QWidget *input, QLabel *mark, QPushButton *reset) {
+    auto *row = new QHBoxLayout();
+    row->addWidget(input, 1);
+    row->addWidget(mark);
+    row->addWidget(reset);
+    return row;
+}
+
+} // namespace
 
 ActionsSettingsWidget::ActionsSettingsWidget(WindowGState &windowState, QWidget *parent)
     : QWidget(parent), windowState(windowState) {
     auto *mainLayout = new QVBoxLayout(this);
     mainLayout->addWidget(new QLabel(
-        tr("Action visibility, order and keybindings per layer "
+        tr("Action visibility, order and overrides per layer "
            "(defaults < user < project). Changes are saved immediately.")));
 
     auto *layerLayout = new QHBoxLayout();
@@ -33,6 +49,12 @@ ActionsSettingsWidget::ActionsSettingsWidget(WindowGState &windowState, QWidget 
     layerLayout->addStretch(1);
     mainLayout->addLayout(layerLayout);
 
+    auto *tabs = new QTabWidget();
+    mainLayout->addWidget(tabs, 1);
+
+    // --- Layout タブ（表示・並び順） ---
+    auto *layoutTab = new QWidget();
+    auto *layoutTabLayout = new QVBoxLayout(layoutTab);
     auto *placementLayout = new QHBoxLayout();
     placementLayout->addWidget(new QLabel(tr("Placement:")));
     placementCombo = new QComboBox();
@@ -42,10 +64,10 @@ ActionsSettingsWidget::ActionsSettingsWidget(WindowGState &windowState, QWidget 
     placementCombo->addItem(tr("Assets navigation bar"), QStringLiteral("assets_nav"));
     placementLayout->addWidget(placementCombo);
     placementLayout->addStretch(1);
-    mainLayout->addLayout(placementLayout);
+    layoutTabLayout->addLayout(placementLayout);
 
     layoutList = new QListWidget();
-    mainLayout->addWidget(layoutList);
+    layoutTabLayout->addWidget(layoutList);
 
     auto *layoutButtons = new QHBoxLayout();
     auto *upButton = new QPushButton(tr("Move Up"));
@@ -55,15 +77,135 @@ ActionsSettingsWidget::ActionsSettingsWidget(WindowGState &windowState, QWidget 
     layoutButtons->addWidget(downButton);
     layoutButtons->addWidget(resetLayoutButton);
     layoutButtons->addStretch(1);
-    mainLayout->addLayout(layoutButtons);
+    layoutTabLayout->addLayout(layoutButtons);
+    tabs->addTab(layoutTab, tr("Layout"));
 
-    mainLayout->addWidget(new QLabel(tr("Keybindings:")));
-    keyTree = new QTreeWidget();
-    keyTree->setColumnCount(4);
-    keyTree->setHeaderLabels({tr("Action"), tr("Key"), tr("Default"), tr("Reset")});
-    keyTree->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    keyTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-    mainLayout->addWidget(keyTree);
+    // --- Actions タブ（ツリー + 上書き編集） ---
+    auto *actionsTab = new QWidget();
+    auto *actionsLayout = new QHBoxLayout(actionsTab);
+    actionTree = new QTreeWidget();
+    actionTree->setColumnCount(3);
+    actionTree->setHeaderLabels({tr("Action"), tr("Key"), tr("Overridden")});
+    actionTree->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    actionTree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    actionsLayout->addWidget(actionTree, 1);
+
+    auto *editor = new QWidget();
+    auto *editorLayout = new QVBoxLayout(editor);
+    editorTitle = new QLabel(tr("Select an action"));
+    editorLayout->addWidget(editorTitle);
+    auto *form = new QFormLayout();
+    labelEdit = new QLineEdit();
+    categoryEdit = new QLineEdit();
+    iconEdit = new QLineEdit();
+    keyEdit = new QKeySequenceEdit();
+    const struct {
+        const char *field;
+        const char *label;
+        QWidget *input;
+    } fields[] = {
+        {"label", "Label", labelEdit},
+        {"category", "Category", categoryEdit},
+        {"icon", "Icon", iconEdit},
+        {"key", "Key", keyEdit},
+    };
+    for (const auto &field : fields) {
+        auto *mark = new QLabel();
+        fieldMarks.insert(QString::fromLatin1(field.field), mark);
+        auto *reset = new QPushButton(tr("Reset"));
+        const QString fieldName = QString::fromLatin1(field.field);
+        connect(reset, &QPushButton::clicked, this, [this, fieldName]() {
+            if (editingActionId.isEmpty()) {
+                return;
+            }
+            auto result =
+                Actions::resetOverride(this->windowState.state, currentLayer(), editingActionId, fieldName);
+            if (result.isError()) {
+                showError(QString::fromStdString(*result.getError()));
+            }
+            reloadActions();
+        });
+        form->addRow(tr(field.label), fieldRow(field.input, mark, reset));
+    }
+    editorLayout->addLayout(form);
+
+    auto *placementsHeader = new QHBoxLayout();
+    placementsHeader->addWidget(new QLabel(tr("Placements:")));
+    auto *placementsMark = new QLabel();
+    fieldMarks.insert(QStringLiteral("placements"), placementsMark);
+    placementsHeader->addWidget(placementsMark);
+    placementsHeader->addStretch(1);
+    auto *placementsReset = new QPushButton(tr("Reset"));
+    connect(placementsReset, &QPushButton::clicked, this, [this]() {
+        if (editingActionId.isEmpty()) {
+            return;
+        }
+        auto result = Actions::resetOverride(this->windowState.state, currentLayer(), editingActionId,
+                                             QStringLiteral("placements"));
+        if (result.isError()) {
+            showError(QString::fromStdString(*result.getError()));
+        }
+        reloadActions();
+    });
+    placementsHeader->addWidget(placementsReset);
+    editorLayout->addLayout(placementsHeader);
+    placementsList = new QListWidget();
+    editorLayout->addWidget(placementsList, 1);
+    auto *savePlacementsButton = new QPushButton(tr("Save Placements"));
+    connect(savePlacementsButton, &QPushButton::clicked, this, [this]() {
+        if (editingActionId.isEmpty()) {
+            return;
+        }
+        QStringList entries;
+        for (int i = 0; i < placementsList->count(); ++i) {
+            QListWidgetItem *item = placementsList->item(i);
+            if (item->checkState() == Qt::Checked) {
+                entries.append(item->data(Qt::UserRole).toString());
+            }
+        }
+        // 完全置換で保存します（when 式は引き継ぎません）。
+        saveField(QStringLiteral("placements"), entries.join(QStringLiteral(",")));
+    });
+    editorLayout->addWidget(savePlacementsButton);
+    auto *resetAllButton = new QPushButton(tr("Reset All Overrides"));
+    connect(resetAllButton, &QPushButton::clicked, this, [this]() {
+        if (editingActionId.isEmpty()) {
+            return;
+        }
+        auto result =
+            Actions::resetOverride(this->windowState.state, currentLayer(), editingActionId, QString());
+        if (result.isError()) {
+            showError(QString::fromStdString(*result.getError()));
+        }
+        reloadActions();
+    });
+    editorLayout->addWidget(resetAllButton);
+    actionsLayout->addWidget(editor, 1);
+    tabs->addTab(actionsTab, tr("Actions"));
+
+    // --- Diagnostics タブ ---
+    auto *diagnosticsTab = new QWidget();
+    auto *diagnosticsLayout = new QVBoxLayout(diagnosticsTab);
+    auto *diagnosticsHeader = new QHBoxLayout();
+    diagnosticsHeader->addWidget(new QLabel(tr("Context:")));
+    diagnosticsTagCombo = new QComboBox();
+    diagnosticsTagCombo->addItem(tr("Empty"), QStringLiteral("empty"));
+    diagnosticsTagCombo->addItem(tr("Clip"), QStringLiteral("clip"));
+    diagnosticsTagCombo->addItem(tr("Layer"), QStringLiteral("layer"));
+    diagnosticsTagCombo->addItem(tr("Folder"), QStringLiteral("folder"));
+    diagnosticsTagCombo->addItem(tr("Asset"), QStringLiteral("asset"));
+    diagnosticsHeader->addWidget(diagnosticsTagCombo);
+    auto *refreshDiagnostics = new QPushButton(tr("Refresh"));
+    diagnosticsHeader->addWidget(refreshDiagnostics);
+    diagnosticsHeader->addStretch(1);
+    diagnosticsLayout->addLayout(diagnosticsHeader);
+    diagnosticsTree = new QTreeWidget();
+    diagnosticsTree->setColumnCount(3);
+    diagnosticsTree->setHeaderLabels({tr("Action"), tr("Visible In"), tr("Reasons")});
+    diagnosticsTree->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    diagnosticsTree->header()->setSectionResizeMode(2, QHeaderView::Stretch);
+    diagnosticsLayout->addWidget(diagnosticsTree, 1);
+    tabs->addTab(diagnosticsTab, tr("Diagnostics"));
 
     connect(layerCombo, &QComboBox::currentIndexChanged, this, [this]() { reload(); });
     connect(placementCombo, &QComboBox::currentIndexChanged, this, [this]() { reloadLayout(); });
@@ -100,6 +242,30 @@ ActionsSettingsWidget::ActionsSettingsWidget(WindowGState &windowState, QWidget 
         }
         reloadLayout();
     });
+    connect(actionTree, &QTreeWidget::currentItemChanged, this,
+            [this](QTreeWidgetItem *item, QTreeWidgetItem *) {
+                if (item) {
+                    showEditorFor(item->data(0, Qt::UserRole).toString());
+                }
+            });
+    connect(labelEdit, &QLineEdit::editingFinished, this,
+            [this]() { saveField(QStringLiteral("label"), labelEdit->text()); });
+    connect(categoryEdit, &QLineEdit::editingFinished, this,
+            [this]() { saveField(QStringLiteral("category"), categoryEdit->text()); });
+    connect(iconEdit, &QLineEdit::editingFinished, this,
+            [this]() { saveField(QStringLiteral("icon"), iconEdit->text()); });
+    connect(keyEdit, &QKeySequenceEdit::editingFinished, this, [this]() {
+        saveField(QStringLiteral("key"),
+                  keyEdit->keySequence().toString(QKeySequence::PortableText));
+    });
+    connect(diagnosticsTagCombo, &QComboBox::currentIndexChanged, this,
+            [this]() { reloadDiagnostics(); });
+    connect(refreshDiagnostics, &QPushButton::clicked, this, [this]() { reloadDiagnostics(); });
+    connect(tabs, &QTabWidget::currentChanged, this, [this](int index) {
+        if (index == 2) {
+            reloadDiagnostics();
+        }
+    });
 
     reload();
 }
@@ -116,9 +282,21 @@ void ActionsSettingsWidget::showError(const QString &message) {
     QMessageBox::warning(this, tr("Actions"), message);
 }
 
+void ActionsSettingsWidget::saveField(const QString &field, const QString &value) {
+    if (editingActionId.isEmpty() || reloading) {
+        return;
+    }
+    auto result =
+        Actions::setOverride(windowState.state, currentLayer(), editingActionId, field, value);
+    if (result.isError()) {
+        showError(QString::fromStdString(*result.getError()));
+    }
+    QTimer::singleShot(0, this, [this]() { reloadActions(); });
+}
+
 void ActionsSettingsWidget::reload() {
     reloadLayout();
-    reloadKeybindings();
+    reloadActions();
 }
 
 void ActionsSettingsWidget::reloadLayout() {
@@ -171,14 +349,19 @@ void ActionsSettingsWidget::saveLayout() {
     }
 }
 
-void ActionsSettingsWidget::reloadKeybindings() {
+void ActionsSettingsWidget::reloadActions() {
     auto all = Actions::list(windowState.state, QString());
     if (all.isError()) {
         showError(QString::fromStdString(*all.getError()));
         return;
     }
     const auto actions = all.unwrap();
-    keyTree->clear();
+    actionsById.clear();
+    for (const ActionInfo &info : actions) {
+        actionsById.insert(info.id, info);
+    }
+    const QString keepSelection = editingActionId;
+    actionTree->clear();
     // category（スラッシュ区切りパス）でツリー化する。登録順を保つため
     // カテゴリノードは初出順に作る。
     QMap<QString, QTreeWidgetItem *> categoryItems;
@@ -190,7 +373,7 @@ void ActionsSettingsWidget::reloadKeybindings() {
             auto it = categoryItems.find(path);
             if (it == categoryItems.end()) {
                 auto *item = parent ? new QTreeWidgetItem(parent, {segment})
-                                    : new QTreeWidgetItem(keyTree, {segment});
+                                    : new QTreeWidgetItem(actionTree, {segment});
                 item->setFlags(Qt::ItemIsEnabled);
                 it = categoryItems.insert(path, item);
             }
@@ -198,35 +381,92 @@ void ActionsSettingsWidget::reloadKeybindings() {
         }
         return parent;
     };
+    QTreeWidgetItem *reselect = nullptr;
     for (const ActionInfo &info : actions) {
         QTreeWidgetItem *parent = categoryItem(info.category);
-        auto *item = new QTreeWidgetItem(parent, {info.label, QString(), info.defaultKey});
-        item->setFlags(Qt::ItemIsEnabled);
+        auto *item = new QTreeWidgetItem(
+            parent, {info.label, info.key, info.overriddenFields.join(QStringLiteral(", "))});
+        item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+        item->setData(0, Qt::UserRole, info.id);
         item->setToolTip(0, info.id);
-
-        auto *keyEdit = new QKeySequenceEdit(QKeySequence(info.key));
-        const QString actionId = info.id;
-        connect(keyEdit, &QKeySequenceEdit::editingFinished, this, [this, keyEdit, actionId]() {
-            const QString key = keyEdit->keySequence().toString(QKeySequence::PortableText);
-            auto result = Actions::setKeybinding(windowState.state, currentLayer(), actionId, key);
-            if (result.isError()) {
-                showError(QString::fromStdString(*result.getError()));
-            }
-            QTimer::singleShot(0, this, [this]() { reloadKeybindings(); });
-        });
-        keyTree->setItemWidget(item, 1, keyEdit);
-
-        auto *resetButton = new QPushButton(tr("Reset"));
-        connect(resetButton, &QPushButton::clicked, this, [this, actionId]() {
-            auto result = Actions::resetKeybinding(windowState.state, currentLayer(), actionId);
-            if (result.isError()) {
-                showError(QString::fromStdString(*result.getError()));
-            }
-            QTimer::singleShot(0, this, [this]() { reloadKeybindings(); });
-        });
-        keyTree->setItemWidget(item, 3, resetButton);
+        if (info.id == keepSelection) {
+            reselect = item;
+        }
     }
-    keyTree->expandAll();
+    actionTree->expandAll();
+    if (reselect) {
+        actionTree->setCurrentItem(reselect);
+        showEditorFor(keepSelection);
+    } else if (!actions.isEmpty()) {
+        // 最初のアクションを選んで編集フォームを埋める。
+        QTreeWidgetItemIterator it(actionTree);
+        while (*it) {
+            if (!(*it)->data(0, Qt::UserRole).toString().isEmpty()) {
+                actionTree->setCurrentItem(*it);
+                break;
+            }
+            ++it;
+        }
+    }
+}
+
+void ActionsSettingsWidget::showEditorFor(const QString &actionId) {
+    auto it = actionsById.find(actionId);
+    if (it == actionsById.end()) {
+        return;
+    }
+    const ActionInfo &info = it.value();
+    editingActionId = actionId;
+    reloading = true;
+    editorTitle->setText(QStringLiteral("%1 (%2)").arg(info.label, info.id));
+    labelEdit->setText(info.label);
+    labelEdit->setPlaceholderText(info.defaultLabel);
+    categoryEdit->setText(info.category);
+    categoryEdit->setPlaceholderText(info.defaultCategory);
+    iconEdit->setText(info.icon);
+    iconEdit->setPlaceholderText(info.defaultIcon);
+    keyEdit->setKeySequence(QKeySequence(info.key));
+    for (auto markIt = fieldMarks.begin(); markIt != fieldMarks.end(); ++markIt) {
+        const bool overridden = info.overriddenFields.contains(markIt.key());
+        markIt.value()->setText(overridden ? tr("(overridden)") : QString());
+    }
+    placementsList->clear();
+    QStringList candidates = {QStringLiteral("timeline_toolbar"),
+                              QStringLiteral("timeline_context"),
+                              QStringLiteral("assets_context"),
+                              QStringLiteral("assets_nav")};
+    auto menusResult = Actions::menus(windowState.state);
+    if (menusResult.isOk()) {
+        for (const MenuInfo &menu : menusResult.unwrap()) {
+            candidates.append(QStringLiteral("menu:%1").arg(menu.id));
+        }
+    }
+    for (const QString &candidate : candidates) {
+        auto *item = new QListWidgetItem(candidate, placementsList);
+        item->setData(Qt::UserRole, candidate);
+        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        item->setCheckState(info.placementEntries.contains(candidate) ? Qt::Checked
+                                                                       : Qt::Unchecked);
+    }
+    reloading = false;
+}
+
+void ActionsSettingsWidget::reloadDiagnostics() {
+    const QString tag = diagnosticsTagCombo->currentData().toString();
+    auto result = Actions::diagnostics(windowState.state, {tag});
+    if (result.isError()) {
+        showError(QString::fromStdString(*result.getError()));
+        return;
+    }
+    diagnosticsTree->clear();
+    for (const ActionDiagnostic &diagnostic : result.unwrap()) {
+        auto *item = new QTreeWidgetItem(
+            diagnosticsTree,
+            {diagnostic.label, diagnostic.visibleIn.join(QStringLiteral(", ")),
+             diagnostic.reasons.join(QStringLiteral("\n"))});
+        item->setToolTip(0, diagnostic.id);
+        item->setFlags(Qt::ItemIsEnabled);
+    }
 }
 
 } // namespace esotereel::window::dialog
