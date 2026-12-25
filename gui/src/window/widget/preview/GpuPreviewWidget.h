@@ -103,5 +103,14 @@ class GpuPreviewWidget : public QWidget {
     bool m_panning = false;                 // 左ドラッグでパンの最中
     QPoint m_panLastPos;                    // パン中の前回のマウス位置
     QSize m_logicalFrameSize; // 枠の論理サイズ（プロジェクト解像度）。空なら未取得
+
+    // 前回のレンダー入力。再生ヘッド・カメラ・タイムライン・描画サイズが
+    // 前回と変わっていないアイドル時は、wgpu への無駄なフレーム提出を
+    // スキップする。
+    TimelineId m_lastTimelineId = 0;
+    int64_t m_lastPlayhead = -1;
+    QSize m_lastRenderSize;
+    CameraInfo m_lastCamera{};
+    bool m_hasRendered = false;
 };
 } // namespace esotereel::window

@@ -50,6 +50,15 @@ std::optional<int> previewQualityPercent(const std::string &quality) {
 int scaledPreviewDimension(int base, int percent) {
     return qMax(1, (base * percent + 100 / 2) / 100);
 }
+
+// カメラ情報が実質的に同一かを比較する。CameraInfo は生成ヘッダ由来で
+// operator== を持たないため、フィールドごとに比較する。
+bool sameCamera(const CameraInfo &a, const CameraInfo &b) noexcept {
+    return a.position == b.position && a.rotation == b.rotation &&
+           a.is_orthographic == b.is_orthographic &&
+           a.orthographic_direction == b.orthographic_direction &&
+           a.scale_factor == b.scale_factor && a.fov == b.fov;
+}
 } // namespace
 
 GpuPreviewWidget::GpuPreviewWidget(WindowGState *windowState, QWidget *parent)
@@ -405,7 +414,21 @@ void GpuPreviewWidget::triggerRenderFrame() {
     const CameraInfo camera = *windowState->camera;
     const int64_t currentFrame = canvas->playhead;
 
+    // 再生ヘッド・カメラ・タイムライン・描画サイズが前回と同一なら、
+    // アイドル時の無駄なGPU描画（wgpu Queue::submit）をスキップする。
+    if (m_hasRendered &&
+        m_lastTimelineId == canvas->timelineId &&
+        m_lastPlayhead == currentFrame &&
+        m_lastRenderSize == desired &&
+        sameCamera(m_lastCamera, camera)) {
+        return;
+    }
+
     m_renderInFlight = true;
+    m_lastTimelineId = canvas->timelineId;
+    m_lastPlayhead = currentFrame;
+    m_lastRenderSize = desired;
+    m_lastCamera = camera;
     emit requestRender(canvas->timelineId, camera, currentFrame);
 }
 
