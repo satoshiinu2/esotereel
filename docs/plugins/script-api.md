@@ -284,14 +284,20 @@ placements = ["timeline_context"]
 
 キー割り当てと配置の表示・並び順は、設定ダイアログの Actions タブで User / Project 層ごとに編集できます（Project が User を上書き）。保存先は設定キー `core:actions.keybindings`（アクション ID → キー、空文字で無効化）と `core:actions.layout.<placement>`（表示するアクション ID の順序付きリスト）です。割り当て競合や不正なキー表記はエラーとして表示され、黙って上書きされません。
 
-placements 自体も設定キー `core:actions.placements` でユーザー上書きできます。定義側の placements はデフォルト値で、上書きがあるアクションは定義側を完全に置き換えます（マージしません）。要素の形式は定義側と同じで、文字列省略形と `{ where, when }` テーブル形の両方が書けます。空配列は「どこにも出さない」です。レイアウト（並び順）とは直交します。
+placements 自体も設定キー `core:actions.placements` でユーザー上書きできます。定義側の placements はデフォルト値です。要素の形式は定義側と同じで、文字列省略形と `{ where, when }` テーブル形の両方が書けます。レイアウト（並び順）とは直交します。
+
+値が配列の場合は完全置換です（空配列は「どこにも出さない」）。値がテーブルの場合は、定義側 placements へのパッチとして適用されます。完全置換は定義側の `when` 条件式も捨てるため、配置を足したり外したりするだけならパッチ形式を使ってください。
 
 ```toml
 # settings.toml（ユーザー層／プロジェクト層）
 "core:actions.placements" = { "std:clip_split" = [{ where = "timeline_context", when = "#clip" }], "std:undo" = [] }
+# パッチ形式: 定義側の when を残したままツールバーへも出す／右クリックから外す／条件を付け替える
+"core:actions.placements" = { "std:clip_split" = { add = ["timeline_toolbar"] }, "std:add_layer" = { remove = ["timeline_context"] }, "std:asset_rename" = { set = [{ where = "assets_context", when = "#asset OR #folder" }] } }
 ```
 
-不正な上書き（未知の `where`、未知タグの `when`、型違い）は、そのアクションの上書きだけ無視されて定義側に戻り、理由がエラーとして表示されます。存在しないアクション ID への上書きは無視されますが、設定からは消えません。
+パッチのキーは `add` / `remove` / `set` で、併用できます。適用順序は `remove` → `set` → `add` です。`remove` は `where` が一致する要素を全て外します（要素は配置名の文字列）。`set` は `where` が一致する要素を全て差し替え、無ければ追加します。`add` は同じ `where` が既にあれば何もしません（既存の `when` を残すため。条件を変えたいときは `set` を使ってください）。
+
+不正な上書き（未知の `where`、未知タグの `when`、型違い、未知のパッチキー）は、そのアクションの上書きだけ無視されて定義側に戻り、理由がエラーとして表示されます。存在しないアクション ID への上書きは無視されますが、設定からは消えません。
 
 QML パネルは manifest.toml の `[[panels]]` で宣言します。
 

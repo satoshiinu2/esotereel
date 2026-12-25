@@ -224,6 +224,61 @@ impl ActionInvoker for ActionExecutor {
     }
 }
 
+/// 上書き要素の配列を検証します。
+fn parse_override_rules(items: &[FieldValue]) -> anyhow::Result<Vec<PlacementRule>> {
+    items.iter().map(parse_override_rule).collect()
+}
+
+/// パッチ形式（`{ add, remove, set }`）を定義側 placements へ適用します。
+///
+/// 適用順序は remove → set → add です。`remove` は where が一致する
+/// ルールを全て外し、`set` は where が一致するルールを全て差し替え
+/// （無ければ追加）、`add` は同じ where が既にあれば何もしません
+/// （既存の `when` を残すため。条件を変えたいときは `set` を使います）。
+fn apply_placement_patch(
+    base: &[PlacementRule],
+    patch: &BTreeMap<String, FieldValue>,
+) -> anyhow::Result<Vec<PlacementRule>> {
+    for key in patch.keys() {
+        if key != "add" && key != "remove" && key != "set" {
+            anyhow::bail!("unknown placements patch key `{key}`: expected add, remove or set");
+        }
+    }
+    let mut rules = base.to_vec();
+    if let Some(value) = patch.get("remove") {
+        let FieldValue::Array(items) = value else {
+            anyhow::bail!("placements patch `remove` must be an array of placement names");
+        };
+        for item in items {
+            let FieldValue::String(text) = item else {
+                anyhow::bail!("placements patch `remove` must be an array of placement names");
+            };
+            let placement = parse_placement(text)?;
+            rules.retain(|rule| rule.placement != placement);
+        }
+    }
+    if let Some(value) = patch.get("set") {
+        let FieldValue::Array(items) = value else {
+            anyhow::bail!("placements patch `set` must be an array");
+        };
+        for rule in parse_override_rules(items)? {
+            rules.retain(|existing| existing.placement != rule.placement);
+            rules.push(rule);
+        }
+    }
+    if let Some(value) = patch.get("add") {
+        let FieldValue::Array(items) = value else {
+            anyhow::bail!("placements patch `add` must be an array");
+        };
+        for rule in parse_override_rules(items)? {
+            if !declares(&rules, rule.placement) {
+                rules.push(rule);
+            }
+        }
+    }
+    Ok(rules)
+}
+
 /// 設定値を placements 上書きへ解決します。不正な上書きはその
 /// アクション分だけ無視し、理由をエラー一覧へ返します。存在しない
 /// アクション ID への上書きは無視します。
@@ -246,31 +301,24 @@ fn resolve_placement_overrides(
                 continue;
             }
         };
-        if registry.get(&id).is_none() {
-            continue;
-        }
-        let FieldValue::Array(items) = value else {
-            errors.push(format!(
-                "placements override for `{id}` ignored: value must be an array"
-            ));
+        let Some(spec) = registry.get(&id) else {
             continue;
         };
-        let mut rules = Vec::new();
-        let mut valid = true;
-        for item in &items {
-            match parse_override_rule(item) {
-                Ok(rule) => rules.push(rule),
-                Err(error) => {
-                    errors.push(format!(
-                        "placements override for `{id}` ignored: {error:#}"
-                    ));
-                    valid = false;
-                    break;
-                }
+        // 配列は完全置換、テーブルは定義側へのパッチ適用です。
+        let resolved = match &value {
+            FieldValue::Array(items) => parse_override_rules(items),
+            FieldValue::Map(patch) => apply_placement_patch(&spec.placements, patch),
+            _ => Err(anyhow::anyhow!(
+                "value must be an array or a `{{ add, remove, set }}` table"
+            )),
+        };
+        match resolved {
+            Ok(rules) => {
+                overrides.insert(id, rules);
             }
-        }
-        if valid {
-            overrides.insert(id, rules);
+            Err(error) => {
+                errors.push(format!("placements override for `{id}` ignored: {error:#}"));
+            }
         }
     }
     (overrides, errors)
@@ -726,5 +774,110 @@ placements = ["timeline_toolbar"]
         );
         assert!(overrides.is_empty());
         assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    fn patch_value(entries: Vec<(&str, FieldValue)>) -> FieldValue {
+        FieldValue::Map(
+            entries
+                .into_iter()
+                .map(|(key, value)| (key.to_string(), value))
+                .collect(),
+        )
+    }
+
+    fn rule_table(where_: &str, when: Option<&str>) -> FieldValue {
+        let mut map = BTreeMap::from([(
+            "where".to_string(),
+            FieldValue::String(where_.to_string()),
+        )]);
+        if let Some(when) = when {
+            map.insert("when".to_string(), FieldValue::String(when.to_string()));
+        }
+        FieldValue::Map(map)
+    }
+
+    #[test]
+    fn placements_patch_add_remove_set() {
+        // 定義側: timeline_context（#clip 条件付き）だけ。
+        let text = r##"
+[[actions]]
+id = "split"
+label = "Split"
+script = "actions/group.rhai"
+placements = [{ where = "timeline_context", when = "#clip" }]
+"##;
+        let parsed = ActionSpec::parse_toml(text, "std", None).unwrap();
+        let registry =
+            ActionRegistry::from_plugin_actions(parsed.actions, Vec::new(), Vec::new());
+        let split = NamespacedID::parse("std:split").unwrap();
+        let resolve = |value: FieldValue| {
+            resolve_placement_overrides(override_value(vec![("std:split", value)]), &registry)
+        };
+
+        // add は既存の when を残したまま足す。同じ where の add は重複させない。
+        let (overrides, errors) = resolve(patch_value(vec![(
+            "add",
+            FieldValue::Array(vec![
+                FieldValue::String("timeline_toolbar".into()),
+                rule_table("timeline_context", None),
+            ]),
+        )]));
+        assert!(errors.is_empty(), "{errors:?}");
+        let rules = &overrides[&split];
+        assert_eq!(rules.len(), 2);
+        assert!(rules.iter().any(|rule| {
+            rule.placement == ActionPlacement::TimelineContext
+                && rule.matches([PlacementTag::Clip].into_iter().collect())
+                && !rule.matches(EnumSet::empty())
+        }));
+
+        // remove → set → add の順で適用される。
+        let (overrides, errors) = resolve(patch_value(vec![
+            (
+                "remove",
+                FieldValue::Array(vec![FieldValue::String("timeline_context".into())]),
+            ),
+            (
+                "set",
+                FieldValue::Array(vec![rule_table("assets_context", Some("#asset"))]),
+            ),
+            (
+                "add",
+                FieldValue::Array(vec![FieldValue::String("timeline_context".into())]),
+            ),
+        ]));
+        assert!(errors.is_empty(), "{errors:?}");
+        let rules = &overrides[&split];
+        assert_eq!(rules.len(), 2);
+        assert!(declares(rules, ActionPlacement::AssetsContext));
+        assert!(rules.iter().any(|rule| {
+            rule.placement == ActionPlacement::TimelineContext
+                && rule.matches(EnumSet::empty())
+        }));
+
+        // set は既存の where を差し替える（when の付け替え）。
+        let (overrides, errors) = resolve(patch_value(vec![(
+            "set",
+            FieldValue::Array(vec![rule_table("timeline_context", Some("#layer"))]),
+        )]));
+        assert!(errors.is_empty(), "{errors:?}");
+        let rules = &overrides[&split];
+        assert_eq!(rules.len(), 1);
+        assert!(!rules[0].matches([PlacementTag::Clip].into_iter().collect()));
+        assert!(rules[0].matches([PlacementTag::Layer].into_iter().collect()));
+
+        // 不正なパッチはそのアクションだけ無視される。
+        for bad in [
+            patch_value(vec![("append", FieldValue::Array(Vec::new()))]),
+            patch_value(vec![(
+                "remove",
+                FieldValue::Array(vec![FieldValue::String("nowhere".into())]),
+            )]),
+            patch_value(vec![("add", FieldValue::String("timeline_toolbar".into()))]),
+        ] {
+            let (overrides, errors) = resolve(bad);
+            assert!(!overrides.contains_key(&split), "{overrides:?}");
+            assert_eq!(errors.len(), 1, "{errors:?}");
+        }
     }
 }
