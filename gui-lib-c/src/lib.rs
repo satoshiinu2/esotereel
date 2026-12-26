@@ -61,5 +61,5 @@ pub unsafe fn slice_from_ptr_or_empty<'a, T>(ptr: *const T, len: usize) -> &'a [
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/responces_lock_order_stress_tests.rs"]
-mod responces_lock_order_stress_tests;
+#[path = "../tests/unit/responses_lock_order_stress_tests.rs"]
+mod responses_lock_order_stress_tests;

@@ -21,7 +21,7 @@ use esotereel_lib::{
         asset_tree::{assets_dir, folder_of_tree_path, tree_rel_string, update_reference_target},
         ids::{AssetRef, ClientId},
     },
-    responces::{AssetSearchOutcome, AssetSearchStatus, Response},
+    responses::{AssetSearchOutcome, AssetSearchStatus, Response},
     util::result::{EsotereelError, FailedOperation, LockExt},
 };
 

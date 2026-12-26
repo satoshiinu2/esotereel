@@ -11,7 +11,7 @@ use std::{collections::VecDeque, time::Duration};
 use esotereel_lib::{
     project::command::CommandRequest,
     requests::Request,
-    responces::{ArchivedResponse, Response},
+    responses::{ArchivedResponse, Response},
 };
 use rkyv::{
     AlignedVec, check_archived_root,

@@ -137,7 +137,7 @@ pub struct ClientState {
 
     /// 欠落アセット再発見検索の直近の結果。GUI が取り出して
     /// 候補確認ダイアログに使う（取り出すと空になる）。
-    pub asset_search_result: Arc<Mutex<Option<Vec<esotereel_lib::responces::AssetSearchOutcome>>>>,
+    pub asset_search_result: Arc<Mutex<Option<Vec<esotereel_lib::responses::AssetSearchOutcome>>>>,
 
     /// サーバーが現在開いているプロジェクトフォルダ（開く／保存の
     /// 応答で更新される）。プロジェクト設定タブの編集先に使う。

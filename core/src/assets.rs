@@ -31,7 +31,7 @@ use esotereel_lib::{
         },
         ids::{AssetRef, ClientId},
     },
-    responces::Response,
+    responses::Response,
     util::{
         hash::hash_file_blake3,
         result::{EsotereelError, FailedOperation, LockExt, MutexExt},

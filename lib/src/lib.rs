@@ -18,7 +18,7 @@
 //! - [`prebootstrap`] - 起動前初期化。
 //! - [`project`] - プロジェクト・タイムライン・レイヤー・クリップのデータモデル。
 //! - [`render`] - wgpu を用いたオフスクリーンレンダー。
-//! - [`requests`] / [`responces`] - クライアント⇔サーバー間のリクエスト／レスポンス列挙体。
+//! - [`requests`] / [`responses`] - クライアント⇔サーバー間のリクエスト／レスポンス列挙体。
 //! - [`state`] - `CommonState` および `HostState` トレイト（共有ステート）。
 //! - [`util`] - 汎用ユーティリティ（エラー型 `EsotereelError`、`LockExt` など）。
 //!
@@ -38,7 +38,7 @@ pub mod prebootstrap;
 pub mod project;
 pub mod render;
 pub mod requests;
-pub mod responces;
+pub mod responses;
 pub mod state;
 pub mod util;
 pub mod vocab;

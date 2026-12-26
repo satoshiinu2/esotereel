@@ -204,5 +204,5 @@ pub enum AssetSearchStatus {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/responces_tests.rs"]
+#[path = "../tests/unit/responses_tests.rs"]
 mod tests;

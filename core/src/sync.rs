@@ -13,7 +13,7 @@ use esotereel_lib::{
         layer::LayerMeta,
         layer_outline::{Meta, OutlineNode},
     },
-    responces::Response,
+    responses::Response,
     util::result::{EsotereelError, LockExt, MutexExt},
 };
 

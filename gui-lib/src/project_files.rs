@@ -22,7 +22,7 @@ pub use esotereel_lib::{
         asset::{AssetAvailability, AssetLocation},
         autosave::AutosaveGeneration,
     },
-    responces::{AssetSearchOutcome, AssetSearchStatus},
+    responses::{AssetSearchOutcome, AssetSearchStatus},
 };
 
 /// 動画アセットの代表フレームサムネイル（RGBA8888）です。

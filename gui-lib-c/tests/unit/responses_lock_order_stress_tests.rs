@@ -17,7 +17,7 @@ use crate::ffi::{
 };
 use esotereel_gui_lib::{
     Directories, LayerId, LayerMeta, Project, Resolution, Response, TimelineId,
-    responces::on_responce_recveve,
+    responses::on_responce_recveve,
     state::{ClientCallbacks, ClientState},
 };
 use rkyv::ser::{Serializer, serializers::AllocSerializer};

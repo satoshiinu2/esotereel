@@ -21,7 +21,7 @@ pub mod project_query;
 pub mod render;
 pub mod render_rows;
 pub mod requests;
-pub mod responces;
+pub mod responses;
 pub mod settings;
 pub mod state;
 pub mod vocab;
@@ -50,7 +50,7 @@ pub use esotereel_lib::{
         layer::LayerMeta,
         save::VersionStatus,
     },
-    responces::Response,
+    responses::Response,
     util::{
         color::RgbaColor,
         result::{EsotereelError, LockExt, MutexExt, format_any_error},
