@@ -8,7 +8,7 @@ use crate::{
         ids::{AssetRef, TimelineId},
     },
     requests::Request,
-    util::result::{LockExt, MutexExt},
+    util::result::{EsotereelError, LockExt, MutexExt},
 };
 
 /// アクション実行時の文脈です。右クリック・キー・ツールバーの
@@ -298,13 +298,14 @@ impl PluginActionContext {
         }
     }
 
-    pub fn take_effects(&self) -> Vec<HostEffect> {
-        match self.effects.lock_or_err() {
-            Ok(mut guard) => std::mem::take(&mut *guard),
-            Err(_) => {
-                log::warn!("effects lock poisoned");
-                Vec::new()
-            }
+    /// 積まれたホスト効果を回収します。effects ロックが poison した
+    /// 場合は、panic で中途半端な状態の効果を適用しないよう
+    /// fail-closed でエラーを返します（`LockExt` の回復方針は
+    /// ここでは使いません。push 側も同じくエラーです）。
+    pub fn take_effects(&self) -> Result<Vec<HostEffect>, EsotereelError> {
+        match self.effects.lock() {
+            Ok(mut guard) => Ok(std::mem::take(&mut *guard)),
+            Err(_) => Err(EsotereelError::LockPoisoned("effects".to_string())),
         }
     }
 
@@ -316,7 +317,8 @@ impl PluginActionContext {
     }
 
     fn push_effect(&self, effect: HostEffect) -> Result<(), Box<rhai::EvalAltResult>> {
-        match self.effects.lock_or_err() {
+        // take_effects と同じく poison 時は fail-closed。
+        match self.effects.lock() {
             Ok(mut guard) => {
                 guard.push(effect);
                 Ok(())
@@ -603,4 +605,32 @@ pub(super) fn register_action_api(engine: &mut rhai::Engine) {
             ctx.push_effect(HostEffect::Panel(PanelRequest { panel, operation }))
         },
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn poisoned_effects_lock_fails_closed_on_push_and_take() {
+        let context = PluginActionContext::new(
+            Arc::new(RwLock::new(None)),
+            0,
+            "std".to_string(),
+            false,
+            false,
+        );
+        // ロックを保持したまま panic させて poison させる。
+        let effects = Arc::clone(&context.effects);
+        let _ = std::thread::spawn(move || {
+            let _guard = effects.lock().unwrap();
+            panic!("poison effects lock");
+        })
+        .join();
+        assert!(context.push_effect(HostEffect::TogglePlayback).is_err());
+        assert!(matches!(
+            context.take_effects(),
+            Err(EsotereelError::LockPoisoned(_))
+        ));
+    }
 }

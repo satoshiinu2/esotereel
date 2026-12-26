@@ -852,7 +852,10 @@ impl ClientState {
             self.network.send(req);
         }
         let mut gui_effects = Vec::new();
-        for effect in context.take_effects() {
+        for effect in context
+            .take_effects()
+            .map_err(|error| anyhow::anyhow!(error))?
+        {
             match effect {
                 HostEffect::ZoomBy(factor) => gui_effects.push(GuiHostEffect::ZoomBy(factor)),
                 HostEffect::TogglePlayback => gui_effects.push(GuiHostEffect::TogglePlayback),
