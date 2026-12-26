@@ -7,6 +7,7 @@
 #include <QVector>
 #include <QWidget>
 
+#include "ffi/Actions.h"
 #include "ffi/Assets.h"
 
 class QDragEnterEvent;
@@ -24,7 +25,6 @@ class QTreeWidgetItem;
 
 namespace esotereel {
 struct ActionInvocation;
-struct HostEffect;
 } // namespace esotereel
 
 namespace esotereel::window {
