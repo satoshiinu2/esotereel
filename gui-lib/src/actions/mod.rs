@@ -267,6 +267,7 @@ impl ClientState {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use super::overrides::*;
     use super::*;
 
