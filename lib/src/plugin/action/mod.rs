@@ -364,9 +364,10 @@ pub fn normalize_category(text: &str) -> anyhow::Result<String> {
     Ok(segments.join("/"))
 }
 
-/// アクション引数の語彙です。GUI が事実として渡せるものだけを置きます。
-pub const ACTION_ARG_NAMES: [&str; 6] = ["clip", "clips", "layer", "asset", "folder", "time"];
-
+// アクション引数の語彙はここでは固定しません。出す側（GUI、将来は
+// プラグイン）が gui-lib の語彙レジストリへ申告し、未知の引数名は
+// 読み込みエラーにせず診断で「出す側に無い」と表示します
+// （`crate::vocab`）。
 /// 無効化された action / panel / menu の理由です。診断表示で対象を
 /// 特定できるよう、元の id（不正な場合は書かれた文字列そのまま）と
 /// label を保持します。対象が特定できないファイル単位のエラーでは
@@ -530,14 +531,6 @@ impl ActionSpec {
             None => default_category.unwrap_or("General").to_string(),
         };
         let args = raw.args.unwrap_or_default();
-        for arg in &args {
-            if !ACTION_ARG_NAMES.contains(&arg.as_str()) {
-                anyhow::bail!(
-                    "action `{id}` disabled: unknown arg `{arg}`: expected {}",
-                    ACTION_ARG_NAMES.join(", ")
-                );
-            }
-        }
         let default_key = match raw.default_key.as_deref() {
             None => None,
             Some(text) => Some(

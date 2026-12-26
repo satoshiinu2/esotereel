@@ -32,7 +32,7 @@ use esotereel_lib::{
     util::result::LockExt,
 };
 
-use crate::{error::TypedResult, state::ClientState};
+use crate::{error::TypedResult, state::ClientState, vocab::VocabRegistry};
 
 /// C ABI 側が変換に使う型の再エクスポートです。
 pub use esotereel_lib::plugin::action::{
@@ -151,23 +151,24 @@ fn effective_placements<'a>(
         .unwrap_or(&spec.placements)
 }
 
-/// 宣言した引数をこの文脈で渡せるかです。タグが渡されていない
+/// 宣言した引数をこの文脈で渡せるかです。判定は語彙レジストリの
+/// 申告（出す側が宣言した供給条件）を見ます。レジストリに無い
+/// 引数は渡せないものとして扱います。タグが渡されていない
 /// （ツールバー等の常設表示）場合はフィルタしません。引数が
 /// 渡せない文脈では表示から外します（キーバインドは対象外です）。
-fn args_available(spec: &ActionSpec, placement: ActionPlacement, tags: &HashSet<String>) -> bool {
+fn args_available(
+    spec: &ActionSpec,
+    placement: ActionPlacement,
+    tags: &HashSet<String>,
+    vocab: &VocabRegistry,
+) -> bool {
     if tags.is_empty() {
         return true;
     }
-    spec.args.iter().all(|arg| match arg.as_str() {
-        "clip" | "clips" => tags.contains("clip"),
-        "layer" => tags.contains("layer") || tags.contains("clip") || tags.contains("folder"),
-        "asset" => tags.contains("asset"),
-        "folder" => tags.contains("folder") || tags.contains("asset"),
-        "time" => matches!(
-            placement,
-            ActionPlacement::TimelineToolbar | ActionPlacement::TimelineContext
-        ),
-        _ => false,
+    spec.args.iter().all(|arg| {
+        vocab.resolve_arg(arg).is_some_and(|definition| {
+            definition.is_suppliable(tags, AsRef::<str>::as_ref(&placement))
+        })
     })
 }
 
@@ -687,6 +688,7 @@ impl ClientState {
         let store = store.read_or_err().typed()?;
         let keys = self.current_keys(&store.registry).typed()?;
         let (overrides, _) = self.action_overrides(&store.registry).typed()?;
+        let vocab = self.vocab.read_or_err().typed()?;
         let ids = match self.settings_get_value(&placement.layout_key())? {
             Some(FieldValue::Array(items)) => {
                 let mut ids = Vec::new();
@@ -725,7 +727,7 @@ impl ClientState {
             .iter()
             .filter_map(|id| store.registry.get(id))
             .filter(|spec| {
-                args_available(spec, placement, &tags)
+                args_available(spec, placement, &tags, &vocab)
                     && effective_placements(spec, &overrides)
                         .iter()
                         .any(|rule| rule.placement == placement && rule.matches(&tags))
@@ -778,6 +780,7 @@ impl ClientState {
         let store = store.read_or_err().typed()?;
         let keys = self.current_keys(&store.registry).typed()?;
         let (overrides, _) = self.action_overrides(&store.registry).typed()?;
+        let vocab = self.vocab.read_or_err().typed()?;
         let mut infos = Vec::new();
         for spec in store.registry.actions() {
             let rules = effective_placements(spec, &overrides);
@@ -788,7 +791,7 @@ impl ClientState {
             }) else {
                 continue;
             };
-            if !args_available(spec, ActionPlacement::Menu, &tags) {
+            if !args_available(spec, ActionPlacement::Menu, &tags, &vocab) {
                 continue;
             }
             let mut info = self.action_info(spec, rules, overrides.get(&spec.id), &keys);
@@ -1153,8 +1156,8 @@ impl ClientState {
         let store = self.actions_arc();
         let store = store.read_or_err().typed()?;
         let (overrides, override_errors) = self.action_overrides(&store.registry).typed()?;
-        // GUI が出し得るタグ（診断ビュー内でのみ未知タグ判定に使います）。
-        const KNOWN_TAGS: [&str; 5] = ["clip", "layer", "folder", "asset", "empty"];
+        // 出す側が申告した語彙（診断ビュー内でのみ未知判定に使います）。
+        let vocab = self.vocab.read_or_err().typed()?;
         let mut diagnostics = Vec::new();
         for spec in store.registry.actions() {
             let over = overrides.get(&spec.id);
@@ -1190,20 +1193,27 @@ impl ClientState {
                             when.source()
                         ));
                         for tag in when.tags() {
-                            if !KNOWN_TAGS.contains(&tag.as_str()) {
+                            if !vocab.has_tag(&tag) {
                                 reasons.push(format!(
-                                    "when in {entry} uses tag `#{tag}`, which the GUI never supplies"
+                                    "when in {entry} uses tag `#{tag}`, which no supplier declares"
                                 ));
                             }
                         }
                     }
                     continue;
                 }
-                if !permanent && !args_available(spec, rule.placement, &tags) {
+                if !permanent && !args_available(spec, rule.placement, &tags, &vocab) {
                     reasons.push(format!(
                         "hidden in {entry}: declared args [{}] cannot be supplied here",
                         spec.args.join(", ")
                     ));
+                    for arg in &spec.args {
+                        if vocab.resolve_arg(arg).is_none() {
+                            reasons.push(format!(
+                                "declared arg `{arg}` is not declared by any supplier"
+                            ));
+                        }
+                    }
                     continue;
                 }
                 if !visible_in.contains(&entry) {
@@ -1501,23 +1511,48 @@ placements = ["timeline_context"]
 "#;
         let parsed = ActionSpec::parse_toml(text, "std", None, None).unwrap();
         let spec = &parsed.actions[0];
+        // GUI の申告に相当する語彙レジストリを用意する。
+        let mut vocab = VocabRegistry::default();
+        vocab.register(
+            Vec::new(),
+            vec![
+                crate::vocab::ActionArgDefinition {
+                    name: "clip".to_string(),
+                    source: "gui".to_string(),
+                    supplied_when_tags: vec!["clip".to_string()],
+                    supplied_in_placements: Vec::new(),
+                },
+                crate::vocab::ActionArgDefinition {
+                    name: "time".to_string(),
+                    source: "gui".to_string(),
+                    supplied_when_tags: Vec::new(),
+                    supplied_in_placements: vec![
+                        "timeline_toolbar".to_string(),
+                        "timeline_context".to_string(),
+                    ],
+                },
+            ],
+        );
         let clip_tags: HashSet<String> = ["clip".to_string()].into_iter().collect();
         let layer_tags: HashSet<String> = ["layer".to_string()].into_iter().collect();
         assert!(args_available(
             spec,
             ActionPlacement::TimelineContext,
-            &clip_tags
+            &clip_tags,
+            &vocab
         ));
         assert!(!args_available(
             spec,
             ActionPlacement::TimelineContext,
-            &layer_tags
+            &layer_tags,
+            &vocab
         ));
         // タグなし（ツールバー等の常設表示）ではフィルタしない。
         assert!(args_available(
             spec,
             ActionPlacement::TimelineToolbar,
-            &HashSet::new()
+            &HashSet::new(),
+            &vocab
         ));
     }
 

@@ -1,3 +1,4 @@
+#include "ActionVocab.h"
 #include "AssetsPanel.h"
 #include "ffi/Actions.h"
 #include "ffi/ClipDrag.h"
@@ -1255,9 +1256,9 @@ void AssetsPanel::showContextMenu(int assetIndex, const QString &folder,
     // 従来どおり std アクションの id で行う。
     const bool hasAsset = assetIndex >= 0 && assetIndex < entries.size();
     const bool hasFolder = !hasAsset && !folder.isEmpty();
-    const QStringList targetTags = {hasAsset ? QStringLiteral("asset")
-                                    : hasFolder ? QStringLiteral("folder")
-                                                : QStringLiteral("empty")};
+    const QStringList targetTags = {hasAsset ? QString::fromLatin1(vocab::kTagAsset)
+                                    : hasFolder ? QString::fromLatin1(vocab::kTagFolder)
+                                                : QString::fromLatin1(vocab::kTagEmpty)};
 
     QMenu menu(this);
     auto actionsResult = Actions::list(state, QStringLiteral("assets_context"), targetTags);

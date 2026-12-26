@@ -1,3 +1,4 @@
+#include "ActionVocab.h"
 #include "window/widget/timeline/context.h"
 #include "TimelineCanvasWidget.h"
 #include "ffi/ClientState.h"
@@ -66,7 +67,7 @@ void TimelineCanvasWidget::contextMenuEvent(QContextMenuEvent *e) {
 
     QPoint pos = e->pos();
     // placements の when 条件へ渡す対象タグ。既定は対象なし。
-    QStringList targetTags = {QStringLiteral("empty")};
+    QStringList targetTags = {QString::fromLatin1(vocab::kTagEmpty)};
     ActionInvocation invocation;
     invocation.trigger = QStringLiteral("context_menu");
     invocation.timelineId = this->timelineId;
@@ -92,8 +93,8 @@ void TimelineCanvasWidget::contextMenuEvent(QContextMenuEvent *e) {
                     if (row.timeline_id == this->timelineId) {
                         invocation.layerId = row.node_id;
                         targetTags = {row.node_kind == FfiLayerRowKind::Folder
-                                          ? QStringLiteral("folder")
-                                          : QStringLiteral("layer")};
+                                          ? QString::fromLatin1(vocab::kTagFolder)
+                                           : QString::fromLatin1(vocab::kTagLayer)};
                         if (row.node_kind == FfiLayerRowKind::Folder) {
                             invocation.parentFolderId = row.node_id;
                         } else if (row.node_kind == FfiLayerRowKind::Layer) {
@@ -106,7 +107,7 @@ void TimelineCanvasWidget::contextMenuEvent(QContextMenuEvent *e) {
         } else {
             auto [clip, layerId] = this->findClipAt(project, pos);
             if (clip.isValid()) {
-                targetTags = {QStringLiteral("clip")};
+                targetTags = {QString::fromLatin1(vocab::kTagClip)};
                 invocation.layerId = layerId;
                 if (!this->selectedClipIds.contains(clip.id())) {
                     invocation.clipIds = {clip.id()};
@@ -120,8 +121,8 @@ void TimelineCanvasWidget::contextMenuEvent(QContextMenuEvent *e) {
                         rows[rowIdx].timeline_id == this->timelineId) {
                         invocation.layerId = rows[rowIdx].node_id;
                         targetTags = {rows[rowIdx].node_kind == FfiLayerRowKind::Folder
-                                          ? QStringLiteral("folder")
-                                          : QStringLiteral("layer")};
+                                          ? QString::fromLatin1(vocab::kTagFolder)
+                                           : QString::fromLatin1(vocab::kTagLayer)};
                     }
                 }
             }

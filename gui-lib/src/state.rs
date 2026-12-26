@@ -79,6 +79,10 @@ pub struct ClientState {
     /// パネル解決が見る。クライアントだけの概念でサーバーには無い。
     pub panels: Arc<crate::panels::SharedPanelRegistry>,
 
+    /// タグ／arg 語彙レジストリ。GUI が起動時に申告し、診断と
+    /// 表示フィルタが見る。クライアントだけの概念でサーバーには無い。
+    pub vocab: Arc<crate::vocab::SharedVocabRegistry>,
+
     pub gui_callbacks: ClientCallbacks,
 
     /// バックグラウンドスレッドや応答処理で発生した非同期エラーの列。
@@ -252,6 +256,7 @@ impl ClientState {
             settings: Arc::new(RwLock::new(settings)),
             actions: Arc::new(RwLock::new(ActionStore::default())),
             panels: Arc::new(RwLock::new(crate::panels::PanelRegistry::default())),
+            vocab: Arc::new(RwLock::new(crate::vocab::VocabRegistry::default())),
             media_fetch_cache: Arc::new(MediaFetchCache::default()),
             gui_callbacks,
             async_error: Arc::new(Mutex::new(VecDeque::new())),

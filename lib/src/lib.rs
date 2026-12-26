@@ -41,6 +41,7 @@ pub mod requests;
 pub mod responces;
 pub mod state;
 pub mod util;
+pub mod vocab;
 
 /// ストリームの読み込み状態を表します。
 ///

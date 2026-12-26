@@ -6,7 +6,9 @@
 #include "esotereel_gui_helper.h"
 #include "ActionHost.h"
 #include "ffi/Actions.h"
+#include "ActionVocab.h"
 #include "ffi/Panels.h"
+#include "ffi/Vocab.h"
 #include "ffi/ProjectFiles.h"
 #include "ffi/Requests.h"
 #include "ffi/project/CommandQueue.h"
@@ -125,6 +127,11 @@ void MainWindow::setupWidgets(WidgetManager &widgetManager) {
         {QStringLiteral("core:assets"), tr("Assets"), QString(),
          QStringLiteral("left"), true, true},
     };
+    auto vocabRegistered = Vocab::registerVocab(windowState.state);
+    if (vocabRegistered.isError()) {
+        qWarning() << "MainWindow: failed to register vocab:"
+                   << QString::fromStdString(*vocabRegistered.getError());
+    }
     auto registered = Panels::registerPanels(windowState.state, definitions);
     if (registered.isError()) {
         qWarning() << "MainWindow: failed to register panels:"
@@ -267,7 +274,7 @@ void MainWindow::populateMenu(const QString &menuId, QMenu *menu) {
     // メニュー項目（placements 経由）。文脈タグは対象なしとして
     // when / args フィルタを通します。
     auto actionsResult =
-        Actions::listMenu(windowState.state, menuId, {QStringLiteral("empty")});
+        Actions::listMenu(windowState.state, menuId, {QString::fromLatin1(vocab::kTagEmpty)});
     if (actionsResult.isError()) {
         qWarning() << "MainWindow: failed to load menu actions for" << menuId << ":"
                    << QString::fromStdString(*actionsResult.getError());

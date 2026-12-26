@@ -436,9 +436,12 @@ args = ["selection"]
 placements = ["timeline_context"]
 "#;
     let parsed = ActionSpec::parse_toml(text, "std", None, None).unwrap();
-    assert_eq!(parsed.actions.len(), 1, "{:?}", parsed.errors);
+    // 未知の引数名は読み込みエラーにしない（語彙は出す側の申告で、
+    // 診断で「出す側に無い」と表示する）。
+    assert_eq!(parsed.actions.len(), 2, "{:?}", parsed.errors);
     assert_eq!(parsed.actions[0].args, vec!["clip", "time"]);
-    assert_eq!(parsed.errors.len(), 1, "{:?}", parsed.errors);
+    assert_eq!(parsed.actions[1].args, vec!["selection"]);
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
 
     // arg はプロパティ形式で読め、渡されなかったものは unit。
     // キーバインド経由では全引数が unit になる。

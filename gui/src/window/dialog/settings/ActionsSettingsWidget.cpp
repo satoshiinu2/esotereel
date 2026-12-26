@@ -1,3 +1,4 @@
+#include "ActionVocab.h"
 #include "ActionsSettingsWidget.h"
 #include "ffi/Actions.h"
 #include "window/MainWindow.h"
@@ -189,11 +190,11 @@ ActionsSettingsWidget::ActionsSettingsWidget(WindowGState &windowState, QWidget 
     auto *diagnosticsHeader = new QHBoxLayout();
     diagnosticsHeader->addWidget(new QLabel(tr("Context:")));
     diagnosticsTagCombo = new QComboBox();
-    diagnosticsTagCombo->addItem(tr("Empty"), QStringLiteral("empty"));
-    diagnosticsTagCombo->addItem(tr("Clip"), QStringLiteral("clip"));
-    diagnosticsTagCombo->addItem(tr("Layer"), QStringLiteral("layer"));
-    diagnosticsTagCombo->addItem(tr("Folder"), QStringLiteral("folder"));
-    diagnosticsTagCombo->addItem(tr("Asset"), QStringLiteral("asset"));
+    diagnosticsTagCombo->addItem(tr("Empty"), QString::fromLatin1(vocab::kTagEmpty));
+    diagnosticsTagCombo->addItem(tr("Clip"), QString::fromLatin1(vocab::kTagClip));
+    diagnosticsTagCombo->addItem(tr("Layer"), QString::fromLatin1(vocab::kTagLayer));
+    diagnosticsTagCombo->addItem(tr("Folder"), QString::fromLatin1(vocab::kTagFolder));
+    diagnosticsTagCombo->addItem(tr("Asset"), QString::fromLatin1(vocab::kTagAsset));
     diagnosticsHeader->addWidget(diagnosticsTagCombo);
     auto *refreshDiagnostics = new QPushButton(tr("Refresh"));
     diagnosticsHeader->addWidget(refreshDiagnostics);
@@ -305,9 +306,7 @@ void ActionsSettingsWidget::reloadLayout() {
     auto all = Actions::list(windowState.state, QString());
     // レイアウト編集では when 条件によらず全件を見せるため全タグを渡す。
     auto placed = Actions::list(windowState.state, currentPlacement(),
-                                {QStringLiteral("clip"), QStringLiteral("layer"),
-                                 QStringLiteral("folder"), QStringLiteral("asset"),
-                                 QStringLiteral("empty")});
+vocab::allTags());
     if (all.isError() || placed.isError()) {
         auto &failed = all.isError() ? all : placed;
         showError(QString::fromStdString(*failed.getError()));
