@@ -65,6 +65,12 @@ default_key = "Ctrl+K"
 id = "no_script"
 label = "No script"
 placements = ["timeline_toolbar"]
+
+[[actions]]
+id = "Bad Id!"
+label = "Bad id"
+script = "actions/x.rhai"
+placements = ["timeline_toolbar"]
 "#;
     let parsed = ActionSpec::parse_toml(text, "std", None, None).unwrap();
     assert_eq!(parsed.actions.len(), 2);
@@ -72,7 +78,23 @@ placements = ["timeline_toolbar"]
     // 空 placements はキー割り当て専用として有効。
     assert_eq!(parsed.actions[1].id.full(), "std:key_only");
     assert!(parsed.actions[1].placements.is_empty());
-    assert_eq!(parsed.errors.len(), 3, "{:?}", parsed.errors);
+    assert_eq!(parsed.errors.len(), 4, "{:?}", parsed.errors);
+    // 無効化されても元の id / label が残る。id 自体が不正な場合は
+    // 書かれた文字列そのままを保持する。
+    let identities: Vec<(&str, &str)> = parsed
+        .errors
+        .iter()
+        .map(|error| (error.id.as_str(), error.label.as_str()))
+        .collect();
+    assert_eq!(
+        identities,
+        vec![
+            ("std:no_placements", "No placements"),
+            ("std:bad_placement", "Bad placement"),
+            ("std:no_script", "No script"),
+            ("Bad Id!", "Bad id"),
+        ]
+    );
 }
 
 #[test]
@@ -224,8 +246,16 @@ fn action_script_loading_via_loader() {
     );
     assert_eq!(loader.get_actions().len(), 1);
     // entry 関数が無いアクションだけ無効化され、理由が残る。
-    assert_eq!(loader.action_errors().len(), 1, "{:?}", loader.action_errors());
-    assert!(loader.action_errors()[0].contains("missing_entry"));
+    assert_eq!(
+        loader.action_errors().len(),
+        1,
+        "{:?}",
+        loader.action_errors()
+    );
+    assert!(loader.action_errors()[0].message.contains("missing_entry"));
+    // 無効化されても元の id / label が残り、診断で特定できる。
+    assert_eq!(loader.action_errors()[0].id, "action-test:missing_entry");
+    assert_eq!(loader.action_errors()[0].label, "Missing");
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -525,6 +555,10 @@ placements = [{ where = "menu" }]
         Vec::new(),
     );
     assert_eq!(registry.actions().len(), 1, "{:?}", registry.errors);
+    // 未知メニューで無効化されたアクションも id / label が残る。
+    assert_eq!(registry.errors.len(), 1, "{:?}", registry.errors);
+    assert_eq!(registry.errors[0].id, "std:lost");
+    assert_eq!(registry.errors[0].label, "Lost");
     assert_eq!(registry.actions()[0].id.local_id(), "export");
     assert_eq!(
         registry.actions()[0].placements[0].menu.as_deref(),

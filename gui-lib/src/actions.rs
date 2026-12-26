@@ -793,7 +793,12 @@ impl ClientState {
     pub fn actions_errors(&self) -> anyhow::Result<Vec<String>> {
         let store = self.actions_arc();
         let store = store.read_or_err()?;
-        let mut errors = store.registry.errors.clone();
+        let mut errors: Vec<String> = store
+            .registry
+            .errors
+            .iter()
+            .map(ToString::to_string)
+            .collect();
         let (_, override_errors) = self.action_overrides(&store.registry)?;
         errors.extend(override_errors.iter().map(ToString::to_string));
         Ok(errors)
@@ -1202,12 +1207,17 @@ impl ClientState {
             });
         }
         // 無効化されたアクション（entry 欠落・未知メニュー等）も行として出す。
+        // 元の id / label を保持し、どのアクションか特定できるようにします。
         for error in &store.registry.errors {
             diagnostics.push(ActionDiagnostic {
-                id: String::new(),
-                label: "(disabled)".to_string(),
+                id: error.id.clone(),
+                label: if error.label.is_empty() {
+                    "(disabled)".to_string()
+                } else {
+                    error.label.clone()
+                },
                 visible_in: Vec::new(),
-                reasons: vec![error.clone()],
+                reasons: vec![error.message.clone()],
             });
         }
         Ok(diagnostics)

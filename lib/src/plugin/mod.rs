@@ -26,7 +26,10 @@ use rkyv::{Archive, CheckBytes, with::AsOwned};
 use crate::{
     dirs::Directories,
     plugin::{
-        action::{ActionSpec, ActionType, MenuSpec, PanelKind, PanelRaw, PanelSpec, ParsedActions},
+        action::{
+            ActionSpec, ActionType, MenuSpec, PanelKind, PanelRaw, PanelSpec, ParsedActions,
+            RegistryError,
+        },
         clip::{
             ClipKindStore,
             component::{
@@ -368,7 +371,7 @@ pub struct Plugin {
     pub panels: Vec<PanelSpec>,
     pub menus: Vec<MenuSpec>,
     /// 無効化された action / panel / menu の理由です。
-    pub action_errors: Vec<String>,
+    pub action_errors: Vec<RegistryError>,
     pub script: Option<CompiledScript>,
     pub dir: PathBuf,
     pub engine: rhai::Engine,
@@ -399,9 +402,10 @@ impl Plugin {
         for mut action in parsed_actions.actions {
             if action.action_type == ActionType::RunScript {
                 let Some(script_rel) = &action.script else {
-                    action_errors.push(format!(
-                        "action `{}` disabled: script is required",
-                        action.id
+                    action_errors.push(RegistryError::with_identity(
+                        action.id.full().to_string(),
+                        action.label.clone(),
+                        format!("action `{}` disabled: script is required", action.id),
                     ));
                     continue;
                 };
@@ -415,10 +419,14 @@ impl Plugin {
                 let compiled = match compiled {
                     Ok(compiled) => compiled,
                     Err(error) => {
-                        action_errors.push(format!(
-                            "action `{}` disabled: failed to compile script `{}`: {error}",
-                            action.id,
-                            path.display()
+                        action_errors.push(RegistryError::with_identity(
+                            action.id.full().to_string(),
+                            action.label.clone(),
+                            format!(
+                                "action `{}` disabled: failed to compile script `{}`: {error}",
+                                action.id,
+                                path.display()
+                            ),
                         ));
                         continue;
                     }
@@ -432,11 +440,15 @@ impl Plugin {
                         .any(|func| func.name == action.entry && func.params.len() == *arity)
                 });
                 let Some(entry_arity) = entry_arity else {
-                    action_errors.push(format!(
-                        "action `{}` disabled: entry function `{}` not found in script `{}`",
-                        action.id,
-                        action.entry,
-                        path.display()
+                    action_errors.push(RegistryError::with_identity(
+                        action.id.full().to_string(),
+                        action.label.clone(),
+                        format!(
+                            "action `{}` disabled: entry function `{}` not found in script `{}`",
+                            action.id,
+                            action.entry,
+                            path.display()
+                        ),
                     ));
                     continue;
                 };
@@ -522,10 +534,10 @@ impl Plugin {
         let entries = match std::fs::read_dir(actions_dir) {
             Ok(entries) => entries,
             Err(error) => {
-                out.errors.push(format!(
+                out.errors.push(RegistryError::new(format!(
                     "failed to read actions directory {}: {error}",
                     actions_dir.display()
-                ));
+                )));
                 return out;
             }
         };
@@ -540,10 +552,10 @@ impl Plugin {
             let text = match std::fs::read_to_string(&path) {
                 Ok(text) => text,
                 Err(error) => {
-                    out.errors.push(format!(
+                    out.errors.push(RegistryError::new(format!(
                         "failed to read action definitions at {}: {error}",
                         path.display()
-                    ));
+                    )));
                     continue;
                 }
             };
@@ -562,19 +574,22 @@ impl Plugin {
             ) {
                 Ok(parsed) => parsed,
                 Err(error) => {
-                    out.errors.push(format!(
+                    out.errors.push(RegistryError::new(format!(
                         "invalid action definitions in `{}` for plugin `{}`: {error:#}",
                         path.display(),
                         manifest.id
-                    ));
+                    )));
                     continue;
                 }
             };
             out.errors.extend(parsed.errors);
             for action in parsed.actions {
                 if out.actions.iter().any(|existing| existing.id == action.id) {
-                    out.errors
-                        .push(format!("duplicate action id `{}` disabled", action.id));
+                    out.errors.push(RegistryError::with_identity(
+                        action.id.full().to_string(),
+                        action.label.clone(),
+                        format!("duplicate action id `{}` disabled", action.id),
+                    ));
                     continue;
                 }
                 out.actions.push(action);
@@ -586,7 +601,10 @@ impl Plugin {
     /// menus/ 配下の全TOMLからメニュー階層定義を集める。登録順は
     /// ファイル名順、ファイル内は宣言順です。壊れたファイルや不正な
     /// メニューはその分だけ無効化してエラー一覧に残します。
-    fn load_menus(manifest: &PluginManifest, menus_dir: &Path) -> (Vec<MenuSpec>, Vec<String>) {
+    fn load_menus(
+        manifest: &PluginManifest,
+        menus_dir: &Path,
+    ) -> (Vec<MenuSpec>, Vec<RegistryError>) {
         let mut menus = Vec::new();
         let mut errors = Vec::new();
         if !menus_dir.exists() {
@@ -595,10 +613,10 @@ impl Plugin {
         let entries = match std::fs::read_dir(menus_dir) {
             Ok(entries) => entries,
             Err(error) => {
-                errors.push(format!(
+                errors.push(RegistryError::new(format!(
                     "failed to read menus directory {}: {error}",
                     menus_dir.display()
-                ));
+                )));
                 return (menus, errors);
             }
         };
@@ -612,10 +630,10 @@ impl Plugin {
             let text = match std::fs::read_to_string(&path) {
                 Ok(text) => text,
                 Err(error) => {
-                    errors.push(format!(
+                    errors.push(RegistryError::new(format!(
                         "failed to read menu definitions at {}: {error}",
                         path.display()
-                    ));
+                    )));
                     continue;
                 }
             };
@@ -623,18 +641,25 @@ impl Plugin {
                 Ok(parsed) => {
                     errors.extend(parsed.errors);
                     for menu in parsed.menus {
-                        if menus.iter().any(|existing: &MenuSpec| existing.id == menu.id) {
-                            errors.push(format!("duplicate menu id `{}` disabled", menu.id));
+                        if menus
+                            .iter()
+                            .any(|existing: &MenuSpec| existing.id == menu.id)
+                        {
+                            errors.push(RegistryError::with_identity(
+                                menu.id.clone(),
+                                menu.label.clone(),
+                                format!("duplicate menu id `{}` disabled", menu.id),
+                            ));
                             continue;
                         }
                         menus.push(menu);
                     }
                 }
-                Err(error) => errors.push(format!(
+                Err(error) => errors.push(RegistryError::new(format!(
                     "invalid menu definitions in `{}` for plugin `{}`: {error:#}",
                     path.display(),
                     manifest.id
-                )),
+                ))),
             }
         }
         (menus, errors)
@@ -642,7 +667,7 @@ impl Plugin {
 
     /// manifest の `[[panels]]` を解決します。不正なパネルはその
     /// パネルだけ無効化し、理由をエラー一覧へ残します。
-    fn load_panels(manifest: &PluginManifest, dir: &Path) -> (Vec<PanelSpec>, Vec<String>) {
+    fn load_panels(manifest: &PluginManifest, dir: &Path) -> (Vec<PanelSpec>, Vec<RegistryError>) {
         let mut panels = Vec::new();
         let mut errors = Vec::new();
         for raw in &manifest.panels {
@@ -668,7 +693,13 @@ impl Plugin {
             })();
             match resolved {
                 Ok(panel) => panels.push(panel),
-                Err(error) => errors.push(format!("panel `{}` disabled: {error:#}", raw.id)),
+                Err(error) => errors.push(RegistryError::with_identity(
+                    NamespacedID::new(&manifest.id, &raw.id)
+                        .map(|id| id.full().to_string())
+                        .unwrap_or_else(|_| raw.id.clone()),
+                    raw.title.clone(),
+                    format!("panel `{}` disabled: {error:#}", raw.id),
+                )),
             }
         }
         (panels, errors)
@@ -1094,7 +1125,7 @@ pub struct PluginLoader {
     actions_index: Vec<ActionSpec>,
     panels_index: Vec<PanelSpec>,
     menus_index: Vec<MenuSpec>,
-    action_errors_index: Vec<String>,
+    action_errors_index: Vec<RegistryError>,
 }
 
 impl PluginLoader {
@@ -1328,7 +1359,7 @@ impl PluginLoader {
         let mut actions_index: Vec<ActionSpec> = Vec::new();
         let mut panels_index: Vec<PanelSpec> = Vec::new();
         let mut menus_index: Vec<MenuSpec> = Vec::new();
-        let mut action_errors_index: Vec<String> = Vec::new();
+        let mut action_errors_index: Vec<RegistryError> = Vec::new();
 
         for (_, plugin) in &self.plugins {
             // scripts index (プラグイン共通 script.rhai)
@@ -1487,7 +1518,7 @@ impl PluginLoader {
     }
 
     /// 無効化された action / panel の理由一覧を返します。
-    pub fn action_errors(&self) -> &[String] {
+    pub fn action_errors(&self) -> &[RegistryError] {
         &self.action_errors_index
     }
 

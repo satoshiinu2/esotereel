@@ -367,13 +367,43 @@ pub fn normalize_category(text: &str) -> anyhow::Result<String> {
 /// アクション引数の語彙です。GUI が事実として渡せるものだけを置きます。
 pub const ACTION_ARG_NAMES: [&str; 6] = ["clip", "clips", "layer", "asset", "folder", "time"];
 
+/// 無効化された action / panel / menu の理由です。診断表示で対象を
+/// 特定できるよう、元の id（不正な場合は書かれた文字列そのまま）と
+/// label を保持します。対象が特定できないファイル単位のエラーでは
+/// id / label は空です。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegistryError {
+    pub id: String,
+    pub label: String,
+    pub message: String,
+}
+
+impl RegistryError {
+    pub fn new(message: String) -> Self {
+        Self {
+            id: String::new(),
+            label: String::new(),
+            message,
+        }
+    }
+
+    pub fn with_identity(id: String, label: String, message: String) -> Self {
+        Self { id, label, message }
+    }
+}
+
+impl std::fmt::Display for RegistryError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
 
 /// `actions/*.toml` の解析結果です。無効化された action の理由は
 /// `errors` に残ります。
 #[derive(Debug, Default)]
 pub struct ParsedActions {
     pub actions: Vec<ActionSpec>,
-    pub errors: Vec<String>,
+    pub errors: Vec<RegistryError>,
 }
 
 impl ActionSpec {
@@ -392,16 +422,29 @@ impl ActionSpec {
         let mut out = ParsedActions::default();
         let mut seen: HashSet<NamespacedID> = HashSet::new();
         for raw in parsed.actions {
+            // 無効化されても診断で特定できるよう、元の id / label を保持します。
+            // id 自体が不正な場合は書かれた文字列そのままを残します。
+            let id_text = NamespacedID::new(plugin_id, &raw.id)
+                .map(|id| id.full().to_string())
+                .unwrap_or_else(|_| raw.id.clone());
+            let label = raw.label.clone();
             match Self::parse_action(raw, plugin_id, default_script, default_category) {
                 Ok(spec) => {
                     if seen.insert(spec.id.clone()) {
                         out.actions.push(spec);
                     } else {
-                        out.errors
-                            .push(format!("duplicate action id `{}` disabled", spec.id));
+                        out.errors.push(RegistryError::with_identity(
+                            spec.id.full().to_string(),
+                            spec.label.clone(),
+                            format!("duplicate action id `{}` disabled", spec.id),
+                        ));
                     }
                 }
-                Err(error) => out.errors.push(format!("{error:#}")),
+                Err(error) => out.errors.push(RegistryError::with_identity(
+                    id_text,
+                    label,
+                    format!("{error:#}"),
+                )),
             }
         }
         Ok(out)
@@ -655,24 +698,32 @@ impl MenuSpec {
             .map_err(|e| anyhow::anyhow!("failed to parse menus TOML in {plugin_id}: {e}"))?;
         let mut out = ParsedMenus::default();
         for raw in parsed.menus {
+            let id_text = raw.id.clone();
+            let label = raw.label.clone();
             match Self::validate(raw.id, raw.label, plugin_id) {
                 Ok(spec) => {
                     if out.menus.iter().any(|menu| menu.id == spec.id) {
-                        out.errors
-                            .push(format!("duplicate menu id `{}` disabled", spec.id));
+                        out.errors.push(RegistryError::with_identity(
+                            spec.id.clone(),
+                            spec.label.clone(),
+                            format!("duplicate menu id `{}` disabled", spec.id),
+                        ));
                     } else {
                         out.menus.push(spec);
                     }
                 }
-                Err(error) => out.errors.push(format!("{error:#}")),
+                Err(error) => out.errors.push(RegistryError::with_identity(
+                    id_text,
+                    label,
+                    format!("{error:#}"),
+                )),
             }
         }
         Ok(out)
     }
 
     fn validate(id: String, label: String, plugin_id: &str) -> anyhow::Result<Self> {
-        let id = normalize_menu_id(&id)
-            .map_err(|e| anyhow::anyhow!("menu disabled: {e}"))?;
+        let id = normalize_menu_id(&id).map_err(|e| anyhow::anyhow!("menu disabled: {e}"))?;
         if label.trim().is_empty() {
             anyhow::bail!("menu `{id}` disabled: label must not be empty");
         }
@@ -700,7 +751,7 @@ impl MenuSpec {
 #[derive(Debug, Default)]
 pub struct ParsedMenus {
     pub menus: Vec<MenuSpec>,
-    pub errors: Vec<String>,
+    pub errors: Vec<RegistryError>,
 }
 
 /// 「どんなアクションが存在しうるか」の一覧です。登録順を保持します。
@@ -712,14 +763,14 @@ pub struct ActionRegistry {
     panel_index: HashMap<NamespacedID, usize>,
     menus: Vec<MenuSpec>,
     /// 無効化された action / panel の理由です。
-    pub errors: Vec<String>,
+    pub errors: Vec<RegistryError>,
 }
 
 impl ActionRegistry {
     pub fn from_plugin_actions(
         plugin_actions: Vec<ActionSpec>,
         panels: Vec<PanelSpec>,
-        errors: Vec<String>,
+        errors: Vec<RegistryError>,
     ) -> Self {
         Self::from_plugin_actions_and_menus(plugin_actions, panels, Vec::new(), errors)
     }
@@ -728,7 +779,7 @@ impl ActionRegistry {
         plugin_actions: Vec<ActionSpec>,
         panels: Vec<PanelSpec>,
         menus: Vec<MenuSpec>,
-        errors: Vec<String>,
+        errors: Vec<RegistryError>,
     ) -> Self {
         let mut registry = Self {
             errors,
@@ -739,9 +790,11 @@ impl ActionRegistry {
         menus.sort_by_key(|menu| menu.id.chars().filter(|c| *c == '/').count());
         for menu in menus {
             if registry.menus.iter().any(|existing| existing.id == menu.id) {
-                registry
-                    .errors
-                    .push(format!("duplicate menu id `{}` disabled", menu.id));
+                registry.errors.push(RegistryError::with_identity(
+                    menu.id.clone(),
+                    menu.label.clone(),
+                    format!("duplicate menu id `{}` disabled", menu.id),
+                ));
                 continue;
             }
             // 親メニューが無ければそのメニューだけ無効化します
@@ -750,9 +803,13 @@ impl ActionRegistry {
                 let parent_known = registry.menus.iter().any(|m| m.id == parent)
                     || TOP_LEVEL_MENUS.contains(&parent);
                 if !parent_known {
-                    registry.errors.push(format!(
-                        "menu `{}` disabled: parent menu `{parent}` does not exist",
-                        menu.id
+                    registry.errors.push(RegistryError::with_identity(
+                        menu.id.clone(),
+                        menu.label.clone(),
+                        format!(
+                            "menu `{}` disabled: parent menu `{parent}` does not exist",
+                            menu.id
+                        ),
                     ));
                     continue;
                 }
@@ -768,17 +825,23 @@ impl ActionRegistry {
                         .as_deref()
                         .is_some_and(|menu| registry.has_menu(menu))
             }) {
-                registry.errors.push(format!(
-                    "action `{}` disabled: menu `{}` does not exist",
-                    spec.id,
-                    rule.menu.as_deref().unwrap_or_default()
+                registry.errors.push(RegistryError::with_identity(
+                    spec.id.full().to_string(),
+                    spec.label.clone(),
+                    format!(
+                        "action `{}` disabled: menu `{}` does not exist",
+                        spec.id,
+                        rule.menu.as_deref().unwrap_or_default()
+                    ),
                 ));
                 continue;
             }
             if registry.index.contains_key(&spec.id) {
-                registry
-                    .errors
-                    .push(format!("duplicate action id `{}` disabled", spec.id));
+                registry.errors.push(RegistryError::with_identity(
+                    spec.id.full().to_string(),
+                    spec.label.clone(),
+                    format!("duplicate action id `{}` disabled", spec.id),
+                ));
                 continue;
             }
             registry
@@ -788,9 +851,11 @@ impl ActionRegistry {
         }
         for panel in panels {
             if registry.panel_index.contains_key(&panel.id) {
-                registry
-                    .errors
-                    .push(format!("duplicate panel id `{}` disabled", panel.id));
+                registry.errors.push(RegistryError::with_identity(
+                    panel.id.full().to_string(),
+                    panel.title.clone(),
+                    format!("duplicate panel id `{}` disabled", panel.id),
+                ));
                 continue;
             }
             registry
@@ -895,7 +960,7 @@ impl ActionStore {
     pub fn from_plugin_actions(
         plugin_actions: Vec<ActionSpec>,
         panels: Vec<PanelSpec>,
-        errors: Vec<String>,
+        errors: Vec<RegistryError>,
     ) -> Self {
         Self {
             registry: ActionRegistry::from_plugin_actions(plugin_actions, panels, errors),
@@ -907,7 +972,7 @@ impl ActionStore {
         plugin_actions: Vec<ActionSpec>,
         panels: Vec<PanelSpec>,
         menus: Vec<MenuSpec>,
-        errors: Vec<String>,
+        errors: Vec<RegistryError>,
     ) -> Self {
         Self {
             registry: ActionRegistry::from_plugin_actions_and_menus(
