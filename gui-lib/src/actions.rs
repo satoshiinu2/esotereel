@@ -444,7 +444,7 @@ fn apply_placement_patch(
 fn resolve_action_overrides(
     value: Option<FieldValue>,
     registry: &ActionRegistry,
-) -> (HashMap<NamespacedID, ActionOverride>, Vec<String>) {
+) -> (HashMap<NamespacedID, ActionOverride>, Vec<EsotereelError>) {
     let mut overrides = HashMap::new();
     let mut errors = Vec::new();
     let Some(FieldValue::Map(map)) = value else {
@@ -454,7 +454,12 @@ fn resolve_action_overrides(
         let id = match NamespacedID::parse(&id_text) {
             Ok(id) => id,
             Err(error) => {
-                errors.push(format!("action override for `{id_text}` ignored: {error:#}"));
+                errors.push(EsotereelError::ActionOverrideInvalid {
+                    action_id: None,
+                    action_id_text: id_text,
+                    field: None,
+                    reason: Box::new(EsotereelError::from_anyhow(&error)),
+                });
                 continue;
             }
         };
@@ -462,9 +467,14 @@ fn resolve_action_overrides(
             continue;
         };
         let FieldValue::Map(fields) = value else {
-            errors.push(format!(
-                "action override for `{id}` ignored: value must be a table"
-            ));
+            errors.push(EsotereelError::ActionOverrideInvalid {
+                action_id: Some(id.clone()),
+                action_id_text: id.full().to_string(),
+                field: None,
+                reason: Box::new(EsotereelError::InvalidInput(
+                    "value must be a table".to_string(),
+                )),
+            });
             continue;
         };
         let mut over = ActionOverride::default();
@@ -519,9 +529,12 @@ fn resolve_action_overrides(
                 Ok(())
             })();
             if let Err(error) = result {
-                errors.push(format!(
-                    "action override `{field}` for `{id}` ignored: {error:#}"
-                ));
+                errors.push(EsotereelError::ActionOverrideInvalid {
+                    action_id: Some(id.clone()),
+                    action_id_text: id.full().to_string(),
+                    field: Some(field.clone()),
+                    reason: Box::new(EsotereelError::from_anyhow(&error)),
+                });
             }
         }
         overrides.insert(id, over);
@@ -535,7 +548,7 @@ impl ClientState {
     fn action_overrides(
         &self,
         registry: &ActionRegistry,
-    ) -> anyhow::Result<(HashMap<NamespacedID, ActionOverride>, Vec<String>)> {
+    ) -> anyhow::Result<(HashMap<NamespacedID, ActionOverride>, Vec<EsotereelError>)> {
         Ok(resolve_action_overrides(
             self.settings_get_value(OVERRIDES_KEY)?,
             registry,
@@ -782,7 +795,7 @@ impl ClientState {
         let store = store.read_or_err()?;
         let mut errors = store.registry.errors.clone();
         let (_, override_errors) = self.action_overrides(&store.registry)?;
-        errors.extend(override_errors);
+        errors.extend(override_errors.iter().map(ToString::to_string));
         Ok(errors)
     }
 
@@ -1169,8 +1182,14 @@ impl ClientState {
                 }
             }
             for error in &override_errors {
-                if error.contains(spec.id.full()) {
-                    reasons.push(format!("invalid override ignored: {error}"));
+                if let EsotereelError::ActionOverrideInvalid {
+                    action_id: Some(action_id),
+                    ..
+                } = error
+                {
+                    if *action_id == spec.id {
+                        reasons.push(format!("invalid override ignored: {error}"));
+                    }
                 }
             }
             diagnostics.push(ActionDiagnostic {
@@ -1457,6 +1476,55 @@ placements = ["timeline_context"]
         assert_eq!(over.icon.as_deref(), Some(":/icons/cut.svg"));
         assert!(over.placements.is_none());
     }
+
+    #[test]
+    fn override_error_detail_attributes_exact_action_id() {
+        // ID が部分文字列関係（core:cut と core:cut_all）でも、
+        // エラー詳細の action_id で正確に帰属できること。
+        let text = r#"
+[[actions]]
+id = "cut"
+label = "Cut"
+script = "actions/group.rhai"
+placements = ["timeline_toolbar"]
+
+[[actions]]
+id = "cut_all"
+label = "Cut All"
+script = "actions/group.rhai"
+placements = ["timeline_toolbar"]
+"#;
+        let parsed = ActionSpec::parse_toml(text, "core", None, None).unwrap();
+        let registry =
+            ActionRegistry::from_plugin_actions(parsed.actions, Vec::new(), Vec::new());
+        let (_, errors) = resolve_action_overrides(
+            override_value(vec![(
+                "core:cut_all",
+                placements_field(FieldValue::String("timeline_context".into())),
+            )]),
+            &registry,
+        );
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        let EsotereelError::ActionOverrideInvalid {
+            action_id, field, ..
+        } = &errors[0]
+        else {
+            panic!("expected ActionOverrideInvalid, got {:?}", errors[0]);
+        };
+        assert_eq!(
+            action_id.as_ref().map(|id| id.full().to_string()),
+            Some("core:cut_all".to_string())
+        );
+        assert_eq!(field.as_deref(), Some("placements"));
+        assert!(
+            errors[0]
+                .to_string()
+                .starts_with("action override `placements` for `core:cut_all` ignored: "),
+            "{}",
+            errors[0]
+        );
+    }
+
     #[test]
     fn placement_entries_override_keeps_when_and_group() {
         let existing = vec![

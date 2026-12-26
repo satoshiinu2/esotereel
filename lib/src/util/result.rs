@@ -226,6 +226,18 @@ pub enum EsotereelError {
     InternalInvariant(String),
     /// クライアントの認識が古い（ステール）要求。再同期で取り返せる。
     StaleRequest(String),
+    /// アクション上書き（`core:actions.overrides`）の不正。帰属判定を
+    /// 表示文字列の照合に頼らないよう、対象アクションとフィールドを
+    /// 型のまま保持する。`action_id` は ID 自体が不正な場合のみ `None`
+    /// で、その場合も書かれた文字列を `action_id_text` に残す。
+    ActionOverrideInvalid {
+        action_id: Option<NamespacedID>,
+        action_id_text: String,
+        field: Option<String>,
+        #[omit_bounds]
+        #[archive_attr(omit_bounds)]
+        reason: Box<EsotereelError>,
+    },
 }
 
 /// エラーをユーザーへどう扱わせるかの分類です（5段階）。
@@ -320,6 +332,7 @@ impl EsotereelError {
             | EsotereelError::ActionNotFound(_)
             | EsotereelError::SettingScopeViolation(_)
             | EsotereelError::PluginDefinitionInvalid(_)
+            | EsotereelError::ActionOverrideInvalid { .. }
             | EsotereelError::Unclassified(_) => ErrorHandling::StatusBar,
         }
     }
@@ -370,6 +383,7 @@ impl EsotereelError {
             EsotereelError::SerializationFailed(_) => 40,
             EsotereelError::InternalInvariant(_) => 41,
             EsotereelError::StaleRequest(_) => 42,
+            EsotereelError::ActionOverrideInvalid { .. } => 43,
         }
     }
 
@@ -502,6 +516,21 @@ impl fmt::Display for EsotereelError {
                 write!(f, "internal invariant violated: {message}")
             }
             EsotereelError::StaleRequest(message) => write!(f, "{message}"),
+            EsotereelError::ActionOverrideInvalid {
+                action_id_text,
+                field,
+                reason,
+                ..
+            } => match field {
+                Some(field) => write!(
+                    f,
+                    "action override `{field}` for `{action_id_text}` ignored: {reason}"
+                ),
+                None => write!(
+                    f,
+                    "action override for `{action_id_text}` ignored: {reason}"
+                ),
+            },
         }
     }
 }
