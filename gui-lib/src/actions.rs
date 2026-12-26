@@ -440,7 +440,7 @@ fn apply_placement_patch(
 /// 設定値をアクション上書きへ解決します。不正なフィールドはその
 /// フィールドだけ無視して定義側へ戻し、理由をエラー一覧へ返します。
 /// 存在しないアクション ID への上書きは無視します（設定からは
-/// 消しません）。
+/// 消しません）が、無言にはせずエラー一覧へ残して診断に出します。
 fn resolve_action_overrides(
     value: Option<FieldValue>,
     registry: &ActionRegistry,
@@ -464,6 +464,15 @@ fn resolve_action_overrides(
             }
         };
         let Some(spec) = registry.get(&id) else {
+            errors.push(EsotereelError::ActionOverrideInvalid {
+                action_id: Some(id.clone()),
+                action_id_text: id.full().to_string(),
+                field: None,
+                reason: Box::new(EsotereelError::InvalidInput(
+                    "action does not exist; override is kept in settings but ignored"
+                        .to_string(),
+                )),
+            });
             continue;
         };
         let FieldValue::Map(fields) = value else {
@@ -1223,6 +1232,27 @@ impl ClientState {
                 reasons: vec![error.message.clone()],
             });
         }
+        // 対象アクションが無い上書き（未知 ID・不正 ID）も行として出す。
+        for error in &override_errors {
+            if let EsotereelError::ActionOverrideInvalid {
+                action_id,
+                action_id_text,
+                ..
+            } = error
+            {
+                let known = action_id
+                    .as_ref()
+                    .is_some_and(|id| store.registry.get(id).is_some());
+                if !known {
+                    diagnostics.push(ActionDiagnostic {
+                        id: action_id_text.clone(),
+                        label: "(unknown action)".to_string(),
+                        visible_in: Vec::new(),
+                        reasons: vec![format!("override ignored: {error}")],
+                    });
+                }
+            }
+        }
         Ok(diagnostics)
     }
 }
@@ -1309,7 +1339,8 @@ placements = ["timeline_toolbar"]
             assert_eq!(errors.len(), 1, "{errors:?}");
         }
 
-        // 存在しないアクションへの上書きはエラーなく無視される。
+        // 存在しないアクションへの上書きは無視されるが、無言ではなく
+        // 診断に出るようエラー一覧へ残る。
         let (overrides, errors) = resolve_action_overrides(
             override_value(vec![(
                 "std:missing",
@@ -1320,7 +1351,14 @@ placements = ["timeline_toolbar"]
             &registry,
         );
         assert!(overrides.is_empty());
-        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(matches!(
+            &errors[0],
+            EsotereelError::ActionOverrideInvalid {
+                action_id: Some(id),
+                ..
+            } if id.full() == "std:missing"
+        ));
     }
 
     fn patch_value(entries: Vec<(&str, FieldValue)>) -> FieldValue {
