@@ -9,7 +9,7 @@ use esotereel_lib::{
     util::result::LockExt,
 };
 
-use crate::state::ClientState;
+use crate::{error::TypedResult, state::ClientState};
 
 impl ClientState {
     pub fn req_test(&self) {
@@ -36,7 +36,7 @@ impl ClientState {
         timeline_id: TimelineId,
         visible_range_start: TimelineTick,
         visible_range_end: TimelineTick,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         // ロックの取り方（docs/architecture/lock-order.md）:
         // Project ロックと他のメンバーのロックを同時に保持しない。
         // Phase 1: 必要な Arc を取り出す。
@@ -50,14 +50,20 @@ impl ClientState {
 
         // Phase 2: Project の read ロックだけでフェッチ要求を組み立てる。
         let req = {
-            let project_guard = project_arc.read_or_err()?;
+            let project_guard = project_arc.read_or_err().typed()?;
             let project = project_guard
                 .as_ref()
-                .ok_or_else(|| anyhow::anyhow!(EsotereelError::ProjectNotFound))?;
+                .ok_or_else(|| anyhow::anyhow!(EsotereelError::ProjectNotFound))
+                .typed()?;
 
             project
                 .timeline_ref(timeline_id)
-                .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput("invalid timeline id".to_string())))?;
+                .ok_or_else(|| {
+                    anyhow::anyhow!(EsotereelError::InvalidInput(
+                        "invalid timeline id".to_string()
+                    ))
+                })
+                .typed()?;
 
             request_stream_packets_for_time(&stream_state_map, &stream_players, &media_fetch_cache)
         };
@@ -92,8 +98,7 @@ impl ClientState {
                             }
                             continue;
                         }
-                        self.last_stream_fetch
-                            .insert(resource_id, ranges.clone());
+                        self.last_stream_fetch.insert(resource_id, ranges.clone());
                         requests_to_send.push(Request::FetchStreamData {
                             resource_id,
                             ranges,
@@ -104,22 +109,23 @@ impl ClientState {
             }
 
             let clips_range = visible_range_start..visible_range_end;
-            let send_clips = self.last_clips_fetch.get(&timeline_id).map_or(true, |last| {
-                let (start, end, failed_at) = *last;
-                if (start, end) != (visible_range_start, visible_range_end) {
-                    return true;
-                }
-                // 同じ範囲でも、失敗から間隔が空いていれば再試行する。
-                match failed_at {
-                    Some(failed_at) => failed_at.elapsed() >= std::time::Duration::from_secs(5),
-                    None => false,
-                }
-            });
+            let send_clips = self
+                .last_clips_fetch
+                .get(&timeline_id)
+                .map_or(true, |last| {
+                    let (start, end, failed_at) = *last;
+                    if (start, end) != (visible_range_start, visible_range_end) {
+                        return true;
+                    }
+                    // 同じ範囲でも、失敗から間隔が空いていれば再試行する。
+                    match failed_at {
+                        Some(failed_at) => failed_at.elapsed() >= std::time::Duration::from_secs(5),
+                        None => false,
+                    }
+                });
             if send_clips {
-                self.last_clips_fetch.insert(
-                    timeline_id,
-                    (visible_range_start, visible_range_end, None),
-                );
+                self.last_clips_fetch
+                    .insert(timeline_id, (visible_range_start, visible_range_end, None));
             }
 
             (requests_to_send, send_clips, clips_range)

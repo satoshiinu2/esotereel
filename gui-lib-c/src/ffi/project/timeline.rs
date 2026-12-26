@@ -2,10 +2,10 @@ use esotereel_gui_lib::EsotereelError;
 use esotereel_gui_lib::{
     Clip, ClipId, Layer, LayerFolder, LayerFolderId, LayerId, Timeline, TimelineTick,
     project_query::{
-        timeline_can_place, timeline_clip_and_layer, timeline_folder_by_id,
-        timeline_fps, timeline_layer_by_execution_index, timeline_layer_by_id,
-        timeline_layer_id_at_execution_index, timeline_layers_count,
-        timeline_resolution_height, timeline_resolution_width,
+        timeline_can_place, timeline_clip_and_layer, timeline_folder_by_id, timeline_fps,
+        timeline_layer_by_execution_index, timeline_layer_by_id,
+        timeline_layer_id_at_execution_index, timeline_layers_count, timeline_resolution_height,
+        timeline_resolution_width,
     },
 };
 
@@ -24,9 +24,9 @@ pub unsafe extern "C" fn timeline_find_clip_by_id(
         ptr: *const Timeline,
         clip_id: ClipId,
         out_layer_id: *mut LayerId,
-    ) -> anyhow::Result<Option<*const Clip>> {
+    ) -> Result<Option<*const Clip>, EsotereelError> {
         if ptr.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("timeline".to_string()));
+            return Err(EsotereelError::NullPointer("timeline".to_string()));
         }
         let timeline = unsafe { &*ptr };
         let Some((clip, layer_id)) = timeline_clip_and_layer(timeline, clip_id) else {

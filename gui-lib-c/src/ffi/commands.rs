@@ -23,14 +23,14 @@ pub unsafe extern "C" fn command_queue_new() -> *mut CommandQueue {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn command_queue_drop(ptr: *mut CommandQueue) -> FfiResultVoid {
-    fn inner(ptr: *mut CommandQueue) -> anyhow::Result<()> {
+    fn inner(ptr: *mut CommandQueue) -> Result<(), EsotereelError> {
         if ptr.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_queue".to_owned()))
+            return Err(EsotereelError::NullPointer("ptr_queue".to_owned()));
         }
         catch_unwind(AssertUnwindSafe(|| {
             unsafe { drop(Box::from_raw(ptr)) };
         }))
-        .map_err(|_| anyhow::anyhow!(EsotereelError::Panic("panic while dropping command queue".to_string())))
+        .map_err(|_| EsotereelError::Panic("panic while dropping command queue".to_string()))
     }
     FfiResultVoid::from_result(inner(ptr))
 }
@@ -42,12 +42,12 @@ pub unsafe extern "C" fn command_queue_send_all(
     fn inner(
         ptr_queue: *mut CommandQueue,
         ptr_state: *const ClientStateHandle,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         if ptr_queue.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_queue".to_owned()))
+            return Err(EsotereelError::NullPointer("ptr_queue".to_owned()));
         }
         if ptr_state.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_state".to_owned()))
+            return Err(EsotereelError::NullPointer("ptr_state".to_owned()));
         }
 
         let state = ClientStateHandle::from_ptr(ptr_state);
@@ -56,7 +56,7 @@ pub unsafe extern "C" fn command_queue_send_all(
             let queue = unsafe { &mut *ptr_queue };
             queue.send_all_to(&state);
         }))
-        .map_err(|_| anyhow::anyhow!(EsotereelError::Panic("panic while sending command queue".to_string())))
+        .map_err(|_| EsotereelError::Panic("panic while sending command queue".to_string()))
     }
     FfiResultVoid::from_result(inner(ptr_queue, ptr_state))
 }
@@ -81,12 +81,12 @@ pub unsafe extern "C" fn req_cmd_clip_move_mul(
         position_moved: TimelineTick,
         duration_added: TimelineTick,
         layer_moved: isize,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         if ptr_queue.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_queue".to_owned()));
+            return Err(EsotereelError::NullPointer("ptr_queue".to_owned()));
         }
         if ptr_opt_project.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_opt_project".to_owned()));
+            return Err(EsotereelError::NullPointer("ptr_opt_project".to_owned()));
         }
 
         let project = unsafe { &*ptr_opt_project }.as_ref();
@@ -138,12 +138,12 @@ pub unsafe extern "C" fn req_cmd_clip_resize_mul(
         len: usize,
         left_edge: bool,
         frame_delta: TimelineTick,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         if ptr_queue.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_queue".to_owned()));
+            return Err(EsotereelError::NullPointer("ptr_queue".to_owned()));
         }
         if ptr_opt_project.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_opt_project".to_owned()));
+            return Err(EsotereelError::NullPointer("ptr_opt_project".to_owned()));
         }
 
         let project = unsafe { &*ptr_opt_project }.as_ref();
@@ -185,12 +185,12 @@ pub unsafe extern "C" fn req_cmd_add_clip_with_source(
         position: TimelineTick,
         layer_id: LayerId,
         source_path: FfiStringView,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         if ptr_queue.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_queue".to_string()));
+            return Err(EsotereelError::NullPointer("ptr_queue".to_string()));
         }
         if ptr_state.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_state".to_string()));
+            return Err(EsotereelError::NullPointer("ptr_state".to_string()));
         }
 
         let state = ClientStateHandle::from_ptr(ptr_state);
@@ -236,12 +236,12 @@ pub unsafe extern "C" fn req_cmd_add_clip_from_asset(
         position: TimelineTick,
         layer_id: LayerId,
         asset_id: CAssetRef,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         if ptr_queue.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_queue".to_string()));
+            return Err(EsotereelError::NullPointer("ptr_queue".to_string()));
         }
         if ptr_state.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_state".to_string()));
+            return Err(EsotereelError::NullPointer("ptr_state".to_string()));
         }
 
         let state = ClientStateHandle::from_ptr(ptr_state);
@@ -290,12 +290,12 @@ pub unsafe extern "C" fn req_cmd_add_clip_from_asset_with_kind(
         layer_id: LayerId,
         asset_id: CAssetRef,
         kind_id: FfiStringView,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         if ptr_queue.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_queue".to_string()));
+            return Err(EsotereelError::NullPointer("ptr_queue".to_string()));
         }
         if ptr_state.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_state".to_string()));
+            return Err(EsotereelError::NullPointer("ptr_state".to_string()));
         }
         let state = ClientStateHandle::from_ptr(ptr_state);
         let queue = unsafe { &mut *ptr_queue };
@@ -334,9 +334,9 @@ pub unsafe extern "C" fn req_cmd_set_timeline_resolution(
         timeline_id: TimelineId,
         width: u32,
         height: u32,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         if ptr_queue.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_queue".to_string()));
+            return Err(EsotereelError::NullPointer("ptr_queue".to_string()));
         }
 
         let queue = unsafe { &mut *ptr_queue };
@@ -367,9 +367,9 @@ pub unsafe extern "C" fn req_cmd_add_layer(
         has_insert_index: bool,
         insert_index: usize,
         name: FfiStringView,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         if ptr_queue.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_queue".to_string()));
+            return Err(EsotereelError::NullPointer("ptr_queue".to_string()));
         }
 
         let queue = unsafe { &mut *ptr_queue };
@@ -415,9 +415,9 @@ pub unsafe extern "C" fn req_cmd_add_folder(
         has_insert_index: bool,
         insert_index: usize,
         name: FfiStringView,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         if ptr_queue.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_queue".to_string()));
+            return Err(EsotereelError::NullPointer("ptr_queue".to_string()));
         }
 
         let queue = unsafe { &mut *ptr_queue };

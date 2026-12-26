@@ -3,8 +3,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use esotereel_gui_lib::{
     Clip, EsotereelError, Layer, LayerFolder, Timeline, TimelineTick,
     project_query::{
-        layer_clip_at_index, layer_clip_at_position, layer_clips_count,
-        layer_clip_at_frame, layer_folder_name, layer_name,
+        layer_clip_at_frame, layer_clip_at_index, layer_clip_at_position, layer_clips_count,
+        layer_folder_name, layer_name,
     },
 };
 
@@ -20,9 +20,9 @@ pub extern "C" fn layer_find_clip_at_frame(
         layer_ptr: *const Layer,
         timeline_ptr: *const Timeline,
         frame: TimelineTick,
-    ) -> anyhow::Result<*const Clip> {
+    ) -> Result<*const Clip, EsotereelError> {
         if layer_ptr.is_null() || timeline_ptr.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("layer_ptr".to_string()));
+            return Err(EsotereelError::NullPointer("layer_ptr".to_string()));
         }
         let layer = unsafe { &(*layer_ptr) };
         let timeline = unsafe { &(*timeline_ptr) };
@@ -46,7 +46,7 @@ pub extern "C" fn layer_get_clips_count(ptr: *const Layer) -> usize {
 #[unsafe(no_mangle)]
 pub extern "C" fn layer_get_name(ptr: *const Layer) -> FfiResult<FfiStringView> {
     if ptr.is_null() {
-        return FfiResult::err(EsotereelError::NullPointer("layer_ptr".to_string()).into());
+        return FfiResult::err(EsotereelError::NullPointer("layer_ptr".to_string()));
     }
     FfiResult::ok(FfiStringView::from_str(layer_name(unsafe { &*ptr })))
 }
@@ -55,11 +55,9 @@ pub extern "C" fn layer_get_name(ptr: *const Layer) -> FfiResult<FfiStringView> 
 #[unsafe(no_mangle)]
 pub extern "C" fn layer_folder_get_name(ptr: *const LayerFolder) -> FfiResult<FfiStringView> {
     if ptr.is_null() {
-        return FfiResult::err(EsotereelError::NullPointer("layer_folder_ptr".to_string()).into());
+        return FfiResult::err(EsotereelError::NullPointer("layer_folder_ptr".to_string()));
     }
-    FfiResult::ok(FfiStringView::from_str(layer_folder_name(unsafe {
-        &*ptr
-    })))
+    FfiResult::ok(FfiStringView::from_str(layer_folder_name(unsafe { &*ptr })))
 }
 
 // Index-based clip access - replaces iterator pattern
@@ -73,10 +71,10 @@ pub extern "C" fn layer_get_clip_at_index(
         layer_ptr: *const Layer,
         timeline_ptr: *const Timeline,
         index: usize,
-    ) -> anyhow::Result<*const Clip> {
+    ) -> Result<*const Clip, EsotereelError> {
         if layer_ptr.is_null() || timeline_ptr.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer(
-                "One or more pointers are null".to_string()
+            return Err(EsotereelError::NullPointer(
+                "One or more pointers are null".to_string(),
             ));
         }
         let layer = unsafe { &(*layer_ptr) };
@@ -99,10 +97,10 @@ pub extern "C" fn layer_get_clip_at_position(
         layer_ptr: *const Layer,
         timeline_ptr: *const Timeline,
         position: TimelineTick,
-    ) -> anyhow::Result<*const Clip> {
+    ) -> Result<*const Clip, EsotereelError> {
         if layer_ptr.is_null() || timeline_ptr.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer(
-                "One or more pointers are null".to_string()
+            return Err(EsotereelError::NullPointer(
+                "One or more pointers are null".to_string(),
             ));
         }
         let layer = unsafe { &(*layer_ptr) };

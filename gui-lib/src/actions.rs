@@ -32,7 +32,7 @@ use esotereel_lib::{
     util::result::LockExt,
 };
 
-use crate::state::ClientState;
+use crate::{error::TypedResult, state::ClientState};
 
 /// C ABI 側が変換に使う型の再エクスポートです。
 pub use esotereel_lib::plugin::action::{
@@ -277,7 +277,9 @@ fn parse_override_rule(value: &FieldValue) -> anyhow::Result<PlacementRule> {
             }
             PlacementRule::parse_full(where_, when, menu, group)
         }
-        _ => anyhow::bail!("placement must be a string or a `{{ where, when, menu, group }}` table"),
+        _ => {
+            anyhow::bail!("placement must be a string or a `{{ where, when, menu, group }}` table")
+        }
     }
 }
 
@@ -429,7 +431,10 @@ fn apply_placement_patch(
             anyhow::bail!("placements patch `add` must be an array");
         };
         for rule in parse_override_rules(items)? {
-            if !rules.iter().any(|existing| same_placement_target(existing, &rule)) {
+            if !rules
+                .iter()
+                .any(|existing| same_placement_target(existing, &rule))
+            {
                 rules.push(rule);
             }
         }
@@ -469,8 +474,7 @@ fn resolve_action_overrides(
                 action_id_text: id.full().to_string(),
                 field: None,
                 reason: Box::new(EsotereelError::InvalidInput(
-                    "action does not exist; override is kept in settings but ignored"
-                        .to_string(),
+                    "action does not exist; override is kept in settings but ignored".to_string(),
                 )),
             });
             continue;
@@ -512,9 +516,8 @@ fn resolve_action_overrides(
                         let FieldValue::String(text) = value else {
                             anyhow::bail!("`category` must be a string");
                         };
-                        over.category = Some(
-                            esotereel_lib::plugin::action::normalize_category(text)?,
-                        );
+                        over.category =
+                            Some(esotereel_lib::plugin::action::normalize_category(text)?);
                     }
                     "label" => {
                         let FieldValue::String(text) = value else {
@@ -645,11 +648,11 @@ impl ClientState {
     }
 
     /// 全アクション定義（現在のキー割り当て付き）を返します。
-    pub fn actions_all(&self) -> anyhow::Result<Vec<ActionInfo>> {
+    pub fn actions_all(&self) -> Result<Vec<ActionInfo>, EsotereelError> {
         let store = self.actions_arc();
-        let store = store.read_or_err()?;
-        let keys = self.current_keys(&store.registry)?;
-        let (overrides, _) = self.action_overrides(&store.registry)?;
+        let store = store.read_or_err().typed()?;
+        let keys = self.current_keys(&store.registry).typed()?;
+        let (overrides, _) = self.action_overrides(&store.registry).typed()?;
         Ok(store
             .registry
             .actions()
@@ -677,23 +680,23 @@ impl ClientState {
         &self,
         placement: &str,
         tags: &[String],
-    ) -> anyhow::Result<Vec<ActionInfo>> {
-        let placement = parse_placement(placement)?;
+    ) -> Result<Vec<ActionInfo>, EsotereelError> {
+        let placement = parse_placement(placement).typed()?;
         let tags = placement_tag_set(tags);
         let store = self.actions_arc();
-        let store = store.read_or_err()?;
-        let keys = self.current_keys(&store.registry)?;
-        let (overrides, _) = self.action_overrides(&store.registry)?;
+        let store = store.read_or_err().typed()?;
+        let keys = self.current_keys(&store.registry).typed()?;
+        let (overrides, _) = self.action_overrides(&store.registry).typed()?;
         let ids = match self.settings_get_value(&placement.layout_key())? {
             Some(FieldValue::Array(items)) => {
                 let mut ids = Vec::new();
                 for item in items {
                     let FieldValue::String(text) = item else {
-                        anyhow::bail!(EsotereelError::InvalidInput(
-                            "action layout must be an array of action id strings".to_string()
+                        return Err(EsotereelError::InvalidInput(
+                            "action layout must be an array of action id strings".to_string(),
                         ));
                     };
-                    ids.push(NamespacedID::parse(&text)?);
+                    ids.push(NamespacedID::parse(&text).typed()?);
                 }
                 ids.retain(|id| {
                     let keep = store.registry.get(id).is_some_and(|spec| {
@@ -714,9 +717,7 @@ impl ClientState {
                 .registry
                 .actions()
                 .iter()
-                .filter(|spec| {
-                    declares(effective_placements(spec, &overrides), placement)
-                })
+                .filter(|spec| declares(effective_placements(spec, &overrides), placement))
                 .map(|spec| spec.id.clone())
                 .collect(),
         };
@@ -741,16 +742,16 @@ impl ClientState {
     }
 
     /// 全パネル定義を返します。
-    pub fn actions_panels(&self) -> anyhow::Result<Vec<PanelSpec>> {
+    pub fn actions_panels(&self) -> Result<Vec<PanelSpec>, EsotereelError> {
         let store = self.actions_arc();
-        let store = store.read_or_err()?;
+        let store = store.read_or_err().typed()?;
         Ok(store.registry.panels().to_vec())
     }
 
     /// メニュー階層定義を登録順に返します。
-    pub fn actions_menus(&self) -> anyhow::Result<Vec<MenuInfo>> {
+    pub fn actions_menus(&self) -> Result<Vec<MenuInfo>, EsotereelError> {
         let store = self.actions_arc();
-        let store = store.read_or_err()?;
+        let store = store.read_or_err().typed()?;
         Ok(store
             .registry
             .menus()
@@ -770,13 +771,13 @@ impl ClientState {
         &self,
         menu_id: &str,
         tags: &[String],
-    ) -> anyhow::Result<Vec<ActionInfo>> {
-        let menu_id = normalize_menu_id(menu_id)?;
+    ) -> Result<Vec<ActionInfo>, EsotereelError> {
+        let menu_id = normalize_menu_id(menu_id).typed()?;
         let tags = placement_tag_set(tags);
         let store = self.actions_arc();
-        let store = store.read_or_err()?;
-        let keys = self.current_keys(&store.registry)?;
-        let (overrides, _) = self.action_overrides(&store.registry)?;
+        let store = store.read_or_err().typed()?;
+        let keys = self.current_keys(&store.registry).typed()?;
+        let (overrides, _) = self.action_overrides(&store.registry).typed()?;
         let mut infos = Vec::new();
         for spec in store.registry.actions() {
             let rules = effective_placements(spec, &overrides);
@@ -799,16 +800,16 @@ impl ClientState {
 
     /// 無効化された action / panel と、不正なアクション上書きの
     /// 理由一覧を返します。
-    pub fn actions_errors(&self) -> anyhow::Result<Vec<String>> {
+    pub fn actions_errors(&self) -> Result<Vec<String>, EsotereelError> {
         let store = self.actions_arc();
-        let store = store.read_or_err()?;
+        let store = store.read_or_err().typed()?;
         let mut errors: Vec<String> = store
             .registry
             .errors
             .iter()
             .map(ToString::to_string)
             .collect();
-        let (_, override_errors) = self.action_overrides(&store.registry)?;
+        let (_, override_errors) = self.action_overrides(&store.registry).typed()?;
         errors.extend(override_errors.iter().map(ToString::to_string));
         Ok(errors)
     }
@@ -827,12 +828,12 @@ impl ClientState {
         &self,
         action_id: &str,
         invocation: ActionInvocation,
-    ) -> anyhow::Result<Vec<GuiHostEffect>> {
-        let id = NamespacedID::parse(action_id)?;
+    ) -> Result<Vec<GuiHostEffect>, EsotereelError> {
+        let id = NamespacedID::parse(action_id).typed()?;
         let executor = Arc::new(self.executor());
         let plugin_id = id.plugin_id();
         let (allow_cross_plugin, allow_property_read) = {
-            let loader = self.common.plugin_loader.read_or_err()?;
+            let loader = self.common.plugin_loader.read_or_err().typed()?;
             (
                 loader.plugin_allows(plugin_id, PluginPermission::CrossPlugin),
                 loader.plugin_allows(plugin_id, PluginPermission::PropertyRead),
@@ -855,7 +856,8 @@ impl ClientState {
         );
         executor
             .execute(&id, &root, false)
-            .map_err(|e| anyhow::Error::msg(e.to_string()))?;
+            .map_err(|e| anyhow::Error::msg(e.to_string()))
+            .typed()?;
 
         for req in &context.take_packets() {
             self.network.send(req);
@@ -863,7 +865,8 @@ impl ClientState {
         let mut gui_effects = Vec::new();
         for effect in context
             .take_effects()
-            .map_err(|error| anyhow::anyhow!(error))?
+            .map_err(|error| anyhow::anyhow!(error))
+            .typed()?
         {
             match effect {
                 HostEffect::ZoomBy(factor) => gui_effects.push(GuiHostEffect::ZoomBy(factor)),
@@ -901,17 +904,18 @@ impl ClientState {
         &self,
         key: &str,
         mut invocation: ActionInvocation,
-    ) -> anyhow::Result<Option<Vec<GuiHostEffect>>> {
+    ) -> Result<Option<Vec<GuiHostEffect>>, EsotereelError> {
         // キーバインド経由は引数空（arg は全て unit）で、経路は
         // ctx.trigger で判別します。
         invocation.trigger = "keybinding".to_string();
-        let normalized = normalize_key_binding(key)?;
+        let normalized = normalize_key_binding(key).typed()?;
         let by_key = {
             let store = self.actions_arc();
-            let store = store.read_or_err()?;
+            let store = store.read_or_err().typed()?;
             store
                 .registry
-                .resolve_keybindings(&self.keybinding_overrides(&store.registry)?)?
+                .resolve_keybindings(&self.keybinding_overrides(&store.registry).typed()?)
+                .typed()?
         };
         let Some(id) = by_key.get(&normalized) else {
             return Ok(None);
@@ -925,16 +929,17 @@ impl ClientState {
         layer: Layer,
         placement: &str,
         ids: Vec<String>,
-    ) -> anyhow::Result<()> {
-        let placement = parse_placement(placement)?;
+    ) -> Result<(), EsotereelError> {
+        let placement = parse_placement(placement).typed()?;
         let parsed: Vec<NamespacedID> = ids
             .iter()
             .map(|text| NamespacedID::parse(text))
-            .collect::<Result<_, _>>()?;
+            .collect::<Result<_, _>>()
+            .typed()?;
         {
             let store = self.actions_arc();
-            let store = store.read_or_err()?;
-            let (overrides, _) = self.action_overrides(&store.registry)?;
+            let store = store.read_or_err().typed()?;
+            let (overrides, _) = self.action_overrides(&store.registry).typed()?;
             let mut specs = store.registry.actions().to_vec();
             for spec in &mut specs {
                 if let Some(rules) = overrides
@@ -944,26 +949,30 @@ impl ClientState {
                     spec.placements = rules.clone();
                 }
             }
-            let mut check =
-                ActionStore::from_plugin_actions(specs, store.registry.panels().to_vec(), Vec::new());
-            check.set_layout(placement, parsed)?;
+            let mut check = ActionStore::from_plugin_actions(
+                specs,
+                store.registry.panels().to_vec(),
+                Vec::new(),
+            );
+            check.set_layout(placement, parsed).typed()?;
         }
         let value = FieldValue::Array(ids.into_iter().map(FieldValue::String).collect());
         self.settings_set(layer, &placement.layout_key(), value)
     }
 
     /// 指定層のレイアウト設定を消します（登録順に戻ります）。
-    pub fn actions_reset_layout(&self, layer: Layer, placement: &str) -> anyhow::Result<()> {
-        let placement = parse_placement(placement)?;
+    pub fn actions_reset_layout(
+        &self,
+        layer: Layer,
+        placement: &str,
+    ) -> Result<(), EsotereelError> {
+        let placement = parse_placement(placement).typed()?;
         self.settings_reset(layer, &placement.layout_key())
     }
 
     /// 指定層の上書きマップ生値です（他フィールドを壊さずに
     /// key だけ書き換えるため）。
-    fn layer_overrides(
-        &self,
-        layer: Layer,
-    ) -> anyhow::Result<BTreeMap<String, FieldValue>> {
+    fn layer_overrides(&self, layer: Layer) -> anyhow::Result<BTreeMap<String, FieldValue>> {
         let settings = self.settings_arc();
         let settings = settings.read_or_err()?;
         match settings.layer_value(layer, OVERRIDES_KEY) {
@@ -976,7 +985,7 @@ impl ClientState {
         &self,
         layer: Layer,
         map: BTreeMap<String, FieldValue>,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         self.settings_set(layer, OVERRIDES_KEY, FieldValue::Map(map))
     }
 
@@ -988,22 +997,22 @@ impl ClientState {
         layer: Layer,
         action_id: &str,
         key: &str,
-    ) -> anyhow::Result<()> {
-        let id = NamespacedID::parse(action_id)?;
+    ) -> Result<(), EsotereelError> {
+        let id = NamespacedID::parse(action_id).typed()?;
         let normalized = if key.trim().is_empty() {
             String::new()
         } else {
-            normalize_key_binding(key)?
+            normalize_key_binding(key).typed()?
         };
         // 実効割り当てへ仮適用して競合を検証する。
         {
             let store = self.actions_arc();
-            let store = store.read_or_err()?;
-            let mut effective = self.keybinding_overrides(&store.registry)?;
+            let store = store.read_or_err().typed()?;
+            let mut effective = self.keybinding_overrides(&store.registry).typed()?;
             effective.insert(id.full().to_string(), normalized.clone());
-            store.registry.resolve_keybindings(&effective)?;
+            store.registry.resolve_keybindings(&effective).typed()?;
         }
-        let mut layer_map = self.layer_overrides(layer)?;
+        let mut layer_map = self.layer_overrides(layer).typed()?;
         let entry = layer_map
             .entry(id.full().to_string())
             .or_insert_with(|| FieldValue::Map(BTreeMap::new()));
@@ -1017,7 +1026,11 @@ impl ClientState {
     }
 
     /// 指定層のキー割り当て上書きを1件消します（既定に戻ります）。
-    pub fn actions_reset_keybinding(&self, layer: Layer, action_id: &str) -> anyhow::Result<()> {
+    pub fn actions_reset_keybinding(
+        &self,
+        layer: Layer,
+        action_id: &str,
+    ) -> Result<(), EsotereelError> {
         self.actions_reset_override(layer, action_id, "key")
     }
 
@@ -1033,20 +1046,20 @@ impl ClientState {
         action_id: &str,
         field: &str,
         value: &str,
-    ) -> anyhow::Result<()> {
-        let id = NamespacedID::parse(action_id)?;
+    ) -> Result<(), EsotereelError> {
+        let id = NamespacedID::parse(action_id).typed()?;
         let stored = match field {
             "key" => {
                 let normalized = if value.trim().is_empty() {
                     String::new()
                 } else {
-                    normalize_key_binding(value)?
+                    normalize_key_binding(value).typed()?
                 };
                 let store = self.actions_arc();
-                let store = store.read_or_err()?;
-                let mut effective = self.keybinding_overrides(&store.registry)?;
+                let store = store.read_or_err().typed()?;
+                let mut effective = self.keybinding_overrides(&store.registry).typed()?;
                 effective.insert(id.full().to_string(), normalized.clone());
-                store.registry.resolve_keybindings(&effective)?;
+                store.registry.resolve_keybindings(&effective).typed()?;
                 FieldValue::String(normalized)
             }
             "placements" => {
@@ -1056,41 +1069,47 @@ impl ClientState {
                     .filter(|e| !e.is_empty())
                     .collect();
                 let store = self.actions_arc();
-                let store = store.read_or_err()?;
+                let store = store.read_or_err().typed()?;
                 // 残っている配置は既存の実効ルールを引き継ぎ、
                 // `when` / `group` を落としません。
                 let existing = match store.registry.get(&id) {
                     Some(spec) => {
-                        let (overrides, _) = self.action_overrides(&store.registry)?;
+                        let (overrides, _) = self.action_overrides(&store.registry).typed()?;
                         effective_placements(spec, &overrides).to_vec()
                     }
                     None => Vec::new(),
                 };
-                let items = placement_entries_override(&existing, &entries)?;
+                let items = placement_entries_override(&existing, &entries).typed()?;
                 // 検証（未知メニュー等は保存前に弾く）。
-                let rules = parse_override_rules(&items)?;
+                let rules = parse_override_rules(&items).typed()?;
                 for rule in &rules {
                     if let Some(menu) = &rule.menu {
                         if !store.registry.has_menu(menu) {
-                            anyhow::bail!("menu `{menu}` does not exist");
+                            return Err(EsotereelError::InvalidInput(format!(
+                                "menu `{menu}` does not exist"
+                            )));
                         }
                     }
                 }
                 FieldValue::Array(items)
             }
-            "category" => FieldValue::String(normalize_category(value)?),
+            "category" => FieldValue::String(normalize_category(value).typed()?),
             "label" => {
                 if value.trim().is_empty() {
-                    anyhow::bail!("`label` must not be empty");
+                    return Err(EsotereelError::InvalidInput(
+                        "`label` must not be empty".to_string(),
+                    ));
                 }
                 FieldValue::String(value.to_string())
             }
             "icon" => FieldValue::String(value.to_string()),
-            other => anyhow::bail!(
-                "unknown override field `{other}`: expected key, placements, category, label or icon"
-            ),
+            other => {
+                return Err(EsotereelError::InvalidInput(format!(
+                    "unknown override field `{other}`: expected key, placements, category, label or icon"
+                )));
+            }
         };
-        let mut layer_map = self.layer_overrides(layer)?;
+        let mut layer_map = self.layer_overrides(layer).typed()?;
         let entry = layer_map
             .entry(id.full().to_string())
             .or_insert_with(|| FieldValue::Map(BTreeMap::new()));
@@ -1110,9 +1129,9 @@ impl ClientState {
         layer: Layer,
         action_id: &str,
         field: &str,
-    ) -> anyhow::Result<()> {
-        let id = NamespacedID::parse(action_id)?;
-        let mut layer_map = self.layer_overrides(layer)?;
+    ) -> Result<(), EsotereelError> {
+        let id = NamespacedID::parse(action_id).typed()?;
+        let mut layer_map = self.layer_overrides(layer).typed()?;
         if field.is_empty() {
             layer_map.remove(id.full());
         } else if let Some(FieldValue::Map(fields)) = layer_map.get_mut(id.full()) {
@@ -1127,11 +1146,14 @@ impl ClientState {
     /// 診断表示用に、各アクションが現在の文脈でどこに出て、なぜ
     /// 出ていないかを計算します。開いたときだけ呼ぶ想定で、実行時の
     /// 警告は増やしません。`tags` は文脈タグ（右クリック対象相当）です。
-    pub fn actions_diagnostics(&self, tags: &[String]) -> anyhow::Result<Vec<ActionDiagnostic>> {
+    pub fn actions_diagnostics(
+        &self,
+        tags: &[String],
+    ) -> Result<Vec<ActionDiagnostic>, EsotereelError> {
         let tags = placement_tag_set(tags);
         let store = self.actions_arc();
-        let store = store.read_or_err()?;
-        let (overrides, override_errors) = self.action_overrides(&store.registry)?;
+        let store = store.read_or_err().typed()?;
+        let (overrides, override_errors) = self.action_overrides(&store.registry).typed()?;
         // GUI が出し得るタグ（診断ビュー内でのみ未知タグ判定に使います）。
         const KNOWN_TAGS: [&str; 5] = ["clip", "layer", "folder", "asset", "empty"];
         let mut diagnostics = Vec::new();
@@ -1296,7 +1318,10 @@ placements = ["timeline_toolbar"]
                 "std:split",
                 placements_field(FieldValue::Array(vec![FieldValue::Map(
                     [
-                        ("where".to_string(), FieldValue::String("timeline_context".into())),
+                        (
+                            "where".to_string(),
+                            FieldValue::String("timeline_context".into()),
+                        ),
                         ("when".to_string(), FieldValue::String("#clip".into())),
                     ]
                     .into_iter()
@@ -1371,10 +1396,8 @@ placements = ["timeline_toolbar"]
     }
 
     fn rule_table(where_: &str, when: Option<&str>) -> FieldValue {
-        let mut map = BTreeMap::from([(
-            "where".to_string(),
-            FieldValue::String(where_.to_string()),
-        )]);
+        let mut map =
+            BTreeMap::from([("where".to_string(), FieldValue::String(where_.to_string()))]);
         if let Some(when) = when {
             map.insert("when".to_string(), FieldValue::String(when.to_string()));
         }
@@ -1392,8 +1415,7 @@ script = "actions/group.rhai"
 placements = [{ where = "timeline_context", when = "#clip" }]
 "##;
         let parsed = ActionSpec::parse_toml(text, "std", None, None).unwrap();
-        let registry =
-            ActionRegistry::from_plugin_actions(parsed.actions, Vec::new(), Vec::new());
+        let registry = ActionRegistry::from_plugin_actions(parsed.actions, Vec::new(), Vec::new());
         let split = NamespacedID::parse("std:split").unwrap();
         let resolve = |value: FieldValue| {
             resolve_action_overrides(
@@ -1439,8 +1461,7 @@ placements = [{ where = "timeline_context", when = "#clip" }]
         assert_eq!(rules.len(), 2);
         assert!(declares(rules, ActionPlacement::AssetsContext));
         assert!(rules.iter().any(|rule| {
-            rule.placement == ActionPlacement::TimelineContext
-                && rule.matches(&HashSet::new())
+            rule.placement == ActionPlacement::TimelineContext && rule.matches(&HashSet::new())
         }));
 
         // set は既存の where を差し替える（when の付け替え）。
@@ -1546,8 +1567,7 @@ script = "actions/group.rhai"
 placements = ["timeline_toolbar"]
 "#;
         let parsed = ActionSpec::parse_toml(text, "core", None, None).unwrap();
-        let registry =
-            ActionRegistry::from_plugin_actions(parsed.actions, Vec::new(), Vec::new());
+        let registry = ActionRegistry::from_plugin_actions(parsed.actions, Vec::new(), Vec::new());
         let (_, errors) = resolve_action_overrides(
             override_value(vec![(
                 "core:cut_all",
@@ -1579,10 +1599,8 @@ placements = ["timeline_toolbar"]
     #[test]
     fn placement_entries_override_keeps_when_and_group() {
         let existing = vec![
-            PlacementRule::parse_full("timeline_context", Some("#clip"), None, None)
-                .unwrap(),
-            PlacementRule::parse_full("menu", None, Some("window"), Some("panels"))
-                .unwrap(),
+            PlacementRule::parse_full("timeline_context", Some("#clip"), None, None).unwrap(),
+            PlacementRule::parse_full("menu", None, Some("window"), Some("panels")).unwrap(),
             PlacementRule::parse("timeline_toolbar", None).unwrap(),
         ];
         // timeline_toolbar のチェックを外し、assets_context を新規追加。

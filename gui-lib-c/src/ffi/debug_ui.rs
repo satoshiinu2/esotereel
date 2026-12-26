@@ -7,7 +7,7 @@ use crate::ffi::{result::FfiResultVoid, state::ClientStateHandle};
 #[unsafe(no_mangle)]
 pub extern "C" fn launch_debug_window(ptr_state: *const ClientStateHandle) -> FfiResultVoid {
     if ptr_state.is_null() {
-        return FfiResultVoid::err(EsotereelError::NullPointer("ptr_state".to_owned()).into());
+        return FfiResultVoid::err(EsotereelError::NullPointer("ptr_state".to_owned()));
     }
 
     let state = ClientStateHandle::from_ptr(ptr_state);

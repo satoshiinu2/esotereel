@@ -6,7 +6,7 @@ use crate::ffi::{result::FfiResultVoid, state::ClientStateHandle, stringview::Ff
 
 #[unsafe(no_mangle)]
 pub extern "C" fn req_test(ptr_state: *const ClientStateHandle) -> FfiResultVoid {
-    fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<()> {
+    fn inner(ptr_state: *const ClientStateHandle) -> Result<(), EsotereelError> {
         if ptr_state.is_null() {
             return Err(EsotereelError::NullPointer("ptr_state".to_string()).into());
         }
@@ -22,7 +22,7 @@ pub extern "C" fn req_test(ptr_state: *const ClientStateHandle) -> FfiResultVoid
 
 #[unsafe(no_mangle)]
 pub extern "C" fn req_new_project(ptr_state: *const ClientStateHandle) -> FfiResultVoid {
-    fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<()> {
+    fn inner(ptr_state: *const ClientStateHandle) -> Result<(), EsotereelError> {
         if ptr_state.is_null() {
             return Err(EsotereelError::NullPointer("ptr_state".to_string()).into());
         }
@@ -52,7 +52,7 @@ pub unsafe extern "C" fn req_fetch_frame(
         timeline_id: TimelineId,
         visible_range_start: TimelineTick,
         visible_range_end: TimelineTick,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         if ptr_state.is_null() {
             return Err(EsotereelError::NullPointer("ptr_state".to_string()).into());
         }
@@ -78,7 +78,7 @@ pub unsafe extern "C" fn req_fetch_frame(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn req_project_log(ptr_state: *const ClientStateHandle) -> FfiResultVoid {
-    fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<()> {
+    fn inner(ptr_state: *const ClientStateHandle) -> Result<(), EsotereelError> {
         if ptr_state.is_null() {
             return Err(EsotereelError::NullPointer("ptr_state".to_string()).into());
         }
@@ -97,7 +97,10 @@ pub extern "C" fn req_load_stream(
     ptr_state: *const ClientStateHandle,
     path: FfiStringView,
 ) -> FfiResultVoid {
-    fn inner(ptr_state: *const ClientStateHandle, path: FfiStringView) -> anyhow::Result<()> {
+    fn inner(
+        ptr_state: *const ClientStateHandle,
+        path: FfiStringView,
+    ) -> Result<(), EsotereelError> {
         if ptr_state.is_null() {
             return Err(EsotereelError::NullPointer("ptr_state".to_string()).into());
         }

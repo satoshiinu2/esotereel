@@ -12,7 +12,7 @@ use esotereel_gui_lib::{
 use crate::ffi::{
     array::FfiArray,
     project_files::CAssetRef,
-    result::{FfiResult, FfiResultVoid},
+    result::{FfiResult, FfiResultVoid, TypedResult},
     state::ClientStateHandle,
     stringview::{FfiOwnedString, FfiStringView},
 };
@@ -274,7 +274,7 @@ fn invocation(
     include_assets: bool,
     has_include_assets: bool,
     trigger: FfiStringView,
-) -> anyhow::Result<esotereel_gui_lib::actions::ActionInvocationExport> {
+) -> Result<esotereel_gui_lib::actions::ActionInvocationExport, EsotereelError> {
     let clip_ids = if clip_ids.is_null() || clip_ids_len == 0 {
         Vec::new()
     } else {
@@ -328,7 +328,7 @@ pub unsafe extern "C" fn actions_list(
         placement: FfiStringView,
         tags: *const FfiStringView,
         tags_len: usize,
-    ) -> anyhow::Result<FfiArray<FfiActionInfo>> {
+    ) -> Result<FfiArray<FfiActionInfo>, EsotereelError> {
         let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
         let state = &*state;
         let placement = placement.as_str()?;
@@ -350,7 +350,9 @@ pub unsafe extern "C" fn actions_list(
             infos.iter().map(FfiActionInfo::from).collect(),
         ))
     }
-    match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, placement, tags, tags_len))) {
+    match catch_unwind(AssertUnwindSafe(|| {
+        inner(ptr_state, placement, tags, tags_len)
+    })) {
         Ok(Ok(v)) => FfiResult::ok(v),
         Ok(Err(e)) => FfiResult::err(e),
         Err(panic) => FfiResult::err_panic(panic),
@@ -363,7 +365,7 @@ pub unsafe extern "C" fn actions_panels(
 ) -> FfiResult<FfiArray<FfiPanelInfo>> {
     fn inner(
         ptr_state: *const ClientStateHandle,
-    ) -> anyhow::Result<FfiArray<FfiPanelInfo>> {
+    ) -> Result<FfiArray<FfiPanelInfo>, EsotereelError> {
         let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
         let state = &*state;
         let panels = state.actions_panels()?;
@@ -395,7 +397,7 @@ pub unsafe extern "C" fn actions_errors(
 ) -> FfiResult<FfiArray<FfiOwnedString>> {
     fn inner(
         ptr_state: *const ClientStateHandle,
-    ) -> anyhow::Result<FfiArray<FfiOwnedString>> {
+    ) -> Result<FfiArray<FfiOwnedString>, EsotereelError> {
         let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
         let state = &*state;
         Ok(FfiArray::from_vec(
@@ -447,7 +449,7 @@ pub unsafe extern "C" fn actions_execute(
         ptr_state: *const ClientStateHandle,
         action_id: FfiStringView,
         invocation: esotereel_gui_lib::actions::ActionInvocationExport,
-    ) -> anyhow::Result<FfiArray<FfiHostEffect>> {
+    ) -> Result<FfiArray<FfiHostEffect>, EsotereelError> {
         let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
         let state = &*state;
         let effects = state.actions_execute(action_id.as_str()?, invocation)?;
@@ -525,7 +527,7 @@ pub unsafe extern "C" fn actions_execute_key(
         ptr_state: *const ClientStateHandle,
         key: FfiStringView,
         invocation: esotereel_gui_lib::actions::ActionInvocationExport,
-    ) -> anyhow::Result<FfiKeyExecution> {
+    ) -> Result<FfiKeyExecution, EsotereelError> {
         let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
         let state = &*state;
         match state.actions_execute_key(key.as_str()?, invocation)? {
@@ -589,7 +591,7 @@ pub unsafe extern "C" fn actions_set_layout(
         placement: FfiStringView,
         ids: *const FfiStringView,
         ids_len: usize,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
         let state = &*state;
         let views: &[FfiStringView] = if ids.is_null() || ids_len == 0 {
@@ -601,7 +603,7 @@ pub unsafe extern "C" fn actions_set_layout(
             .iter()
             .map(|view| view.as_str().map(str::to_string))
             .collect::<Result<Vec<_>, _>>()?;
-        state.actions_set_layout(Layer::from_index(layer)?, placement.as_str()?, ids)
+        state.actions_set_layout(Layer::from_index(layer).typed()?, placement.as_str()?, ids)
     }
     match catch_unwind(AssertUnwindSafe(|| {
         inner(ptr_state, layer, placement, ids, ids_len)
@@ -621,8 +623,9 @@ pub unsafe extern "C" fn actions_reset_layout(
         ptr_state: *const ClientStateHandle,
         layer: u8,
         placement: FfiStringView,
-    ) -> anyhow::Result<()> {
-        ClientStateHandle::checked_from_ptr(ptr_state)?.actions_reset_layout(Layer::from_index(layer)?, placement.as_str()?)
+    ) -> Result<(), EsotereelError> {
+        ClientStateHandle::checked_from_ptr(ptr_state)?
+            .actions_reset_layout(Layer::from_index(layer).typed()?, placement.as_str()?)
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, layer, placement))) {
         Ok(r) => FfiResultVoid::from_result(r),
@@ -642,9 +645,9 @@ pub unsafe extern "C" fn actions_set_keybinding(
         layer: u8,
         action_id: FfiStringView,
         key: FfiStringView,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         ClientStateHandle::checked_from_ptr(ptr_state)?.actions_set_keybinding(
-            Layer::from_index(layer)?,
+            Layer::from_index(layer).typed()?,
             action_id.as_str()?,
             key.as_str()?,
         )
@@ -665,8 +668,9 @@ pub unsafe extern "C" fn actions_reset_keybinding(
         ptr_state: *const ClientStateHandle,
         layer: u8,
         action_id: FfiStringView,
-    ) -> anyhow::Result<()> {
-        ClientStateHandle::checked_from_ptr(ptr_state)?.actions_reset_keybinding(Layer::from_index(layer)?, action_id.as_str()?)
+    ) -> Result<(), EsotereelError> {
+        ClientStateHandle::checked_from_ptr(ptr_state)?
+            .actions_reset_keybinding(Layer::from_index(layer).typed()?, action_id.as_str()?)
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, layer, action_id))) {
         Ok(r) => FfiResultVoid::from_result(r),
@@ -674,7 +678,10 @@ pub unsafe extern "C" fn actions_reset_keybinding(
     }
 }
 
-fn string_views(tags: *const FfiStringView, tags_len: usize) -> anyhow::Result<Vec<String>> {
+fn string_views(
+    tags: *const FfiStringView,
+    tags_len: usize,
+) -> Result<Vec<String>, EsotereelError> {
     let views: &[FfiStringView] = if tags.is_null() || tags_len == 0 {
         &[]
     } else {
@@ -690,12 +697,14 @@ fn string_views(tags: *const FfiStringView, tags_len: usize) -> anyhow::Result<V
 pub unsafe extern "C" fn actions_menus(
     ptr_state: *const ClientStateHandle,
 ) -> FfiResult<FfiArray<FfiMenuInfo>> {
-    fn inner(
-        ptr_state: *const ClientStateHandle,
-    ) -> anyhow::Result<FfiArray<FfiMenuInfo>> {
+    fn inner(ptr_state: *const ClientStateHandle) -> Result<FfiArray<FfiMenuInfo>, EsotereelError> {
         let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
         Ok(FfiArray::from_vec(
-            state.actions_menus()?.iter().map(FfiMenuInfo::from).collect(),
+            state
+                .actions_menus()?
+                .iter()
+                .map(FfiMenuInfo::from)
+                .collect(),
         ))
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state))) {
@@ -717,7 +726,7 @@ pub unsafe extern "C" fn actions_list_menu(
         menu_id: FfiStringView,
         tags: *const FfiStringView,
         tags_len: usize,
-    ) -> anyhow::Result<FfiArray<FfiActionInfo>> {
+    ) -> Result<FfiArray<FfiActionInfo>, EsotereelError> {
         let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
         let tags = string_views(tags, tags_len)?;
         Ok(FfiArray::from_vec(
@@ -728,7 +737,9 @@ pub unsafe extern "C" fn actions_list_menu(
                 .collect(),
         ))
     }
-    match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, menu_id, tags, tags_len))) {
+    match catch_unwind(AssertUnwindSafe(|| {
+        inner(ptr_state, menu_id, tags, tags_len)
+    })) {
         Ok(Ok(v)) => FfiResult::ok(v),
         Ok(Err(e)) => FfiResult::err(e),
         Err(panic) => FfiResult::err_panic(panic),
@@ -749,9 +760,9 @@ pub unsafe extern "C" fn actions_set_override(
         action_id: FfiStringView,
         field: FfiStringView,
         value: FfiStringView,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         ClientStateHandle::checked_from_ptr(ptr_state)?.actions_set_override(
-            Layer::from_index(layer)?,
+            Layer::from_index(layer).typed()?,
             action_id.as_str()?,
             field.as_str()?,
             value.as_str()?,
@@ -777,9 +788,9 @@ pub unsafe extern "C" fn actions_reset_override(
         layer: u8,
         action_id: FfiStringView,
         field: FfiStringView,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         ClientStateHandle::checked_from_ptr(ptr_state)?.actions_reset_override(
-            Layer::from_index(layer)?,
+            Layer::from_index(layer).typed()?,
             action_id.as_str()?,
             field.as_str()?,
         )
@@ -802,7 +813,7 @@ pub unsafe extern "C" fn actions_diagnostics(
         ptr_state: *const ClientStateHandle,
         tags: *const FfiStringView,
         tags_len: usize,
-    ) -> anyhow::Result<FfiArray<FfiActionDiagnostic>> {
+    ) -> Result<FfiArray<FfiActionDiagnostic>, EsotereelError> {
         let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
         let tags = string_views(tags, tags_len)?;
         Ok(FfiArray::from_vec(

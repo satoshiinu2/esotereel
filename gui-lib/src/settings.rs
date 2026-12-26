@@ -2,15 +2,17 @@ use esotereel_lib::util::result::EsotereelError;
 use std::path::PathBuf;
 
 use esotereel_lib::{
-    plugin::{NamespacedID, property::value::{FieldTypeKind, FieldValue}},
+    plugin::{
+        NamespacedID,
+        property::value::{FieldTypeKind, FieldValue},
+    },
     util::result::LockExt,
 };
 
-use crate::state::ClientState;
+use crate::{error::TypedResult, state::ClientState};
 
 /// C ABI 側が変換に使う設定型の再エクスポートです。
 pub use esotereel_lib::plugin::settings::{Layer, ListedSetting, SettingScope};
-
 
 /// Int/Float kind が宣言する min/max。
 ///
@@ -44,18 +46,21 @@ impl NumericRange {
 
 impl ClientState {
     /// 宣言済みキーの、指定層から見た状態一覧を返します。
-    pub fn settings_list(&self, layer: Layer) -> anyhow::Result<Vec<ListedSetting>> {
-        self.sync_project_layer()?;
+    pub fn settings_list(&self, layer: Layer) -> Result<Vec<ListedSetting>, EsotereelError> {
+        self.sync_project_layer().typed()?;
         let settings = self.settings_arc();
-        let settings = settings.read_or_err()?;
+        let settings = settings.read_or_err().typed()?;
         Ok(settings.list_for_layer(layer))
     }
 
     /// 指定キーの実効値を返します。未宣言・未設定のキーは `None` です。
-    pub fn settings_get_value(&self, key: &NamespacedID) -> anyhow::Result<Option<FieldValue>> {
-        self.sync_project_layer()?;
+    pub fn settings_get_value(
+        &self,
+        key: &NamespacedID,
+    ) -> Result<Option<FieldValue>, EsotereelError> {
+        self.sync_project_layer().typed()?;
         let settings = self.settings_arc();
-        let settings = settings.read_or_err()?;
+        let settings = settings.read_or_err().typed()?;
         Ok(settings.effective_value(key))
     }
 
@@ -66,23 +71,25 @@ impl ClientState {
         layer: Layer,
         key: &NamespacedID,
         value: FieldValue,
-    ) -> anyhow::Result<()> {
-        self.sync_project_layer()?;
-        if self.is_prebootstraped(key)? {
+    ) -> Result<(), EsotereelError> {
+        self.sync_project_layer().typed()?;
+        if self.is_prebootstraped(key).typed()? {
             if layer != Layer::User {
-                anyhow::bail!(EsotereelError::SettingScopeViolation(format!("setting `{key}` cannot be set in this layer (scope)")));
+                return Err(EsotereelError::SettingScopeViolation(format!(
+                    "setting `{key}` cannot be set in this layer (scope)"
+                )));
             }
             // core:log.* は prebootstrap ファイルへ。メモリ上の値は先に更新する。
             // 保存に失敗したらメモリ上の値を戻し、ファイルと乖離させない。
             let previous = {
                 let settings = self.settings_arc();
-                let settings = settings.read_or_err()?;
+                let settings = settings.read_or_err().typed()?;
                 settings.layer_value(Layer::User, key)
             };
             {
                 let settings = self.settings_arc();
-                let mut settings = settings.write_or_err()?;
-                settings.set_memory_value(key, value)?;
+                let mut settings = settings.write_or_err().typed()?;
+                settings.set_memory_value(key, value).typed()?;
             }
             if let Err(error) = self.save_prebootstrap_settings() {
                 let settings = self.settings_arc();
@@ -99,32 +106,34 @@ impl ClientState {
                 return Err(error);
             }
         } else {
-            let file = self.layer_file(layer)?;
+            let file = self.layer_file(layer).typed()?;
             let settings = self.settings_arc();
-            let mut settings = settings.write_or_err()?;
-            settings.set_layer_value(layer, key, value, &file)?;
+            let mut settings = settings.write_or_err().typed()?;
+            settings.set_layer_value(layer, key, value, &file).typed()?;
         }
         self.apply_logging_settings();
         Ok(())
     }
 
     /// 指定層の値をリセットし、永続化します。
-    pub fn settings_reset(&self, layer: Layer, key: &NamespacedID) -> anyhow::Result<()> {
-        self.sync_project_layer()?;
-        if self.is_prebootstraped(key)? {
+    pub fn settings_reset(&self, layer: Layer, key: &NamespacedID) -> Result<(), EsotereelError> {
+        self.sync_project_layer().typed()?;
+        if self.is_prebootstraped(key).typed()? {
             if layer != Layer::User {
-                anyhow::bail!(EsotereelError::SettingScopeViolation(format!("setting `{key}` cannot be set in this layer (scope)")));
+                return Err(EsotereelError::SettingScopeViolation(format!(
+                    "setting `{key}` cannot be set in this layer (scope)"
+                )));
             }
             // 保存に失敗したらメモリ上の値を戻し、ファイルと乖離させない。
             let previous = {
                 let settings = self.settings_arc();
-                let settings = settings.read_or_err()?;
+                let settings = settings.read_or_err().typed()?;
                 settings.layer_value(Layer::User, key)
             };
             {
                 let settings = self.settings_arc();
-                let mut settings = settings.write_or_err()?;
-                settings.reset_memory_value(key)?;
+                let mut settings = settings.write_or_err().typed()?;
+                settings.reset_memory_value(key).typed()?;
             }
             if let Err(error) = self.save_prebootstrap_settings() {
                 if let Some(value) = previous {
@@ -136,10 +145,10 @@ impl ClientState {
                 return Err(error);
             }
         } else {
-            let file = self.layer_file(layer)?;
+            let file = self.layer_file(layer).typed()?;
             let settings = self.settings_arc();
-            let mut settings = settings.write_or_err()?;
-            settings.reset_layer_value(layer, key, &file)?;
+            let mut settings = settings.write_or_err().typed()?;
+            settings.reset_layer_value(layer, key, &file).typed()?;
         }
         self.apply_logging_settings();
         Ok(())
@@ -164,7 +173,9 @@ impl ClientState {
                     .read_or_err()?
                     .clone()
                     .ok_or_else(|| {
-                        anyhow::anyhow!(EsotereelError::InvalidInput("no project folder is open; open or save a project first".to_string()))
+                        anyhow::anyhow!(EsotereelError::InvalidInput(
+                            "no project folder is open; open or save a project first".to_string()
+                        ))
                     })?;
                 Ok(PathBuf::from(folder).join("settings.toml"))
             }

@@ -56,7 +56,7 @@ impl CClipBindingValue {
         }
     }
 
-    pub fn unwrap_ffi(&self) -> anyhow::Result<ClipBindingValue> {
+    pub fn unwrap_ffi(&self) -> Result<ClipBindingValue, EsotereelError> {
         unsafe {
             match self.tag {
                 CClipBindingValueTag::Static => Ok(ClipBindingValue::Static(
@@ -78,7 +78,10 @@ pub unsafe extern "C" fn clip_get_property_value(
     ptr: *const Clip,
     key: FfiStringView,
 ) -> CClipBindingValueResult {
-    fn inner(ptr: *const Clip, key: FfiStringView) -> anyhow::Result<Option<CClipBindingValue>> {
+    fn inner(
+        ptr: *const Clip,
+        key: FfiStringView,
+    ) -> Result<Option<CClipBindingValue>, EsotereelError> {
         if ptr.is_null() {
             return Err(EsotereelError::NullPointer("ptr".to_string()).into());
         }
@@ -106,7 +109,7 @@ pub unsafe extern "C" fn clip_get_all_fields(
     fn inner(
         ptr_state: *const ClientStateHandle,
         ptr_clip: *const Clip,
-    ) -> anyhow::Result<FfiArray<FfiPropertySchema>> {
+    ) -> Result<FfiArray<FfiPropertySchema>, EsotereelError> {
         if ptr_state.is_null() || ptr_clip.is_null() {
             return Err(EsotereelError::NullPointer("ptr_clip".to_string()).into());
         }
@@ -134,7 +137,7 @@ pub unsafe extern "C" fn clip_get_common_fields(
         ptr_state: *const ClientStateHandle,
         ptr_clips: *const *const Clip,
         num_clips: usize,
-    ) -> anyhow::Result<FfiArray<FfiPropertySchema>> {
+    ) -> Result<FfiArray<FfiPropertySchema>, EsotereelError> {
         if ptr_state.is_null() || ptr_clips.is_null() || num_clips == 0 {
             return Err(EsotereelError::NullPointer("ptr_clips".to_string()).into());
         }
@@ -163,7 +166,7 @@ pub unsafe extern "C" fn clip_get_categories(
     fn inner(
         ptr_state: *const ClientStateHandle,
         ptr: *const Clip,
-    ) -> anyhow::Result<FfiArray<FfiOwnedString>> {
+    ) -> Result<FfiArray<FfiOwnedString>, EsotereelError> {
         if ptr_state.is_null() || ptr.is_null() {
             return Err(EsotereelError::NullPointer("ptr".to_string()).into());
         }
@@ -195,7 +198,7 @@ pub unsafe extern "C" fn clip_set_property_value(
         clip_id: ClipId,
         key: FfiStringView,
         value: CClipBindingValue,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         if ptr_queue.is_null() {
             return Err(EsotereelError::NullPointer("ptr_queue".to_string()).into());
         }
@@ -244,7 +247,7 @@ pub unsafe extern "C" fn clip_get_shader_stack_fields(
     fn inner(
         ptr_state: *const ClientStateHandle,
         ptr_clip: *const Clip,
-    ) -> anyhow::Result<FfiArray<FfiShaderStackField>> {
+    ) -> Result<FfiArray<FfiShaderStackField>, EsotereelError> {
         if ptr_state.is_null() || ptr_clip.is_null() {
             return Err(EsotereelError::NullPointer("ptr_clip".to_string()).into());
         }
@@ -274,7 +277,7 @@ pub unsafe extern "C" fn clip_get_shader_stack_property_value(
         ptr: *const Clip,
         stack_index: u32,
         key: FfiStringView,
-    ) -> anyhow::Result<Option<CFieldValue>> {
+    ) -> Result<Option<CFieldValue>, EsotereelError> {
         if ptr.is_null() {
             return Err(EsotereelError::NullPointer("ptr".to_string()).into());
         }
@@ -309,7 +312,7 @@ pub unsafe extern "C" fn clip_set_shader_stack_property_value(
         stack_index: u32,
         key: FfiStringView,
         value: CFieldValue,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         if ptr_state.is_null() || ptr_clip.is_null() || ptr_queue.is_null() {
             return Err(EsotereelError::NullPointer("ptr_queue".to_string()).into());
         }
@@ -396,13 +399,13 @@ pub unsafe extern "C" fn clip_get_properties_snapshot(
         timeline_id: TimelineId,
         ptr_clip_ids: *const ClipId,
         num_clips: usize,
-    ) -> anyhow::Result<FfiClipPropertiesSnapshot> {
+    ) -> Result<FfiClipPropertiesSnapshot, EsotereelError> {
         if ptr_state.is_null() || ptr_clip_ids.is_null() || num_clips == 0 {
             return Err(EsotereelError::NullPointer("ptr_clip_ids".to_string()).into());
         }
         let clip_ids = unsafe { std::slice::from_raw_parts(ptr_clip_ids, num_clips) };
-        let snapshot =
-            ClientStateHandle::from_ptr(ptr_state).clip_properties_snapshot(timeline_id, clip_ids)?;
+        let snapshot = ClientStateHandle::from_ptr(ptr_state)
+            .clip_properties_snapshot(timeline_id, clip_ids)?;
 
         Ok(FfiClipPropertiesSnapshot {
             fields: FfiArray::from_vec(
@@ -428,9 +431,7 @@ pub unsafe extern "C" fn clip_get_properties_snapshot(
                     .iter()
                     .map(|field| FfiShaderStackFieldSnapshot {
                         field: FfiShaderStackField::pack(&field.field),
-                        value: FfiOption::from(
-                            field.value.as_ref().map(CFieldValue::wrap_ffi),
-                        ),
+                        value: FfiOption::from(field.value.as_ref().map(CFieldValue::wrap_ffi)),
                     })
                     .collect(),
             ),
@@ -480,7 +481,7 @@ pub unsafe extern "C" fn clip_set_shader_stack_property_value_by_id(
         stack_index: u32,
         key: FfiStringView,
         value: CFieldValue,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         if ptr_state.is_null() || ptr_queue.is_null() {
             return Err(EsotereelError::NullPointer("ptr_queue".to_string()).into());
         }

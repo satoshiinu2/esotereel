@@ -21,7 +21,7 @@ pub type OptionProject = Option<Project>;
 impl ClientStateHandle {
     pub fn checked_from_ptr(
         ptr_state: *const ClientStateHandle,
-    ) -> anyhow::Result<Arc<ClientState>> {
+    ) -> Result<Arc<ClientState>, EsotereelError> {
         if ptr_state.is_null() {
             return Err(EsotereelError::NullPointer("ptr_state".to_string()).into());
         }
@@ -57,7 +57,7 @@ pub extern "C" fn client_state_new(
         callbacks: GuiCallbacks,
         std_plugin_dir: FfiStringView,
         working_dir: FfiStringView,
-    ) -> anyhow::Result<*const ClientStateHandle> {
+    ) -> Result<*const ClientStateHandle, EsotereelError> {
         let std_plugin_dir = std_plugin_dir
             .as_str()
             .ok()
@@ -84,7 +84,7 @@ pub extern "C" fn client_state_new(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn client_state_bootstrap(ptr_state: *const ClientStateHandle) -> FfiResultVoid {
-    fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<()> {
+    fn inner(ptr_state: *const ClientStateHandle) -> Result<(), EsotereelError> {
         if ptr_state.is_null() {
             return Err(EsotereelError::NullPointer("ptr_state".to_string()).into());
         }
@@ -103,7 +103,10 @@ pub extern "C" fn client_state_network_run(
     ptr_state: *const ClientStateHandle,
     addr: FfiStringView,
 ) -> FfiResultVoid {
-    fn inner(ptr_state: *const ClientStateHandle, addr: FfiStringView) -> anyhow::Result<()> {
+    fn inner(
+        ptr_state: *const ClientStateHandle,
+        addr: FfiStringView,
+    ) -> Result<(), EsotereelError> {
         if ptr_state.is_null() {
             return Err(EsotereelError::NullPointer("ptr_state".to_string()).into());
         }
@@ -120,7 +123,7 @@ pub extern "C" fn client_state_network_run(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn client_state_drop(ptr_state: *const ClientStateHandle) -> FfiResultVoid {
-    fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<()> {
+    fn inner(ptr_state: *const ClientStateHandle) -> Result<(), EsotereelError> {
         if ptr_state.is_null() {
             return Err(EsotereelError::NullPointer("ptr_state".to_string()).into());
         }
@@ -143,7 +146,7 @@ pub type ClientStateTakeErrorResult = FfiResultVoid;
 pub unsafe extern "C" fn client_state_take_error(
     ptr_state: *const ClientStateHandle,
 ) -> ClientStateTakeErrorResult {
-    fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<()> {
+    fn inner(ptr_state: *const ClientStateHandle) -> Result<(), EsotereelError> {
         if ptr_state.is_null() {
             return Err(EsotereelError::NullPointer("ptr_state".to_string()).into());
         }
@@ -181,7 +184,7 @@ pub type ProjectLockReadResult = FfiResult<*const c_void>;
 pub unsafe extern "C" fn client_state_project_lock_read(
     ptr_state: *const ClientStateHandle,
 ) -> ProjectLockReadResult {
-    fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<*const c_void> {
+    fn inner(ptr_state: *const ClientStateHandle) -> Result<*const c_void, EsotereelError> {
         if ptr_state.is_null() {
             return Err(EsotereelError::NullPointer("ptr_state".to_string()).into());
         }
@@ -229,7 +232,7 @@ pub unsafe extern "C" fn client_state_project_lock_read(
 pub unsafe extern "C" fn client_state_project_unlock_read(
     guard_ptr: *const c_void,
 ) -> FfiResultVoid {
-    fn inner(guard_ptr: *const c_void) -> anyhow::Result<()> {
+    fn inner(guard_ptr: *const c_void) -> Result<(), EsotereelError> {
         if guard_ptr.is_null() {
             return Err(EsotereelError::NullPointer("guard_ptr".to_string()).into());
         }
@@ -255,7 +258,7 @@ pub type ProjectFromGuardResult = FfiResult<*const OptionProject>;
 pub unsafe extern "C" fn project_guard_get_project_from_guard(
     guard_ptr: *const c_void,
 ) -> ProjectFromGuardResult {
-    fn inner(guard_ptr: *const c_void) -> anyhow::Result<*const OptionProject> {
+    fn inner(guard_ptr: *const c_void) -> Result<*const OptionProject, EsotereelError> {
         if guard_ptr.is_null() {
             return Err(EsotereelError::NullPointer("guard_ptr".to_string()).into());
         }
@@ -275,7 +278,7 @@ pub unsafe extern "C" fn project_guard_get_project_from_guard(
 pub unsafe extern "C" fn client_state_log_directories_info(
     ptr_state: *const ClientStateHandle,
 ) -> FfiResultVoid {
-    fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<()> {
+    fn inner(ptr_state: *const ClientStateHandle) -> Result<(), EsotereelError> {
         if ptr_state.is_null() {
             return Err(EsotereelError::NullPointer("ptr_state".to_string()).into());
         }

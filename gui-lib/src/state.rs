@@ -29,7 +29,7 @@ use esotereel_lib::{
     util::result::{ErrorHandling, EsotereelError, LockExt, MutexExt, format_panic_payload},
 };
 
-use crate::network::ClientNetworkHandler;
+use crate::{error::TypedResult, network::ClientNetworkHandler};
 
 /// GUI 側への通知コールバック（純 Rust）。
 ///
@@ -301,10 +301,12 @@ impl ClientState {
                 let runtime = match tokio::runtime::Runtime::new() {
                     Ok(rt) => rt,
                     Err(e) => {
-                        let _ = async_error_inner.lock_or_err().map(|mut g| g.push_back(EsotereelError::IoError {
+                        let _ = async_error_inner.lock_or_err().map(|mut g| {
+                            g.push_back(EsotereelError::IoError {
                                 kind: e.kind().into(),
                                 message: format!("Failed to create tokio runtime: {e}"),
-                            }));
+                            })
+                        });
                         return;
                     }
                 };
@@ -377,10 +379,12 @@ impl ClientState {
                 let runtime = match tokio::runtime::Runtime::new() {
                     Ok(rt) => rt,
                     Err(e) => {
-                        let _ = async_error_inner.lock_or_err().map(|mut g| g.push_back(EsotereelError::IoError {
+                        let _ = async_error_inner.lock_or_err().map(|mut g| {
+                            g.push_back(EsotereelError::IoError {
                                 kind: e.kind().into(),
                                 message: format!("Failed to create tokio runtime: {e}"),
-                            }));
+                            })
+                        });
                         return;
                     }
                 };
@@ -409,13 +413,13 @@ impl ClientState {
     }
 
     /// バックグラウンドスレッドで発生した非同期エラーを取得・クリアします。
-    pub fn take_async_error(&self) -> anyhow::Result<()> {
+    pub fn take_async_error(&self) -> Result<(), EsotereelError> {
         for error in self.network.take_send_errors() {
             self.report_async_error(error);
         }
-        let mut queue = self.async_error.lock_or_err()?;
+        let mut queue = self.async_error.lock_or_err().typed()?;
         if let Some(error) = queue.pop_front() {
-            return Err(error.into());
+            return Err(error);
         }
         Ok(())
     }
@@ -425,8 +429,7 @@ impl ClientState {
     /// プロンプト・セッション終了・クライアント終了分類は抑制しません。
     pub fn report_async_error(&self, error: EsotereelError) {
         let key = format!("{}:{error}", error.code());
-        if error.handling() == ErrorHandling::StatusBar
-            || error.handling() == ErrorHandling::Resync
+        if error.handling() == ErrorHandling::StatusBar || error.handling() == ErrorHandling::Resync
         {
             if let Ok(mut reported) = self.reported_errors.lock() {
                 let now = std::time::Instant::now();
@@ -437,15 +440,15 @@ impl ClientState {
                 }
                 reported.insert(key, now);
                 // 古い記録を溜め込まない。
-                reported.retain(|_, at| now.duration_since(*at) < std::time::Duration::from_secs(60));
+                reported
+                    .retain(|_, at| now.duration_since(*at) < std::time::Duration::from_secs(60));
             }
         }
         if let Ok(mut queue) = self.async_error.lock() {
             // 列の中に同じ失敗が既にあれば重ねない。
-            if queue
-                .iter()
-                .any(|queued| queued.code() == error.code() && queued.to_string() == error.to_string())
-            {
+            if queue.iter().any(|queued| {
+                queued.code() == error.code() && queued.to_string() == error.to_string()
+            }) {
                 return;
             }
             queue.push_back(error);
@@ -494,8 +497,10 @@ impl ClientState {
     }
 
     /// kind 選択プロンプトを1件取り出します（無ければ `None`）。
-    pub fn take_kind_selection_prompt(&self) -> anyhow::Result<Option<KindSelectionPrompt>> {
-        let mut prompts = self.kind_selection_prompts.lock_or_err()?;
+    pub fn take_kind_selection_prompt(
+        &self,
+    ) -> Result<Option<KindSelectionPrompt>, EsotereelError> {
+        let mut prompts = self.kind_selection_prompts.lock_or_err().typed()?;
         Ok(prompts.pop_front())
     }
 
@@ -504,12 +509,15 @@ impl ClientState {
     /// ガードの寿命を延ばす場合に一緒に保持します）。
     pub fn project_read_lock(
         &self,
-    ) -> anyhow::Result<(
-        Arc<RwLock<Option<Project>>>,
-        RwLockReadGuard<'_, Option<Project>>,
-    )> {
+    ) -> Result<
+        (
+            Arc<RwLock<Option<Project>>>,
+            RwLockReadGuard<'_, Option<Project>>,
+        ),
+        EsotereelError,
+    > {
         let project_arc = self.project_arc();
-        let guard = self.common.project.read_or_err()?;
+        let guard = self.common.project.read_or_err().typed()?;
         Ok((project_arc, guard))
     }
 
@@ -559,10 +567,10 @@ impl ClientState {
         }
     }
 
-    pub fn save_prebootstrap_settings(&self) -> anyhow::Result<()> {
+    pub fn save_prebootstrap_settings(&self) -> Result<(), EsotereelError> {
         let mut settings = PreBootstrapSettings::default();
 
-        let store = self.settings.read_or_err()?;
+        let store = self.settings.read_or_err().typed()?;
 
         if let Some(FieldValue::Enum(level) | FieldValue::String(level)) =
             store.effective_value(&declared::LOG_LEVEL).as_ref()
@@ -585,8 +593,8 @@ impl ClientState {
                 .collect();
         }
 
-        let path = self.dir.prebootstrap_settings_path()?;
-        settings.save(&path)
+        let path = self.dir.prebootstrap_settings_path().typed()?;
+        settings.save(&path).typed()
     }
 
     // メンバー取得アクセサ群。FFI やレスポンス処理は ClientState 全体を

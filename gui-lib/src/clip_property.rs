@@ -23,7 +23,7 @@ use esotereel_lib::{
     util::result::{EsotereelError, LockExt},
 };
 
-use crate::{commands::CommandQueue, state::ClientState};
+use crate::{commands::CommandQueue, error::TypedResult, state::ClientState};
 
 /// リーフフィールド1件分の定義です。`key` はプロパティパス文字列です。
 pub struct LeafField {
@@ -74,8 +74,8 @@ pub struct ClipPropertiesSnapshot {
 }
 
 /// クリップのプロパティ値を返します。未設定なら `None` です。
-pub fn clip_property_value(clip: &Clip, key: &str) -> anyhow::Result<Option<FieldValue>> {
-    let key = PropertyPath::parse(key)?;
+pub fn clip_property_value(clip: &Clip, key: &str) -> Result<Option<FieldValue>, EsotereelError> {
+    let key = PropertyPath::parse(key).typed()?;
     Ok(clip.get_property_path(&key).cloned())
 }
 
@@ -89,11 +89,16 @@ pub fn clip_shader_stack_property_value(
     clip: &Clip,
     stack_index: u32,
     key: &str,
-) -> anyhow::Result<Option<FieldValue>> {
+) -> Result<Option<FieldValue>, EsotereelError> {
     let entry = clip
         .shader_stack
         .get(stack_index as usize)
-        .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("shader stack index {stack_index} out of range"))))?;
+        .ok_or_else(|| {
+            anyhow::anyhow!(EsotereelError::InvalidInput(format!(
+                "shader stack index {stack_index} out of range"
+            )))
+        })
+        .typed()?;
     Ok(entry.properties.get(key).cloned())
 }
 
@@ -105,8 +110,8 @@ impl CommandQueue {
         clip_id: ClipId,
         key: &str,
         value: ClipBindingValue,
-    ) -> anyhow::Result<()> {
-        let key = PropertyPath::parse(key)?;
+    ) -> Result<(), EsotereelError> {
+        let key = PropertyPath::parse(key).typed()?;
         self.enqueue(
             timeline_id,
             CommandRequest::SetClipPropertyValue {
@@ -134,12 +139,13 @@ impl CommandQueue {
 
 impl ClientState {
     /// クリップ種別の全リーフフィールド定義を返します。
-    pub fn clip_all_fields(&self, clip: &Clip) -> anyhow::Result<Vec<LeafField>> {
-        let plugin_loader = self.plugin_loader.read_or_err()?;
+    pub fn clip_all_fields(&self, clip: &Clip) -> Result<Vec<LeafField>, EsotereelError> {
+        let plugin_loader = self.plugin_loader.read_or_err().typed()?;
         let schema = plugin_loader
             .get_clip_properties(&clip.kind_id)
             .ok_or(EsotereelError::ClipKindNotFound(clip.kind_id.clone()))?;
-        Ok(PropertySchema::leaf_fields(&schema)?
+        Ok(PropertySchema::leaf_fields(&schema)
+            .typed()?
             .into_iter()
             .map(|(path, schema)| LeafField {
                 key: path.to_string(),
@@ -149,9 +155,10 @@ impl ClientState {
     }
 
     /// 複数クリップに共通するリーフフィールド定義を返します。
-    pub fn clip_common_fields(&self, clips: &[&Clip]) -> anyhow::Result<Vec<LeafField>> {
-        let plugin_loader = self.plugin_loader.read_or_err()?;
-        Ok(common_leaf_fields(&plugin_loader, clips)?
+    pub fn clip_common_fields(&self, clips: &[&Clip]) -> Result<Vec<LeafField>, EsotereelError> {
+        let plugin_loader = self.plugin_loader.read_or_err().typed()?;
+        Ok(common_leaf_fields(&plugin_loader, clips)
+            .typed()?
             .into_iter()
             .map(|(path, schema)| LeafField {
                 key: path.to_string(),
@@ -161,14 +168,14 @@ impl ClientState {
     }
 
     /// クリップ種別のカテゴリ一覧をソートして返します。
-    pub fn clip_categories(&self, clip: &Clip) -> anyhow::Result<Vec<String>> {
-        let plugin_loader = self.plugin_loader.read_or_err()?;
+    pub fn clip_categories(&self, clip: &Clip) -> Result<Vec<String>, EsotereelError> {
+        let plugin_loader = self.plugin_loader.read_or_err().typed()?;
         let schema = plugin_loader
             .get_clip_properties(&clip.kind_id)
             .ok_or(EsotereelError::ClipKindNotFound(clip.kind_id.clone()))?;
 
         let mut categories = HashSet::new();
-        for (_, field) in PropertySchema::leaf_fields(&schema)? {
+        for (_, field) in PropertySchema::leaf_fields(&schema).typed()? {
             for cat in &field.category {
                 categories.insert(cat.clone());
             }
@@ -182,11 +189,11 @@ impl ClientState {
     pub fn clip_shader_stack_fields(
         &self,
         clip: &Clip,
-    ) -> anyhow::Result<Vec<ShaderStackField>> {
-        let plugin_loader = self.plugin_loader.read_or_err()?;
+    ) -> Result<Vec<ShaderStackField>, EsotereelError> {
+        let plugin_loader = self.plugin_loader.read_or_err().typed()?;
         let mut fields = Vec::new();
         for index in 0..clip.shader_stack.len() {
-            fields.extend(shader_fields_for_entry(&plugin_loader, clip, index)?);
+            fields.extend(shader_fields_for_entry(&plugin_loader, clip, index).typed()?);
         }
         Ok(fields)
     }
@@ -202,8 +209,8 @@ impl ClientState {
         stack_index: u32,
         key: &str,
         value: FieldValue,
-    ) -> anyhow::Result<()> {
-        let plugin_loader = self.plugin_loader.read_or_err()?;
+    ) -> Result<(), EsotereelError> {
+        let plugin_loader = self.plugin_loader.read_or_err().typed()?;
         enqueue_shader_stack_value(
             &plugin_loader,
             clip,
@@ -214,6 +221,7 @@ impl ClientState {
             key,
             value,
         )
+        .typed()
     }
 
     /// `clip_set_shader_stack_property_value` の ID 指定版です。クリップ実体への
@@ -228,16 +236,16 @@ impl ClientState {
         stack_index: u32,
         key: &str,
         value: FieldValue,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         let project_arc = self.project_arc();
-        let project = project_arc.read_or_err()?;
-        let plugin_loader = self.plugin_loader.read_or_err()?;
+        let project = project_arc.read_or_err().typed()?;
+        let plugin_loader = self.plugin_loader.read_or_err().typed()?;
 
         let clip = project
             .as_ref()
             .and_then(|project| project.timeline_ref(timeline_id))
             .and_then(|timeline| timeline.get_clip(clip_id))
-            .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("clip {clip_id} not found"))))?;
+            .ok_or_else(|| EsotereelError::InvalidInput(format!("clip {clip_id} not found")))?;
 
         enqueue_shader_stack_value(
             &plugin_loader,
@@ -249,11 +257,12 @@ impl ClientState {
             key,
             value,
         )
+        .typed()
     }
 
     /// 追加可能な compute シェーダの一覧を所有値で返します。
-    pub fn available_compute_shaders(&self) -> anyhow::Result<Vec<ComputeShaderInfo>> {
-        let plugin_loader = self.plugin_loader.read_or_err()?;
+    pub fn available_compute_shaders(&self) -> Result<Vec<ComputeShaderInfo>, EsotereelError> {
+        let plugin_loader = self.plugin_loader.read_or_err().typed()?;
         Ok(compute_shader_infos(&plugin_loader))
     }
 
@@ -270,28 +279,35 @@ impl ClientState {
         &self,
         timeline_id: TimelineId,
         clip_ids: &[ClipId],
-    ) -> anyhow::Result<ClipPropertiesSnapshot> {
+    ) -> Result<ClipPropertiesSnapshot, EsotereelError> {
         let project_arc = self.project_arc();
-        let project = project_arc.read_or_err()?;
-        let plugin_loader = self.plugin_loader.read_or_err()?;
+        let project = project_arc.read_or_err().typed()?;
+        let plugin_loader = self.plugin_loader.read_or_err().typed()?;
 
         let project = project
             .as_ref()
-            .ok_or_else(|| anyhow::anyhow!(EsotereelError::ProjectNotFound))?;
+            .ok_or_else(|| anyhow::anyhow!(EsotereelError::ProjectNotFound))
+            .typed()?;
         let timeline = project
             .timeline_ref(timeline_id)
-            .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("timeline {timeline_id} not found"))))?;
+            .ok_or_else(|| {
+                anyhow::anyhow!(EsotereelError::InvalidInput(format!(
+                    "timeline {timeline_id} not found"
+                )))
+            })
+            .typed()?;
         let clips: Vec<&Clip> = clip_ids
             .iter()
             .map(|&clip_id| {
-                timeline
-                    .get_clip(clip_id)
-                    .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("clip {clip_id} not found"))))
+                timeline.get_clip(clip_id).ok_or_else(|| {
+                    EsotereelError::InvalidInput(format!("clip {clip_id} not found"))
+                })
             })
-            .collect::<anyhow::Result<_>>()?;
+            .collect::<Result<_, EsotereelError>>()?;
         let first_clip = clips[0];
 
-        let fields = common_leaf_fields(&plugin_loader, &clips)?
+        let fields = common_leaf_fields(&plugin_loader, &clips)
+            .typed()?
             .into_iter()
             .map(|(path, schema)| ClipPropertyField {
                 value: first_clip.get_property_path(&path).cloned(),
@@ -336,13 +352,20 @@ fn validate_shader_property_value(kind: &FieldTypeKind, value: &FieldValue) -> a
         | (FieldTypeKind::Int { .. }, FieldValue::Int(_))
         | (FieldTypeKind::Bool, FieldValue::Bool(_))
         | (FieldTypeKind::Color, FieldValue::Color(_)) => Ok(()),
-        (FieldTypeKind::Float { .. }
-        | FieldTypeKind::Int { .. }
-        | FieldTypeKind::Bool
-        | FieldTypeKind::Color, _) => {
-            anyhow::bail!(EsotereelError::InvalidInput("property value type does not match the declared kind".to_string()))
+        (
+            FieldTypeKind::Float { .. }
+            | FieldTypeKind::Int { .. }
+            | FieldTypeKind::Bool
+            | FieldTypeKind::Color,
+            _,
+        ) => {
+            anyhow::bail!(EsotereelError::InvalidInput(
+                "property value type does not match the declared kind".to_string()
+            ))
         }
-        _ => anyhow::bail!(EsotereelError::InvalidInput("property kind cannot be packed into shader params".to_string())),
+        _ => anyhow::bail!(EsotereelError::InvalidInput(
+            "property kind cannot be packed into shader params".to_string()
+        )),
     }
 }
 
@@ -351,9 +374,9 @@ fn common_leaf_fields(
     plugin_loader: &PluginLoader,
     clips: &[&Clip],
 ) -> anyhow::Result<Vec<(PropertyPath, PropertySchema)>> {
-    let first_clip = clips
-        .first()
-        .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput("no clips given".to_string())))?;
+    let first_clip = clips.first().ok_or_else(|| {
+        anyhow::anyhow!(EsotereelError::InvalidInput("no clips given".to_string()))
+    })?;
     let base_schema = plugin_loader
         .get_clip_properties(&first_clip.kind_id)
         .ok_or(EsotereelError::ClipKindNotFound(first_clip.kind_id.clone()))?;
@@ -384,11 +407,14 @@ fn shader_fields_for_entry(
     index: usize,
 ) -> anyhow::Result<Vec<ShaderStackField>> {
     let entry = &clip.shader_stack[index];
-    let definition = plugin_loader.get_shader(&entry.shader_id).ok_or_else(|| {
-        EsotereelError::ShaderNotFound(entry.shader_id.clone())
-    })?;
+    let definition = plugin_loader
+        .get_shader(&entry.shader_id)
+        .ok_or_else(|| EsotereelError::ShaderNotFound(entry.shader_id.clone()))?;
     if !matches!(definition.kind, ShaderKind::Compute { .. }) {
-        anyhow::bail!(EsotereelError::InvalidInput(format!("shader `{}` is not a compute shader", definition.id.full())));
+        anyhow::bail!(EsotereelError::InvalidInput(format!(
+            "shader `{}` is not a compute shader",
+            definition.id.full()
+        )));
     }
     let mut fields = Vec::new();
     for schema in definition.own_properties() {
@@ -417,24 +443,32 @@ fn enqueue_shader_stack_value(
     key: &str,
     value: FieldValue,
 ) -> anyhow::Result<()> {
-    let entry = clip
-        .shader_stack
-        .get(stack_index as usize)
-        .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("shader stack index {stack_index} out of range"))))?;
-
-    let definition = plugin_loader.get_shader(&entry.shader_id).ok_or_else(|| {
-        EsotereelError::ShaderNotFound(entry.shader_id.clone())
+    let entry = clip.shader_stack.get(stack_index as usize).ok_or_else(|| {
+        anyhow::anyhow!(EsotereelError::InvalidInput(format!(
+            "shader stack index {stack_index} out of range"
+        )))
     })?;
+
+    let definition = plugin_loader
+        .get_shader(&entry.shader_id)
+        .ok_or_else(|| EsotereelError::ShaderNotFound(entry.shader_id.clone()))?;
     if !matches!(definition.kind, ShaderKind::Compute { .. }) {
-        anyhow::bail!(EsotereelError::InvalidInput(format!("shader `{}` is not a compute shader", definition.id.full())));
+        anyhow::bail!(EsotereelError::InvalidInput(format!(
+            "shader `{}` is not a compute shader",
+            definition.id.full()
+        )));
     }
     let schema = definition.own_property(key).ok_or_else(|| {
-        anyhow::anyhow!(EsotereelError::InvalidInput(format!("property `{key}` is not declared by shader `{}`",
-            definition.id.full())))
+        anyhow::anyhow!(EsotereelError::InvalidInput(format!(
+            "property `{key}` is not declared by shader `{}`",
+            definition.id.full()
+        )))
     })?;
     validate_shader_property_value(&schema.kind, &value).map_err(|e| {
-        anyhow::anyhow!(EsotereelError::InvalidInput(format!("invalid value for property `{key}` of shader `{}`: {e}",
-            definition.id.full())))
+        anyhow::anyhow!(EsotereelError::InvalidInput(format!(
+            "invalid value for property `{key}` of shader `{}`: {e}",
+            definition.id.full()
+        )))
     })?;
 
     queue.enqueue(

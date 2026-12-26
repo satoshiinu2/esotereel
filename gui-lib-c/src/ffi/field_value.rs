@@ -222,7 +222,7 @@ impl CFieldValue {
         }
     }
 
-    pub fn unwrap_ffi(&self) -> anyhow::Result<FieldValue> {
+    pub fn unwrap_ffi(&self) -> Result<FieldValue, EsotereelError> {
         unsafe {
             match self.tag {
                 CFieldValueTag::Bool => Ok(FieldValue::Bool(self.data.bool_value != 0)),
@@ -246,7 +246,7 @@ impl CFieldValue {
 
                     if array.ptr.is_null() {
                         if array.len != 0 {
-                            anyhow::bail!(EsotereelError::NullPointer("path array".to_string()))
+                            return Err(EsotereelError::NullPointer("path array".to_string()));
                         }
 
                         return Ok(FieldValue::Path(Vec::new()));
@@ -271,7 +271,9 @@ impl CFieldValue {
 
                     if array.ptr.is_null() {
                         if array.len != 0 {
-                            anyhow::bail!(EsotereelError::NullPointer("field value array".to_string()))
+                            return Err(EsotereelError::NullPointer(
+                                "field value array".to_string(),
+                            ));
                         }
 
                         return Ok(FieldValue::Array(Vec::new()));
@@ -293,7 +295,7 @@ impl CFieldValue {
 
                     if map.ptr.is_null() {
                         if map.len != 0 {
-                            anyhow::bail!(EsotereelError::NullPointer("field value map".to_string()))
+                            return Err(EsotereelError::NullPointer("field value map".to_string()));
                         }
 
                         return Ok(FieldValue::Map(Default::default()));

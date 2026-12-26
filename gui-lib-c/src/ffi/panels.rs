@@ -4,13 +4,13 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use esotereel_gui_lib::{
-    NamespacedID,
+    EsotereelError, NamespacedID,
     panels::{PanelArea, PanelDefinition},
 };
 
 use crate::ffi::{
     array::FfiArray,
-    result::{FfiResult, FfiResultVoid},
+    result::{FfiResult, FfiResultVoid, TypedResult},
     state::ClientStateHandle,
     stringview::{FfiOwnedString, FfiStringView},
 };
@@ -46,9 +46,7 @@ impl From<&PanelDefinition> for FfiPanelDefinition {
             id: FfiOwnedString::from_string(definition.id.full().to_string()),
             label: FfiOwnedString::from_string(definition.label.clone()),
             icon: FfiOwnedString::from_string(definition.icon.clone().unwrap_or_default()),
-            default_area: FfiOwnedString::from_string(
-                definition.default_area.as_str().to_string(),
-            ),
+            default_area: FfiOwnedString::from_string(definition.default_area.as_str().to_string()),
             closable: definition.closable,
             default_visible: definition.default_visible,
         }
@@ -66,7 +64,7 @@ pub unsafe extern "C" fn panels_register(
         ptr_state: *const ClientStateHandle,
         definitions: *const FfiPanelDefinitionView,
         definitions_len: usize,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
         let state = &*state;
         let views: &[FfiPanelDefinitionView] = if definitions.is_null() || definitions_len == 0 {
@@ -78,14 +76,14 @@ pub unsafe extern "C" fn panels_register(
         for view in views {
             let icon = view.icon.as_str()?;
             parsed.push(PanelDefinition {
-                id: NamespacedID::parse(view.id.as_str()?)?,
+                id: NamespacedID::parse(view.id.as_str()?).typed()?,
                 label: view.label.as_str()?.to_string(),
                 icon: if icon.is_empty() {
                     None
                 } else {
                     Some(icon.to_string())
                 },
-                default_area: PanelArea::parse(view.default_area.as_str()?)?,
+                default_area: PanelArea::parse(view.default_area.as_str()?).typed()?,
                 closable: view.closable,
                 default_visible: view.default_visible,
             });
@@ -108,7 +106,7 @@ pub unsafe extern "C" fn panels_list(
 ) -> FfiResult<FfiArray<FfiPanelDefinition>> {
     fn inner(
         ptr_state: *const ClientStateHandle,
-    ) -> anyhow::Result<FfiArray<FfiPanelDefinition>> {
+    ) -> Result<FfiArray<FfiPanelDefinition>, EsotereelError> {
         let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
         let state = &*state;
         Ok(FfiArray::from_vec(

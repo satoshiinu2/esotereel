@@ -29,14 +29,14 @@ impl FfiStringView {
         }
     }
 
-    pub fn as_str(&self) -> anyhow::Result<&str> {
+    pub fn as_str(&self) -> Result<&str, EsotereelError> {
         if self.ptr.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer(
-                "StringView pointer is null".to_owned()
+            return Err(EsotereelError::NullPointer(
+                "StringView pointer is null".to_owned(),
             ));
         }
         let slice = unsafe { slice_from_ptr_or_empty(self.ptr, self.len) };
-        std::str::from_utf8(slice).map_err(anyhow::Error::from)
+        std::str::from_utf8(slice).map_err(|error| EsotereelError::InvalidInput(error.to_string()))
     }
 
     pub fn as_string_lossy(&self) -> Cow<'_, str> {
@@ -86,14 +86,14 @@ impl FfiOwnedString {
         Self { ptr, len, capacity }
     }
 
-    pub fn as_str(&self) -> anyhow::Result<&str> {
+    pub fn as_str(&self) -> Result<&str, EsotereelError> {
         if self.ptr.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer(
-                "OwnedString pointer is null".to_owned()
+            return Err(EsotereelError::NullPointer(
+                "OwnedString pointer is null".to_owned(),
             ));
         }
         let slice = unsafe { slice_from_ptr_or_empty(self.ptr, self.len) };
-        std::str::from_utf8(slice).map_err(anyhow::Error::from)
+        std::str::from_utf8(slice).map_err(|error| EsotereelError::InvalidInput(error.to_string()))
     }
 
     pub fn as_string_lossy(&self) -> Cow<'_, str> {

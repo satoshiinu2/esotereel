@@ -10,6 +10,7 @@ pub mod clip_drag;
 pub mod clip_property;
 pub mod commands;
 pub mod debug_streams;
+mod error;
 #[cfg(feature = "internal-server")]
 pub mod internal_server;
 pub mod logger;

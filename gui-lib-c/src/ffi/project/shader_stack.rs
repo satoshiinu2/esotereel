@@ -12,7 +12,7 @@ use esotereel_gui_lib::{
 use crate::ffi::{
     array::FfiArray,
     field_value::CFieldValue,
-    result::{FfiResult, FfiResultVoid},
+    result::{FfiResult, FfiResultVoid, TypedResult},
     settings::FfiPropertySchema,
     state::ClientStateHandle,
     stringview::FfiOwnedString,
@@ -35,8 +35,8 @@ impl CNamespacedId {
         }
     }
 
-    fn unwrap_ffi(&self) -> anyhow::Result<NamespacedID> {
-        NamespacedID::new(self.plugin_id.as_str()?, self.local_id.as_str()?)
+    fn unwrap_ffi(&self) -> Result<NamespacedID, EsotereelError> {
+        NamespacedID::new(self.plugin_id.as_str()?, self.local_id.as_str()?).typed()
     }
 }
 
@@ -62,10 +62,14 @@ impl CShaderStackEntry {
         }
     }
 
-    fn unwrap_ffi(&self) -> anyhow::Result<ShaderStackEntry> {
+    fn unwrap_ffi(&self) -> Result<ShaderStackEntry, EsotereelError> {
         let properties = match self.properties.unwrap_ffi()? {
             FieldValue::Map(values) => values.into_iter().collect::<HashMap<_, _>>(),
-            _ => anyhow::bail!(EsotereelError::InvalidInput("shader stack entry properties must be a map".to_string())),
+            _ => {
+                return Err(EsotereelError::InvalidInput(
+                    "shader stack entry properties must be a map".to_string(),
+                ));
+            }
         };
         Ok(ShaderStackEntry {
             shader_id: self.shader_id.unwrap_ffi()?,
@@ -109,7 +113,7 @@ pub type CComputeShaderArrayResult = FfiResult<FfiArray<CComputeShaderInfo>>;
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn clip_get_shader_stack(ptr: *const Clip) -> CShaderStackArrayResult {
-    fn inner(ptr: *const Clip) -> anyhow::Result<FfiArray<CShaderStackEntry>> {
+    fn inner(ptr: *const Clip) -> Result<FfiArray<CShaderStackEntry>, EsotereelError> {
         if ptr.is_null() {
             return Err(EsotereelError::NullPointer("ptr".to_string()).into());
         }
@@ -142,7 +146,7 @@ pub unsafe extern "C" fn clip_set_shader_stack(
         clip_id: ClipId,
         entries: *const CShaderStackEntry,
         len: usize,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         if ptr_queue.is_null() {
             return Err(EsotereelError::NullPointer("ptr_queue".to_string()).into());
         }
@@ -154,8 +158,10 @@ pub unsafe extern "C" fn clip_set_shader_stack(
         } else {
             unsafe { std::slice::from_raw_parts(entries, len) }
         };
-        let stack: Vec<ShaderStackEntry> =
-            raw.iter().map(CShaderStackEntry::unwrap_ffi).collect::<anyhow::Result<_>>()?;
+        let stack: Vec<ShaderStackEntry> = raw
+            .iter()
+            .map(CShaderStackEntry::unwrap_ffi)
+            .collect::<Result<_, EsotereelError>>()?;
         let queue = unsafe { &mut *ptr_queue };
         queue.req_cmd_set_clip_shader_stack(timeline_id, clip_id, stack);
         Ok(())
@@ -173,7 +179,9 @@ pub unsafe extern "C" fn clip_set_shader_stack(
 pub unsafe extern "C" fn clip_get_available_compute_shaders(
     ptr_state: *const ClientStateHandle,
 ) -> CComputeShaderArrayResult {
-    fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<FfiArray<CComputeShaderInfo>> {
+    fn inner(
+        ptr_state: *const ClientStateHandle,
+    ) -> Result<FfiArray<CComputeShaderInfo>, EsotereelError> {
         if ptr_state.is_null() {
             return Err(EsotereelError::NullPointer("ptr_state".to_string()).into());
         }

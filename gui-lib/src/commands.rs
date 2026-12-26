@@ -11,8 +11,8 @@ use esotereel_lib::{
     util::result::{EsotereelError, LockExt},
 };
 
-use crate::network::ClientNetworkHandler;
 use crate::state::ClientState;
+use crate::{error::TypedResult, network::ClientNetworkHandler};
 
 #[derive(Debug)]
 enum PendingRequest {
@@ -70,7 +70,7 @@ impl CommandQueue {
         position_moved: i64,
         duration_added: i64,
         layer_moved: isize,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         let project = project.ok_or(EsotereelError::ProjectNotFound)?;
         let timeline = project
             .timeline_ref(timeline_id)
@@ -111,7 +111,7 @@ impl CommandQueue {
         clip_ids: &[u64],
         left_edge: bool,
         frame_delta: i64,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         let project = project.ok_or(EsotereelError::ProjectNotFound)?;
         let timeline = project
             .timeline_ref(timeline_id)
@@ -150,7 +150,7 @@ impl CommandQueue {
         position: i64,
         layer_id: LayerId,
         source_path: &str,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         // kind はサーバーが素材を判別して決める（kind_id: None）。
         // アセット参照（UUID）はクライアントが採番し、サーバーへの参照登録と
         // クライアント側レジストリへの登録を対にする。こうするとサーバーが
@@ -158,11 +158,13 @@ impl CommandQueue {
         // 一致する。プロジェクトが無い場合はサーバー側でも失敗するので、
         // ここで同じエラーにする。
         let project_arc = state.project_arc();
-        let mut project_guard = project_arc.write_or_err()?;
+        let mut project_guard = project_arc.write_or_err().typed()?;
         let project = project_guard
             .as_mut()
             .ok_or(EsotereelError::ProjectNotFound)?;
-        let asset_ref = project.register_asset(std::path::Path::new(source_path))?;
+        let asset_ref = project
+            .register_asset(std::path::Path::new(source_path))
+            .typed()?;
         drop(project_guard);
 
         self.enqueue_request(Request::RegisterAssetReference {
@@ -197,7 +199,7 @@ impl CommandQueue {
         position: i64,
         layer_id: LayerId,
         asset_id: AssetRef,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         self.add_clip_from_asset(state, timeline_id, position, layer_id, asset_id, None)
     }
 
@@ -212,8 +214,8 @@ impl CommandQueue {
         layer_id: LayerId,
         asset_id: AssetRef,
         kind_id: &str,
-    ) -> anyhow::Result<()> {
-        let kind_id = NamespacedID::parse(kind_id)?;
+    ) -> Result<(), EsotereelError> {
+        let kind_id = NamespacedID::parse(kind_id).typed()?;
         self.add_clip_from_asset(
             state,
             timeline_id,
@@ -232,14 +234,14 @@ impl CommandQueue {
         layer_id: LayerId,
         asset_id: AssetRef,
         kind_id: Option<NamespacedID>,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         // kind_id が None ならサーバーが素材を判別して決める。
         let project_arc = state.project_arc();
-        let project_guard = project_arc.read_or_err()?;
+        let project_guard = project_arc.read_or_err().typed()?;
         let project = project_guard
             .as_ref()
             .ok_or(EsotereelError::ProjectNotFound)?;
-        let path = project.assets().resolve(asset_id)?.to_path_buf();
+        let path = project.assets().resolve(asset_id).typed()?.to_path_buf();
         drop(project_guard);
 
         self.enqueue_request(Request::RegisterAssetReference {
