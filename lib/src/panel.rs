@@ -6,7 +6,7 @@
 //! 使えるパネルを gui-lib のレジストリへ申告し、Window メニューの
 //! 項目やレイアウト保存は安定 ID（[`NamespacedID`]）基準で行います。
 
-use crate::plugin::NamespacedID;
+use crate::{plugin::NamespacedID, util::result::EsotereelError};
 
 /// パネルの既定ドック位置です。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,15 +27,15 @@ impl PanelArea {
         }
     }
 
-    pub fn parse(text: &str) -> anyhow::Result<Self> {
+    pub fn parse(text: &str) -> Result<Self, EsotereelError> {
         match text {
             "left" => Ok(PanelArea::Left),
             "right" => Ok(PanelArea::Right),
             "top" => Ok(PanelArea::Top),
             "bottom" => Ok(PanelArea::Bottom),
-            other => anyhow::bail!(
+            other => Err(EsotereelError::InvalidInput(format!(
                 "unknown panel area `{other}`: expected left, right, top or bottom"
-            ),
+            ))),
         }
     }
 }
@@ -71,14 +71,14 @@ impl PanelOperation {
         }
     }
 
-    pub fn parse(text: &str) -> anyhow::Result<Self> {
+    pub fn parse(text: &str) -> Result<Self, EsotereelError> {
         match text {
             "open" => Ok(PanelOperation::Open),
             "close" => Ok(PanelOperation::Close),
             "toggle" => Ok(PanelOperation::Toggle),
-            other => anyhow::bail!(
+            other => Err(EsotereelError::InvalidInput(format!(
                 "unknown panel operation `{other}`: expected open, close or toggle"
-            ),
+            ))),
         }
     }
 }

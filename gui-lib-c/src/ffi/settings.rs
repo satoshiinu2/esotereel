@@ -224,7 +224,7 @@ pub unsafe extern "C" fn settings_get_value(
         ptr_state: *const ClientStateHandle,
         key: FfiStringView,
     ) -> Result<Option<CFieldValue>, EsotereelError> {
-        let key = NamespacedID::parse(key.as_str()?).typed()?;
+        let key = NamespacedID::parse(key.as_str()?)?;
         let value = ClientStateHandle::checked_from_ptr(ptr_state)?.settings_get_value(&key)?;
         Ok(value.map(|value| CFieldValue::wrap_ffi(&value)))
     }
@@ -249,7 +249,7 @@ pub unsafe extern "C" fn settings_set(
         value: CFieldValue,
     ) -> Result<(), EsotereelError> {
         let layer = Layer::from_index(layer).typed()?;
-        let key = NamespacedID::parse(key.as_str()?).typed()?;
+        let key = NamespacedID::parse(key.as_str()?)?;
         let value = value.unwrap_ffi()?;
         ClientStateHandle::checked_from_ptr(ptr_state)?.settings_set(layer, &key, value)
     }
@@ -271,7 +271,7 @@ pub unsafe extern "C" fn settings_reset(
         key: FfiStringView,
     ) -> Result<(), EsotereelError> {
         let layer = Layer::from_index(layer).typed()?;
-        let key = NamespacedID::parse(key.as_str()?).typed()?;
+        let key = NamespacedID::parse(key.as_str()?)?;
         ClientStateHandle::checked_from_ptr(ptr_state)?.settings_reset(layer, &key)
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, layer, key))) {

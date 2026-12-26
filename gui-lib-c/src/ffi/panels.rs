@@ -76,14 +76,14 @@ pub unsafe extern "C" fn panels_register(
         for view in views {
             let icon = view.icon.as_str()?;
             parsed.push(PanelDefinition {
-                id: NamespacedID::parse(view.id.as_str()?).typed()?,
+                id: NamespacedID::parse(view.id.as_str()?)?,
                 label: view.label.as_str()?.to_string(),
                 icon: if icon.is_empty() {
                     None
                 } else {
                     Some(icon.to_string())
                 },
-                default_area: PanelArea::parse(view.default_area.as_str()?).typed()?,
+                default_area: PanelArea::parse(view.default_area.as_str()?)?,
                 closable: view.closable,
                 default_visible: view.default_visible,
             });

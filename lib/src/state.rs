@@ -93,13 +93,12 @@ impl CommonState {
     ) -> anyhow::Result<Arc<rhai::Engine>> {
         let (manifest, plugin_dir) = {
             let loader = plugin_loader.read_or_err()?;
-            let manifest = loader
-                .plugin_manifest(plugin_id)
-                .cloned()
-                .ok_or_else(|| anyhow::anyhow!(EsotereelError::PluginNotFound(plugin_id.to_string())))?;
-            let plugin_dir = loader
-                .plugin_dir(plugin_id)
-                .ok_or_else(|| anyhow::anyhow!(EsotereelError::PluginNotFound(plugin_id.to_string())))?;
+            let manifest = loader.plugin_manifest(plugin_id).cloned().ok_or_else(|| {
+                anyhow::anyhow!(EsotereelError::PluginNotFound(plugin_id.to_string()))
+            })?;
+            let plugin_dir = loader.plugin_dir(plugin_id).ok_or_else(|| {
+                anyhow::anyhow!(EsotereelError::PluginNotFound(plugin_id.to_string()))
+            })?;
             drop(loader);
             (manifest, plugin_dir)
         };
@@ -134,9 +133,9 @@ impl CommonState {
     ) -> anyhow::Result<R> {
         let script = {
             let loader = self.plugin_loader.read_or_err()?;
-            loader
-                .get_plugin_script(plugin_id)
-                .ok_or_else(|| anyhow::anyhow!(EsotereelError::PluginNotFound(plugin_id.to_string())))?
+            loader.get_plugin_script(plugin_id).ok_or_else(|| {
+                anyhow::anyhow!(EsotereelError::PluginNotFound(plugin_id.to_string()))
+            })?
         };
         let engine = self.script_engine_for::<T>(plugin_id)?;
         script.call::<R>(&engine, fn_name, args)
@@ -145,8 +144,11 @@ impl CommonState {
     /// ディスクから全プラグインを非同期に読み込みます。
     ///
     /// `plugin_loader` の書き込みロックを取得し、`PluginLoader::load_from_disk` を実行します。
-    pub async fn load_plugins(&self) -> anyhow::Result<Vec<PluginLoadedResult>> {
-        let mut loader = self.plugin_loader.write_or_err()?;
+    pub async fn load_plugins(&self) -> Result<Vec<PluginLoadedResult>, EsotereelError> {
+        let mut loader = self
+            .plugin_loader
+            .write_or_err()
+            .map_err(|error| EsotereelError::from_anyhow(&error))?;
         loader.load_from_disk(&self.dir).await
     }
 }

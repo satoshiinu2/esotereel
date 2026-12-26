@@ -215,7 +215,7 @@ impl CommandQueue {
         asset_id: AssetRef,
         kind_id: &str,
     ) -> Result<(), EsotereelError> {
-        let kind_id = NamespacedID::parse(kind_id).typed()?;
+        let kind_id = NamespacedID::parse(kind_id)?;
         self.add_clip_from_asset(
             state,
             timeline_id,

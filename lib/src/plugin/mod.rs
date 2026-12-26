@@ -95,14 +95,14 @@ impl NamespacedID {
     ///
     /// case の規則は `from_static` と同じです（`plugin_id` は kebab-case、
     /// `local_id` は snake_case、大文字不可）。
-    /// 不正な場合は `anyhow::bail!` でエラーを返します。
-    pub fn new(plugin_id: &str, local_id: &str) -> anyhow::Result<Self> {
+    /// 不正な場合は `InvalidInput` エラーを返します。
+    pub fn new(plugin_id: &str, local_id: &str) -> Result<Self, EsotereelError> {
         let full = format!("{plugin_id}:{local_id}");
         if !Self::is_valid_full(&full, plugin_id.len()) {
-            anyhow::bail!(
+            return Err(EsotereelError::InvalidInput(format!(
                 "invalid id: {plugin_id}:{local_id} (plugin_id must be kebab-case, \
                  local_id must be snake_case, lowercase only)"
-            );
+            )));
         }
         Ok(Self {
             full: Cow::Owned(full),
@@ -134,15 +134,17 @@ impl NamespacedID {
     ///
     /// `:` 区切りがなければエラーとなります。各節は `new` と同じ検証を通る
     /// 必要があり、空の節や不正な文字を含む ID はエラーとなります。
-    pub fn parse(full: &str) -> anyhow::Result<Self> {
-        let (plugin_id, local_id) = full
-            .split_once(':')
-            .with_context(|| format!("invalid namespaced id (missing ':'): {full}"))?;
-        Self::new(plugin_id, local_id).with_context(|| format!("invalid namespaced id: {full}"))
+    pub fn parse(full: &str) -> Result<Self, EsotereelError> {
+        let (plugin_id, local_id) = full.split_once(':').ok_or_else(|| {
+            EsotereelError::InvalidInput(format!("invalid namespaced id (missing ':'): {full}"))
+        })?;
+        Self::new(plugin_id, local_id).map_err(|error| {
+            EsotereelError::InvalidInput(format!("invalid namespaced id: {full}: {error}"))
+        })
     }
 
     /// `plugin:local` 形式、またはプラグイン下のローカル ID を解決します。
-    pub fn resolve(value: &str, plugin_id: &str) -> anyhow::Result<Self> {
+    pub fn resolve(value: &str, plugin_id: &str) -> Result<Self, EsotereelError> {
         if value.contains(':') {
             Self::parse(value)
         } else {
@@ -1092,7 +1094,7 @@ struct PluginLoadingResult {
 // 読み込みの結果を渡すための結果
 pub struct PluginLoadedResult {
     pub dir: PathBuf,
-    pub result: anyhow::Result<PluginManifest>,
+    pub result: Result<PluginManifest, EsotereelError>,
 }
 
 /// 全プラグインの読み込み・インデックス構築・アクセスを管理するローダーです。
@@ -1194,7 +1196,7 @@ impl PluginLoader {
     pub async fn load_from_disk(
         &mut self,
         dirs_def: &Directories,
-    ) -> anyhow::Result<Vec<PluginLoadedResult>> {
+    ) -> Result<Vec<PluginLoadedResult>, EsotereelError> {
         // 既に読み込み済みならキャッシュを返す
         // ScriptEnginesはClient/Server両方を持っているので共有OK
         if self.is_loaded {
@@ -1211,7 +1213,8 @@ impl PluginLoader {
         }
 
         log::info!("Starting plugin loading");
-        let plugin_dirs = Self::discover_all_plugin_dirs(dirs_def)?;
+        let plugin_dirs = Self::discover_all_plugin_dirs(dirs_def)
+            .map_err(|error| EsotereelError::from_anyhow(&error))?;
         log::info!("Discovered {} plugin directories", plugin_dirs.len());
         if plugin_dirs.is_empty() {
             log::warn!(
@@ -1271,7 +1274,8 @@ impl PluginLoader {
             .map(|plugin| (plugin.manifest.id.clone(), plugin))
             .collect();
 
-        self.rebuild_indices()?;
+        self.rebuild_indices()
+            .map_err(|error| EsotereelError::from_anyhow(&error))?;
         self.is_loaded = true;
 
         // 呼び出し側が個別の成否も見たい場合のために結果自体も返す

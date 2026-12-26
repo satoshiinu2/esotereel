@@ -21,8 +21,11 @@ use crate::{
 //
 // 各エラーは「何をしようとして失敗したか」を文脈付きで表現し、GUI やネットワーク
 // 層へエラーとして伝播させます。本番コードでは `panic!`/`expect()`/`unwrap()` を避け、
-// ここで定義された `EsotereelError` を返すか `anyhow::Result` で伝播することを原則とします
-// （AGENTS.md 第9条：パニックの使用制限）。
+// 層を越える戻り値（lib → gui-lib、gui-lib → FFI、サーバー →
+// クライアント）は `EsotereelError` で詳細を型のまま運び、層の中で
+// 完結して表示・ログで終わるものは `anyhow::Result` の柔軟さを使います。
+// anyhow → `EsotereelError` の変換は境界でだけ行い、逆向きはしません
+// （CONTRIBUTING.md「Error handling」、AGENTS.md 第9条）。
 
 /// 失敗した操作の種別です。`OperationFailed` の文脈として型のまま運び、
 /// 表示文字列は最後の表示段（`Display`）で生成します。
@@ -536,7 +539,7 @@ impl fmt::Display for EsotereelError {
 }
 
 /// Esotereel の結果型の省略形です。現状は `anyhow::Result` の別名で、
-/// `EsotereelError` への型付けは未実施です。
+/// 層境界の戻り値では使わず `Result<T, EsotereelError>` と書きます。
 pub type EsotereelResult<T> = Result<T>;
 
 /// スパン／スレッド境界で回収されたパニックペイロードを文字列に変換します。

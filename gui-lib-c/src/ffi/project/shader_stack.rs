@@ -36,7 +36,7 @@ impl CNamespacedId {
     }
 
     fn unwrap_ffi(&self) -> Result<NamespacedID, EsotereelError> {
-        NamespacedID::new(self.plugin_id.as_str()?, self.local_id.as_str()?).typed()
+        NamespacedID::new(self.plugin_id.as_str()?, self.local_id.as_str()?)
     }
 }
 

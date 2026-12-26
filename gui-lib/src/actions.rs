@@ -463,7 +463,7 @@ fn resolve_action_overrides(
                     action_id: None,
                     action_id_text: id_text,
                     field: None,
-                    reason: Box::new(EsotereelError::from_anyhow(&error)),
+                    reason: Box::new(error),
                 });
                 continue;
             }
@@ -696,7 +696,7 @@ impl ClientState {
                             "action layout must be an array of action id strings".to_string(),
                         ));
                     };
-                    ids.push(NamespacedID::parse(&text).typed()?);
+                    ids.push(NamespacedID::parse(&text)?);
                 }
                 ids.retain(|id| {
                     let keep = store.registry.get(id).is_some_and(|spec| {
@@ -829,7 +829,7 @@ impl ClientState {
         action_id: &str,
         invocation: ActionInvocation,
     ) -> Result<Vec<GuiHostEffect>, EsotereelError> {
-        let id = NamespacedID::parse(action_id).typed()?;
+        let id = NamespacedID::parse(action_id)?;
         let executor = Arc::new(self.executor());
         let plugin_id = id.plugin_id();
         let (allow_cross_plugin, allow_property_read) = {
@@ -934,8 +934,7 @@ impl ClientState {
         let parsed: Vec<NamespacedID> = ids
             .iter()
             .map(|text| NamespacedID::parse(text))
-            .collect::<Result<_, _>>()
-            .typed()?;
+            .collect::<Result<_, _>>()?;
         {
             let store = self.actions_arc();
             let store = store.read_or_err().typed()?;
@@ -998,7 +997,7 @@ impl ClientState {
         action_id: &str,
         key: &str,
     ) -> Result<(), EsotereelError> {
-        let id = NamespacedID::parse(action_id).typed()?;
+        let id = NamespacedID::parse(action_id)?;
         let normalized = if key.trim().is_empty() {
             String::new()
         } else {
@@ -1047,7 +1046,7 @@ impl ClientState {
         field: &str,
         value: &str,
     ) -> Result<(), EsotereelError> {
-        let id = NamespacedID::parse(action_id).typed()?;
+        let id = NamespacedID::parse(action_id)?;
         let stored = match field {
             "key" => {
                 let normalized = if value.trim().is_empty() {
@@ -1130,7 +1129,7 @@ impl ClientState {
         action_id: &str,
         field: &str,
     ) -> Result<(), EsotereelError> {
-        let id = NamespacedID::parse(action_id).typed()?;
+        let id = NamespacedID::parse(action_id)?;
         let mut layer_map = self.layer_overrides(layer).typed()?;
         if field.is_empty() {
             layer_map.remove(id.full());
