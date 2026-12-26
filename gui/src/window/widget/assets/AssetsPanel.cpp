@@ -633,26 +633,29 @@ void AssetsPanel::navigateTo(const QString &folder) {
     setCurrentFolder(folder);
 }
 
-void AssetsPanel::applyNavEffect(const QString &kind) {
-    if (kind == QStringLiteral("back")) {
+void AssetsPanel::applyNavEffect(HostEffect::AssetNavKind kind) {
+    switch (kind) {
+    case HostEffect::AssetNavKind::Back:
         if (backStack.isEmpty()) {
             return;
         }
         forwardStack.append(currentFolder);
         setCurrentFolder(backStack.takeLast());
-    } else if (kind == QStringLiteral("forward")) {
+        break;
+    case HostEffect::AssetNavKind::Forward:
         if (forwardStack.isEmpty()) {
             return;
         }
         backStack.append(currentFolder);
         setCurrentFolder(forwardStack.takeLast());
-    } else if (kind == QStringLiteral("up")) {
+        break;
+    case HostEffect::AssetNavKind::Up:
         navigateTo(parentFolderOf(currentFolder));
-    } else if (kind == QStringLiteral("toggle_view")) {
+        break;
+    case HostEffect::AssetNavKind::ToggleView:
         onViewToggled(viewStack->currentWidget() != gridScroll);
         refreshNavIcons();
-    } else {
-        qWarning() << "AssetsPanel: unknown navigation effect" << kind;
+        break;
     }
 }
 
@@ -660,10 +663,10 @@ bool AssetsPanel::executeAssetAction(const QString &actionId, ActionInvocation i
     return ActionHost::execute(windowState, this, actionId, invocation,
                                [this](const HostEffect &effect) {
                                    if (effect.kind == HostEffect::Kind::AssetPanelNav) {
-                                       applyNavEffect(effect.id);
+                                       applyNavEffect(effect.navKind);
                                    } else if (effect.kind == HostEffect::Kind::HostCommand &&
                                               windowState.hostCommand) {
-                                       windowState.hostCommand(effect.id);
+                                       windowState.hostCommand(effect.command);
                                    } else if (effect.kind == HostEffect::Kind::OpenPanel &&
                                               windowState.openPanel) {
                                        windowState.openPanel(effect.id);

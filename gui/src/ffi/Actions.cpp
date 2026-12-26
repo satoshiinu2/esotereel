@@ -88,6 +88,46 @@ HostEffect convertEffect(FfiHostEffect ffi) {
         effect.operation = HostEffect::PanelOperation::Toggle;
         break;
     }
+    switch (ffi.command) {
+    case esotereel_gui_helper::FfiHostCommand::OpenProject:
+        effect.command = HostEffect::HostCommand::OpenProject;
+        break;
+    case esotereel_gui_helper::FfiHostCommand::SaveProject:
+        effect.command = HostEffect::HostCommand::SaveProject;
+        break;
+    case esotereel_gui_helper::FfiHostCommand::SaveProjectAs:
+        effect.command = HostEffect::HostCommand::SaveProjectAs;
+        break;
+    case esotereel_gui_helper::FfiHostCommand::AutosaveRecovery:
+        effect.command = HostEffect::HostCommand::AutosaveRecovery;
+        break;
+    case esotereel_gui_helper::FfiHostCommand::OpenSettings:
+        effect.command = HostEffect::HostCommand::OpenSettings;
+        break;
+    case esotereel_gui_helper::FfiHostCommand::ResetWindowLayout:
+        effect.command = HostEffect::HostCommand::ResetWindowLayout;
+        break;
+    case esotereel_gui_helper::FfiHostCommand::NewWindow:
+        effect.command = HostEffect::HostCommand::NewWindow;
+        break;
+    case esotereel_gui_helper::FfiHostCommand::About:
+        effect.command = HostEffect::HostCommand::About;
+        break;
+    }
+    switch (ffi.nav_kind) {
+    case esotereel_gui_helper::FfiAssetNavKind::Back:
+        effect.navKind = HostEffect::AssetNavKind::Back;
+        break;
+    case esotereel_gui_helper::FfiAssetNavKind::Forward:
+        effect.navKind = HostEffect::AssetNavKind::Forward;
+        break;
+    case esotereel_gui_helper::FfiAssetNavKind::Up:
+        effect.navKind = HostEffect::AssetNavKind::Up;
+        break;
+    case esotereel_gui_helper::FfiAssetNavKind::ToggleView:
+        effect.navKind = HostEffect::AssetNavKind::ToggleView;
+        break;
+    }
     effect.value = ffi.value;
     effect.id = takeString(ffi.id);
     effect.timelineId = ffi.timeline_id;

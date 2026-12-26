@@ -345,30 +345,38 @@ void MainWindow::populateMenu(const QString &menuId, QMenu *menu) {
     }
 }
 
-void MainWindow::runHostCommand(const QString &command) {
-    if (command == QStringLiteral("open_project")) {
+void MainWindow::runHostCommand(HostEffect::HostCommand command) {
+    switch (command) {
+    case HostEffect::HostCommand::OpenProject:
         openProject();
-    } else if (command == QStringLiteral("save_project")) {
+        break;
+    case HostEffect::HostCommand::SaveProject:
         saveProject();
-    } else if (command == QStringLiteral("save_project_as")) {
+        break;
+    case HostEffect::HostCommand::SaveProjectAs:
         saveProjectAs();
-    } else if (command == QStringLiteral("autosave_recovery")) {
+        break;
+    case HostEffect::HostCommand::AutosaveRecovery:
         showRecoveryDialog();
-    } else if (command == QStringLiteral("open_settings")) {
+        break;
+    case HostEffect::HostCommand::OpenSettings:
         openSettingsDialog();
-    } else if (command == QStringLiteral("reset_window_layout")) {
+        break;
+    case HostEffect::HostCommand::ResetWindowLayout:
         if (!initialLayoutState.isEmpty()) {
             dockManager->restoreState(initialLayoutState);
         }
-    } else if (command == QStringLiteral("new_window")) {
+        break;
+    case HostEffect::HostCommand::NewWindow: {
         auto *window = new MainWindow(*windowState.state);
         window->setAttribute(Qt::WA_DeleteOnClose);
         window->show();
-    } else if (command == QStringLiteral("about")) {
+        break;
+    }
+    case HostEffect::HostCommand::About:
         QMessageBox::about(this, tr("About Esotereel"),
                            tr("Esotereel\nA collaborative video editor."));
-    } else {
-        qWarning() << "MainWindow: unknown host command:" << command;
+        break;
     }
 }
 
@@ -580,7 +588,7 @@ void MainWindow::saveProjectAs() {
 
 void MainWindow::setupActions() {
     windowState.openPanel = [this](const QString &panelId) { openPanel(panelId); };
-    windowState.hostCommand = [this](const QString &command) { runHostCommand(command); };
+    windowState.hostCommand = [this](HostEffect::HostCommand command) { runHostCommand(command); };
     windowState.panelRequest = [this](const QString &panelId,
                                       HostEffect::PanelOperation operation) {
         applyPanelRequest(panelId, operation);

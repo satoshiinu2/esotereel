@@ -62,12 +62,62 @@ pub enum HostEffect {
     /// 履歴は GUI ローカル状態なので、適用は GUI 側で行います。
     AssetPanelNav(AssetNavKind),
     /// GUI ローカルのホストコマンド（プロジェクトを開く、設定を開く、
-    /// レイアウト リセット、新規ウィンドウ等）。
-    /// コマンド名の解釈は GUI 側で行い、未知の名前は GUI が警告します。
-    /// パネル操作は文字列ではなく [`HostEffect::Panel`] を使います。
-    HostCommand(String),
+    /// レイアウト リセット、新規ウィンドウ等）。型付き enum で運び、
+    /// 未知の名前はスクリプト実行時にエラーになります。
+    /// パネル操作は [`HostEffect::Panel`] を使います。
+    HostCommand(HostCommand),
     /// 組み込みパネルの開く／閉じる／トグル要求（型付き）。
     Panel(PanelRequest),
+}
+
+/// GUI ローカルのホストコマンド種別です。スクリプトからは
+/// `ctx.host_command("open_project")` の名前で指定し、境界で
+/// この enum へ変換されます（未知の名前はエラー）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostCommand {
+    OpenProject,
+    SaveProject,
+    SaveProjectAs,
+    AutosaveRecovery,
+    OpenSettings,
+    ResetWindowLayout,
+    NewWindow,
+    About,
+}
+
+impl HostCommand {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            HostCommand::OpenProject => "open_project",
+            HostCommand::SaveProject => "save_project",
+            HostCommand::SaveProjectAs => "save_project_as",
+            HostCommand::AutosaveRecovery => "autosave_recovery",
+            HostCommand::OpenSettings => "open_settings",
+            HostCommand::ResetWindowLayout => "reset_window_layout",
+            HostCommand::NewWindow => "new_window",
+            HostCommand::About => "about",
+        }
+    }
+}
+
+impl std::str::FromStr for HostCommand {
+    type Err = EsotereelError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text {
+            "open_project" => Ok(HostCommand::OpenProject),
+            "save_project" => Ok(HostCommand::SaveProject),
+            "save_project_as" => Ok(HostCommand::SaveProjectAs),
+            "autosave_recovery" => Ok(HostCommand::AutosaveRecovery),
+            "open_settings" => Ok(HostCommand::OpenSettings),
+            "reset_window_layout" => Ok(HostCommand::ResetWindowLayout),
+            "new_window" => Ok(HostCommand::NewWindow),
+            "about" => Ok(HostCommand::About),
+            other => Err(EsotereelError::InvalidInput(format!(
+                "unknown host command `{other}`"
+            ))),
+        }
+    }
 }
 
 /// アセットパネルの表示移動の種別です。
@@ -576,12 +626,10 @@ pub(super) fn register_action_api(engine: &mut rhai::Engine) {
     engine.register_fn(
         "host_command",
         |ctx: &mut PluginActionContext, command: &str| {
-            if command.trim().is_empty() {
-                return Err(Box::<rhai::EvalAltResult>::from(
-                    "host command must not be empty",
-                ));
-            }
-            ctx.push_effect(HostEffect::HostCommand(command.to_string()))
+            let command = command.parse::<HostCommand>().map_err(|error| {
+                Box::<rhai::EvalAltResult>::from(format!("{error}"))
+            })?;
+            ctx.push_effect(HostEffect::HostCommand(command))
         },
     );
     engine.register_fn(

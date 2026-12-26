@@ -48,7 +48,7 @@ struct WindowGState {
     // open_panel アクションの表示先（MainWindow が設定します）。
     std::function<void(const QString &)> openPanel;
     // ctx.host_command の適用先（MainWindow が設定します）。
-    std::function<void(const QString &)> hostCommand;
+    std::function<void(HostEffect::HostCommand)> hostCommand;
     // 型付きパネル操作要求の適用先（MainWindow が設定します）。
     std::function<void(const QString &, HostEffect::PanelOperation)> panelRequest;
 };
@@ -96,7 +96,7 @@ class MainWindow : public QMainWindow {
     void setupMenus();
     void rebuildMenus();
     void populateMenu(const QString &menuId, QMenu *menu);
-    void runHostCommand(const QString &command);
+    void runHostCommand(HostEffect::HostCommand command);
     void applyPanelRequest(const QString &panelId, HostEffect::PanelOperation operation);
   public:
     // パネルレジストリ変更通知（メインスレッドへキューしてメニューを作り直す）。

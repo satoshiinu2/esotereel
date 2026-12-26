@@ -66,9 +66,24 @@ struct HostEffect {
         Panel
     };
     enum class PanelOperation { Open, Close, Toggle };
+    // HostCommand 効果のコマンド種別。
+    enum class HostCommand {
+        OpenProject,
+        SaveProject,
+        SaveProjectAs,
+        AutosaveRecovery,
+        OpenSettings,
+        ResetWindowLayout,
+        NewWindow,
+        About
+    };
+    // AssetPanelNav 効果の移動種別。
+    enum class AssetNavKind { Back, Forward, Up, ToggleView };
     Kind kind;
     // Panel 効果の操作種別（id がパネル ID）。
     PanelOperation operation = PanelOperation::Toggle;
+    HostCommand command = HostCommand::OpenProject;
+    AssetNavKind navKind = AssetNavKind::Back;
     double value = 0.0;
     QString id;
     // AddClipFromFile の追加先（それ以外では未使用）。

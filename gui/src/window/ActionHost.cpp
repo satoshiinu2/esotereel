@@ -119,7 +119,7 @@ void ActionHost::applyTimelineEffect(WindowGState &windowState, TimelineCanvasWi
             break;
         case HostEffect::Kind::AssetPanelNav:
             // アセットパネル側の効果。タイムライン経由では適用先が無い。
-            qWarning() << "ActionHost: asset panel navigation from timeline:" << effect.id;
+            qWarning() << "ActionHost: asset panel navigation from timeline";
             break;
         case HostEffect::Kind::Panel:
             if (windowState.panelRequest) {
@@ -130,9 +130,9 @@ void ActionHost::applyTimelineEffect(WindowGState &windowState, TimelineCanvasWi
             break;
         case HostEffect::Kind::HostCommand:
             if (windowState.hostCommand) {
-                windowState.hostCommand(effect.id);
+                windowState.hostCommand(effect.command);
             } else {
-                qWarning() << "ActionHost: no host command handler for" << effect.id;
+                qWarning() << "ActionHost: no host command handler";
             }
             break;
         }

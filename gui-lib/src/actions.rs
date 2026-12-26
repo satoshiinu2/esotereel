@@ -23,7 +23,10 @@ use esotereel_lib::{
         property::value::FieldValue,
         script::{
             Dynamic, EvalAltResult,
-            action::{ActionInvocation, ActionInvoker, HostEffect, PluginActionContext},
+            action::{
+                ActionInvocation, ActionInvoker, HostEffect,
+                PluginActionContext,
+            },
         },
         settings::{Layer, declared},
     },
@@ -39,6 +42,8 @@ pub use esotereel_lib::plugin::action::{
     ActionSpec as ActionSpecExport, PanelSpec as PanelSpecExport,
 };
 pub use esotereel_lib::plugin::script::action::ActionInvocation as ActionInvocationExport;
+/// C ABI 側が変換に使う型の再エクスポートです。
+pub use esotereel_lib::plugin::script::action::{AssetNavKind, HostCommand};
 
 fn parse_placement(text: &str) -> anyhow::Result<ActionPlacement> {
     ActionPlacement::from_str(text).map_err(|_| {
@@ -110,18 +115,18 @@ pub struct ActionDiagnostic {
 pub enum GuiHostEffect {
     ZoomBy(f64),
     TogglePlayback,
-    OpenPanel(String),
+    OpenPanel(NamespacedID),
     AddClipFromFile {
         timeline_id: TimelineId,
         layer_id: u64,
         position: i64,
     },
-    /// アセットパネルの表示移動（"back" / "forward" / "up" / "toggle_view"）。
-    AssetPanelNav(String),
-    HostCommand(String),
+    /// アセットパネルの表示移動。
+    AssetPanelNav(AssetNavKind),
+    HostCommand(HostCommand),
     /// 組み込みパネルの開く／閉じる／トグル要求（型付き）。
     Panel {
-        panel_id: String,
+        panel_id: NamespacedID,
         operation: esotereel_lib::panel::PanelOperation,
     },
 }
@@ -875,7 +880,7 @@ impl ClientState {
                 HostEffect::ZoomBy(factor) => gui_effects.push(GuiHostEffect::ZoomBy(factor)),
                 HostEffect::TogglePlayback => gui_effects.push(GuiHostEffect::TogglePlayback),
                 HostEffect::OpenPanel(panel) => {
-                    gui_effects.push(GuiHostEffect::OpenPanel(panel.full().to_string()))
+                    gui_effects.push(GuiHostEffect::OpenPanel(panel))
                 }
                 HostEffect::AddClipFromFile { layer_id, position } => {
                     gui_effects.push(GuiHostEffect::AddClipFromFile {
@@ -885,14 +890,14 @@ impl ClientState {
                     });
                 }
                 HostEffect::AssetPanelNav(kind) => {
-                    gui_effects.push(GuiHostEffect::AssetPanelNav(kind.as_str().to_string()));
+                    gui_effects.push(GuiHostEffect::AssetPanelNav(kind));
                 }
                 HostEffect::HostCommand(command) => {
                     gui_effects.push(GuiHostEffect::HostCommand(command));
                 }
                 HostEffect::Panel(request) => {
                     gui_effects.push(GuiHostEffect::Panel {
-                        panel_id: request.panel.full().to_string(),
+                        panel_id: request.panel,
                         operation: request.operation,
                     });
                 }

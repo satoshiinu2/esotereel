@@ -84,7 +84,7 @@ class AssetsPanel : public QWidget {
     void setCurrentFolder(const QString &folder);
     // フォルダ移動（履歴に積む）。戻る・進む・上へは applyNavEffect。
     void navigateTo(const QString &folder);
-    void applyNavEffect(const QString &kind);
+    void applyNavEffect(HostEffect::AssetNavKind kind);
     // actions レジストリ経由でアセット操作を実行する。
     bool executeAssetAction(const QString &actionId, ActionInvocation invocation);
     // 改名・移動・削除のあと、開いているフォルダ表示を追随させる。
