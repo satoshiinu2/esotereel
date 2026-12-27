@@ -649,19 +649,20 @@ fn normalize_key_name(part: &str) -> Option<String> {
     Some(name.to_string())
 }
 
-/// トップレベルメニュー（固定、std が定義します）。
-pub const TOP_LEVEL_MENUS: [&str; 5] = ["file", "edit", "view", "window", "help"];
-
 /// メニューバー階層の1メニューです。id はスラッシュパス
 /// （`file` / `file/export`）で、プラグイン横断で共有される
-/// 名前空間です。トップレベルは std だけが定義でき、プラグインが
-/// 作るサブメニューは `file/<plugin-id>/...` の形で自分のプラグイン
-/// id を含めます（std は任意のサブメニューを作れます）。
+/// 名前空間です。トップレベルもサブメニューも同じノードで、
+/// トップレベルはルート直下の子です。std とプラグインの定義に
+/// 区別はなく、同じ id が衝突したら後から登録された方を無効化します。
 #[derive(Debug, Clone)]
 pub struct MenuSpec {
     pub id: String,
     pub label: String,
     pub plugin_id: String,
+    /// 同じ親を持つメニュー同士の並び順です。省略時 0 で、
+    /// `asset_candidate` の weight と同じく大きい方が先に並びます。
+    /// 同値の場合は定義順です。
+    pub weight: i64,
 }
 
 impl MenuSpec {
@@ -681,6 +682,8 @@ impl MenuSpec {
         struct MenuRaw {
             id: String,
             label: String,
+            #[serde(default)]
+            weight: i64,
         }
         let parsed: MenusFile = toml::from_str(text)
             .map_err(|e| anyhow::anyhow!("failed to parse menus TOML in {plugin_id}: {e}"))?;
@@ -688,7 +691,7 @@ impl MenuSpec {
         for raw in parsed.menus {
             let id_text = raw.id.clone();
             let label = raw.label.clone();
-            match Self::validate(raw.id, raw.label, plugin_id) {
+            match Self::validate(raw.id, raw.label, raw.weight, plugin_id) {
                 Ok(spec) => {
                     if out.menus.iter().any(|menu| menu.id == spec.id) {
                         out.errors.push(RegistryError::with_identity(
@@ -710,27 +713,16 @@ impl MenuSpec {
         Ok(out)
     }
 
-    fn validate(id: String, label: String, plugin_id: &str) -> anyhow::Result<Self> {
+    fn validate(id: String, label: String, weight: i64, plugin_id: &str) -> anyhow::Result<Self> {
         let id = normalize_menu_id(&id).map_err(|e| anyhow::anyhow!("menu disabled: {e}"))?;
         if label.trim().is_empty() {
             anyhow::bail!("menu `{id}` disabled: label must not be empty");
-        }
-        let segments: Vec<&str> = id.split('/').collect();
-        if segments.len() == 1 && plugin_id != "std" {
-            anyhow::bail!(
-                "menu `{id}` disabled: top-level menus are fixed and defined by std;                  add a submenu under an existing menu instead"
-            );
-        }
-        if segments.len() >= 2 && plugin_id != "std" && segments[1] != plugin_id {
-            anyhow::bail!(
-                "menu `{id}` disabled: plugin submenus must include the plugin id                  as the second segment (`{}/{plugin_id}/...`)",
-                segments[0]
-            );
         }
         Ok(Self {
             id,
             label,
             plugin_id: plugin_id.to_string(),
+            weight,
         })
     }
 }
@@ -788,8 +780,7 @@ impl ActionRegistry {
             // 親メニューが無ければそのメニューだけ無効化します
             // （全プラグイン読み込み後にここで解決します）。
             if let Some(parent) = menu.parent_id() {
-                let parent_known = registry.menus.iter().any(|m| m.id == parent)
-                    || TOP_LEVEL_MENUS.contains(&parent);
+                let parent_known = registry.menus.iter().any(|m| m.id == parent);
                 if !parent_known {
                     registry.errors.push(RegistryError::with_identity(
                         menu.id.clone(),
@@ -804,6 +795,13 @@ impl ActionRegistry {
             }
             registry.menus.push(menu);
         }
+        // 表示順は親ごとにまとめ、weight の大きい順にします。
+        // 安定ソートなので、同値の場合は定義順を保ちます。
+        registry.menus.sort_by(|a, b| {
+            a.parent_id()
+                .cmp(&b.parent_id())
+                .then_with(|| b.weight.cmp(&a.weight))
+        });
         for spec in plugin_actions {
             // 存在しないメニューを指すアクションは無効化します。
             if let Some(rule) = spec.placements.iter().find(|rule| {

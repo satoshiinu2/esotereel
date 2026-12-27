@@ -510,24 +510,24 @@ placements = ["timeline_toolbar"]
 
 #[test]
 fn menu_hierarchy_rules_and_unknown_menu_disables_action() {
-    // トップレベルは std のみ。プラグインのサブメニューは
-    // file/<plugin-id>/... 形式でなければならない。
+    // トップレベルもサブメニューも同じノードで、std とプラグインの
+    // 定義に区別はない。並びは weight の大きい順、同値は定義順。
     let std_menus = MenuSpec::parse_toml(
-        "[[menus]]\nid = \"file\"\nlabel = \"File\"\n[[menus]]\nid = \"file/export\"\nlabel = \"Export\"\n",
+        "[[menus]]\nid = \"file\"\nlabel = \"File\"\nweight = 500\n[[menus]]\nid = \"file/export\"\nlabel = \"Export\"\n",
         "std",
     )
     .unwrap();
     assert_eq!(std_menus.menus.len(), 2, "{:?}", std_menus.errors);
 
     let plugin_menus = MenuSpec::parse_toml(
-        "[[menus]]\nid = \"tools\"\nlabel = \"Tools\"\n\
-         [[menus]]\nid = \"file/other\"\nlabel = \"Other\"\n\
-         [[menus]]\nid = \"file/my-plugin/tools\"\nlabel = \"Tools\"\n",
+        "[[menus]]\nid = \"tools\"\nlabel = \"Tools\"\nweight = 600\n\
+         [[menus]]\nid = \"file/other\"\nlabel = \"Other\"\nweight = 10\n\
+         [[menus]]\nid = \"file\"\nlabel = \"Duplicate File\"\n",
         "my-plugin",
     )
     .unwrap();
-    assert_eq!(plugin_menus.menus.len(), 1, "{:?}", plugin_menus.errors);
-    assert_eq!(plugin_menus.errors.len(), 2, "{:?}", plugin_menus.errors);
+    assert_eq!(plugin_menus.menus.len(), 3, "{:?}", plugin_menus.errors);
+    assert!(plugin_menus.errors.is_empty(), "{:?}", plugin_menus.errors);
 
     // 存在しないメニューを指すアクションは無効化される。
     let text = r#"
@@ -551,17 +551,42 @@ placements = [{ where = "menu" }]
 "#;
     let parsed = ActionSpec::parse_toml(text, "std", None, None).unwrap();
     assert_eq!(parsed.actions.len(), 2, "{:?}", parsed.errors);
+    let mut all_menus = std_menus.menus;
+    all_menus.extend(plugin_menus.menus);
     let registry = ActionRegistry::from_plugin_actions_and_menus(
         parsed.actions,
         Vec::new(),
-        std_menus.menus,
+        all_menus,
         Vec::new(),
     );
     assert_eq!(registry.actions().len(), 1, "{:?}", registry.errors);
-    // 未知メニューで無効化されたアクションも id / label が残る。
-    assert_eq!(registry.errors.len(), 1, "{:?}", registry.errors);
-    assert_eq!(registry.errors[0].id, "std:lost");
-    assert_eq!(registry.errors[0].label, "Lost");
+    // プラグインのトップレベルが weight 順で先頭に来て、std の
+    // file と衝突した後発定義だけが無効化される。
+    let top_level: Vec<&str> = registry
+        .menus()
+        .iter()
+        .filter(|menu| menu.parent_id().is_none())
+        .map(|menu| menu.id.as_str())
+        .collect();
+    assert_eq!(top_level, ["tools", "file"]);
+    let file_children: Vec<&str> = registry
+        .menus()
+        .iter()
+        .filter(|menu| menu.parent_id() == Some("file"))
+        .map(|menu| menu.id.as_str())
+        .collect();
+    assert_eq!(file_children, ["file/other", "file/export"]);
+    // 未知メニューで無効化されたアクションと衝突したメニューは
+    // id / label が残る。
+    assert_eq!(registry.errors.len(), 2, "{:?}", registry.errors);
+    assert!(registry
+        .errors
+        .iter()
+        .any(|error| error.id == "file" && error.label == "Duplicate File"));
+    assert!(registry
+        .errors
+        .iter()
+        .any(|error| error.id == "std:lost" && error.label == "Lost"));
     assert_eq!(registry.actions()[0].id.local_id(), "export");
     assert_eq!(
         registry.actions()[0].placements[0].menu.as_deref(),
