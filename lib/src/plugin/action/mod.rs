@@ -1,13 +1,8 @@
-//! アクション（旧ツールバーボタン）の統一レジストリです。
+//! アクションの統一レジストリ
 //!
-//! 1 action = id / label / tooltip / icon / entry（エントリ関数名の素の
-//! 文字列）/ script / placements / action_type / 既定キーです。定義は
-//! `actions/` 配下の TOML にグループ単位で置き、スクリプトも同じ
-//! グループの `.rhai` に関数としてまとめます。実行は
-//! クライアントだけで行い、サーバー実行経路はありません。
-//!
-//! 解析エラーはプラグイン全体を落とさず、その action だけを無効化して
-//! エラー一覧に残します（呼び出し側がログ等で通知します）。
+//! 定義は `actions/` 配下 TOML（グループ単位、スクリプトも同グループ `.rhai`）。
+//! 実行はクライアントのみ。解析エラーはその action だけ無効化しエラー一覧へ
+//! （プラグイン全体は落とさない）
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -75,19 +70,12 @@ impl ActionPlacement {
     }
 }
 
-/// placements の `when` 条件式で使う対象タグです。
+/// placements の `when` 条件式の対象タグ。素の文字列、語彙は開いている
 ///
-/// タグは素の文字列で、語彙は開いています。GUI がメニュー構築時に
-/// 対象のタグ集合（文字列集合）を作って渡し、条件が偽のアクションは
-/// その placement では表示されません。プラグインは自由に新しいタグを
-/// 書けますが、GUI がそのタグを事実として渡さない限り条件は真に
-/// なりません。未知タグの警告やエラーはありません（タイプミスは
-/// 静かに残ります）。
-///
-/// GUI が現在渡すタグは `clip`（タイムライン上のクリップ）/ `layer`
-/// （レイヤー行）/ `folder`（タイムラインのフォルダー行・アセット
-/// フォルダー）/ `asset`（アセットパネルのアセット）/ `empty`
-/// （特定の対象が無い空き領域）です。
+/// GUI が対象タグ集合を渡し、条件が偽の placement では非表示。GUI が渡さない
+/// タグは真にならない。未知タグの警告なし（タイプミスは静かに残る）。
+/// 現在 GUI が渡すタグ: `clip` / `layer` / `folder`（レイヤー・アセット両方）/
+/// `asset` / `empty`（対象なし）
 pub type PlacementTag = String;
 
 impl ParseableAtom for PlacementTag {
@@ -369,14 +357,10 @@ pub fn normalize_category(text: &str) -> anyhow::Result<String> {
     Ok(segments.join("/"))
 }
 
-// アクション引数の語彙はここでは固定しません。出す側（GUI、将来は
-// プラグイン）が gui-lib の語彙レジストリへ申告し、未知の引数名は
-// 読み込みエラーにせず診断で「出す側に無い」と表示します
-// （`crate::vocab`）。
-/// 無効化された action / panel / menu の理由です。診断表示で対象を
-/// 特定できるよう、元の id（不正な場合は書かれた文字列そのまま）と
-/// label を保持します。対象が特定できないファイル単位のエラーでは
-/// id / label は空です。
+// 引数語彙はここで固定しない。出す側が gui-lib レジストリへ申告し、未知の
+// 引数名は読み込みエラーにせず診断表示（`crate::vocab`）
+/// 無効化された action / panel / menu の理由。診断用に元の id（不正なら
+/// 書かれた文字列そのまま）と label を保持。ファイル単位エラーでは空
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegistryError {
     pub id: String,
@@ -552,11 +536,9 @@ impl ActionSpec {
     }
 }
 
-/// キー割り当て表記を正規化します（例: `ctrl+shift+z` → `Ctrl+Shift+Z`）。
-///
-/// 修飾キーは Ctrl / Alt / Shift / Meta のみ、通常キーは1つだけです。
-/// 空文字列は「割り当てなし」として呼び出し側で扱うため、ここでは
-/// エラーにします。
+/// キー表記正規化（`ctrl+shift+z` → `Ctrl+Shift+Z`）。修飾は
+/// Ctrl / Alt / Shift / Meta のみ、通常キー1つ。空文字列はエラー
+/// （「割り当てなし」は呼び出し側扱い）
 pub fn normalize_key_binding(text: &str) -> anyhow::Result<String> {
     let mut ctrl = false;
     let mut alt = false;
@@ -649,11 +631,9 @@ fn normalize_key_name(part: &str) -> Option<String> {
     Some(name.to_string())
 }
 
-/// メニューバー階層の1メニューです。id はスラッシュパス
-/// （`file` / `file/export`）で、プラグイン横断で共有される
-/// 名前空間です。トップレベルもサブメニューも同じノードで、
-/// トップレベルはルート直下の子です。std とプラグインの定義に
-/// 区別はなく、同じ id が衝突したら後から登録された方を無効化します。
+/// メニューバー階層の1メニュー。id はスラッシュパス（`file/export`）で
+/// プラグイン横断共有。トップ／サブとも同じノード。std とプラグインに
+/// 区別なし、id 衝突は後登録側を無効化
 #[derive(Debug, Clone)]
 pub struct MenuSpec {
     pub id: String,
@@ -883,11 +863,8 @@ impl ActionRegistry {
             .collect()
     }
 
-    /// 既定キー＋ユーザー上書きから、キー → action id の表を解決します。
-    ///
-    /// 上書き値が空文字列なら割り当て解除です。未知の action id、
-    /// 不正なキー表記、同じキーへの複数割り当てはエラーにします
-    /// （黙って上書きしません）。
+    /// 既定キー＋上書きからキー → action 表を解決。空文字列上書きは解除。
+    /// 未知 id・不正表記・同一キー複数割り当てはエラー（黙って上書きしない）
     pub fn resolve_keybindings(
         &self,
         overrides: &BTreeMap<String, String>,

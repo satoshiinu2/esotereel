@@ -1,7 +1,4 @@
-/// ユーティリティモジュールです。
-///
-/// パディング構造体、カラー型、ロガー、順序マップ、rkyv 用カスタムシリアライザ、
-/// スロットマップなど、共通して利用される補助型を定義します。
+//! 共通ユーティリティ（カラー・ロガー・順序マップ・スロットマップ等）
 pub mod color;
 pub mod hash;
 pub mod logger;
@@ -11,10 +8,8 @@ pub mod rhai_type;
 pub mod rkyv_with;
 pub mod slot_map;
 
-/// `bytemuck` 互換のパディング型です。
-///
-/// `#[repr(C)]` 構造体でパディングバイトをゼロ埋めし、`bytemuck::Pod` / `Zeroable` を
-/// 実装することで GPU バッファへの安全な書き込みを可能にします。
+/// `bytemuck` 互換パディング。ゼロ埋め＋`Pod` / `Zeroable` で
+/// GPU バッファへ安全に書き込み可
 #[repr(C)]
 #[derive(Copy, Clone)]
 pub struct Padding<const T: usize> {

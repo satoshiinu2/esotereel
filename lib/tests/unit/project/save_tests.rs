@@ -15,11 +15,8 @@ fn test_dir() -> PathBuf {
     dir
 }
 
-/// 現行モデル（std:media / std:transform のコンポーネント分割、shader_stack、
-/// External / Managed / Missing のアセット）を持つサンプルプロジェクトを構築します。
-///
-/// クリップはチャンクをまたぐ配置にし、開始位置が属するチャンクへの
-/// 所有規則（チャンク 0: 0〜29_999、チャンク 1: 30_000〜）も検証できるようにします。
+/// 現行モデルのサンプルプロジェクト。クリップはチャンク跨ぎ配置で
+/// 所有規則（チャンク0: 0〜29_999、チャンク1: 30_000〜）も検証可
 fn sample_project() -> (Project, crate::project::ids::TimelineId) {
     let mut project = Project::new();
     let timeline_id = project.insert_timeline(30.0, Resolution::new(1920, 1080));
@@ -201,11 +198,8 @@ fn assert_no_tmp_files(dir: &Path) {
     }
 }
 
-/// save → load → save のラウンドトリップでプロジェクト内容が等価になること。
-///
-/// 本機能の中核の観測可能な契約です。`Project` に `PartialEq` がないため、
-/// 最も強い比較として読み込み直後に再保存したフォルダ全体を
-/// パース済み JSON 値同士で比べます（キー順の違いは吸収されます）。
+/// save → load → save で等価になること（中核の契約）。`PartialEq` がない
+/// ため再保存フォルダ全体をパース済み JSON 同士で比較（キー順は吸収）
 #[test]
 fn save_load_round_trip_preserves_project() {
     let dir = test_dir();
@@ -388,10 +382,8 @@ fn load_reports_version_status_for_newer_files() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
-/// メディア source が `AssetRef` 型の値でも save/load で保持されること。
-///
-/// チャンク JSON では `{"AssetRef": "<UUID>"}` と、文字列値とはタグで
-/// 区別される表現になることも併せて確認します（形式 0.1.0 の契約）。
+/// `AssetRef` 型 source が save/load で保持されること。チャンク JSON では
+/// タグ付き表現になることも確認（形式 0.1.0 の契約）
 #[test]
 fn save_load_round_trip_preserves_asset_ref_values() {
     let dir = test_dir();
@@ -731,11 +723,9 @@ fn save_skips_clean_loaded_chunks_with_existing_files() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
-/// 引き継ぐチャンク（アンロード中）に削除済みレイヤーのクリップが
-/// 混ざっていても、保存が成功し、開き直しても削除したクリップが
-/// 戻らないこと。チャンクファイル自体は書き直さず、マニフェストの
-/// `deleted_clips` に記録して読み込み側でスキップさせる。再読み込み
-/// 後の保存ではファイルが書き直されて実体も掃除されること。
+/// 引継ぎチャンクに削除済みレイヤーのクリップが混ざっても保存成功し、
+/// 開き直しても戻らないこと。ファイルは書き直さず `deleted_clips` で
+/// スキップ、再読み込み後の保存で実体も掃除されること
 #[test]
 fn save_records_deleted_clips_in_manifest_for_preserved_chunks() {
     let dir = test_dir();
@@ -958,13 +948,11 @@ fn save_rewrites_dirty_loaded_chunks() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
-/// 遅延読み込みでは配置だけが常駐し、実体は触れたチャンクだけ
-/// 読み込まれること。無編集の初回保存ではチャンクファイルが
-/// 書き直されないこと（clean で始まる）。
+/// 配置だけ常駐し実体は触れたチャンクのみ読み込み。無編集の初回保存で
+/// チャンクファイル書き直しなし（clean 開始）
 ///
-/// 書き直しの有無は、チャンクファイルをコンパクト表記に書き換え、
-/// マニフェストの `file_size` も合わせておくことで見えるようにします
-/// （書き直されれば pretty 表記に戻ります）。
+/// 判定法: ファイルをコンパクト表記化＋`file_size` 合わせ（書き直されれば
+/// pretty に戻る）
 #[test]
 fn lazy_load_defers_bodies_and_clean_save_preserves_chunk_files() {
     use crate::project::chunk::ChunkState;

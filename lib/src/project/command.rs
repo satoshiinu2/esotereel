@@ -12,10 +12,7 @@ use crate::{
     },
 };
 
-/// クリップ移動のコンテキストです。
-///
-/// `base_position`/`base_duration` はクライアントが認識している現在の値で、
-/// ステールネス（古い状態に基づく操作）検出に使用されます。
+/// 移動コンテキスト。`base_*` は現在値でステールネス検出用
 #[derive(Archive, Deserialize, Serialize, Debug, Clone)]
 #[archive_attr(derive(CheckBytes))]
 pub struct ClipMoveCtx {
@@ -72,11 +69,8 @@ pub struct ClipResizeHistoryCtx {
     pub duration_delta: TimelineTick,
 }
 
-/// クリップ分割のコンテキストです。
-///
-/// `split_position` は分割位置（絶対ティック）で、クリップの内側
-/// （開始位置より後、終了位置より前）でなければなりません。
-/// `base_position`/`base_duration` はステールネス検出用です。
+/// 分割コンテキスト。`split_position`（絶対 tick）はクリップ内側必須。
+/// `base_position` / `base_duration` はステールネス検出用
 #[derive(Archive, Deserialize, Serialize, Debug, Clone)]
 #[archive_attr(derive(CheckBytes))]
 pub struct ClipSplitCtx {
@@ -88,13 +82,9 @@ pub struct ClipSplitCtx {
     pub split_position: TimelineTick,
 }
 
-/// クリップ分割の履歴コンテキストです。Undo/Redo で使用します。
-///
-/// 左半分は元の `clip_id` のまま長さだけが縮み、右半分は新しい
-/// `right_clip_id` で同じレイヤー・同じ種別として追加されます。
-/// `right_properties` は実行時に確定します（移動通知で追随した
-/// `source_offset` 等を含む最終値）。Redo ではこの値をそのまま
-/// 再利用し、追随を二重に適用しません。
+/// 分割の履歴コンテキスト。左は元 ID のまま縮小、右は新 ID で同レイヤー・
+/// 同種別追加。`right_properties` は実行時確定値（追随済み）で、Redo は
+/// そのまま再利用（追随の二重適用防止）
 #[derive(Archive, Deserialize, Serialize, Debug, Clone)]
 #[archive_attr(derive(CheckBytes))]
 pub struct ClipSplitHistoryCtx {
@@ -143,11 +133,8 @@ impl ClipSplitHistoryCtx {
     }
 }
 
-/// タイムライン操作のコマンドリクエストです。
-///
-/// クライアントからサーバーへ送られ、`Request::Command` でバッチ処理されます。
-/// 各バリアントは「どのような編集を行うか」を表現し、サーバー側で
-/// 重複チェックやステールネス検出を行った上で適用します。
+/// タイムライン操作コマンド。`Request::Command` でバッチ送信され、
+/// サーバー側で重複チェック・ステールネス検出の上で適用
 #[derive(Archive, Deserialize, Serialize, Debug, Clone)]
 #[archive_attr(derive(CheckBytes))]
 pub enum CommandRequest {

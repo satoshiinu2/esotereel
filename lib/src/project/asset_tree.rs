@@ -1,14 +1,9 @@
-//! アセットフォルダの実ディレクトリ表現です。
+//! アセットフォルダの実ディレクトリ表現
 //!
-//! プロジェクトフォルダ直下 `assets/` 以下が、ファイルマネージャーで
-//! 見える整理の正です。管理下の実体は普通のファイルとして、外部素材は
-//! 小さな参照ファイル（`名前.mp4.esoref`、中身は TOML）として置きます。
-//! フォルダは入れ子の実ディレクトリで、空フォルダもそのまま残ります。
-//!
-//! 実ディレクトリはサーバー機にのみ存在します。他クライアントは
-//! プロトコル経由でツリー（フォルダ所属・配置・座標）を見ます。
-//! ファイルマネージャー側の変更の取り込みは、プロジェクトを開いた
-//! ときと明示的な再スキャン時だけです（実行中の監視はしません）。
+//! `assets/` 以下が整理の正。実体は普通のファイル、外部素材は参照ファイル
+//! （`名前.mp4.esoref`、中身 TOML）、空フォルダも残す。実ディレクトリは
+//! サーバー機のみ（他クライアントはプロトコル経由）。ファイルマネージャー側
+//! 変更の取り込みは開いたときと明示再スキャン時のみ（常時監視なし）
 
 use crate::util::{hash::hash_file_blake3, result::EsotereelError};
 use std::collections::{HashMap, HashSet};
@@ -74,10 +69,8 @@ pub fn is_junk_file_name(file_name: &str) -> bool {
     ) || file_name.starts_with("._")
 }
 
-/// 外部素材の参照ファイル（`.esoref`）の中身です。TOML で書きます。
-///
-/// UUID の文字列化はこのファイル形式の中だけです。プロトコルと FFI
-/// では `AssetRef` のまま受け渡します。
+/// `.esoref` 中身（TOML）。UUID 文字列化はこの形式内のみ、
+/// プロトコル・FFI では `AssetRef` のまま
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AssetReferenceFile {
     pub id: AssetRef,
@@ -363,12 +356,9 @@ pub fn move_asset_folder(
     relocate_asset_folder(project_dir, registry, &folder, &new_folder)
 }
 
-/// アセットフォルダを中身ごと削除します。
-///
-/// 配下アセットの実配置（実体・参照ファイル）と実ディレクトリを
-/// 消します。外部素材の参照先そのものは消しません。クリップが
-/// 参照しているアセットが配下にあれば、黙って消さず失敗します
-/// （単体 Remove と同じ作法）。取り除いたエントリを返します。
+/// フォルダを中身ごと削除。外部素材の参照先自体は消さない。
+/// クリップ参照中アセットが配下にあれば失敗（黙って消さない）。
+/// 取り除いたエントリを返す
 pub fn delete_asset_folder(
     project_dir: &Path,
     registry: &mut AssetRegistry,
@@ -580,14 +570,7 @@ pub fn copy_asset_tree(from_project: &Path, to_project: &Path) -> anyhow::Result
     Ok(notices)
 }
 
-/// 実配置を持たないエントリを `assets/` へ実体化します。
-///
-/// 旧形式（Managed がサーバーの data_dir 配下、External がレジストリ
-/// のみの参照）から開いたときの移行です。素材は失わせません:
-/// Managed の実体はコピーし（元の場所のファイルは消しません）、
-/// External は参照ファイルを作ります。実体が見つからない Managed は
-/// 通知してそのまま残します。
-/// ツリー相対パスがテンプレート付属素材ディレクトリ配下かどうかです。
+/// ツリー相対パスがテンプレート付属素材ディレクトリ配下か
 fn tree_path_in_template_assets(tree_path: &str) -> bool {
     tree_path
         .split('/')
@@ -610,6 +593,10 @@ fn template_folder_of_tree_path(tree_path: &str) -> String {
     folder
 }
 
+/// 実配置を持たないエントリを `assets/` へ実体化（旧形式からの移行）
+///
+/// Managed 実体はコピー（元は消さない）、External は参照ファイル作成。
+/// 実体が見つからない Managed は通知してそのまま残す（素材を失わせない）
 pub fn materialize_asset_tree(
     project_dir: &Path,
     registry: &mut AssetRegistry,
@@ -747,17 +734,13 @@ pub fn materialize_asset_tree(
     Ok(AssetTreeReport { notices, changed })
 }
 
-/// `assets/` を走査し、実体・参照ファイル・未知ファイル・空フォルダを
-/// レジストリへ取り込みます。
+/// `assets/` 走査、実体・参照・未知ファイル・空フォルダをレジストリへ
 ///
-/// - 実体ファイルの同一性はパスです。リネーム／移動は「消えた＋
-///   新しい素材」として扱い、size＋BLAKE3 の完全一致で証明できた
-///   場合だけ欠落エントリへ付け替えます（それ以外は手動 Relink）。
-/// - 参照ファイルの UUID が重複していたら（コピーされた場合）、
-///   片方へ新 UUID を振って別アセットにし、通知します。
-/// - 未知ファイルは自動でアセットとして取り込みます。ゴミファイルは
-///   除外リストで弾きます。
-/// - ツリーから消えた実配置のエントリは導出 Missing にします。
+/// - 実体の同一性はパス。リネーム／移動は「消えた＋新規」扱い、size＋BLAKE3
+///   完全一致で証明できた場合だけ欠落エントリへ付け替え（他は手動 Relink）
+/// - 参照 UUID 重複は片方へ新 UUID を振って別アセット化＋通知
+/// - 未知ファイルは自動取り込み、ゴミは除外リストで弾く
+/// - 消えた実配置は導出 Missing
 pub fn scan_asset_tree(
     project_dir: &Path,
     registry: &mut AssetRegistry,

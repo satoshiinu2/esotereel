@@ -3,10 +3,8 @@ use glam::Mat4;
 
 use crate::util::Padding;
 
-/// 画面サイズとビュープロジェクション行列を GPU に渡すユニフォームです。
-///
-/// `bytemuck` の `Pod` / `Zeroable` を実装し、`#[repr(C)]` により C 互換のメモリレイアウトを
-/// 保証して、wgpu のバッファに直接書き込めます。
+/// 画面サイズ＋ビュープロジェクションのユニフォーム。
+/// `#[repr(C)]`＋`Pod` でバッファへ直接書き込み可
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
 pub struct ScreenUniform {

@@ -30,10 +30,8 @@ struct ShaderFileRaw {
     properties: Vec<ShaderPropertyRaw>,
 }
 
-/// TOML の `[[requires]]` の中間表現です。
-///
-/// `name` は依存先コンポーネントの ID そのもので、`required` の既定値は
-/// コンポーネントの `ComponentRequire` と同じく false です。
+/// `[[requires]]` 中間表現。`name` は依存先 ID そのもの、
+/// `required` 既定は false（`ComponentRequire` と同じ）
 #[derive(Debug, Deserialize)]
 struct ShaderRequireRaw {
     name: String,
@@ -52,11 +50,9 @@ struct ShaderPropertyRaw {
     default: Option<toml::Value>,
 }
 
-/// シェーダ定義 TOML（1 ファイル 1 定義）をパースします。
-///
-/// `kind` が `"compute"` の場合は `entry_compute` が必須で、それ以外（省略時を含む）は
-/// render 用として `entry_vertex` / `entry_fragment` が必須です。
-/// `compiled_wgsl` は空で返るため、呼び出し側（ローダー）が wesl コンパイル結果を設定します。
+/// シェーダ定義 TOML パース（1ファイル1定義）。compute は `entry_compute`
+/// 必須、他は render 用に vertex / fragment 必須。`compiled_wgsl` は空で
+/// 返し、ローダーがコンパイル結果を設定
 pub fn parse_shader_definition(text: &str, plugin_id: &str) -> anyhow::Result<ShaderDefinition> {
     let raw: ShaderFileRaw = toml::from_str(text).map_err(|e| {
         anyhow::anyhow!("failed to parse shader definition TOML in {}: {}", plugin_id, e)

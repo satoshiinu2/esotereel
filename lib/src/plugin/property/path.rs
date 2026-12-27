@@ -4,11 +4,9 @@ use rkyv::{Archive, CheckBytes, bytecheck};
 
 use crate::plugin::{NamespacedID, property::PropertyKey};
 
-/// A property root and its local member names. Labels never form part of this identity.
-///
-/// 文字列表現は `plugin:component#property/member...` です。ルートがプロパティ
-/// （`PropertyKey`）、メンバーが値マップ内のローカル名で、`/` で連結します。
-/// 例: `std:media#media/source`、`std:transform#transform/position`。
+/// プロパティルート＋メンバー名列。ラベルは同一性に含まれない。
+/// 文字列表現 `plugin:component#property/member...`
+/// （例: `std:media#media/source`）
 #[derive(
     PartialEq,
     Eq,
@@ -27,10 +25,8 @@ pub struct PropertyPath {
 }
 
 impl PropertyPath {
-    /// 絶対形のアドレスをパースします。
-    ///
-    /// 所有者を省略した相対形（`:#property/...`）は受理しません。文脈となる
-    /// 所有者がある場所では `parse_in_context` を使ってください。
+    /// 絶対形アドレスのパース。相対形（`:#property/...`）は受理しない
+    /// （所有者がある場所では `parse_in_context`）
     pub fn parse(text: &str) -> anyhow::Result<Self> {
         Self::parse_with(text, None)
     }

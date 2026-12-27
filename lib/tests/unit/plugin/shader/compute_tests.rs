@@ -153,12 +153,8 @@ fn wave_compute_deforms_vertices() {
     }
 }
 
-/// corner_deform の変換スクリプトへ渡す props / imports を、`render::deform`
-/// の build_script_inputs と同じ形で組み立てます。
-///
-/// props には依存先コンポーネントのプロパティ Map をエイリアス
-/// `corner_deform` で入れ、imports にはそのプロパティ Map を curry した
-/// `get_offsets` の FnPtr を入れます。
+/// `render::deform` と同じ形の props / imports。props はエイリアス
+/// `corner_deform`、imports は curry 済み `get_offsets` FnPtr
 fn corner_script_inputs() -> (rhai::Map, rhai::Map) {
     let corner = |x: f64, y: f64| {
         rhai::Dynamic::from_array(vec![rhai::Dynamic::from(x), rhai::Dynamic::from(y)])

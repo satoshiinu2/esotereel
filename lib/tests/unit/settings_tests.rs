@@ -123,11 +123,8 @@ fn later_layers_override_earlier_ones() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
-/// スコープ外の層にある値は無視されること。
-///
-/// `chunk.default_width_ticks` はユーザーオンリーなのでプロジェクト側の
-/// 指定は無視され、`chunk.width_ticks` はプロジェクトオンリー
-/// なのでユーザー側の指定は無視される。
+/// スコープ外層の値は無視。ユーザーオンリーキーのプロジェクト指定と、
+/// プロジェクトオンリーキーのユーザー指定はどちらも無視されること
 #[test]
 fn values_outside_declared_scope_are_ignored() {
     let dir = test_dir("scope");

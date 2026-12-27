@@ -1,13 +1,9 @@
-//! プラグインが提供するシェーダ定義（`shaders/` ディレクトリ）のモジュールです。
+//! シェーダ定義（`shaders/`）。WGSL＋メタデータ TOML の組、参照は
+//! 名前空間付き ID（例: `std:wave_compute`）
 //!
-//! シェーダは WGSL ソースとメタデータ TOML の組で 1 つの独立要素として宣言され、
-//! コンポーネント等からは名前空間付き ID（例: `std:wave_compute`）で参照されます。
-//! 読み込み時に wesl でモジュール解決（`core::common` などの lib 提供モジュールを含む）
-//! を行い、naga で検証したコンパイル済み WGSL を定義に保持します。
-//!
-//! compute については Params パッキングとスタック実行ランナーに加え、
-//! クリップのシェーダスタック経由で実レンダーループへ接続済みです
-//! （`render::deform` 参照）。render 用シェーダの実行配線は未実装です。
+//! 読み込み時に wesl でモジュール解決（lib 提供モジュール含む）、naga 検証済み
+//! WGSL を保持。compute はクリップのシェーダスタック経由で実レンダーループへ
+//! 接続済み（`render::deform`）。render 用シェーダの実行配線は未実装
 
 use std::{collections::HashMap, path::Path, sync::Arc};
 
@@ -97,16 +93,11 @@ impl ShaderProperty {
     }
 }
 
-/// シェーダが依存するコンポーネントの宣言（TOML の `[[requires]]`）です。
+/// シェーダの依存コンポーネント宣言（`[[requires]]`）
 ///
-/// 宣言の形はコンポーネントの `[[components.requires]]` に揃えていますが、
-/// capability は持たず、`name` が依存先コンポーネントの ID そのものです。
-/// 依存先はシェーダと同じプラグインのコンポーネントに限ります。描画時に
-/// 依存先コンポーネントのプロパティが変換スクリプトの `props` へ
-/// コンポーネントのローカル ID をキーにして渡り、依存先のスクリプト関数は
-/// `imports` 経由で呼び出せます（`render::deform` 参照）。lib は依存先の
-/// 意味（何の値か）を知らず、コンポーネント ID による明示的な結び付け
-/// だけを行います。
+/// `capability` は持たず `name` が依存先 ID そのもの。同一プラグイン内のみ。
+/// 描画時に依存先プロパティが `props`（ローカル ID キー）、スクリプト関数が
+/// `imports` で渡る。lib は依存先の意味を知らず結び付けのみ
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShaderRequire {
     /// 依存先コンポーネントの名前空間付き ID。
@@ -135,18 +126,12 @@ pub struct ShaderDefinition {
     pub kind: ShaderKind,
     /// `shaders/` からの相対ソースファイル名（TOML の `source`）。
     pub source: String,
-    /// 変換スクリプト（`shaders/` からの相対パス、TOML の `script`）。
-    ///
-    /// 指定があるシェーダは、入力値をこの Rhai スクリプトの `build_inputs`
-    /// が組み立てる（`render::deform` 参照）。コンパイル済みスクリプトは
-    /// ローダーが ID で引ける形で保持し、定義自体にはパスだけを持ちます。
+    /// 変換スクリプト（相対パス）。入力は `build_inputs` が組み立てる
+    /// （`render::deform`）。定義はパスだけ保持、コンパイル済みはローダー側
     pub script: Option<String>,
-    /// コンポーネントへの依存宣言（TOML の `[[requires]]`）。
-    ///
-    /// 依存先コンポーネントのプロパティとスクリプト関数が、変換スクリプトの
-    /// `props` / `imports` として渡ります。コンポーネントの
-    /// `[[components.requires]]`（コンポーネント間の依存）とは別の機構で、こちらは
-    /// `name` が依存先コンポーネントの ID そのものです。
+    /// 依存宣言（`[[requires]]`）。依存先のプロパティ・関数が変換
+    /// スクリプトの `props` / `imports` で渡る。コンポーネント間依存とは
+    /// 別機構で、`name` が依存先 ID そのもの
     pub requires: Vec<ShaderRequire>,
     /// 宣言順のプロパティ一覧。
     pub properties: Vec<ShaderProperty>,
@@ -173,23 +158,16 @@ impl ShaderDefinition {
 /// lib がプラグインへ提供する共通モジュールのパスです。
 pub const CORE_COMMON_MODULE_PATH: &str = "core::common";
 
-/// lib が提供する共通モジュール（`core::common`）のソースです。
-///
-/// 頂点定義の単一の定義元で、`lib/shaders/core/common.wesl` に置きます。
-/// 頂点レイアウトは `lib/src/render/vertex.rs` の `Vertex`
-/// （position vec3 / color vec4 / tex_coords vec2、9 × f32）と一致させます。
-/// 一致は `validate_core_library_layout` が読み込み時に検証します。
+/// `core::common` ソース。頂点定義の単一の定義元
+/// （`lib/shaders/core/common.wesl`）。レイアウトは `Vertex`
+/// （vec3/vec4/vec2、9×f32）と一致必須、`validate_core_library_layout` が検証
 pub const CORE_COMMON_SOURCE: &str = include_str!("../../../shaders/core/common.wesl");
 
 /// lib がプラグインへ提供するユニフォーム共通モジュールのパスです。
 pub const CORE_UNIFORMS_MODULE_PATH: &str = "core::uniforms";
 
-/// lib が提供する共通モジュール（`core::uniforms`）のソースです。
-///
-/// `ScreenUniform` / `TransformUniform` の単一の定義元で、
-/// `lib/shaders/core/uniforms.wesl` に置きます。ホスト側の
-/// `render::uniform::ScreenUniform` と変換行列バッファのレイアウトとの
-/// 一致は `validate_core_library_layout` が読み込み時に検証します。
+/// `core::uniforms` ソース。`ScreenUniform` / `TransformUniform` の単一の
+/// 定義元。ホストレイアウトとの一致は `validate_core_library_layout` が検証
 pub const CORE_UNIFORMS_SOURCE: &str = include_str!("../../../shaders/core/uniforms.wesl");
 
 /// lib 提供の共通モジュール（モジュールパスとソース）の一覧です。
@@ -212,12 +190,8 @@ pub fn module_path_for(relative: &Path) -> anyhow::Result<String> {
     Ok(parts.join("::"))
 }
 
-/// プラグインのモジュール群から `main_module` を wesl でコンパイルし、naga で検証します。
-///
-/// `package_modules` は `(モジュールパス, ソース)` の一覧で、lib 提供の
-/// 共通モジュール（`CORE_MODULES`）は自動で登録されます。コンパイルに先立ち、
-/// 共通モジュールのレイアウトがホスト側の型と一致するかも検証します
-/// （`validate_core_library_layout`）。戻り値は検証済みの WGSL 文字列です。
+/// `main_module` を wesl コンパイル＋naga 検証。lib 共通モジュールは自動登録、
+/// レイアウト一致も先に検証。戻り値は検証済み WGSL
 pub fn compile_and_validate(
     main_module: &str,
     package_modules: &[(String, String)],
@@ -313,10 +287,8 @@ impl ShaderRegistry {
     }
 }
 
-/// レイアウト検証用のプローブモジュールです。
-///
-/// 共通モジュールの全型を使うため、wesl の未使用宣言削除で型が消えません。
-/// エントリポイント自体は実行されません。
+/// レイアウト検証用プローブ。全型を使うため未使用宣言削除で消えない。
+/// エントリポイントは実行されない
 const LAYOUT_PROBE_MODULE_PATH: &str = "package::core_layout_probe";
 const LAYOUT_PROBE_SOURCE: &str = "\
 import core::common::{ClipVertex, ClipVertexInput, ClipVertexOutput, CLIP_VERTEX_FLOATS};
@@ -344,12 +316,9 @@ fn vs_main(in: ClipVertexInput) -> ClipVertexOutput {
 }
 ";
 
-/// 共通モジュール（`core::common` / `core::uniforms`）のレイアウトが、ホスト側の
-/// 型（`Vertex` / `ScreenUniform` / 変換行列バッファ）と一致するかを検証します。
-///
-/// 共通モジュールを実際に wesl コンパイルし、naga IR 上の構造体定義・定数を
-/// ホスト側のレイアウトと突き合わせます。不一致はエラーとして返し、シェーダの
-/// 読み込み自体を失敗させます（黙ってずれたレイアウトで描画しません）。
+/// 共通モジュールとホスト型（`Vertex` 等）のレイアウト一致検証。
+/// 実際にコンパイルして naga IR と突き合わせ、不一致はエラーで
+/// シェーダ読み込み自体を失敗させる
 pub fn validate_core_library_layout() -> anyhow::Result<()> {
     use crate::render::{uniform::ScreenUniform, vertex::Vertex};
 

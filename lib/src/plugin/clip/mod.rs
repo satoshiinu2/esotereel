@@ -6,11 +6,8 @@ pub mod component;
 pub mod asset_candidate;
 pub mod parse;
 
-/// 複数プラグインから合成した「どんな `ClipKind` が存在しうるか」の一覧です。
-/// `ActionRegistry` / `SchemaRegistry` と対になります。
-///
-/// 各プラグインが `clips/` ディレクトリ下の TOML でクリップ種別を宣言し、
-/// ここで重複チェック付きでマージします。
+/// 全プラグイン合成の kind 一覧。`clips/` TOML 宣言を重複チェック付きで
+/// マージ（`ActionRegistry` / `SchemaRegistry` と対）
 #[derive(Debug, Default)]
 pub struct ClipKindRegistry {
     entries: HashMap<NamespacedID, ClipKind>,
@@ -55,10 +52,8 @@ impl ClipKindRegistry {
     }
 }
 
-/// `ClipKind` の実体を保持する層です。
-///
-/// 現在はレイアウト（並び順）などのユーザー設定を持たず、`ActionStore` と
-/// 対になる位置づけとして分離しています。
+/// `ClipKind` 実体の保持層。レイアウト等のユーザー設定は持たず、
+/// `ActionStore` と対の位置づけで分離
 #[derive(Debug, Default)]
 pub struct ClipKindStore {
     pub registry: ClipKindRegistry,

@@ -1,31 +1,9 @@
-//! Esotereel コアライブラリのルートモジュールです。
+//! Esotereel コア（Rust）。GUI は C++/Qt、境界は C ABI
 //!
-//! Esotereel は Rust 製のコア＋ C++/Qt GUI + C ABI 構成の動画編集エンジンです。
-//! 本クレートはコア部分を担い、プラグインシステム・プロパティシステム・
-//! コンポーネント／スケジューラ・プロジェクトモデル・レンダー（wgpu）・
-//! デコード（FFmpeg）・ステート・リクエスト／レスポンスを提供します。
-//!
-//! ## アーキテクチャの境界
-//! - ドメインロジックはすべて Rust コアに置きます（`lib/src/`）。
-//! - C ABI / FFI は言語間の境界に限定し、コアの内部実装を GUI に直接持ち込みません。
-//! - GUI スレッド以外からの UI 更新は避け、重い処理はワーカースレッド／非同期で実行します。
-//!
-//! ## モジュールマップ
-//! - [`decode`] - メディアストリームのデコード・再生管理（FFmpeg）。
-//! - [`dirs`] - ディレクトリパス解決。
-//! - [`network`] - クライアント／サーバー通信。
-//! - [`plugin`] - プラグイン読み込み・`NamespacedID`・プロパティ・コンポーネント定義。
-//! - [`prebootstrap`] - 起動前初期化。
-//! - [`project`] - プロジェクト・タイムライン・レイヤー・クリップのデータモデル。
-//! - [`render`] - wgpu を用いたオフスクリーンレンダー。
-//! - [`requests`] / [`responses`] - クライアント⇔サーバー間のリクエスト／レスポンス列挙体。
-//! - [`state`] - `CommonState` および `HostState` トレイト（共有ステート）。
-//! - [`util`] - 汎用ユーティリティ（エラー型 `EsotereelError`、`LockExt` など）。
-//!
-//! ## エラー処理の規約
-//! 本番コードでは `panic!`、`expect()`、`unwrap()` を多用せず、`Result`/`Option` による
-//! 適切なエラー伝播を行います。ID 未発見やプロパティ不在などはアプリをクラッシュさせ
-//! ずエラーとして処理します（AGENTS.md 第9条）。
+//! ドメインロジックは全てここ。FFI は境界のみ、コア内部を GUI へ持ち込まない。
+//! 重い処理はワーカースレッド／非同期、UI 更新は GUI スレッドのみ。
+//! 本番コードで `panic!` / `expect()` / `unwrap()` を多用しない。ID 未発見・
+//! プロパティ不在はエラーで返す（AGENTS.md 第9条）
 
 use crate::decode::{streamplayer::StreamPlayer, videostreamer::VideoStreamer};
 
@@ -43,10 +21,7 @@ pub mod state;
 pub mod util;
 pub mod vocab;
 
-/// ストリームの読み込み状態を表します。
-///
-/// `Loading` は読み込み中、`Loaded(id)` は読み込み完了で `id` は
-/// リソース／ストリームを識別する ID です。
+/// 読み込み状態。`Loaded(id)` の `id` はリソース／ストリーム ID
 #[derive(Clone, Copy, Debug)]
 pub enum StreamState {
     Loading,
@@ -64,21 +39,15 @@ impl StreamState {
     }
 }
 
-/// ホストの役割を表します。
-///
-/// `Client` はクライアント側、`Server` はサーバー側の役割を担います。
-/// `CommonState` や `HostState` トレイトで、役割ごとの振る舞いを分岐する際に使用します。
+/// ホストの役割。`CommonState` / `HostState` で振る舞い分岐に使う
 #[derive(Debug)]
 pub enum HostRole {
     Client,
     Server,
 }
 
-/// `VideoStreamer` はスレッド間移動自体は安全ですが、
-/// 複数スレッドからの同時書き込みは行わないことを前提とします。
-///
-/// FFmpeg のデコーダ内部状態へのアクセスは単一スレッドから行うため、
-/// `Send`/`Sync` は `unsafe` で実装しつつ、呼び出し側で排他を保証します。
+/// スレッド間移動は安全、同時書き込みはしない前提。FFmpeg 内部状態は
+/// 単一スレッドアクセスのため `Send` / `Sync` は unsafe 実装、排他は呼び出し側保証
 unsafe impl Send for VideoStreamer {}
 unsafe impl Sync for VideoStreamer {}
 

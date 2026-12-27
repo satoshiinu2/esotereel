@@ -61,10 +61,8 @@ pub enum HostEffect {
     /// アセットパネルの表示移動（戻る・進む・上へ・表示切替）。
     /// 履歴は GUI ローカル状態なので、適用は GUI 側で行います。
     AssetPanelNav(AssetNavKind),
-    /// GUI ローカルのホストコマンド（プロジェクトを開く、設定を開く、
-    /// レイアウト リセット、新規ウィンドウ等）。型付き enum で運び、
-    /// 未知の名前はスクリプト実行時にエラーになります。
-    /// パネル操作は [`HostEffect::Panel`] を使います。
+    /// GUI ローカルホストコマンド。型付き enum で運び、未知の名前は
+    /// 実行時エラー。パネル操作は [`HostEffect::Panel`]
     HostCommand(HostCommand),
     /// 組み込みパネルの開く／閉じる／トグル要求（型付き）。
     Panel(PanelRequest),
@@ -248,14 +246,11 @@ impl PluginActionContext {
         &self.invocation
     }
 
-    /// エントリ関数の第2引数 `arg` です。`arg.clip` のように読めます。
+    /// エントリ関数の第2引数 `arg`（`arg.clip` 等）
     ///
-    /// 語彙は clip（対象クリップ ID）/ clips（対象クリップ ID の配列）/
-    /// layer（レイヤー ID）/ asset（アセット参照、型のまま）/ folder
-    /// （アセットフォルダーのプロジェクト相対パス）/ time（tick）です。
-    /// 渡されなかった引数は unit になり、アクセスしても落ちません。
-    /// キーバインド経由では全引数が unit です（選択状態から補完しません。
-    /// 経路の判別は `ctx.trigger` で行います）。
+    /// 語彙: clip / clips / layer / asset（型のまま）/ folder（相対パス）/
+    /// time（tick）。未指定は unit でアクセスしても落ちない。キーバインド
+    /// 経由は全て unit（選択状態から補完しない。経路判別は `ctx.trigger`）
     pub fn action_arg(&self) -> rhai::Dynamic {
         let mut map = rhai::Map::new();
         let empty = self.invocation.trigger == "keybinding";
@@ -348,10 +343,8 @@ impl PluginActionContext {
         }
     }
 
-    /// 積まれたホスト効果を回収します。effects ロックが poison した
-    /// 場合は、panic で中途半端な状態の効果を適用しないよう
-    /// fail-closed でエラーを返します（`LockExt` の回復方針は
-    /// ここでは使いません。push 側も同じくエラーです）。
+    /// ホスト効果回収。effects ロック poison 時は fail-closed でエラー
+    /// （中途半端な効果を適用しない。`LockExt` 回復は使わない。push 側も同様）
     pub fn take_effects(&self) -> Result<Vec<HostEffect>, EsotereelError> {
         match self.effects.lock() {
             Ok(mut guard) => Ok(std::mem::take(&mut *guard)),
@@ -407,10 +400,8 @@ impl PluginActionContext {
         Ok(out)
     }
 
-    /// 書き込みリクエスト発行用のサブコンテキストを返します。
-    ///
-    /// 共有のパケットベクタを使うため、ここで発行したリクエストは
-    /// `take_packets` で回収されます。
+    /// 書き込み用サブコンテキスト。共有パケットベクタ経由で
+    /// `take_packets` が回収
     pub fn project(&self) -> PluginProjectContext {
         PluginProjectContext::new(
             self.timeline_id,
@@ -442,14 +433,9 @@ impl PluginActionContext {
         }
     }
 
-    /// クリップのプロパティをパス指定で取得します。
-    ///
-    /// Rhai スクリプトから `get_property(clip_id, "std:media#media/source_offset")` のように
-    /// 呼び出し、`set_property` が受け付けるのと同じ表現の値を返します。
-    /// パスが指す値が存在しない場合は unit を返します。
-    ///
-    /// 自プラグインが所有するプロパティの読み取りは無条件に許可し、
-    /// 他プラグインが所有するプロパティは `property_read` 権限がなければ拒否します。
+    /// クリップのプロパティをパス指定で取得。`set_property` と同じ表現で返し、
+    /// 不在は unit。自プラグイン所有は無条件、他プラグイン所有は
+    /// `property_read` 権限がなければ拒否
     pub fn get_clip_property(
         &self,
         clip_id: u64,
@@ -488,11 +474,9 @@ impl PluginActionContext {
     }
 }
 
-/// ActionContext 型と読み取り API（`ctx.get_property`）を登録する。
-///
-/// 読み取りは直接行い、書き込みは `ctx.project.request_*` 経由で行う。
-/// `get_property` は自プラグインの読み取りに権限が要らないため常時登録し、
-/// 他プラグインの読み取りは実行時に `property_read` でゲートする。
+/// ActionContext と読み取り API 登録。読み取りは直接、書き込みは
+/// `ctx.project.request_*` 経由。`get_property` は常時登録、他プラグイン
+/// 読み取りは実行時に `property_read` ゲート
 pub(super) fn register_action_api(engine: &mut rhai::Engine) {
     engine.register_type_with_name::<PluginActionContext>("ActionContext");
 

@@ -1,9 +1,5 @@
-//! ファイルドロップハンドラ（`handle_file_drop`）へ渡すコンテキストです。
-//!
-//! 従来はパス文字列だけを渡していましたが、素材の寸法・長さや配置設定を
-//! ハンドラが判断材料にできるよう、コンテキストオブジェクトにしました。
-//! クリップの長さはプロパティではないため、戻り値のプロパティマップとは
-//! 別に `set_clip_duration` で指定します。
+//! ファイルドロップ引数。寸法・長さ・配置設定を判断材料として渡す。
+//! クリップ長はプロパティでないため `set_clip_duration` で別指定
 
 use std::sync::{Arc, Mutex};
 
@@ -15,19 +11,12 @@ use crate::{
     util::result::MutexExt,
 };
 
-/// `handle_file_drop(ctx)` の引数です。
+/// `handle_file_drop(ctx)` の引数。取れないメディア情報は `()`
 ///
-/// スクリプトからは次のプロパティ／メソッドでアクセスします。
-/// 取れなかったメディア情報は `()` になります。
-///
-/// - `ctx.path`: ドロップされたファイルのパス（文字列）
-/// - `ctx.asset_ref`: 登録済みアセットへの参照（`AssetRef`）
-/// - `ctx.dropped`: 素材の寸法（`Size`、ピクセル）。取れなければ `()`
-/// - `ctx.canvas`: ドロップ先タイムラインの解像度（`Size`、ピクセル）
-/// - `ctx.duration`: 素材の長さ（秒、浮動小数点数）
-/// - `ctx.fit_to_screen`: 配置設定（`clip.drop_fit_to_screen`）
-/// - `ctx.set_clip_duration(seconds)`: クリップの長さを秒で指定する
-/// - `ctx.clip_duration`: 指定済みのクリップ長（秒）
+/// - `ctx.path`: パス（文字列） / `ctx.asset_ref`: `AssetRef`
+/// - `ctx.dropped`: 素材寸法（`Size`） / `ctx.canvas`: タイムライン解像度
+/// - `ctx.duration`: 素材の長さ（秒） / `ctx.fit_to_screen`: 配置設定
+/// - `ctx.set_clip_duration(seconds)` / `ctx.clip_duration`: クリップ長（秒）
 #[derive(Clone)]
 pub struct FileDropContext {
     path: String,
@@ -87,21 +76,16 @@ fn optional_float(value: Option<f64>) -> Dynamic {
     }
 }
 
-/// 寸法（`Size`）を Rhai へ公開します。
-///
-/// `width` / `height` は整数ピクセルで、名前付きでアクセスします
-/// （`size[0]` のようなインデックスアクセスは使いません）。
+/// `Size` を Rhai へ公開。`width` / `height` は名前付きアクセスのみ
+/// （インデックスアクセスなし）
 fn register_size_type(engine: &mut rhai::Engine) {
     engine.register_type_with_name::<Resolution>("Size");
     engine.register_get("width", |size: &mut Resolution| size.width as i64);
     engine.register_get("height", |size: &mut Resolution| size.height as i64);
 }
 
-/// ファイルドロップ用 API をエンジンへ登録する。
-///
-/// コンテキストはハンドラ自身の入力なので権限ではゲートしない。
-/// メディア情報の取得（プローブ）側は `media` 権限でゲートし、
-/// 権限が無ければ寸法・長さは `()` になる。
+/// ファイルドロップ API 登録。コンテキスト自体は権限ゲートなし。
+/// プローブ側は `media` 権限ゲート（なしなら寸法・長さは `()`）
 pub(crate) fn register_file_drop_api(engine: &mut rhai::Engine) {
     register_size_type(engine);
     engine.register_type_with_name::<FileDropContext>("FileDropContext");

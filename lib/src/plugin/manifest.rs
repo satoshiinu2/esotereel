@@ -2,11 +2,8 @@
 
 use super::action::PanelRaw;
 
-/// プラグインが要求する権限。
-///
-/// `manifest.toml` の `permissions` で宣言し、未宣言の権限に属するスクリプト
-/// API はそのプラグインのエンジンへ登録されない（デフォルト deny）。
-/// 組み込みの `std` プラグインも例外なく宣言する。
+/// 要求権限。`manifest.toml` で宣言、未宣言権限の API は登録されない
+/// （デフォルト deny）。組み込み `std` も例外なし
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 pub enum PluginPermission {
     /// メディアファイルの読み取り（`get_texture` 等）。

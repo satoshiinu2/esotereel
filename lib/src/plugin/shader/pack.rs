@@ -1,14 +1,9 @@
-//! 変換スクリプトが返した Map を、WGSL のグローバル変数ごとのバイト列へ詰めるパッカーです。
+//! 変換スクリプトの返した Map を WGSL グローバルごとのバイト列へ詰める
 //!
-//! 型情報はすべて WGSL から取ります（naga でパースし、`Layouter` で
-//! サイズ／オフセット／ストライドを得る）。Rust 側に対応する構造体は
-//! 定義しません。対象は `@group` / `@binding` を持ち、`uniform` または
-//! `storage` アドレス空間にあるグローバル変数で、頂点バッファの
-//! `vertices_in` / `vertices_out` はランナーが管理するため予約名として
-//! 除外します。
-//!
-//! 値の型が合わない・必須の値が無いなどの失敗はすべて `Err` で返します
-//! （データ経路で panic しない）。
+//! 型情報は全て WGSL から（naga＋`Layouter`）。Rust 側に対応構造体なし。
+//! 対象は `@group` / `@binding` 付き uniform / storage グローバル。
+//! `vertices_in` / `vertices_out` は予約名として除外（ランナー管理）。
+//! 型不一致・必須値不足は全て `Err`（panic しない）
 
 use anyhow::{bail, Context};
 use naga::{AddressSpace, ArraySize, Handle, Module, ScalarKind, Type, TypeInner};
@@ -70,10 +65,8 @@ impl ShaderDefinition {
         })
     }
 
-    /// シェーダのバインド対象グローバル変数を列挙します。
-    ///
-    /// バインディングを持たない変数と、バッファでないアドレス空間
-    /// （テクスチャ等）は対象外です。戻り値は (group, binding) 順に整列します。
+    /// バインド対象グローバル列挙。バインディングなし・非バッファ空間
+    /// （テクスチャ等）は対象外。(group, binding) 順
     pub fn bound_globals(&self) -> anyhow::Result<Vec<BoundGlobal>> {
         let module = self.parse_module()?;
         let mut globals = Vec::new();
@@ -96,11 +89,8 @@ impl ShaderDefinition {
         Ok(globals)
     }
 
-    /// 値マップ（キー = グローバル変数名）を全バインディング分のバイト列へ詰めます。
-    ///
-    /// 予約グローバルは対象外です。それ以外の対象グローバルはすべて値が
-    /// 必要で、欠けていればエラーになります。runtime-sized array は
-    /// データの要素数 × stride でサイズを決めます。
+    /// 値マップを全バインディング分へ詰める。予約グローバルは対象外、
+    /// 他は全て値必須（欠落はエラー）。runtime-sized array は要素数×stride
     pub fn pack_bindings(&self, values: &Map) -> anyhow::Result<Vec<PackedBinding>> {
         let module = self.parse_module()?;
         let mut layouter = naga::proc::Layouter::default();
@@ -327,10 +317,8 @@ fn as_map(value: &Dynamic) -> anyhow::Result<Map> {
         .with_context(|| "expected a map value")
 }
 
-/// Rhai の数値から WGSL スカラーを書きます。
-///
-/// Float は Rhai の整数リテラルも受けます（`as_float` は整数に対して
-/// 失敗するため、スクリプト側の `1` と `1.0` の書き分けを不要にする）。
+/// Rhai 数値から WGSL スカラー書き込み。Float は整数リテラルも受理
+/// （`1` と `1.0` の書き分け不要にするため）
 fn write_scalar(
     kind: ScalarKind,
     width: u8,

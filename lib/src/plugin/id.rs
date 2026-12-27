@@ -6,13 +6,10 @@ use rkyv::{Archive, CheckBytes, with::AsOwned};
 
 use crate::util::result::EsotereelError;
 
-/// プラグインスコープ下の識別子を表す名前空間付き ID です。
+/// 名前空間付き ID。形式 `plugin_id:local_id`（例: `std:video`）
 ///
-/// 形式は `plugin_id:local_id`（例: `std:video`）。プラグイン間で ID が衝突しないよう、
-/// プラグイン ID とローカル ID の組み合わせで一意性を保証します。
-///
-/// プロパティ ID やコンポーネント ID など、システム内の識別子はすべてこの型を介して
-/// 表現し、ハードコードされたリテラル ID を使用しないこと（AGENTS.md 第9条）。
+/// システム内の識別子は全てこの型経由。リテラル ID ハードコード禁止
+/// （AGENTS.md 第9条）
 #[derive(Archive, rkyv::Deserialize, rkyv::Serialize, serde::Serialize, Debug, Clone)]
 pub struct NamespacedID {
     /// "plugin_id:local_id"
@@ -23,13 +20,9 @@ pub struct NamespacedID {
 }
 
 impl NamespacedID {
-    /// `plugin_id:local_id` 形式の新しい `NamespacedID` を作成します。
-    ///
-    /// case は Rust のクレート名の慣習に合わせます。`plugin_id` は
-    /// パッケージ名相当で kebab-case（小文字・数字・`-`）、`local_id` は
-    /// モジュールパス相当で snake_case（小文字・数字・`_`、階層は `.` と
-    /// `:`）です。大文字は使えません。
-    /// 不正な場合は panicになります
+    /// `plugin_id:local_id` 形式で作成。case はクレート名慣習:
+    /// plugin は kebab-case、local は snake_case（階層は `.` と `:`）、
+    /// 大文字不可。不正は panic
     pub const fn from_static(full: &'static str, split: usize) -> Self {
         if !Self::is_valid_full(full, split) {
             panic!("invalid NamespacedID");
@@ -40,11 +33,8 @@ impl NamespacedID {
         }
     }
 
-    /// `plugin_id:local_id` 形式の新しい `NamespacedID` を作成します。
-    ///
-    /// case の規則は `from_static` と同じです（`plugin_id` は kebab-case、
-    /// `local_id` は snake_case、大文字不可）。
-    /// 不正な場合は `InvalidInput` エラーを返します。
+    /// `plugin_id:local_id` 形式で作成。case 規則は `from_static` と同じ。
+    /// 不正は `InvalidInput` エラー
     pub fn new(plugin_id: &str, local_id: &str) -> Result<Self, EsotereelError> {
         let full = format!("{plugin_id}:{local_id}");
         if !Self::is_valid_full(&full, plugin_id.len()) {
@@ -79,10 +69,8 @@ impl NamespacedID {
         Self::is_valid_plugin_id(plugin) && Self::is_valid_local_id(local)
     }
 
-    /// `plugin_id:local_id` 形式の文字列をパースして `NamespacedID` を作成します。
-    ///
-    /// `:` 区切りがなければエラーとなります。各節は `new` と同じ検証を通る
-    /// 必要があり、空の節や不正な文字を含む ID はエラーとなります。
+    /// 文字列パース。`:` 区切りなし・空の節・不正文字はエラー
+    /// （各節は `new` と同じ検証）
     pub fn parse(full: &str) -> Result<Self, EsotereelError> {
         let (plugin_id, local_id) = full.split_once(':').ok_or_else(|| {
             EsotereelError::InvalidInput(format!("invalid namespaced id (missing ':'): {full}"))

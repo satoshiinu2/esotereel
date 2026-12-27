@@ -1,19 +1,10 @@
-//! 層ファイル（`settings.toml`）の読み書きと実効値の解決です。
+//! 層ファイル（`settings.toml`）の読み書きと実効値解決
 //!
-//! 形式は TOML で、未知のキーは無視します（警告ログに残します）。
-//!
-//! - ユーザー設定: `config_dir` の `settings.toml`。
-//! - プロジェクト設定: プロジェクトフォルダ内の `settings.toml`。
-//!
-//! ドットキー（`chunk.unload_after_secs`）は TOML 内で `[section]`＋
-//! `leaf` として読み書きし、名前空間付きキー（`core:clip.canvas_width`）
-//! は引用符付きフラットキー（`"core:clip.canvas_width" = 1920`）として
-//! 読み書きします。名前空間付きキーをドットで割ってセクション化しては
-//! いけません（`[core:clip]` は不正な TOML になるため）。
-//!
-//! 注意: チャンク幅のように保存形式に効く値は、正はプロジェクト側の
-//! 記録（`timeline.json` の `chunk_ticks`）で、ユーザー設定の値は
-//! 新規プロジェクト作成時の既定値としてだけ効きます。
+//! ユーザー層は `config_dir`、プロジェクト層はプロジェクトフォルダ内。
+//! 未知キーは無視＋警告ログ。ドットキーは `[section]`＋`leaf`、名前空間付き
+//! キーは引用符付きフラットキー（`[core:clip]` は不正 TOML のため分割禁止）。
+//! 保存形式に効く値（チャンク幅等）の正はプロジェクト側記録で、ユーザー層は
+//! 新規作成時の既定値のみ
 
 use std::collections::HashMap;
 use std::fs;
@@ -39,11 +30,8 @@ pub struct LayerValues {
     pub pending: HashMap<NamespacedID, toml::Value>,
 }
 
-/// 層ファイル（`settings.toml`）を読みます。
-///
-/// ファイルが無ければ空です。宣言済みキーの型に合わない値は警告を残して
-/// 除きます。ドットキーは `[section]`＋`leaf` から、名前空間付きキーは
-/// 引用符付きフラットキーから読みます。
+/// 層ファイル読み込み。無ければ空。型不一致値は警告＋除外。
+/// ドットキーは `[section]`＋`leaf`、名前空間付きはフラットキーから
 pub fn read_layer_file(path: &Path, registry: &[SettingKeyInfo]) -> anyhow::Result<LayerValues> {
     let mut out = LayerValues::default();
     if !path.exists() {
@@ -94,11 +82,8 @@ pub fn read_layer_file(path: &Path, registry: &[SettingKeyInfo]) -> anyhow::Resu
     Ok(out)
 }
 
-/// `FieldValue` が宣言された型に合うか検証します。
-///
-/// 型の不一致、Int／Float の範囲外、Enum の選択肢外はエラーです。
-/// `FieldValue::String` は Enum の値としても受け付けます
-/// （`value_to_toml` と同じ扱い）。
+/// 宣言型との一致検証。型不一致・範囲外・Enum 選択肢外はエラー。
+/// `String` は Enum 値としても受理（`value_to_toml` と同じ）
 impl FieldTypeKind {
     pub fn check_value(&self, value: &FieldValue) -> anyhow::Result<()> {
         match (self, value) {
@@ -261,11 +246,8 @@ fn any_to_toml(value: &FieldValue) -> anyhow::Result<toml::Value> {
     })
 }
 
-/// 層ファイルへキーを書き込みます（`None` でそのキーを削除＝既定値へ
-/// リセット）。他のキー（未知のキーを含む）は保持します。
-///
-/// ドットキーは `[section]`＋`leaf` に、名前空間付きキーは引用符付き
-/// フラットキーに書きます。値の型は `kind` で検証します。
+/// 層ファイルへ書き込み（`None` で削除＝既定へリセット）。他キー（未知含む）
+/// は保持。値は `kind` で検証
 pub fn write_layer_value(
     path: &Path,
     key: &NamespacedID,
@@ -340,10 +322,8 @@ fn toml_value_to_edit_value(value: toml::Value) -> toml_edit::Value {
     }
 }
 
-/// レジストリと層（適用順に並べたもの）から実効値を解決します。
-///
-/// 既定値の上に、スコープが許す層の値を順に重ねます。既定値が無く
-/// どの層にも無いキーは結果に含まれません。
+/// 実効値解決。既定値にスコープが許す層を順に重ねる。
+/// 既定も層も無いキーは結果に含まれない
 pub fn resolve_effective(
     registry: &[SettingKeyInfo],
     layers: &[(Layer, &LayerValues)],

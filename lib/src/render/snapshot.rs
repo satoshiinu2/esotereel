@@ -2,12 +2,9 @@ use std::{collections::HashMap, sync::Arc};
 
 use crate::project::{Clip, Project, Timeline, TimelineTick, ids::AssetRef};
 
-/// 1 フレームの描画に必要な Project データの所有値スナップショットです。
-///
-/// Project のロック保持中に `capture` で抽出し、頂点構築・スクリプト実行・
-/// GPU コマンド記録はロック外でこのスナップショットだけを見て行います。
-/// 抽出対象は現在フレームで有効なレイヤーに配置されたクリップのみで、
-/// タイムライン全体やアセットレジストリ全体はコピーしません。
+/// 1フレーム描画用の所有値スナップショット。ロック保持中に `capture` し、
+/// 以降はロック外でこれだけ見る。対象は有効レイヤーのクリップのみ
+/// （全体コピーなし）
 #[derive(Debug, Clone)]
 pub struct RenderSnapshot {
     /// タイムラインの ticks per second。
@@ -20,10 +17,8 @@ pub struct RenderSnapshot {
 }
 
 impl RenderSnapshot {
-    /// Project のロック保持中に呼ぶことを想定した抽出です。
-    ///
-    /// クリップの選定は従来の `build_vertices` と同じ規則
-    /// （実行順・有効レイヤー・現在フレーム位置のクリップ）で行います。
+    /// ロック保持中に呼ぶ抽出。選定規則は `build_vertices` と同じ
+    /// （実行順・有効レイヤー・現在フレーム）
     pub fn capture(project: &Project, timeline: &Timeline, current_frame: TimelineTick) -> Self {
         let mut clips = Vec::new();
         for layer in timeline.iter_execution_order() {

@@ -16,10 +16,7 @@ pub type OutLogFn = fn(level: usize, msg: String);
 /// GUI へのログ出力コールバックを保持するグローバル静的変数です。
 pub(crate) static LOG_CALLBACK: OnceLock<OutLogFn> = OnceLock::new();
 
-/// Qt ロガーの実装です。
-///
-/// `log` クレートの `Log` トレイトを実装し、フィルタ設定に基づいて
-/// ログメッセージをコールバック経由で GUI に転送します。
+/// Qt ロガー。フィルタに基づきコールバック経由で GUI へ転送
 struct QtLogger {
     default_level: RwLock<LevelFilter>,
     filters: RwLock<HashMap<String, LevelFilter>>,
@@ -69,11 +66,8 @@ pub fn init_logger(callback: OutLogFn) {
     init_logger_with_settings(callback, &PreBootstrapSettings::default());
 }
 
-/// 設定を指定してロガーを初期化します。
-///
-/// コールバックを設定し、デフォルトレベルとフィルタを適用した上で
-/// `log` クレートのグローバルロガーとして登録します。また、パニックフックも
-/// 設定し、パニック発生時にコールバック経由でメッセージを送信します。
+/// ロガー初期化。コールバック・レベル・フィルタ適用してグローバル登録。
+/// パニックフックも設定（コールバック経由で通知）
 pub fn init_logger_with_settings(callback: OutLogFn, settings: &PreBootstrapSettings) {
     LOG_CALLBACK.set(callback).ok();
     if let Ok(mut guard) = LOGGER.default_level.write_or_err() {

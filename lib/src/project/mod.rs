@@ -1,27 +1,4 @@
-//! プロジェクトデータモデルのモジュール群です。
-//!
-//! プロジェクト（`Project`）、タイムライン（`Timeline`）、レイヤー（`Layer`）、
-//! クリップ（`Clip`）など、動画編集のデータモデルを定義します。
-//!
-//! ## モジュール一覧
-//! - `asset` - アセットレジストリ（`AssetRegistry`）。
-//! - `asset_tree` - `assets/` 実ディレクトリ、参照ファイル、ツリースキャン。
-//! - `autosave` - オートセーブの世代管理。
-//! - `camera` - カメラ情報（`CameraInfo`）。
-//! - `change` - 変更セット（`ChangeSet`）。
-//! - `chunk` - 時間チャンク（クリップ実体と配置の所有単位）。
-//! - `clip` - クリップおよびクリップバインディング値（`ClipBindingValue`）。
-//! - `command` - コマンドリクエスト（`CommandRequest`）。
-//! - `ids` - 各種 ID 生成器・識別子（`TimelineId`, `LayerId`, `ClipId`, `ResourceId` など）。
-//! - `kind_table` - クリップ種別の intern テーブル。
-//! - `layer` - レイヤー。
-//! - `layer_outline` - レイヤーフォルダーとアウトラインノード。
-//! - `project` - プロジェクト（`Project`）。
-//! - `save` - プロジェクトの保存・読み込み。
-//! - `size` - 幅・高さの整数ピクセル寸法（`Size`）。
-//! - `timeline` - タイムライン（`Timeline`, `TimelineMeta`）。
-//! - `util` - プロジェクト固有のユーティリティ。
-//! - `value` - プロジェクト固有の値型。
+//! プロジェクトデータモデル（`Project` / `Timeline` / `Layer` / `Clip` 等）
 
 pub mod asset;
 pub mod asset_tree;

@@ -17,10 +17,7 @@ use crate::project::{
 use crate::util::result::EsotereelError;
 use crate::util::rkyv_with::UuidAsBytes;
 
-/// サーバーからクライアントへ送信されるレスポンスの種類です。
-///
-/// `rkyv` によるアーカイブ化と `serde` によるシリアライゼーションの両方に対応し、
-/// ネットワーク経由で転送されます。各バリアントはサーバーからの応答内容を表現します。
+/// サーバー→クライアントのレスポンス。rkyv＋serde 両対応
 #[derive(Archive, Deserialize, Serialize)]
 #[archive_attr(derive(CheckBytes))]
 pub enum Response {
@@ -142,11 +139,8 @@ pub enum Response {
     /// オートセーブ世代から復元して開いた通知。メタ情報と kind 表は
     /// 別途届く。
     AutosaveRestored { generation_id: String },
-    /// アセット表の全量配信（プロジェクト開始時）。レジストリの
-    /// 表示順そのままの並びです。`in_use` はいずれかのクリップが
-    /// メディア source として参照しているアセットの ID 集合です
-    /// （使用判定はクリップ側の走査が要るため、エントリ本体とは
-    /// 別に載せます）。
+    /// アセット表全量配信（開始時、表示順そのまま）。`in_use` は参照中
+    /// アセット ID 集合（走査が要るためエントリ本体と別載せ）
     AssetTableSync {
         entries: Vec<AssetEntry>,
         in_use: Vec<AssetRef>,
@@ -172,10 +166,8 @@ pub enum Response {
     AssetSearchResult {
         outcomes: Vec<AssetSearchOutcome>,
     },
-    /// セッションを終了します。再同期でも取り返せない不整合や
-    /// プロトコル違反など、接続を続けるべきでない場合にサーバーが
-    /// 送り、その後切断します。クライアントは操作を受け付けない
-    /// 状態にして理由を表示します。
+    /// セッション終了。再同期不可の不整合・プロトコル違反時に送って切断。
+    /// クライアントは操作不可にして理由表示
     SessionEnded { error: EsotereelError },
 }
 

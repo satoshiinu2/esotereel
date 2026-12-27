@@ -1,27 +1,15 @@
-//! クリップのシェーダスタックを描画バッチへ適用するモジュールです。
+//! シェーダスタックを描画バッチへ適用
 //!
-//! `build_vertices` が記録したクリップ単位のバッチ範囲について、スタックの
-//! compute シェーダを順に `ComputeStackRunner` で実行し、変形済み頂点バッファを
-//! `RenderBatch::gpu_vertices` に差し替えます。描画側（`pipeline`）はその
-//! バッファを共有頂点バッファへコピーしてから通常のパイプラインで描くため、
-//! バッチ構造や変換行列の適用（変形後に 1 回だけ）は従来と変わりません。
+//! `build_vertices` のバッチ範囲ごとに compute を順に実行し、変形済み頂点を
+//! `RenderBatch::gpu_vertices` へ差し替え。変換行列適用は変形後に1回のみ。
 //!
-//! シェーダが見つからない・compute でないエントリは警告を出して読み飛ばし、
-//! 残りのエントリで変形を続行します。パラメータのパッキングに失敗した場合は
-//! そのバッチの変形全体を中止し、変形なしで描画します。
-//!
-//! 変換スクリプト（`script`）を持つシェーダは、入力値をスクリプトの
-//! `build_inputs(props, imports)` が組み立てます。props は、シェーダの
-//! `[[requires]]` で宣言した依存先コンポーネントのプロパティ（コンポーネントの
-//! ローカル ID で引く Map）、スタックエントリ自身のプロパティ、`core:` 供給値です。
-//! imports は依存先コンポーネントのスクリプト関数を FnPtr として集めた
-//! Map で、各関数はそのコンポーネントのプロパティ Map を curry 済みのため、
-//! スクリプトからは `imports.<関数名>()` と引数なしで呼べます。依存先の
-//! 関数は `fn(props) -> value` という純粋な規約に従います（ctx は渡りません）。
-//! スクリプトは WGSL のグローバル変数名をキーにした Map を返し、それを
-//! naga パッカー（`plugin::shader::pack`）がバイト列へ詰めます。
-//! 依存解決・スクリプト・パックのいずれかが失敗した場合は警告を出して
-//! そのバッチを変形なしで描画します（見える失敗）。
+//! 失敗時の扱い: シェーダ不在・compute でないエントリは警告＋読み飛ばして
+//! 続行。パッキング失敗はそのバッチの変形全体を中止し変形なし描画。
+//! 変換スクリプト持ちは `build_inputs(props, imports)` が入力を組み立てる。
+//! props は依存先プロパティ（ローカル ID キー）＋エントリ自身＋`core:` 供給値。
+//! imports の各関数は props を curry 済みで `imports.<関数名>()` と呼べる
+//! （純粋規約 `fn(props) -> value`、ctx なし）。返した Map を naga パッカーが
+//! 詰める。依存解決・スクリプト・パックの失敗は警告＋変形なし描画
 
 use crate::util::result::EsotereelError;
 use std::{collections::HashMap, sync::Arc};
@@ -44,12 +32,9 @@ use crate::{
     util::result::LockExt,
 };
 
-/// クリップのシェーダスタックを、そのクリップの全バッチへ適用します。
-///
-/// `core:` パラメータの供給値は、`core:time` がクリップのメディア時刻、
-/// `core:transform` が対象バッチの変換行列、`core:view_projection` と
-/// `core:screen_size` がフレーム共通の値です。宣言されていない値は渡しません
-/// （`pack_params` が未知キーをエラーにするため、定義ごとに必要な値だけを渡します）。
+/// スタックを全バッチへ適用。`core:` 供給値は time＝メディア時刻、
+/// transform＝バッチ行列、view_projection / screen_size＝フレーム共通。
+/// 未宣言値は渡さない（`pack_params` が未知キーをエラーにするため）
 pub fn apply_shader_stacks(
     util: &mut WGpuUtil,
     ctx: &RenderContext,
@@ -197,10 +182,8 @@ pub fn apply_shader_stacks(
     }
 }
 
-/// 変換スクリプトを持つシェーダのパスを組み立てます。
-///
-/// props / imports の構築 → `build_inputs` 呼び出し → naga パック、
-/// の順に行い、いずれかの失敗はエラーとして返します。
+/// 変換スクリプト持ちシェーダのパス組み立て。props / imports →
+/// `build_inputs` → naga パック。失敗はエラー
 fn build_script_pass<'a>(
     engine: &rhai::Engine,
     scripts: &HashMap<NamespacedID, CompiledScript>,
@@ -234,15 +217,11 @@ fn build_script_pass<'a>(
     })
 }
 
-/// 変換スクリプトへ渡す props と imports を組み立てます。
+/// 変換スクリプト用 props / imports 組み立て
 ///
-/// props の中身は `core:` 供給値、スタックエントリ自身のプロパティ、
-/// `[[requires]]` のキー（依存先コンポーネントのプロパティ Map）の
-/// 順に入れます。imports には依存先コンポーネントのスクリプト関数を
-/// FnPtr として入れます。各 FnPtr にはそのコンポーネントのプロパティ
-/// Map を curry 済みのため、スクリプト側は引数なしで呼べます。
-/// 必須の requires が満たせない場合はエラーにします。任意の依存が
-/// 満たせない場合は、キーも関数も渡りません。
+/// props は `core:` 供給値 → エントリ自身 → `[[requires]]` 依存先 Map の順。
+/// imports は props curry 済み FnPtr（引数なしで呼べる）。必須依存が
+/// 満たせなければエラー、任意依存はキーも関数も渡さない
 fn build_script_inputs(
     deformation: &ClipDeformation<'_>,
     entry: &ShaderStackEntry,

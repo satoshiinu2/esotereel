@@ -1,8 +1,6 @@
-//! シェーダ定義の `properties` 宣言から Params uniform のバイト列を生成します。
-//!
-//! 宣言順に値を詰め、各値の配置は WGSL の uniform レイアウト規則
-//! （f32 / i32 / u32 は 4 バイト、vec2 は 8 バイト、vec4 / mat4 は 16 バイトアライン）
-//! に従います。全体サイズは最大アライメントに切り上げます。
+//! `properties` 宣言から Params uniform バイト列生成。宣言順に詰め、配置は
+//! WGSL uniform 規則（vec2 は 8、vec4 / mat4 は 16 バイトアライン等）。
+//! 全体は最大アライメントへ切り上げ
 
 use std::collections::HashMap;
 
@@ -55,12 +53,10 @@ impl Packer {
     }
 }
 
-/// シェーダ定義の宣言順にパラメータ値を詰めた Params uniform のバイト列を生成します。
+/// 宣言順に詰めた Params uniform バイト列生成
 ///
-/// `core_values` は `core:` パラメータの値で、宣言された全項目分が必要です。
-/// `own_values` は固有プロパティの値で、キーは TOML で宣言したローカルキーです。
-/// 値が無い固有プロパティは TOML の `default` を使います。
-/// 未知キー・型不一致・`core:` 値の不足はエラーになります。
+/// `core_values` は全項目必須。`own_values` 欠落は TOML `default`。
+/// 未知キー・型不一致・`core:` 不足はエラー
 impl ShaderDefinition {
     pub fn pack_params(
         &self,

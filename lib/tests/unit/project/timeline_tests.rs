@@ -41,11 +41,8 @@ fn query_clip_ids(timeline: &Timeline, range: Range<i64>) -> Vec<ClipId> {
         .collect()
 }
 
-/// 開始が範囲より前のチャンクにある長いクリップも範囲検索で拾うこと。
-///
-/// 旧 ChunkIndex の candidates に対する回帰テストの移し替えです
-/// （チャンク所有化で検索経路が Timeline::query_range に移ったため、
-/// 観測可能な振る舞いとしてこちらで担保します）。
+/// 範囲前開始の長いクリップも範囲検索で拾うこと（旧 ChunkIndex 回帰の
+/// 移し替え。検索経路は `Timeline::query_range`）
 #[test]
 fn query_range_includes_long_clip_starting_in_earlier_chunk() {
     let (mut timeline, mut ids, layer) = single_layer_timeline();

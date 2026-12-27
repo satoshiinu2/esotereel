@@ -23,12 +23,8 @@ use super::{
 };
 use crate::project::clip::ClipKind;
 
-/// 読み込まれたプラグインの実体です。
-///
-/// プラグインディレクトリからマニフェスト・設定スキーマ・クリップ種別・
-/// コンポーネント定義・シェーダ定義・アクション・スクリプトをすべて読み込み、保持します。
-/// `PluginLoader` が所有し、他モジュールからは `PluginLoader` のアクセサ経由で
-/// 間接的に参照することを前提とします。
+/// 読み込まれたプラグイン実体。マニフェスト・スキーマ・kind・コンポーネント・
+/// シェーダ・アクション・スクリプト保持。参照は `PluginLoader` アクセサ経由
 pub struct Plugin {
     /// PluginLoaderのロック時間を減らすため　[`crate::state::script_engine_for`]　Arcで所有権の拡張
     pub manifest: Arc<PluginManifest>,
@@ -538,12 +534,9 @@ impl Plugin {
         Ok((all_components, all_scripts))
     }
 
-    /// shaders/ 配下の全TOMLからシェーダ定義を集め、WGSLをコンパイルする。
-    ///
-    /// 定義が `script` を宣言している場合は変換スクリプトもコンパイルして
-    /// 返します（コンポーネントのスクリプトと同じ方式）。`[[requires]]` を
-    /// 宣言している場合は依存先コンポーネントの検証とスクリプトの合流まで
-    /// 行い、検証に失敗したシェーダは登録しません。
+    /// `shaders/` 全 TOML から定義収集＋WGSL コンパイル。`script` 宣言時は
+    /// 変換スクリプトもコンパイル、`[[requires]]` は検証＋合流まで。
+    /// 検証失敗シェーダは登録しない
     fn load_shaders(
         manifest: &PluginManifest,
         shaders_dir: &Path,
@@ -711,14 +704,11 @@ impl Plugin {
         Ok((all_shaders, all_scripts))
     }
 
-    /// シェーダの `[[requires]]` を検証し、依存先コンポーネントのスクリプトを
-    /// 変換スクリプトへ合流させます。
+    /// シェーダ `[[requires]]` 検証＋依存先スクリプトの合流
     ///
-    /// 依存先はシェーダと同じプラグインのコンポーネントに限ります。他プラグインの
-    /// コンポーネントへの依存や、存在しないコンポーネントへの依存はエラーに
-    /// します（AST 合流がプラグインのサンドボックスを壊さないための制限）。
-    /// スクリプトを持たないコンポーネントへの依存はプロパティ読みだけに
-    /// なるため、合流する対象はありません。
+    /// 依存先は同一プラグインのコンポーネントのみ（他プラグイン・不存在は
+    /// エラー。AST 合流でサンドボックスを壊さないため）。スクリプトなし
+    /// コンポーネントはプロパティ読みのみで合流対象なし
     fn merge_shader_dependencies(
         manifest: &PluginManifest,
         def: &ShaderDefinition,

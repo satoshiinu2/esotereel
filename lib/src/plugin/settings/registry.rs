@@ -1,15 +1,8 @@
-//! 設定キーのレジストリです（宣言＋スコープ＋層）。
+//! 設定キーのレジストリ（宣言＋スコープ＋層）
 //!
-//! 組み込みキー（`declared_keys`）とプラグインのキーを1つのレジストリに
-//! 載せます。値の型はクリッププロパティと同じ `FieldValue` です。
-//! プラグインのキーはスコープを明示的に宣言しなければなりません。
-//!
-//! 層解決は既定値（コード内蔵）＜ ユーザー設定 ＜ プロジェクト設定で、
-//! スコープ外の層にある値は無視します。設定はクライアントだけのもので、
-//! サーバー層はありません。
-//!
-//! キーはドットキー（`chunk.unload_after_secs`）と名前空間付きキー
-//! （`core:clip.canvas_width`）の両方を扱います。
+//! 組み込みキーとプラグインキーを一元化、値は `FieldValue`。プラグインキーは
+//! スコープ明示必須。層解決は既定値 ＜ ユーザー ＜ プロジェクト、スコープ外の
+//! 層の値は無視。クライアントのみ（サーバー層なし）
 
 use crate::plugin::NamespacedID;
 use crate::plugin::property::value::{FieldTypeKind, FieldValue};
@@ -75,10 +68,8 @@ impl SettingScope {
     }
 }
 
-/// 宣言済みキー1件の情報です（レジストリの1行）。
-///
-/// 組み込みキーは `declared_keys()` が宣言し、プラグインのキーは
-/// `SettingsStore` が `PropertySchema` から変換して追加します。
+/// 宣言済みキー1件。組み込みは `declared_keys()`、プラグイン分は
+/// `SettingsStore` が `PropertySchema` から変換して追加
 #[derive(Debug, Clone)]
 pub struct SettingKeyInfo {
     /// 名前空間付きキー（`core:clip.canvas_width`）。

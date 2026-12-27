@@ -27,21 +27,15 @@ pub struct VertexBatch {
     pub transform: Mat4,
 }
 
-/// `build_vertices` の結果です。
-///
-/// `batches` が描画対象の頂点バッチ列、`deformations` がそのうち
-/// シェーダスタックを持つクリップのバッチ範囲と変形入力です。
-/// スタックが空のクリップは `deformations` に現れず、従来どおり描画されます。
+/// `build_vertices` 結果。`deformations` はシェーダスタック持ちクリップの
+/// バッチ範囲と変形入力（スタック空は現れず通常描画）
 pub struct VertexBuildOutput<'a> {
     pub batches: Vec<VertexBatch>,
     pub deformations: Vec<ClipDeformation<'a>>,
 }
 
-/// クリップ 1 件分の頂点変形入力です。
-///
-/// `batch_range` は `VertexBuildOutput::batches` のうちこのクリップが
-/// 生成した範囲を指します。変形は常にこのフレームで構築された元の
-/// 頂点列を入力とするため、フレームをまたいだ累積は起きません。
+/// クリップ1件分の変形入力。入力は常に当フレームの元頂点列のため
+/// フレーム跨ぎ累積なし
 pub struct ClipDeformation<'a> {
     pub batch_range: Range<usize>,
     /// クリップ内時刻（秒）。`core:time` の供給値です。
@@ -56,24 +50,15 @@ pub struct ClipDeformation<'a> {
     pub runtime_def: Arc<RuntimeDefinition>,
 }
 
-/// レンダリングコンテキストから頂点バッチを構築します。
+/// 頂点バッチ構築。描画対象クリップ（実行順）ごとにスケジューラを実行し
+/// プラグインからバッチ取得。シェーダスタック持ちはバッチ範囲とクリップ内
+/// 時刻を `VertexBuildOutput::deformations` に記録
 ///
-/// スナップショット内の描画対象クリップ（実行順）について
-/// コンポーネントスケジューラを実行し、プラグインから頂点バッチを取得します。
-/// シェーダスタックを持つクリップについては、そのバッチ範囲とクリップ内時刻を
-/// `VertexBuildOutput::deformations` に記録し、描画側で compute 変形を適用します。
-///
-/// スクリプトへ渡す時刻はクリップ内時刻だけです。素材時刻への写像
-/// （source_offset 等）は各コンポーネントのスクリプトが自分の
-/// プロパティから計算します。アセット参照の実パス解決済み表は
-/// スナップショットからそのまま渡し、どのアセットをいつ読むかは
-/// コンポーネントが `get_texture` プリミティブで決めます。
-///
-/// # スケジューラ
-///
-/// コンポーネントが宣言する能力（`frame-provider`, `prefetchable` 等）に
-/// 基づき、各標準関数（`render_frame`, `prefetch` …）をフックタイミング順に
-/// 呼び出します。
+/// スクリプトへ渡す時刻はクリップ内時刻のみ。素材時刻への写像
+/// （source_offset 等）は各コンポーネントが自プロパティから計算。実パス表は
+/// スナップショットからそのまま渡し、読むアセットは `get_texture` で
+/// コンポーネントが決める。能力（`frame-provider` 等）の標準関数は
+/// フックタイミング順に呼ぶ
 pub fn build_vertices<'a>(ctx: &RenderContext<'a>) -> VertexBuildOutput<'a> {
     let mut batches = vec![];
     let mut deformations = vec![];

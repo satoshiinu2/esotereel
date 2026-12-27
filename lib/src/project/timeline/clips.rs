@@ -53,10 +53,8 @@ impl Timeline {
         self.kind_table.clone()
     }
 
-    /// intern テーブルを差し替えます（プロジェクト共有化・ミラー同期用）。
-    ///
-    /// 既存の配置が持つ連番は、差し替え先の表でも同じ kind を指す
-    /// 前提で呼びます（ロード時の統合や、権威側からの全表配信）。
+    /// intern テーブル差し替え（共有化・ミラー同期用）。既存連番が
+    /// 差し替え先でも同じ kind を指す前提
     pub fn set_shared_kind_table(&mut self, table: SharedKindTable) {
         self.kind_table = table;
     }
@@ -108,10 +106,8 @@ impl Timeline {
         self.touch_chunk(chunk_id);
     }
 
-    /// 配置と実体を取り除きます。レイヤーの順序索引は触りません。
-    ///
-    /// 戻り値は（実体、開始位置、配置）。アンロード中で実体が無い場合は
-    /// 実体が `None` です。
+    /// 配置と実体を取り除く（順序索引は不変）。戻り値は（実体、開始、配置）、
+    /// アンロード中は実体 `None`
     pub(super) fn take_body(
         &mut self,
         clip_id: ClipId,
@@ -206,10 +202,8 @@ impl Timeline {
         Some(clip)
     }
 
-    /// 既に ID 確定済みの `Clip` をそのままレイヤーに配置します。新規 ID は発行しません。
-    ///
-    /// Undo/Redo での復元や、位置変更・レイヤー移動を伴う再配置に使用します。
-    /// 既に別の場所に存在する同 ID の場合は、まず参照を除去してから配置し直します。
+    /// ID 確定済み `Clip` をそのまま配置（新規 ID 発行なし）。Undo/Redo 復元・
+    /// 再配置用。同 ID が既存なら参照除去してから配置し直し
     pub fn place_clip(&mut self, layer_id: LayerId, clip: Clip) -> EsotereelResult<()> {
         if !self.layers.contains_key(&layer_id) {
             return Err(EsotereelError::LayerNotFound(layer_id).into());
@@ -283,11 +277,9 @@ impl Timeline {
         true
     }
 
-    /// 指定レイヤーの、その時刻に実際に存在する（`duration` を含めて判定）クリップを取得します。
-    ///
-    /// `Layer::get_clip_id_at` は開始位置しか見ていないため、範囲判定はここで行います。
-    /// 判定は配置で行うため、実体がアンロードされていても範囲は判定できますが、
-    /// 返せるのは読み込まれている実体だけです。
+    /// その時刻に存在するクリップ（`duration` 含め判定。開始位置のみ見る
+    /// `Layer::get_clip_id_at` との分担）。判定は配置で行うが、返せるのは
+    /// 読み込み済み実体のみ
     pub fn get_clip_at(&self, layer_id: LayerId, pos: i64) -> Option<&Clip> {
         let layer = self.layers.get(&layer_id)?;
         let clip_id = layer.get_clip_id_at(pos)?;
@@ -322,10 +314,8 @@ impl Timeline {
         self.chunks.get_mut(&chunk_id)?.clip_mut(id)
     }
 
-    /// クリップの `position` を変更します。
-    ///
-    /// レイヤーの順序索引・配置・チャンク所有の整合性を保つ唯一の経路です。
-    /// 所属レイヤーは配置（ロケータ）から引くため線形スキャンは行いません。
+    /// `position` 変更。索引・配置・チャンク所有の整合性を保つ唯一の経路。
+    /// 所属レイヤーはロケータから引く（線形スキャンなし）
     pub fn move_clip(&mut self, clip_id: ClipId, new_position: i64) -> EsotereelResult<()> {
         let placement = self.get_placement(clip_id).ok_or_else(|| {
             anyhow::anyhow!(EsotereelError::InvalidInput(
@@ -353,11 +343,8 @@ impl Timeline {
         Ok(())
     }
 
-    /// 外部の正解値でクリップの配置（`position` / `duration`）を上書きします。
-    ///
-    /// サーバーからの拒否通知など、ローカルの実体を正しい配置へ寄せるための
-    /// 経路です。順序索引・配置・チャンク所有をまとめて更新します。
-    /// 対象が無ければ `false` を返します。
+    /// 外部の正解値で配置上書き（拒否通知等でローカルを寄せる経路）。
+    /// 順序索引・配置・チャンク所有をまとめて更新。対象なしは `false`
     pub fn set_clip_placement(
         &mut self,
         clip_id: ClipId,
@@ -391,10 +378,8 @@ impl Timeline {
         true
     }
 
-    /// 実体と配置を新しい位置・durationへ移します。
-    ///
-    /// チャンクをまたぐ場合は実体ごと所属チャンクを移し替えます。
-    /// アンロード中のクリップは配置だけを移します。
+    /// 実体と配置を新位置・duration へ。チャンク跨ぎは所属移し替え、
+    /// アンロード中は配置のみ
     pub(super) fn move_body(
         &mut self,
         clip_id: ClipId,
@@ -460,12 +445,9 @@ impl Timeline {
         self.locator.insert(clip_id, new_chunk_id);
     }
 
-    /// 指定範囲に重なるクリップを検索します。
-    ///
-    /// 候補はチャンク単位で列挙し、開始が範囲より前のチャンクにある長い
-    /// クリップも拾うため、各チャンクの `max_end` を見て遡ります。
-    /// 実体がアンロードされているクリップは返りません（配置だけなら
-    /// `query_placements` を使います）。
+    /// 範囲に重なるクリップ検索。候補はチャンク単位、`max_end` を見て
+    /// 範囲前開始の長いクリップも拾う。アンロード済み実体は返らない
+    /// （配置のみは `query_placements`）
     pub fn query_range(&self, range: Range<i64>) -> Vec<(&Layer, &Clip)> {
         let mut out = Vec::new();
         for chunk_id in self.candidate_chunk_ids(&range) {
@@ -522,10 +504,8 @@ impl Timeline {
         out
     }
 
-    /// 範囲に触れる可能性のあるチャンクの列を返します。
-    ///
-    /// 開始が範囲より前のチャンクにある長いクリップを取りこぼさないよう、
-    /// `max_end` が範囲開始を超えるチャンクまで遡ります。
+    /// 範囲に触れうるチャンク列。`max_end` が範囲開始を超える所まで遡る
+    /// （範囲前開始の長いクリップ取りこぼし防止）
     pub(super) fn candidate_chunk_ids(&self, range: &Range<i64>) -> Vec<ChunkId> {
         let end_c = chunk_of(range.end.saturating_sub(1).max(range.start));
         let mut start_c = chunk_of(range.start);

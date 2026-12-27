@@ -21,10 +21,8 @@ pub struct ClipPropertyChange {
     pub value: ClipBindingValue,
 }
 
-/// 未同期の差分です。
-///
-/// `drain_changes()` で取り出されるまで蓄積され続けます。
-/// クリップ、レイヤー、アウトライン（フォルダー）の各種変更を追跡します。
+/// 未同期差分。`drain_changes()` まで蓄積。クリップ・レイヤー・
+/// アウトライン変更を追跡
 #[derive(Debug, Default, Clone)]
 pub struct ChangeSet {
     /// 追加・更新されたクリップ ID の集合
@@ -135,10 +133,7 @@ impl ChangeSet {
         self.timeline_resolution_changed = true;
     }
 
-    /// フォルダーを削除としてマークします。
-    ///
-    /// 削除されたフォルダーは upsert 集合からも除外されます（消えるものを
-    /// upsert する意味はないため）。
+    /// フォルダ削除マーク。upsert 集合からも除外
     pub fn mark_outline_folder_removed(&mut self, id: LayerFolderId) {
         self.outline_folders_removed.insert(id);
         self.outline_folders_upserted.remove(&id);

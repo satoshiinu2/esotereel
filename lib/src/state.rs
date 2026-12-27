@@ -15,13 +15,10 @@ use crate::project::Project;
 use crate::util::result::LockExt;
 use crate::{HostRole, StreamState};
 
-/// アプリケーション共通のステートを保持する構造体です。
-///
-/// クライアント／サーバーの両ホストで共有されます。`project` と
-/// `plugin_loader` は `Arc<RwLock<>>` で保護され、`stream_state_map` は
-/// スレッドセーフな `DashMap` です。スクリプトエンジンはプラグインごとに
-/// 分けられ、描画系はプラグイン側（`PluginLoader::plugin_engine`）、
-/// アクション系は `script_engine_for` がホストごとにキャッシュします。
+/// 共通ステート。両ホスト共有、`project` / `plugin_loader` は
+/// `Arc<RwLock<>>`、`stream_state_map` は `DashMap`。スクリプトエンジンは
+/// プラグインごと（描画系は `PluginLoader::plugin_engine`、アクション系は
+/// `script_engine_for` がホストごとキャッシュ）
 pub struct CommonState {
     /// プロジェクトモデル。`Arc<RwLock<>>` で保護され、読み取り／書き込みは
     /// `LockExt` によりエラー処理付きで取得します。
@@ -48,10 +45,7 @@ pub type ActionEngineCache =
     Arc<RwLock<HashMap<String, (Vec<PluginPermission>, Arc<rhai::Engine>)>>>;
 
 impl CommonState {
-    /// 新しい `CommonState` を作成します。
-    ///
-    /// `shared_plugin_loader` が指定された場合はそれを再利用し、そうでなければ
-    /// 新規の `PluginLoader` を作成します。
+    /// `shared_plugin_loader` 指定時は再利用、なければ新規作成
     pub fn new<T: HostState>(
         dirs_def: Directories,
         shared_plugin_loader: Option<Arc<RwLock<PluginLoader>>>,
@@ -68,10 +62,8 @@ impl CommonState {
         }
     }
 
-    /// プラグイン専用のアクション用エンジンを返します。
-    ///
-    /// エンジンにはそのプラグインが宣言した権限の API だけを
-    /// `register_fn_for` で登録します。プラグインが存在しなければエラー。
+    /// アクション用エンジン。宣言権限の API のみ登録。
+    /// プラグイン不在はエラー
     pub fn script_engine_for<T: HostState>(
         &self,
         plugin_id: &str,
@@ -120,11 +112,8 @@ impl CommonState {
         Ok(engine)
     }
 
-    /// プラグイン共通スクリプトの関数を呼び出します。
-    ///
-    /// スクリプトは読み取りロック保持中に複製だけを取り出し、実行はガードを
-    /// 解放してから行います。実行中にプラグインの再読み込み（書き込みロック）が
-    /// 走ってもデッドロックしません。
+    /// 共通スクリプト関数呼び出し。読み取りロック中に複製だけ取り出し、
+    /// 実行は解放後（再読み込みとデッドロックしない）
     pub fn call_script<T: HostState, R: Clone + Send + Sync + 'static>(
         &self,
         plugin_id: &str,
@@ -153,12 +142,9 @@ impl CommonState {
     }
 }
 
-/// ホスト固有のステートを表すトレイトです。
-///
-/// `CommonState` を `Deref` して共有ステートにアクセスします。ホスト固有の
-/// 可変状態は各フィールド側の内部同期（`Arc` / `RwLock` / `DashMap` 等）で
-/// 保護し、ステート自体への `&mut` アクセスは要求しません。`Client` と
-/// `Server` で `ROLE` 定数と `NetworkHandler` 型を分岐させます。
+/// ホスト固有ステート。`CommonState` を `Deref` で共有。可変状態は各
+/// フィールドの内部同期で保護し `&mut` は要求しない。`ROLE` と
+/// `NetworkHandler` 型で Client / Server 分岐
 pub trait HostState: std::ops::Deref<Target = CommonState> {
     /// 使用するネットワークハンドラの型。
     type NetworkHandler: NetworkHandler;

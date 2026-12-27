@@ -89,10 +89,8 @@ fn default_asset_folder() -> String {
     DEFAULT_ASSET_FOLDER.to_string()
 }
 
-/// 2Dビュー上の自由配置座標です。フォルダごとの隠しファイルには
-/// 置かず、プロジェクト保存（`project.json` のレジストリ）の一箇所に
-/// まとめて持ち、全クライアントで共有します。未配置は `None` で、
-/// 表示側が自動整列した位置を使います。
+/// 2Dビュー自由配置座標。プロジェクト保存の一箇所で全クライアント共有
+/// （フォルダごとの隠しファイルに置かない）。未配置は `None` で自動整列
 #[derive(
     Debug,
     Clone,
@@ -137,10 +135,8 @@ pub struct AssetEntry {
     #[serde(default = "default_asset_folder")]
     pub folder: String,
 
-    /// `assets/` 以下での実配置（実体ファイルまたは `.esoref`
-    /// 参照ファイル）への相対パスです。区切りは `/`。まだ実配置を
-    /// 持たないエントリ（旧形式から変換直後など）は `None` で、
-    /// 開くときの実体化で `imported` へ置かれます。
+    /// `assets/` 以下での実配置への相対パス（区切り `/`）。
+    /// 実配置なし（旧形式変換直後等）は `None`、実体化で `imported` へ
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tree_path: Option<String>,
 
@@ -148,20 +144,15 @@ pub struct AssetEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<AssetPosition>,
 
-    /// 存在チェックで導出した欠落状態です。`source` が `Available`
-    /// でも実ファイルが無ければ真になります。
+    /// 存在チェックで導出した欠落状態。永続化しない（開くたび導出）
     ///
-    /// 永続化しません（開くたびに存在チェックで導出し直します）。
-    /// 保存されるのは `source` のパスだけなので、導出 Missing のまま
-    /// 保存しても以前のパスは失われず、ファイルが戻れば次回チェックで
-    /// 自動的に Available へ復帰します。
+    /// 保存されるのは `source` パスのみのため、Missing のまま保存しても
+    /// パスは失われず、ファイル復帰で自動的に Available へ戻る
     #[serde(skip)]
     pub derived_missing: bool,
 
-    /// 実ファイルはあるが、サイズが fingerprint と食い違っている
-    /// 状態です（その場で編集・差し替えされた可能性）。
-    ///
-    /// こちらも永続化しない導出状態で、警告表示にだけ使います。
+    /// サイズ食い違い状態（その場編集・差し替えの可能性）。
+    /// 永続化しない導出状態、警告表示のみ
     #[serde(skip)]
     pub size_mismatch: bool,
 }
@@ -183,11 +174,9 @@ impl AssetEntry {
     }
 }
 
-/// プロジェクト全体で共有するアセットレジストリです。
-///
-/// プロジェクトの借用を介さずに登録できるよう、kind 表と同じく
-/// 共有ハンドルで持ちます。ロック順序は Project → PluginLoader →
-/// AssetRegistry です（docs/architecture/lock-order.md）。
+/// 共有アセットレジストリ。借用なしで登録できるよう共有ハンドル保持。
+/// ロック順序は Project → PluginLoader → AssetRegistry
+/// （docs/architecture/lock-order.md）
 #[derive(Debug, Default, Clone)]
 pub struct SharedAssetRegistry(Arc<Mutex<AssetRegistry>>);
 
@@ -214,10 +203,8 @@ pub struct AssetRegistry {
     /// UI 表示順
     order: Vec<AssetRef>,
 
-    /// フォルダツリーです。`assets/` からの相対パス（区切りは `/`、
-    /// ルート直下は含めない）の集合で、空フォルダもここに残ります。
-    /// 実ディレクトリが正で、スキャンで実在するディレクトリへ
-    /// 収束させます。座標はエントリ側に持ちます。
+    /// フォルダツリー（相対パス集合、空フォルダも残る）。実ディレクトリが
+    /// 正でスキャンで収束。座標はエントリ側
     #[serde(default)]
     folders: Vec<String>,
 }
@@ -232,10 +219,8 @@ impl Default for AssetRegistry {
     }
 }
 
-/// フォルダ相対パスとして受け付けられる形かどうかを検証し、
-/// 正規化した形を返します。空文字列（ルート）は可。絶対パス、
-/// `..` / `.` 要素、空要素、バックスラッシュは拒否します
-/// （サーバー側の実ディレクトリ操作へそのまま渡るため）。
+/// フォルダ相対パス検証＋正規化。空（ルート）は可。絶対パス・`..` / `.`・
+/// 空要素・バックスラッシュは拒否（実ディレクトリ操作へ直行するため）
 pub fn validate_asset_folder(folder: &str) -> anyhow::Result<String> {
     if folder.is_empty() {
         return Ok(String::new());
@@ -272,10 +257,8 @@ impl AssetRegistry {
         self.entries.get_mut(&id)
     }
 
-    /// 構築済みのエントリをそのまま登録します。
-    ///
-    /// 公開の登録経路（`add_external` / `add_managed`）では作れない
-    /// エントリ（例: `Missing`）の復元・取り込み用です。
+    /// 構築済みエントリ登録。公開経路で作れないエントリ
+    /// （`Missing` 等）の復元・取り込み用
     pub(crate) fn add(&mut self, entry: AssetEntry) -> anyhow::Result<AssetRef> {
         let id = entry.id;
 
@@ -375,11 +358,8 @@ impl AssetRegistry {
         Ok(())
     }
 
-    /// 再発見で見つかった外部ファイルへ付け替えます。
-    ///
-    /// size と hash の完全一致で同一ファイルと証明済みのため、
-    /// fingerprint は保持します（証明を捨てて再計算し直しません）。
-    /// 表示名も変えません。
+    /// 再発見ファイルへ付け替え。完全一致で証明済みのため fingerprint 保持
+    /// （再計算しない）。表示名も不変
     pub fn relink_found(&mut self, id: AssetRef, path: &Path) -> anyhow::Result<()> {
         self.relink(
             id,
@@ -389,10 +369,8 @@ impl AssetRegistry {
         )
     }
 
-    /// 存在チェックの結果を導出状態へ反映します。
-    ///
-    /// 状態が変わった場合だけ `true` を返します（配信の要否判定用）。
-    /// 永続化される `source` は触りません。
+    /// 存在チェック結果を導出状態へ反映。変化時のみ `true`
+    /// （配信要否判定用）。`source` は触らない
     pub fn set_derived_state(
         &mut self,
         id: AssetRef,
@@ -425,11 +403,8 @@ impl AssetRegistry {
         Ok(())
     }
 
-    /// 参照先を外部ファイルへ付け替えます。
-    ///
-    /// 付け替え先は別のファイルかもしれないため、fingerprint は
-    /// サイズを取り直して hash は未計算に戻します（hash は登録時と
-    /// 同じ後埋め経路で再計算されます）。
+    /// 外部ファイルへ付け替え。別ファイルの可能性があるため size 取り直し、
+    /// hash は未計算へ戻す（後埋め経路で再計算）
     pub fn relink_external(&mut self, id: AssetRef, path: &Path) -> anyhow::Result<()> {
         let entry = self
             .entries
@@ -444,11 +419,8 @@ impl AssetRegistry {
         Ok(())
     }
 
-    /// エントリを登録または置き換えます（クライアント側ミラーが
-    /// 権威側からの増分配信を適用するためのものです）。
-    ///
-    /// 既存の ID なら表示順はそのままに中身だけ差し替え、新規の ID
-    /// なら末尾へ追加します。
+    /// 登録または置換（クライアントミラーが増分配信を適用する用）。
+    /// 既存 ID は表示順維持で中身差し替え、新規は末尾追加
     pub fn upsert_entry(&mut self, entry: AssetEntry) {
         let id = entry.id;
         match self.entries.entry(id) {
@@ -482,14 +454,10 @@ impl AssetRegistry {
         self.set_folders(folders);
     }
 
-    /// fingerprint の hash がまだ無いエントリについて、ファイルを
-    /// 読んで BLAKE3 ハッシュを計算し、埋めます。
+    /// hash 未計算エントリの BLAKE3 を計算して埋める（External の後埋め用）
     ///
-    /// External アセットのバックグラウンドでの後埋め用です。呼び出し側
-    /// が同時実行数・優先度・再生中の後回しを制御します（この関数は
-    /// 同期的に1ファイル分だけ計算します）。
-    /// hash が既に入っている場合は何もせず `false` を返します。
-    /// Missing のエントリはファイルが無いためエラーになります。
+    /// 同期で1ファイル分のみ。同時実行数・優先度は呼び出し側制御。
+    /// 計算済みは何もせず `false`、Missing はエラー
     pub fn fill_fingerprint_hash(&mut self, id: AssetRef) -> anyhow::Result<bool> {
         let entry = self
             .entries
@@ -510,10 +478,8 @@ impl AssetRegistry {
         Ok(true)
     }
 
-    /// fingerprint の hash を埋めます（アップロード完了時の BLAKE3 等）。
-    ///
-    /// size は登録時に記録済みの値を残します。fingerprint 自体が無い
-    /// 場合は、エントリのパスを stat して size を補います。
+    /// hash を埋める。size は記録済み値を残し、fingerprint 自体が無ければ
+    /// stat で size 補完
     pub fn set_fingerprint_hash(&mut self, id: AssetRef, hash: blake3::Hash) -> anyhow::Result<()> {
         let entry = self
             .entries
@@ -689,11 +655,8 @@ impl AssetRegistry {
         Ok(())
     }
 
-    /// フォルダの改名・移動に合わせて、フォルダツリーと配下エントリの
-    /// 所属・実配置・管理下パスの接頭辞を書き換えます。
-    ///
-    /// 実ディレクトリ側の移動は呼び出し側（`asset_tree`）が済ませて
-    /// いる前提です。`assets_root` は管理下パスの接頭辞判定に使います。
+    /// フォルダ改名・移動に合わせ接頭辞書き換え。前提: 実ディレクトリ移動は
+    /// `asset_tree` 側で済み。`assets_root` は管理下パス判定用
     pub fn rename_folder_prefix(&mut self, assets_root: &Path, old: &str, new: &str) {
         fn rewrite_prefix(path: &str, old: &str, new: &str) -> Option<String> {
             if path == old {
@@ -766,13 +729,7 @@ impl AssetRegistry {
     }
 }
 
-/// 登録時にファイルのサイズを記録します。
-///
-/// stat に失敗した場合は `None` を返し、登録自体は成功させます
-/// （ファイルがまだ無い・移動済みの場合、fingerprint は後から埋める）。
-/// hash はここでは計算せず、アップロード経路の incremental 計算や
-/// バックグラウンドでの後埋めに任せます。
-/// 存在チェックの結果です。
+/// 存在チェックの結果
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssetExistence {
     /// 実ファイルがあり、サイズも fingerprint と一致しています
@@ -784,10 +741,8 @@ pub enum AssetExistence {
     SizeMismatch { actual_size: u64 },
 }
 
-/// アセットの実ファイルの存在を stat で確認します。
-///
-/// hash の比較はしません（開くたびの再ハッシュは重いため）。
-/// サイズの食い違いだけを、その場編集・差し替えの警告として拾います。
+/// 存在チェック（stat）。hash 比較なし（再ハッシュが重いため）、
+/// サイズ食い違いだけ警告として拾う
 impl AssetEntry {
     pub fn check_existence(&self) -> AssetExistence {
         let metadata = match std::fs::metadata(self.path()) {
@@ -810,6 +765,8 @@ impl AssetFingerprint {
         self.hash.map(|hash| hash.to_hex().to_string())
     }
 
+    /// 登録時の size 記録。stat 失敗は `None`（登録自体は成功、fingerprint は
+    /// 後埋め）。hash はここで計算しない
     fn from_path(path: &Path) -> Option<Self> {
         let size = std::fs::metadata(path).ok()?.len();
         Some(Self { size, hash: None })

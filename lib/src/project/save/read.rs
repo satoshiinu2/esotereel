@@ -30,13 +30,9 @@ use super::format::{
 use super::format::ChunkFile;
 use super::fsutil::{existing_chunk_sizes, parse_chunk_file_index};
 
-/// `dir` からプロジェクトを読み込みます。
-///
-/// 配置は overview から復元し、クリップ実体は遅延読み込みします
-/// （実体はチャンクストア経由でオンデマンドに読み込まれます）。
-/// overview が欠落・破損・古い場合は、全実体を読むフォールバックに
-/// なります。`IdGenerator` は保存されないためリセットし、読み込んだ
-/// 全 ID を `observe_*` で引き上げます（`Project::from_loaded` を参照）。
+/// プロジェクト読み込み。配置は overview、実体は遅延読み込み。
+/// overview 欠落・破損・古い場合は全実体読みフォールバック。
+/// `IdGenerator` はリセットして全 ID を `observe_*` で引き上げ
 pub fn load_project(dir: &Path) -> Result<LoadedProject, SaveError> {
     let text = fs::read_to_string(dir.join(PROJECT_FILE))?;
     let file: ProjectFile = serde_json::from_str(&text)?;
@@ -80,10 +76,8 @@ pub fn load_project(dir: &Path) -> Result<LoadedProject, SaveError> {
     })
 }
 
-/// 1タイムライン分のファイルを読み込み、`Timeline` を組み立てます。
-///
-/// まず遅延読み込み（配置だけ復元し、実体は未読み）を試み、overview が
-/// 欠落・破損・古い場合は全実体を読むフォールバックで組み立てます。
+/// 1タイムライン読み込み＋組み立て。まず遅延読み込み、overview 欠落・
+/// 破損・古い場合は全実体読みフォールバック
 fn load_timeline(dir: &Path, timeline_id: TimelineId) -> Result<Timeline, SaveError> {
     let timeline_dir = dir.join(TIMELINES_DIR).join(timeline_id.to_string());
     let timeline_file: TimelineFile =
@@ -126,15 +120,12 @@ fn load_timeline(dir: &Path, timeline_id: TimelineId) -> Result<Timeline, SaveEr
     Ok(timeline)
 }
 
-/// 遅延読み込みを試みます。配置だけを overview から復元し、実体は
-/// 未読みのままにします。
+/// 遅延読み込み試行。配置だけ overview から復元、実体は未読み
 ///
-/// 実体なしで検証できる範囲（指紋・チャンクサイズの照合、配置の
-/// 重複、レイヤー存在、マニフェスト整合）を通った場合だけ `true` を
-/// 返します。通らなければ警告ログを残して `false` を返し、呼び出し側が
-/// 全実体を読むフォールバックで組み立て直します（overview は再生成
-/// 可能なキャッシュで、正はチャンク実体という関係のため）。配置と
-/// 実体の最終照合は、チャンク読み込み時の検証で行われます。
+/// 実体なしで検証できる範囲（指紋・サイズ照合、配置重複、レイヤー存在、
+/// マニフェスト整合）を通れば `true`。通らなければ警告ログ＋`false` で
+/// 呼び出し側が全実体読みフォールバック。配置と実体の最終照合は
+/// チャンク読み込み時
 fn try_lazy_load(
     timeline_dir: &Path,
     timeline_file: &TimelineFile,

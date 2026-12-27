@@ -19,10 +19,8 @@ enum BufferNeed {
     NeedMore { fetch_from: f64 },
 }
 
-/// 必要な時間範囲に基づき、ストリームパケット取得リクエストを構築します。
-///
-/// プラグインキャッシュから初期化リクエスト（InitStream）と取得対象範囲を収集し、
-/// 各リソースごとにバッファ不足分だけを抽出して `Request::FetchStreamData` を生成します。
+/// パケット取得リクエスト構築。初期化と範囲を収集し、不足分だけ
+/// `Request::FetchStreamData` 化
 pub fn request_stream_packets_for_time(
     path_to_stream: &DashMap<String, StreamState>,
     players: &DashMap<ResourceId, StreamPlayer>,
@@ -70,10 +68,8 @@ pub fn request_stream_packets_for_time(
     requests
 }
 
-/// 特定リソースの取得リクエストを構築します。
-///
-/// 必要な窓を先に `player.active_windows` に記録し、デコーダがフェッチ中でない場合のみ
-/// 本当に不足している窓だけを抽出してマージし、`Request::FetchStreamData` を返します。
+/// 1リソース分構築。窓を `active_windows` に記録し、フェッチ中でない
+/// 場合のみ不足窓をマージして返す
 fn collect_request_for_resource(
     players: &DashMap<ResourceId, StreamPlayer>,
     resource_id: ResourceId,

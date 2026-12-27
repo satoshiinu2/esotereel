@@ -1,16 +1,9 @@
-//! 統一された設定ストアです。
+//! 統一設定ストア
 //!
-//! 組み込みキー（`declared_keys`）とプラグインの設定スキーマを1つの
-//! レジストリに載せ、ユーザー層・プロジェクト層の2層で解決します。
-//! 値の型は `FieldValue` で、層ファイルは `settings.toml` です。
-//! ドットキー（`chunk.unload_after_secs`）は `[section]`＋`leaf`、
-//! 名前空間付きキー（`core:clip.canvas_width`）は引用符付きフラットキー
-//! として読み書きします。
-//!
-//! `core:log.level`／`core:log.filters` は起動前に要るため、層ファイル
-//! ではなく PreBootstrapSettings で永続化します（`core_backed`）。
-//! このストアはメモリ上の値を保持し、FFI 側が prebootstrap ファイルへの
-//! 保存を行います。
+//! 組み込みキーとプラグインスキーマを1レジストリへ、ユーザー層・プロジェクト層
+//! で解決。値は `FieldValue`、層ファイルは `settings.toml`（キー表記は
+//! `layer_file` 参照）。`core:log.*` は起動前に要るため PreBootstrapSettings で
+//! 永続化（`core_backed`、保存は FFI 側）。ここはメモリ上の値のみ保持
 
 pub mod declared;
 mod layer_file;
@@ -29,10 +22,8 @@ use crate::plugin::{
     property::{PropertySchema, value::FieldValue},
 };
 
-/// 設定ストアです。
-///
-/// レジストリ（宣言済みキー）と、ユーザー層・プロジェクト層の値を保持します。
-/// 実効値は既定値の上にスコープが許す層の値を重ねて解決します。
+/// 設定ストア。レジストリとユーザー層・プロジェクト層の値を保持。
+/// 実効値は既定値＋スコープ許可層で解決
 #[derive(Debug)]
 pub struct SettingsStore {
     registry: Vec<SettingKeyInfo>,
@@ -69,13 +60,8 @@ impl SettingsStore {
         &self.registry
     }
 
-    /// プラグインの設定スキーマをレジストリへ追加します。
-    ///
-    /// スキーマはスコープを明示的に宣言しなければならず、未宣言はエラーです。
-    /// 重複するキーがある場合もエラーを返します。
-    ///
-    /// 検証と登録を分け、途中で失敗してもレジストリが半分だけ変わった
-    /// 状態にならないようにします。
+    /// プラグイン設定スキーマ追加。スコープ未宣言・キー重複はエラー。
+    /// 検証と登録を分け、途中失敗で半端に変わらない
     pub fn merge_fields(&mut self, fields: Vec<PropertySchema>) -> anyhow::Result<()> {
         let mut infos = Vec::with_capacity(fields.len());
         for field in fields {
@@ -142,10 +128,8 @@ impl SettingsStore {
             .map(|&index| &self.registry[index])
     }
 
-    /// ユーザー層ファイルを読み込みます。
-    ///
-    /// `core:` で始まるキー（prebootstrap 永続化）のメモリ上の値は
-    /// 層ファイルには無いため、読み直しで消えないよう保持します。
+    /// ユーザー層読み込み。`core:` キーのメモリ値は層ファイルに無いため
+    /// 読み直しで消えないよう保持
     pub fn load_user_layer(&mut self, path: &Path) -> anyhow::Result<()> {
         let fresh = read_layer_file(path, &self.registry)
             .with_context(|| format!("failed to load user settings from {}", path.display()))?;
@@ -295,11 +279,8 @@ impl SettingsStore {
             .collect()
     }
 
-    /// 層に値を設定します。層ファイルへ書き込み、メモリ上の層値も更新します。
-    ///
-    /// スコープ外の層・未宣言のキー・型に合わない値はエラーです。
-    /// `core:` で始まるキー（prebootstrap 永続化）はここでは扱わず、
-    /// `set_memory_value` を使ってください。
+    /// 層へ値設定（ファイル＋メモリ更新）。スコープ外・未宣言・型不一致は
+    /// エラー。`core:` キーは対象外（`set_memory_value` を使う）
     pub fn set_layer_value(
         &mut self,
         layer: Layer,
@@ -362,10 +343,8 @@ impl SettingsStore {
         Ok(())
     }
 
-    /// メモリ上のユーザー層の値を直接設定します（ファイルには書きません）。
-    ///
-    /// 起動時に PreBootstrapSettings から `core:log.*` の初期値を入れる場合と、
-    /// FFI が `core:` キーを prebootstrap ファイルへ保存する場合に使います。
+    /// メモリ上のユーザー層値設定（ファイル書き込みなし）。
+    /// PreBootstrapSettings 初期値投入と FFI の `core:` 保存用
     pub fn set_memory_value(
         &mut self,
         key: &NamespacedID,
@@ -379,10 +358,8 @@ impl SettingsStore {
         Ok(())
     }
 
-    /// メモリ上のユーザー層の値を消します（実効値は既定値に戻ります）。
-    ///
-    /// `core:` キーのリセットに使います（prebootstrap ファイルへの保存は
-    /// 呼び出し側が行います）。
+    /// メモリ上のユーザー層値削除（実効値は既定へ）。`core:` リセット用、
+    /// prebootstrap 保存は呼び出し側
     pub fn reset_memory_value(&mut self, key: &NamespacedID) -> anyhow::Result<()> {
         if self.info(key).is_none() {
             anyhow::bail!("unknown setting key `{key}`");

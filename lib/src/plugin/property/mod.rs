@@ -44,13 +44,9 @@ macro_rules! component_capabilities {
         $(#[$doc:meta])*
         $variant:ident: $name:literal, $call:expr;
     )*) => {
-        /// コンポーネントが何を提供できるか（能力）。
-        ///
-        /// 本体はこの能力を参照して、Preview・GUI・Timeline・Scheduler などの各システムと
-        /// 連携する。個々の実装を知らなくても、能力さえ合致すれば利用可能。
-        ///
-        /// 文字列表現（TOML/API 側）は小文字の kebab-case を用いる
-        /// （例: `frame-provider`, `prefetchable`）。
+        /// コンポーネントの能力。本体はこれで各システムと連携し、
+        /// 個々の実装を知らなくてよい。文字列表現は kebab-case
+        /// （例: `frame-provider`）
         #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
         pub enum ComponentCapability {
             $(
@@ -131,10 +127,8 @@ pub struct PropertySchema {
     /// 設定スキーマなど能力に関係ないプロパティは None。
     #[serde(default)]
     pub capability: Option<ComponentCapability>,
-    /// 設定スキーマとして使う場合のスコープ（どの層で設定できるか）。
-    /// 設定として登録するには明示的な宣言が必須で、未宣言は
-    /// `SettingsStore::merge_fields` でエラーになります。
-    /// クリッププロパティなど設定以外では None。
+    /// 設定スコープ。設定登録には明示宣言必須（未宣言は
+    /// `SettingsStore::merge_fields` でエラー）。設定以外は None
     #[serde(default)]
     pub settings_scope: Option<SettingScope>,
 }
@@ -166,10 +160,8 @@ impl KeyScope<'_> {
 }
 
 impl PropertySchema {
-    /// グループ型（複数フィールドをまとめる）プロパティスキーマを構築します。
-    ///
-    /// `fields` は子フィールドの一覧です。グループはフィールド宣言だけで
-    /// 構成され、デフォルト値は子フィールドのデフォルトを `Map` として展開します。
+    /// グループ型スキーマ構築。デフォルトは子フィールドのデフォルトを
+    /// `Map` 展開したもの
     pub fn group(key: PropertyKey, label: String, fields: Vec<Self>) -> Self {
         let default = FieldValue::Map(
             fields
@@ -188,10 +180,8 @@ impl PropertySchema {
         }
     }
 
-    /// グループ構造を「エディタ用の平坦な葉（leaf）一覧」に展開します。
-    ///
-    /// スキーマ自体と保存値はツリー構造のまま残し、表示・編集用にのみ平坦化します。
-    /// 戻り値は `(PropertyPath, PropertySchema)` のベクタで、パスは `std:group/leaf` 形式です。
+    /// 葉一覧へ平坦化（表示・編集用のみ、スキーマと保存値はツリーのまま）。
+    /// パスは `std:group/leaf` 形式
     pub fn leaf_fields(fields: &[Self]) -> anyhow::Result<Vec<(PropertyPath, Self)>> {
         fn visit(
             field: &PropertySchema,
@@ -268,24 +258,16 @@ impl PropertySchema {
         Ok(properties)
     }
 
-    /// 単一の生プロパティ定義（`PropertySchemaRaw`）をパースして `PropertySchema` を構築します。
-    ///
-    /// キーはプラグイン名前空間直下の識別子（`plugin_id:raw.key`）になります。
-    /// 設定スキーマやシェーダ固有プロパティなど、コンポーネントに属さない
-    /// プロパティ向けです。コンポーネントのプロパティには `parse_for_component` を
-    /// 使ってください。
-    ///
-    /// `kind` は TOML 値から `FieldTypeKind` に変換し、`default` が省略された場合は
-    /// `kind` からデフォルト値を導出します。
+    /// 生定義をパースして `PropertySchema` 構築。キーは名前空間直下
+    /// （`plugin_id:raw.key`、コンポーネント非所属向け）。所属分は
+    /// `parse_for_component`。`default` 省略時は `kind` から導出
     pub fn parse_one(raw: PropertySchemaRaw, plugin_id: &str) -> anyhow::Result<PropertySchema> {
         Self::parse_scoped(raw, &KeyScope::Namespaced { plugin_id })
     }
 
-    /// コンポーネントが宣言するプロパティとして、生定義をパースします。
-    ///
-    /// キーは所有コンポーネントの ID とローカル名の組（アドレスは
-    /// `plugin:component#name`）になります。TOML 側のキーにはローカル名のみを
-    /// 書きます。Group の子フィールドも同じ所有者の下でパースされます。
+    /// コンポーネント所属プロパティとしてパース。キーは所有者＋ローカル名
+    /// （`plugin:component#name`、TOML 側はローカル名のみ）。
+    /// Group 子フィールドも同じ所有者下
     pub fn parse_for_component(
         raw: PropertySchemaRaw,
         owner: &NamespacedID,
@@ -398,12 +380,8 @@ impl PropertySchema {
     }
 }
 
-/// プロパティを保持・読み書きするホスト（所有者）を表すトレイトです。
-///
-/// コンポーネントやクリップインスタンスがこのトレイトを実装し、
-/// スケジューラやレンダラーは `key` 経由でプロパティ値にアクセスします。
-/// ID が見つからない場合は `None` やエラーを返し、アプリをクラッシュさせません
-/// （AGENTS.md 第9条：パニックの使用制限）。
+/// プロパティ保持・読み書きホスト。ID 不在は `None` / エラーで返し
+/// クラッシュさせない（AGENTS.md 第9条）
 pub trait PropertyHost {
     /// このホストが宣言するプロパティスキーマの一覧を返します。
     fn properties(&self) -> Cow<'_, [PropertySchema]>;

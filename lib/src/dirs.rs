@@ -3,12 +3,8 @@ use directories::ProjectDirs;
 use log::{info, warn};
 use std::path::PathBuf;
 
-/// アプリケーションが利用するディレクトリパスを管理します。
-///
-/// `working_dir`（ワークディレクトリ）が指定されている場合はそちらを優先し、
-/// 指定されていない場合はプラットフォーム固有の標準パス（`directories` クレート経由）を使用します。
-///
-/// All rights reserved.
+/// ディレクトリパス管理。`working_dir` 指定時はそちら優先、なければ
+/// プラットフォーム標準パス（`directories` 経由）
 #[derive(Clone, Default)]
 pub struct Directories {
     /// 標準プラグインディレクトリの明示指定（未指定時はインストールディレクトリから導出）
@@ -34,10 +30,8 @@ impl Directories {
         Ok(proj_dirs)
     }
 
-    /// データディレクトリのパスを返します。
-    ///
-    /// `working_dir` が設定されていれば `working_dir/data`、そうでなければ
-    /// プラットフォーム標準のデータディレクトリを返します。
+    /// データディレクトリ。`working_dir` あれば `working_dir/data`、
+    /// なければプラットフォーム標準
     pub fn data_dir(&self) -> anyhow::Result<PathBuf> {
         if let Some(working_dir) = self.working_dir.as_ref() {
             Ok(working_dir.join("data"))
@@ -48,10 +42,8 @@ impl Directories {
         }
     }
 
-    /// 設定ディレクトリのパスを返します。
-    ///
-    /// `working_dir` が設定されていれば `working_dir/config`、そうでなければ
-    /// プラットフォーム標準の設定ディレクトリを返します。
+    /// 設定ディレクトリ。`working_dir` あれば `working_dir/config`、
+    /// なければプラットフォーム標準
     pub fn config_dir(&self) -> anyhow::Result<PathBuf> {
         if let Some(working_dir) = self.working_dir.as_ref() {
             Ok(working_dir.join("config"))
@@ -62,10 +54,8 @@ impl Directories {
         }
     }
 
-    /// キャッシュディレクトリのパスを返します。
-    ///
-    /// `working_dir` が設定されていれば `working_dir/cache`、そうでなければ
-    /// プラットフォーム標準のキャッシュディレクトリを返します。
+    /// キャッシュディレクトリ。`working_dir` あれば `working_dir/cache`、
+    /// なければプラットフォーム標準
     pub fn cache_dir(&self) -> anyhow::Result<PathBuf> {
         if let Some(working_dir) = self.working_dir.as_ref() {
             Ok(working_dir.join("cache"))
@@ -76,10 +66,8 @@ impl Directories {
         }
     }
 
-    /// 標準プラグインディレクトリのパスを返します。
-    ///
-    /// `std_plugin_dir` が指定されていればそれを返し、そうでなければ
-    /// インストールディレクトリ配下の `std_plugins` を返します。
+    /// 標準プラグインディレクトリ。指定あればそれ、なければ
+    /// インストールディレクトリ配下 `std_plugins`
     pub fn std_plugins_dir(&self) -> anyhow::Result<PathBuf> {
         if let Some(std_plugin_dir) = self.std_plugin_dir.as_ref() {
             Ok(std_plugin_dir.clone())
@@ -107,11 +95,9 @@ impl Directories {
         Ok(self.config_dir()?.join("prebootstrap.toml"))
     }
 
-    /// インストールディレクトリのパスを返します。
-    ///
-    /// 実行ファイルの親ディレクトリから導出し、macOS では `Contents/Resources/`、
-    /// Windows ではレジストリから、Linux では `APPDIR` 環境変数または実行ファイル
-    /// ディレクトリをフォールバックとして使用します。
+    /// インストールディレクトリ。実行ファイル親から導出（macOS は
+    /// `Contents/Resources/`、Windows はレジストリ、Linux は `APPDIR` か
+    /// 実行ファイルディレクトリ）
     pub fn install_dir(&self) -> anyhow::Result<std::path::PathBuf> {
         let exe_dir = std::env::current_exe()
             .context("failed to get exe path")?

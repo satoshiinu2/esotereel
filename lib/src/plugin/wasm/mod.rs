@@ -1,14 +1,10 @@
-//! Wasm ワーカープール。プラグイン同梱の Wasm モジュールをホストから隔離して
-//! 実行し、重いオフライン解析を Rhai スクリプトから非同期ジョブとして扱えるようにする。
+//! Wasm ワーカープール。プラグイン同梱モジュールを隔離実行し、重い解析を
+//! Rhai から非同期ジョブとして扱う
 //!
-//! ジョブ ABI（v1）: モジュールは `memory`、`esotereel_alloc(size) -> ptr`、
-//! `esotereel_job(ptr, len) -> (out_ptr << 32) | out_len` をエクスポートする。
-//! ホストはインポートを一切提供しない（WASI なし）ため、ジョブが見られるのは
-//! 入力バイト列だけで、効果は出力バイト列だけに限られる。
-//!
-//! 制限: CPU は fuel（`DEFAULT_FUEL`）、線形メモリは `MEMORY_LIMIT_BYTES`、
-//! 入力／出力にも上限がある。超過はトラップとなり、ジョブは理由付きで
-//! `Failed` になる（黙って切り捨てない）。
+//! ジョブ ABI v1: `memory` / `esotereel_alloc(size) -> ptr` /
+//! `esotereel_job(ptr, len) -> (out_ptr << 32) | out_len` をエクスポート。
+//! インポートなし（WASI なし）で入出力バイト列のみ。CPU は fuel、メモリ・
+//! 入出力に上限あり。超過はトラップ→理由付き `Failed`（黙って切り捨てない）
 
 use std::{
     collections::HashMap,

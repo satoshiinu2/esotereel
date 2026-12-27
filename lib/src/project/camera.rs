@@ -1,9 +1,6 @@
 use glam::{Mat4, Vec3, camera::lh::proj::directx};
 
-/// カメラ情報です。
-///
-/// 視点・回転・投影種別（正射影/透視投影）を持ち、ビュー行列と射影行列を
-/// 生成します。レンダリング時にカメラ変換を適用するために使用されます。
+/// カメラ情報（視点・回転・投影種別）。ビュー／射影行列生成用
 #[repr(C)]
 #[derive(Debug)]
 pub struct CameraInfo {
@@ -22,11 +19,8 @@ pub struct CameraInfo {
 }
 
 impl CameraInfo {
-    /// ビュー行列を返します。
-    ///
-    /// 正射影モードの場合は方向に合わせた固定回転を適用し、
-    /// 3Dモードの場合はオイラー角から回転を生成します。
-    /// 左手系への変換と平行移動を適用した行列を返します。
+    /// ビュー行列。正射影は方向固定回転、3D はオイラー角回転。
+    /// 左手系変換＋平行移動適用済み
     pub fn get_view_mat(&self) -> Mat4 {
         let rot_mat = if self.is_orthographic {
             // 2Dモード: 方向に合わせた固定回転を適用
@@ -48,10 +42,7 @@ impl CameraInfo {
         rot_mat * trans_mat
     }
 
-    /// 射影行列を返します。
-    ///
-    /// 正射影モードの場合は 2D 用の平行投影行列（ズームレベルを考慮）を、
-    /// 3Dモードの場合は透視投影行列を返します。
+    /// 射影行列。正射影は平行投影（ズーム考慮）、3D は透視投影
     pub fn get_proj_mat(&self, screen_size: [f32; 2]) -> Mat4 {
         let half_w = screen_size[0] / 2.0;
         let half_h = screen_size[1] / 2.0;

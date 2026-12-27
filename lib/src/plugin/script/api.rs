@@ -40,14 +40,12 @@ use crate::{
 ///
 /// 型に応じて `Int`/`Float`/`Bool`/`String`/`Array`/`Map` に変換し、
 
-/// クライアント/サーバー用の関数を登録
+/// クライアント／サーバー用関数登録
 ///
-/// 書き込みは `ctx.project.request_*` 経由で行い、読み取りは直接行う。
-/// `request_undo` / `request_redo` は `history` 権限がある場合だけ登録し、
-/// プロパティ書き込み系の `request_*` は `property_write` 権限がある場合
-/// だけ登録する。`get_property` は自プラグインの読み取りに権限が要らないため
-/// 常時登録し、他プラグインの読み取りは実行時に `property_read` でゲートする。
-/// `ctx.project` 自体は常時登録する。
+/// 書き込みは `ctx.project.request_*` 経由、読み取りは直接。`request_undo` /
+/// `request_redo` は `history` 権限時、プロパティ書き込み系は
+/// `property_write` 権限時のみ登録。`get_property` と `ctx.project` は常時登録
+/// （他プラグイン読み取りは実行時に `property_read` でゲート）
 pub fn register_fn_for(engine: &mut rhai::Engine, plugin_dir: &Path, manifest: &PluginManifest) {
     if manifest.has_permission(PluginPermission::Render) {
         register_render_api(engine, manifest);

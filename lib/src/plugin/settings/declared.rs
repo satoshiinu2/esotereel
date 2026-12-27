@@ -245,11 +245,9 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             prebootstraped: false,
         },
         SettingKeyInfo {
-            // アクション id -> 上書きテーブル（key / placements /
-            // category / label / icon）。定義側がデフォルトで、ここは
-            // 上書きだけ。placements は配列（完全置換）と
-            // { add, remove, set } パッチの混合を許すため Any で受け、
-            // 構造検証は利用側（gui-lib）が行う。
+            // action id -> 上書き（key / placements / category / label / icon）。
+            // 定義がデフォルト、ここは上書きのみ。placements は配列と
+            // { add, remove, set } パッチ混合のため Any、検証は gui-lib
             key: ACTIONS_OVERRIDES,
             scope: SettingScope::Overridable,
             kind: FieldTypeKind::Map {

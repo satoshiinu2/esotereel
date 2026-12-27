@@ -40,16 +40,10 @@ pub struct PluginLoadedResult {
     pub result: Result<PluginManifest, EsotereelError>,
 }
 
-/// 全プラグインの読み込み・インデックス構築・アクセスを管理するローダーです。
+/// 全プラグインの読み込み・インデックス・アクセス管理
 ///
-/// `load_from_disk` で全プラグインを並列読み込みし、`rebuild_indices` で
-/// `clip_kinds`・`component_definitions`・スクリプト・スキーマ・アクションを
-/// マージ・インデックス化します。
-///
-/// ## スレッドモデル
-/// プラグインの読み込みは `spawn_blocking` で並列化されますが、構築後の
-/// `PluginLoader` 自体は `Arc<RwLock<PluginLoader>>` として共有され、
-/// 読み取りは `read`、書き込み（再読み込み・追加・削除）は `write` で保護されます。
+/// 読み込みは `spawn_blocking` で並列、構築後は `Arc<RwLock<PluginLoader>>` 共有
+/// （再読み込み・追加・削除は `write`）
 pub struct PluginLoader {
     /// PluginId2Plugin
     plugins: HashMap<String, Plugin>,
@@ -132,10 +126,8 @@ impl PluginLoader {
         Ok(dirs)
     }
 
-    /// ディスクから全プラグインを読み込みます。
-    ///
-    /// 1 つのプラグインの失敗が全体を止めないよう、個別に `Result` を保持したまま返します。
-    /// 既に読み込み済みの場合はキャッシュを返します。
+    /// 全プラグイン読み込み。失敗は個別 `Result` で保持し全体を止めない。
+    /// 読み込み済みならキャッシュ返却
     pub async fn load_from_disk(
         &mut self,
         dirs_def: &Directories,
@@ -233,12 +225,10 @@ impl PluginLoader {
             .collect())
     }
 
-    /// 全プラグインの `clip_kinds` と `component_definitions` をマージし、インデックスを再構築します。
+    /// 全プラグインをマージしインデックス再構築
     ///
-    /// ID 衝突がある場合は先に読み込まれたプラグインを優先し、衝突したエントリだけを
-    /// ログに残して落とします（1つの衝突で全プラグインが使えなくならないように）。
-    /// 新しいインデックス一式はローカルに構築し、全部成功した場合にだけ現在の
-    /// インデックスと差し替えます。失敗時は既存のインデックスが無傷で残ります。
+    /// ID 衝突は先読み優先、衝突分だけログ＋落とす。新インデックスは
+    /// ローカル構築し全成功時のみ差し替え（失敗時は既存が無傷）
     fn rebuild_indices(&mut self) -> anyhow::Result<()> {
         // 1段階目: 全プラグインのkindsをマージ
         // ID が衝突した場合は先勝ちとし、衝突した側だけを落とす。
@@ -395,10 +385,8 @@ impl PluginLoader {
         Ok(manifest.as_ref().clone())
     }
 
-    /// 指定 ID のプラグインをディスクから再読み込み（ホットリロード）します。
-    ///
-    /// 他プラグインの pending properties が差し替え対象の kind を参照している
-    /// 可能性があるため、必ず全プラグイン分を再解決します。
+    /// ホットリロード。他プラグインの pending が対象 kind を参照しうるため
+    /// 必ず全プラグイン分を再解決
     pub fn reload_plugin_by_id(&mut self, plugin_id: &str) -> anyhow::Result<()> {
         // 対象プラグインのディレクトリを取得
         let dir = self
@@ -475,13 +463,10 @@ impl PluginLoader {
         self.clip_kinds.get(id)
     }
 
-    /// 指定 ID のクリップ種別が提供するプロパティスキーマを返します。
+    /// kind のプロパティスキーマ。構成コンポーネントを宣言順にたどって合成
     ///
-    /// プロパティはクリップ種別側ではなく、その種別を構成する各コンポーネントが
-    /// 提供します。種別の宣言順にコンポーネントをたどり、スキーマを合成します。
-    /// 種別が存在しない場合は `None` を返します。構成コンポーネントが見つからない
-    /// 場合は、そのコンポーネントを警告ログに残してスキップし、解決できた分の
-    /// スキーマを返します。
+    /// 種別不在は `None`。見つからない構成コンポーネントは警告＋スキップし
+    /// 解決できた分を返す
     pub fn get_clip_properties(&self, id: &NamespacedID) -> Option<Vec<PropertySchema>> {
         let kind = self.clip_kinds.get(id)?;
         let mut schemas = Vec::new();
@@ -522,11 +507,8 @@ impl PluginLoader {
         shaders
     }
 
-    /// クリップ種別 ID から、その種別が宣言するコンポーネント列を解決し、
-    /// フラットな `RuntimeDefinition` を返します。
-    ///
-    /// 解決結果はキャッシュし、同じ種別への再解決では再構築しません。
-    /// キャッシュはレジストリ再構築（`rebuild_indices`）時にクリアされます。
+    /// kind から構成コンポーネント列を解決し `RuntimeDefinition` 化。
+    /// 結果はキャッシュ（再解決で再構築なし）、`rebuild_indices` でクリア
     pub fn resolve_component_definition(
         &self,
         kind_id: &NamespacedID,
@@ -550,10 +532,8 @@ impl PluginLoader {
         Ok(definition)
     }
 
-    /// 指定 `Capability` を提供する `ComponentDefinition` をすべて返します。
-    ///
-    /// レンダラー等はこのメソッドで能力からコンポーネントを逆引きし、
-    /// ハードコードされた ID に依存しない設計とします（AGENTS.md 第9条）。
+    /// 指定能力の `ComponentDefinition` 全件。能力から逆引きし ID に
+    /// 依存しない（AGENTS.md 第9条）
     pub fn get_components_by_capability(
         &self,
         capability: &ComponentCapability,
@@ -561,14 +541,9 @@ impl PluginLoader {
         self.component_registry.by_capability(capability)
     }
 
-    /// 素材の事実からクリップ種別を判別します。
-    ///
-    /// 各 kind の `asset_candidate` ルールを評価し、当たったルールの
-    /// `weight` 最大値で競ります。同点は設定上の並び順（`kind_order`）、
-    /// 次に登録順で決めます。ユーザー上書き（式文字列 → kind ID 文字列）は
-    /// その前に評価します。どのルールにも当たらなければ `Ok(None)` で、
-    /// 呼び出し側がユーザーへ kind 選択を求めます。上書きの不備は
-    /// エラーです。
+    /// 素材の事実から kind 判別。ユーザー上書きを先に評価、次にルールの
+    /// `weight` 最大値 → `kind_order` 順 → 登録順。不一致は `Ok(None)`
+    /// （ユーザー選択へ）。上書きの不備はエラー
     pub fn select_clip_kind(
         &self,
         facts: &crate::plugin::clip::asset_candidate::AssetFacts,
@@ -647,10 +622,8 @@ impl PluginLoader {
         script.call(engine, fn_name, args)
     }
 
-    /// プラグイン共通スクリプトの複製を返します。
-    ///
-    /// 呼び出し側がローダーのガードを解放してから実行できるようにするための
-    /// アクセサです（実行中に再読み込みが走ってもデッドロックしません）。
+    /// 共通スクリプトの複製。ガード解放後に実行できる形
+    /// （再読み込みとデッドロックしない）
     pub fn get_plugin_script(&self, plugin_id: &str) -> Option<CompiledScript> {
         self.scripts_index.get(plugin_id).cloned()
     }

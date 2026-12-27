@@ -1,9 +1,7 @@
 use rkyv::{Archive, CheckBytes, bytecheck};
 
-/// RGBA カラー値です。
-///
-/// 各チャネルは `0.0..=1.0` の `f32` で表現され、`rkyv` / `serde` による
-/// シリアライズおよび `bytemuck` による GPU バッファ転送をサポートします。
+/// RGBA カラー（各チャネル `0.0..=1.0` f32）。rkyv / serde /
+/// bytemuck 転送対応
 #[derive(
     Archive,
     rkyv::Deserialize,

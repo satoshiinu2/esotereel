@@ -11,14 +11,11 @@ use crate::plugin::NamespacedID;
 use crate::project::{clip::ClipBindingValue, ids::AssetRef};
 
 
-/// スクリプトへ渡す props のハンドル。
+/// スクリプトへ渡す props。呼び出し時点のスナップショットを保持し
+/// キーアクセスごとに解決（事前 Map 化しない）
 ///
-/// 事前に Map 化して配るのではなく、呼び出し時点のプロパティ値の
-/// スナップショットを保持し、スクリプトからのキーアクセスのたびに解決する。
-/// 見える名前は、`:#` 形式で引く自コンポーネントのプロパティと、裸の名前で
-/// 引く `[[requires]]` で宣言した依存だけ（サンドボックス仕様）。
-/// 宣言されていない名前へのアクセスは、黙って空を返さずキー名を含む
-/// エラーにする。
+/// 見える名前は自コンポーネント（`:#` 形式）と `[[requires]]` 宣言依存のみ。
+/// 未宣言名は黙って空を返さずキー名入りエラー
 #[derive(Clone)]
 pub struct ComponentProps {
     component_id: NamespacedID,
@@ -61,13 +58,9 @@ enum Dependency {
 }
 
 impl ComponentProps {
-    /// `component` のスクリプトへ渡す props を構築する。
-    ///
-    /// 自コンポーネントのプロパティを `:#` 形式のローカル名で、`[[requires]]`
-    /// で宣言した依存先はそのプロパティを依存名で解決できるようにする
-    /// （依存先がプロパティを1つだけ持つ場合はその値、複数の場合は
-    /// プロパティ名をキーとする Map が渡る）。
-    /// 必須依存が満たせなければエラー。
+    /// props 構築。自プロパティは `:#` 形式、依存先は依存名で解決
+    /// （プロパティ1つならその値、複数なら名前キーの Map）。
+    /// 必須依存が満たせなければエラー
     pub fn build(
         definition: &RuntimeDefinition,
         instance: &ClipInstance,
@@ -143,11 +136,8 @@ impl ComponentProps {
         })
     }
 
-    /// キーアクセスを解決する。
-    ///
-    /// `:#name` 形式は自プロパティ専用で、裸の名前は `[[requires]]` の
-    /// 依存名としてだけ解決する。自プロパティを裸の名前で引いた場合は、
-    /// 黙って解決せず `:#name` 形式へ誘導するエラーにする。
+    /// キー解決。`:#name` は自プロパティ専用、裸の名前は依存名のみ。
+    /// 自プロパティを裸で引いたら `:#name` へ誘導するエラー
     fn resolve(&self, name: &str) -> Result<Dynamic, Box<EvalAltResult>> {
         if let Some(own_name) = name.strip_prefix(":#") {
             return match self.own.get(own_name) {

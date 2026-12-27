@@ -14,11 +14,8 @@ use crate::{
 pub mod builder;
 pub mod request;
 
-/// メディア取得キャッシュです。
-///
-/// クリップ ID ごとに「どのパスのどの時間範囲が必要か」を記録し、
-/// フレームごとのフェッチ計算に使用します。また、初期化リクエスト（InitStream）
-/// の重複を自動排除するためのセットとしても機能します。
+/// メディア取得キャッシュ。クリップごとの必要パス・時間範囲記録と、
+/// InitStream 重複排除セットを兼ねる
 #[derive(Default)]
 pub struct MediaFetchCache {
     // clip_id -> (path, needed_seconds群)
@@ -64,10 +61,8 @@ impl MediaFetchCache {
     }
 }
 
-/// タイムライン上のクリップテクスチャを更新します。
-///
-/// `ctx.media_fetch_cache` のスナップショットを走査し、ロード済みストリームから
-/// 該当時間のビデオフレームを取得してテクスチャに書き込みます。
+/// クリップテクスチャ更新。キャッシュ走査しロード済みストリームの
+/// 該当フレームを書き込み
 pub(crate) fn update_timline_clips_texture(util: &mut WGpuUtil, ctx: &RenderContext) {
     for (path, range) in ctx.media_fetch_cache.snapshot() {
         if let Some(resource_id_ref) = ctx.path_to_stream.get(&path) {
@@ -82,10 +77,7 @@ pub(crate) fn update_timline_clips_texture(util: &mut WGpuUtil, ctx: &RenderCont
     }
 }
 
-/// 指定リソース ID のビデオテクスチャを確保し、フレームデータを書き込みます。
-///
-/// テクスチャが未作成またはサイズが変更された場合は再作成し、その後
-/// キュー経由でフレームデータをコピーします。
+/// テクスチャ確保＋フレーム書き込み。未作成・サイズ変更時は再作成
 fn ensure_and_update_texture(util: &mut WGpuUtil, resource_id: ResourceId, frame: &Video) {
     let (width, height) = (frame.width(), frame.height());
     let mut should_recreate = false;

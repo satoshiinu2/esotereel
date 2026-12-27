@@ -26,11 +26,8 @@ pub mod vertex;
 pub mod video;
 pub mod wgpuutil;
 
-/// 1 フレームのレンダーに必要なコンテキストです。
-///
-/// 各フィールドはライフタイム `'a` で結びつけられ、レンダースレッドから
-/// 参照されます。`plugin_loader` は `Arc<RwLock<>>` で共有され、
-/// GUI スレッドとの競合を避けるためロックを適切に取得して使用します。
+/// 1フレーム描画コンテキスト。各フィールドは `'a` で結びレンダースレッドから
+/// 参照。`plugin_loader` は `Arc<RwLock<>>` 共有
 pub struct RenderContext<'a> {
     /// パス → ストリーム状態のマップ。
     pub path_to_stream: &'a Arc<DashMap<String, StreamState>>,
@@ -52,33 +49,22 @@ pub struct RenderContext<'a> {
     pub current_frame: TimelineTick,
 }
 
-/// 1 バッチ分のレンダー命令を表します。
-///
-/// 頂点データ・テクスチャバインドグループ・変換行列をまとめ、
-/// `WgpuRenderResources::record_render_commands` でまとめて描画されます。
+/// 1バッチ分のレンダー命令（頂点・テクスチャ・変換行列）
 #[derive(Debug)]
 pub struct RenderBatch {
     pub vertices: Vec<Vertex>,
     pub texture_bind_group: wgpu::BindGroup,
     pub transform: Mat4,
-    /// compute シェーダで変形済みの頂点バッファです。
-    ///
-    /// `Some` の場合、`vertices`（元の頂点列）は CPU からアップロードされず、
-    /// このバッファが共有頂点バッファの該当範囲へコピーされて描画されます。
-    /// 頂点数とサイズは `vertices` と一致します。
+    /// compute 変形済み頂点バッファ。`Some` なら元の `vertices` は
+    /// アップロードせずこちらをコピーして描画。頂点数・サイズは一致
     pub gpu_vertices: Option<wgpu::Buffer>,
 }
 
-/// オフスクリーンテクスチャへ 1 フレームをレンダーします。
+/// オフスクリーンへ1フレーム描画。ウィンドウサイズ 0 はエラー
 ///
-/// ウィンドウサイズが 0 の場合はエラーを返します。カメラのビュープロジェクション行列を
-/// 計算し、頂点を構築してテクスチャを更新し、wgpu のレンダーパスで描画後、
-/// 結果を `offscreen.buffer` にコピーして GPU 読み戻しの準備を行います。
-/// シェーダスタックを持つクリップの頂点は、描画前に compute シェーダで
-/// 変形されます（`deform` モジュール参照）。
-///
-/// Project のロックは呼び出し側がスナップショット抽出までに解放し、
-/// この関数はロックを保持しません。GPU 読み戻しも呼び出し側で分離されます。
+/// シェーダスタック持ちクリップは描画前に compute 変形（`deform`）。
+/// Project ロックは呼び出し側がスナップショット抽出までに解放、ここでは
+/// 保持しない。GPU 読み戻しも呼び出し側で分離
 pub fn render_frame_offscreen(
     util: &mut WGpuUtil,
     offscreen: &OffscreenTarget,

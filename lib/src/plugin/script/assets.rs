@@ -7,12 +7,8 @@ use crate::{
     util::result::MutexExt,
 };
 
-/// プラグインスクリプトからアセット操作リクエストを発行するための
-/// コンテキスト。`ctx.assets` で渡される。
-///
-/// 対象アセット・フォルダーは実行文脈（右クリック対象等）から引き継ぎ、
-/// スクリプトへ ID そのものは渡しません。書き込みそのものは行わず、
-/// ホストが回収した `Request` をサーバーへ送ります。
+/// `ctx.assets`。対象は実行文脈から引き継ぎ、スクリプトへ ID 自体は
+/// 渡さない。書き込みはせず、ホストが回収した `Request` をサーバーへ送る
 #[derive(Clone)]
 pub struct PluginAssetContext {
     packets: Arc<Mutex<Vec<Request>>>,

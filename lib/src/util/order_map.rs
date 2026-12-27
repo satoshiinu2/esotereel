@@ -2,13 +2,8 @@ use std::collections::BTreeMap;
 
 use rkyv::{Archive, CheckBytes, Deserialize, Serialize, bytecheck};
 
-/// 順序付きマップです。
-///
-/// `BTreeMap<i64, V>` を内部に持ち、要素に「順序」を割り当てて並べ替えを管理します。
-/// 項目の挿入・移動時に中間値を計算して順序を付け、ギャップが不足した場合は
-/// 全体を再バランスします。
-///
-/// 主にレイヤーやクリップの表示順序管理に使用されます。
+/// 順序付きマップ（内部 `BTreeMap<i64, V>`）。挿入・移動は中間値で順序付け、
+/// ギャップ不足時は全体再バランス。レイヤー・クリップ表示順用
 #[derive(Archive, Deserialize, Serialize, Debug, Clone)]
 #[archive_attr(derive(CheckBytes))]
 pub struct OrderMap<V>
@@ -43,10 +38,8 @@ where
         self.layout.insert(order, value);
     }
 
-    /// 対象値を、前後の値の間に移動します。
-    ///
-    /// 対象が既に存在する場合はまず削除し、前後の順序の中間に再挿入します。
-    /// ギャップが不足している場合は全体を再バランスしてから挿入します。
+    /// 前後の値の間へ移動。既存なら削除して中間に再挿入、
+    /// ギャップ不足時は再バランスしてから
     pub fn move_at(&mut self, target: V, prev: &V, next: &V) {
         // すでに存在するば場合消す
         let current_target_order = self.get_order_of(&target);

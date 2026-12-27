@@ -1,18 +1,9 @@
-//! プラグインシステムのモジュールです。
+//! プラグインシステム
 //!
-//! プラグインは `manifest.toml`、`settings.toml`、`clips/`、`components/`、`shaders/`、
-//! `actions/`、`script.rhai` で構成され、`PluginLoader` によりディスクから読み込まれます。
-//! 各プラグインは `ClipKind`（クリップ種別）、`ComponentDefinition`（コンポーネント定義）、
-//! `PropertySchema`（プロパティスキーマ）、Rhai スクリプトを登録します。
-//!
-//! ## 設計上の注意
-//! - プロパティ ID（`NamespacedID`）はハードコードせず、コンポーネントが宣言する
-//!   能力（`ComponentCapability`）から解決して参照します（AGENTS.md 第9条）。
-//! - プラグイン読み込みは `tokio::task::spawn_blocking` で並列実行され、
-//!   1 つのプラグインの失敗が全体を止めません（`load_from_disk`）。
-//!
-//! 分割: [`id`]（NamespacedID）、[`manifest`]（権限・マニフェスト）、
-//! [`plugin`]（読み込まれたプラグイン実体）、[`loader`]（全プラグイン管理）。
+//! 構成は `manifest.toml` / `settings.toml` / `clips/` / `components/` /
+//! `shaders/` / `actions/` / `script.rhai`。`PluginLoader` が並列読み込みし、
+//! 1つの失敗で全体を止めない。プロパティ ID はハードコードせず
+//! `ComponentCapability` から解決（AGENTS.md 第9条）
 
 pub mod action;
 pub mod clip;

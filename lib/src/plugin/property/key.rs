@@ -6,15 +6,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::plugin::NamespacedID;
 
-/// プロパティの識別子です。所有者と、その中でのローカル名の組で表します。
-///
-/// 正規形（文字列表現）は `plugin:component#name` です。`#` より前が所有者
-/// （コンポーネント等の `NamespacedID`）、後ろが所有者内でのローカル名です。
-/// 例: `std:media#media` はコンポーネント `std:media` が宣言するプロパティ `media`。
-///
-/// ローカル名が空のキーは、プラグイン名前空間直下の識別子（設定スキーマ等）を
-/// 表し、文字列表現は所有者の `NamespacedID` そのものになります
-/// （例: `core:log.level`）。
+/// プロパティ識別子。所有者＋ローカル名、正規形 `plugin:component#name`
+/// （例: `std:media#media`）。ローカル名が空なら名前空間直下の識別子で
+/// 文字列表現は所有者の `NamespacedID` そのもの（例: `core:log.level`）
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Archive, rkyv::Serialize, rkyv::Deserialize)]
 #[archive_attr(derive(CheckBytes))]
 pub struct PropertyKey {
@@ -23,10 +17,7 @@ pub struct PropertyKey {
 }
 
 impl PropertyKey {
-    /// 所有者を持つプロパティのキーを作ります。
-    ///
-    /// `name` は所有者内でのローカル名で、アドレス文法の区切り（`:` `#` `/`）を
-    /// 含められません。
+    /// 所有者付きキー作成。`name` に区切り（`:` `#` `/`）は含められない
     pub fn new(owner: NamespacedID, name: &str) -> anyhow::Result<Self> {
         Self::validate_local_name(name)?;
         Ok(Self {
@@ -43,14 +34,10 @@ impl PropertyKey {
         }
     }
 
-    /// アドレス文字列をパースします。
+    /// アドレス文字列をパース。`#` で先に割ってから所有者を解釈
     ///
-    /// 所有者とローカル名を分けるため、必ず `#` で先に割ってから所有者を
-    /// `NamespacedID` として解釈します。
-    ///
-    /// 所有者を省略した相対形（`:#name`）は受理しません（所有者として
-    /// 解釈される ":" が ID として不正なためエラーになります）。相対形には
-    /// 文脈となる所有者を補う `parse_in_context` を使ってください。
+    /// 相対形（`:#name`）は受理しない（所有者 `:` が不正 ID でエラー）。
+    /// 相対形は所有者を補う `parse_in_context` を使う
     pub fn parse(text: &str) -> anyhow::Result<Self> {
         match text.split_once('#') {
             Some((owner, name)) => Self::new(
@@ -62,11 +49,8 @@ impl PropertyKey {
         }
     }
 
-    /// 文脈となる所有者を補ってアドレス文字列をパースします。
-    ///
-    /// 所有者を省略した相対形 `:#name` は、ここでのみ受理します。先頭の `:`
-    /// が「所有者が省略されている（＝文脈となる所有者自身）」ことの明示で、
-    /// `:` を欠いた `#name` の形は受理しません。
+    /// 所有者を補ってパース。相対形 `:#name` はここでのみ受理
+    /// （先頭 `:` が省略の明示）。`#name` 形は受理しない
     pub fn parse_in_context(text: &str, owner: &NamespacedID) -> anyhow::Result<Self> {
         match text.strip_prefix(":#") {
             Some(name) => Self::new(owner.clone(), name),

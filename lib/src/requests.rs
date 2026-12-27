@@ -24,11 +24,8 @@ pub struct AddClipFromAsset {
     pub kind_id: Option<NamespacedID>,
 }
 
-/// クライアントからサーバーへ送信されるリクエストの種類です。
-///
-/// `rkyv` によるアーカイブ化と `serde` によるシリアライゼーションの両方に対応し、
-/// ネットワーク経由で転送されます。各バリアントは「何をしようとしているか」を
-/// 表現し、サーバー側でディスパッチされます。
+/// クライアント→サーバーのリクエスト。rkyv＋serde 両対応で転送され、
+/// サーバー側でディスパッチ
 #[derive(Debug, Archive, Deserialize, Serialize)]
 #[archive_attr(derive(CheckBytes))]
 pub enum Request {
@@ -135,13 +132,10 @@ pub enum Request {
         #[with(UuidAsBytes)]
         asset_id: AssetRef,
     },
-    /// 欠落アセットをサーバーのファイルシステムから再発見検索する。
-    /// `asset_id` が無ければ欠落中の全アセットが対象。検索ルートは
-    /// 以前のパスのディレクトリとプロジェクトフォルダで、`folder`
-    /// があればその配下も含める（サーバー側のパス）。size と hash が
-    /// 完全一致したものは自動で付け替え、それ以外は候補として返す。
-    /// アセットフォルダを実ディレクトリとして作る。`folder` は
-    /// `assets/` からの相対パス。
+    /// 欠落アセット再発見検索。`asset_id` なしは欠落全件対象。検索ルートは
+    /// 以前のパスのディレクトリ＋プロジェクトフォルダ（`folder` あれば配下も）。
+    /// size＋hash 完全一致は自動付け替え、他は候補返し
+    /// アセットフォルダ作成。`folder` は `assets/` 相対パス
     CreateAssetFolder { folder: String },
     /// アセットの実ファイル／参照ファイルを別フォルダへ移動する。
     MoveAsset {

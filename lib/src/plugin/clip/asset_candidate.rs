@@ -1,27 +1,14 @@
-//! 素材からクリップを追加するときの kind 判別（`asset_candidate`）です。
+//! 素材追加時の kind 判別（`asset_candidate`）
 //!
-//! kind は manifest（`clips/*.toml`）の `[[kinds.asset_candidate]]` に、素材から
-//! 追加されるときの条件を複数ルール宣言できます。各ルールの `when` の各要素が
-//! 1つの式で、要素同士は OR 式の中では `AND` / `OR` / `NOT` / 括弧が
-//! 書けます。
+//! manifest の `[[kinds.asset_candidate]]` に複数ルール宣言可。`when` の要素同士は
+//! OR、式内は `AND` / `OR` / `NOT` / 括弧。原子は書き方で区別:
+//! mime（`video/*`）/ 拡張子（`.png`）/ probe タグ（`#animated` 等）。
 //!
-//! 原子は3種類で、書き方で区別します。
-//!
-//! - mime: `video/*`、`image/gif`（`/` を含む）
-//! - 拡張子: `.png`
-//! - probe 由来タグ: `#animated`、`#has-video-stream`、`#has-audio-stream`
-//!
-//! これは追加しやすくするためのデフォルト判別であって、kind の存在条件では
-//! ありません。`asset_candidate` を書いていない kind も存在でき、明示指定や
-//! ユーザー選択では選べます。当たったルールがある kind 同士では、kind ごとに
-//! 当たったルールの `weight`（省略時 0）の最大値を比べ、大きい方が勝ちます。
-//! 原子の種類による重み付けはしません。同点は設定 `core:media.kind_order` の
-//! 並び順（前に書いた方が優先、設定に無い kind は後ろ）、さらに同点なら
-//! 登録順で決めます。どのルールにも当たらない場合はエラーではなく
-//! `None` を返し、呼び出し側がユーザーへ kind 選択を求めます。
-//!
-//! タグの語彙は core（このモジュール）が決めます。未知のタグはパース時点で
-//! エラーにし、typo が「常に偽」として黙殺されるのを防ぎます。
+//! 追加用のデフォルト判別であり kind の存在条件ではない（未宣言 kind も明示指定・
+//! ユーザー選択で選べる）。勝敗は当たったルールの `weight` 最大値（省略時 0、
+//! 原子種別での重み付けなし）→ 同点は `core:media.kind_order` 順（未掲載は後ろ）
+//! → 登録順。不一致はエラーでなく `None`（呼び出し側がユーザー選択を求める）。
+//! 未知タグはパース時エラー（typo の「常に偽」黙殺防止）。タグ語彙の正はここ
 
 use std::fmt;
 use std::str::FromStr;
@@ -33,10 +20,8 @@ use crate::plugin::NamespacedID;
 use crate::plugin::expr::{Node, ParseableAtom, parse_expr};
 use crate::project::clip::ClipKind;
 
-/// probe 結果から決定的に付く素材の特徴タグ
-///
-/// 語彙はここで固定します。新しいタグを足すときは、probe 側でそのタグを
-/// 付ける条件も同時に決めてください。
+/// probe 結果から決定的に付く特徴タグ。語彙はここで固定。
+/// 追加時は probe 側の付与条件も同時に決める
 #[derive(Debug, EnumSetType, AsRefStr, EnumString, VariantArray)]
 #[strum(serialize_all = "kebab_case")]
 pub enum MediaTag {
@@ -252,17 +237,11 @@ pub struct KindSelection {
     pub reason: String,
 }
 
-/// 事実に対して kind を選びます。
+/// 事実に対して kind を選ぶ。ユーザー上書き（式 → kind ID）を先に評価
 ///
-/// ユーザー上書き（式文字列 → kind ID 文字列の列）を先に評価し、当たれば
-/// 確定します。複数の上書きが当たった場合は、対象 kind の `kind_order`
-/// 順、次に上書き列の順で決めます。上書きが無ければ各 kind の
-/// `asset_candidate` ルールを評価し、kind ごとに当たったルールの `weight`
-/// 最大値を比べて選びます。同点は `kind_order` の並び順（前に書いた方が
-/// 優先、設定に無い kind は後ろ）、さらに同点なら登録順（`kinds` の順）で
-/// 決めます。どのルールにも当たらなければ `Ok(None)` です（呼び出し側が
-/// ユーザーへ選択を求める）。上書きの不備（未知の kind・不正な式）は
-/// エラー
+/// 複数上書きが当たれば対象 kind の `kind_order` 順 → 上書き列順。上書きなしは
+/// ルールの `weight` 最大値 → `kind_order` 順 → 登録順で競る。不一致は
+/// `Ok(None)`。上書きの不備（未知 kind・不正な式）はエラー
 pub fn select_clip_kind<'a>(
     kinds: impl Iterator<Item = (&'a NamespacedID, &'a ClipKind)>,
     facts: &AssetFacts,

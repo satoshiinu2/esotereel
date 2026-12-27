@@ -1,11 +1,7 @@
-//! クリップ種別（kind）の intern テーブルです。
+//! kind の intern テーブル。配置は文字列でなく連番 `KindId` のみ保持
+//! （保存ファイルは文字列、連番は保存しない）
 //!
-//! 配置（`ChunkPlacement`）は `kind_id` の文字列をそのまま持たず、ここで
-//! 採番した数値連番（`KindId`）だけを持ちます。保存ファイルには文字列の
-//! まま書き、連番は保存しません（`AssetRef` → `ResourceId` と同じ二層化）。
-//!
-//! テーブルはセッション内 append-only で、一度採番した番号は kind が
-//! 使われなくなっても再利用しません（欠番になります）。
+//! セッション内 append-only、採番済み番号は再利用しない（欠番になる）
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -17,10 +13,8 @@ use crate::plugin::NamespacedID;
 /// 実行時のクリップ種別 ID（数値連番）です。セッション内でのみ安定します。
 pub type KindId = u32;
 
-/// プロジェクト全体で共有する intern テーブルです。
-///
-/// 採番の単位はプロジェクトです（タイムライン間で連番を共有します）。
-/// core が採番の権威で、クライアントは配信された表をミラーします。
+/// 共有 intern テーブル。採番単位はプロジェクト、core が権威で
+/// クライアントはミラー
 pub type SharedKindTable = Arc<Mutex<KindTable>>;
 
 /// 空の共有テーブルを作ります。
@@ -48,10 +42,8 @@ pub struct KindTable {
 }
 
 impl KindTable {
-    /// kind を intern し、連番を返します。
-    ///
-    /// 未登録なら末尾に採番し、登録済みなら既存の番号を返します。
-    /// 番号が再利用されることはありません。
+    /// intern して連番返却。未登録は末尾採番、登録済みは既存番号。
+    /// 番号再利用なし
     pub fn intern(&mut self, kind_id: &NamespacedID) -> KindId {
         if let Some(&id) = self.index.get(kind_id) {
             return id;
@@ -87,11 +79,9 @@ impl KindTable {
         &self.order
     }
 
-    /// 配信された続きの採番を、開始連番 `start` から末尾へ追加します。
-    ///
-    /// 既存部分と重なる範囲は番号と kind が一致する場合だけ受け入れ、
-    /// 欠けや食い違いがあれば黙って取り込まず `false` を返します
-    /// （権威は core 側の表で、ミラー側は整合しない追記を拒否します）。
+    /// 配信された採番続きを `start` から追加。重なる範囲は番号と kind が
+    /// 一致する場合のみ受理、欠け・食い違いは `false`（ミラーは整合しない
+    /// 追記を拒否、権威は core 側）
     pub fn append_entries(&mut self, start: KindId, entries: &[NamespacedID]) -> bool {
         for (offset, kind) in entries.iter().enumerate() {
             let id = start + offset as KindId;

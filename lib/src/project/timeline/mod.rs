@@ -54,18 +54,13 @@ pub(crate) struct ChunkSaveInfo {
     pub max_end: i64,
 }
 
-/// タイムラインの実体です。
+/// タイムライン実体。レイヤー・クリップ・アウトラインと変更セット管理
 ///
-/// レイヤー（`Layer`）、クリップ、アウトライン（`LayerOutline`）を保持し、
-/// 編集操作と変更セット（`ChangeSet`）の管理を行います。
-///
-/// - クリップ実体は時間チャンク（`Chunk`）が所有します。チャンク内には
-///   全クリップ分の配置（所属レイヤー・duration・kind 参照）が常駐し、
-///   実体がアンロードされても配置だけは残ります。
-/// - `locator` は `ClipId` → `ChunkId` の引きで、所属レイヤーも配置側から
-///   引くため、レイヤー横断の線形スキャンは行いません。
-/// - `Layer.clips` はレイヤー内の位置 → `ClipId` の順序索引です。
-/// - `changes` は未同期の差分で、ネットワーク同期時に `drain_changes` で取り出されます。
+/// - 実体はチャンク所有、配置は常駐（アンロード後も残る）
+/// - `locator` は `ClipId` → `ChunkId`。レイヤーも配置側から引くため
+///   レイヤー横断スキャンなし
+/// - `Layer.clips` は位置 → `ClipId` の順序索引
+/// - `changes` は未同期差分、同期時に `drain_changes` で取り出し
 #[derive(
     rkyv::Archive, rkyv::Deserialize, rkyv::Serialize, serde::Serialize, serde:: Deserialize, Debug,
 )]
@@ -73,11 +68,8 @@ pub(crate) struct ChunkSaveInfo {
 pub struct Timeline {
     pub id: u64,
     pub tps: f64,
-    /// このタイムラインの解像度（幅・高さ、ピクセル）。
-    ///
-    /// fps（`tps`）と同じくタイムラインごとの所有物で、プレビュー・
-    /// 描画の基準サイズと、ファイルドロップ時の `ctx.canvas` になります。
-    /// 保存対象で、旧ファイル読み込み時は既定解像度で補完します。
+    /// タイムライン解像度。`tps` と同じくタイムライン所有で、描画基準と
+    /// ドロップ時の `ctx.canvas` になる。保存対象、旧ファイルは既定で補完
     pub resolution: Resolution,
     layers: HashMap<LayerId, Layer>,
 
@@ -87,10 +79,8 @@ pub struct Timeline {
     /// `ClipId` → 所属チャンクのロケータ。
     locator: HashMap<ClipId, ChunkId>,
 
-    /// 配置が参照する kind 連番の intern テーブル。
-    ///
-    /// プロジェクト全体で1つを共有します（採番の単位はプロジェクト）。
-    /// 実行時状態なので保存・転送の対象外です。
+    /// kind 連番 intern テーブル（プロジェクト全体で共有）。
+    /// 実行時状態のため保存・転送対象外
     #[with(rkyv::with::Skip)]
     #[serde(skip)]
     kind_table: SharedKindTable,

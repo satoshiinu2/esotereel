@@ -1,9 +1,5 @@
-//! 幅・高さの整数ピクセル寸法です。
-//!
-//! タイムラインの解像度と、ファイルドロップでプラグインへ渡す素材・
-//! キャンバスの寸法で共用します。シェーダ側の `f32` ベクトル
-//! （`CoreParamValue::Vec2F32`）とは別物で、そちらと混同しないよう
-//! `Vec2` とは名付けていません。
+//! 整数ピクセル寸法。タイムライン解像度とドロップ時の素材・キャンバス寸法で
+//! 共用。シェーダ側 `f32` ベクトルとは別物（混同回避で `Vec2` と名付けない）
 
 use rkyv::{
     Archive, CheckBytes, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize, bytecheck,

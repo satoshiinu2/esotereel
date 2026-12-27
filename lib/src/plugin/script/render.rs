@@ -19,11 +19,8 @@ use crate::{
     util::result::MutexExt,
 };
 
-/// プラグインレンダリングコンテキストです。
-///
-/// スクリプトからビデオテクスチャの取得、変換の設定、頂点バッチの生成を行うための
-/// API を提供します。`render_video` / `render_video_with_transform` で頂点バッチを
-/// 積み上げ、`into_parts` で回収します。
+/// レンダリングコンテキスト。テクスチャ取得・変換設定・頂点バッチ生成 API。
+/// `render_video` 等で積み上げ、`into_parts` で回収
 #[derive(Clone)]
 pub struct PluginRenderContext {
     clip_id: ClipId,

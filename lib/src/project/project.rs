@@ -15,17 +15,10 @@ use crate::project::template::{ClipTemplate, TemplateAsset, TemplateAssetMode, T
 use crate::project::timeline::{Timeline, TimelineMeta};
 use crate::util::result::EsotereelError;
 
-/// プロジェクトのルートデータモデルです。
+/// プロジェクトのルート。タイムラインを `TimelineId` キーで保持
 ///
-/// 複数のタイムライン（`Timeline`）を `TimelineId` でキーに保持し、
-/// `IdGenerator` により各種 ID を一意に生成します。
-///
-/// `id` はプロジェクトを識別する UUID で、作成時に新規採番されます。
-/// 保存ファイルの移動・リネームでも変わらず、オートセーブ世代との
-/// 紐付けにも使われます。`IdGenerator` とは異なり保存されます。
-///
-/// タイムライン・レイヤー・クリップの挿入・取得・削除、タイムラインの
-/// 独立化（ミラーからのコピー）、変更セットの抽出などを提供します。
+/// `id` は作成時採番の UUID で移動・リネームでも不変、オートセーブ紐付けにも
+/// 使用。保存される（`IdGenerator` は保存されない）
 #[derive(Debug)]
 pub struct Project {
     id: Uuid,
@@ -70,15 +63,11 @@ impl Project {
         self.kind_table.clone()
     }
 
-    /// 全タイムラインの全クリップのプロパティが参照しているアセットの
-    /// 集合を返します。
+    /// 全クリップのプロパティが参照するアセット集合。値を再帰走査して
+    /// `AssetRef` を全部拾う（種別定義解決は不要、nil UUID は対象外）
     ///
-    /// プロパティ値を再帰走査して `AssetRef` 型の値を全部拾います
-    /// （map / array の中も）。アセット参照かどうかは型が語るため、
-    /// クリップ種別の定義解決は要りません。未設定（nil UUID）は対象外です。
-    /// 実体が未読みのチャンクのクリップは走査に含まれないため、正確な
-    /// 判定が要る呼び出し側は事前に全チャンクを読み込んでおくこと
-    /// （表示用の近似は `asset_entries_with_in_use`）。
+    /// 未読みチャンクのクリップは含まれない。正確な判定が要る呼び出し側は
+    /// 事前に全チャンク読み込み（表示用近似は `asset_entries_with_in_use`）
     pub fn used_asset_refs(&self) -> HashSet<AssetRef> {
         let mut used = HashSet::new();
         for (_, timeline) in self.iter_timelines() {
@@ -93,13 +82,9 @@ impl Project {
         used
     }
 
-    /// アセット表を、エントリと使用中フラグの組で組み立てます。
-    ///
-    /// 使用中フラグは近似です。未読みのチャンクがある間は、その中の
-    /// クリップが何を参照しているか分からないため、全アセットを
-    /// 「使用中」として扱います。アセット削除のチェックは全チャンクを
-    /// 読み込んで正確に行うため、この近似で使用中アセットを消して
-    /// しまうことはありません。
+    /// アセット表＋使用中フラグ。フラグは近似: 未読みチャンクがある間は
+    /// 全アセット使用中扱い。削除チェックは全チャンク読み込みで正確に行う
+    /// ため、この近似で使用中を消すことはない
     pub fn asset_entries_with_in_use(&self) -> Vec<(AssetEntry, bool)> {
         let used = self.used_asset_refs();
         let has_unloaded = self.has_unloaded_chunks();
@@ -119,10 +104,8 @@ impl Project {
         self.timelines.iter()
     }
 
-    /// 読み込んだ内容からプロジェクトを組み立てます。
-    ///
-    /// `IdGenerator` は保存されないためリセットし、読み込んだ全 ID を
-    /// `observe_*` で引き上げて新規発行との衝突を避けます。
+    /// 読み込み内容から組み立て。`IdGenerator` リセット＋全 ID を
+    /// `observe_*` で引き上げ（新規発行との衝突回避）
     pub(crate) fn from_loaded(
         id: Uuid,
         timelines: BTreeMap<TimelineId, Timeline>,
@@ -185,11 +168,9 @@ impl Project {
         id
     }
 
-    /// 選択クリップを相対配置のテンプレートへ直列化します。
-    ///
-    /// ドラッグペイロードの遅延生成用です。アセットは参照形式で記録し、
-    /// 参照先の絶対パスを持ちます（受け側が copy-on-drop するかは
-    /// 受け側の判断）。基準は最も上のレイヤーと最も早い開始位置です。
+    /// 選択クリップを相対配置テンプレートへ直列化（ドラッグペイロード遅延
+    /// 生成用）。アセットは参照形式＋絶対パス記録。基準は最上レイヤーと
+    /// 最早開始位置
     pub fn clip_template(
         &mut self,
         timeline_id: TimelineId,
@@ -360,10 +341,8 @@ impl Project {
         assets.add_managed(id, name, path)
     }
 
-    /// 指定タイムラインにレイヤー（またはフォルダー）を新規挿入します。
-    ///
-    /// `parent` が `Some` の場合はそのレイヤーの子として、`None` の場合はルート直下に追加します。
-    /// `index` を省略すると末尾に追加されます。
+    /// レイヤー／フォルダー新規挿入。`parent` なしはルート直下、
+    /// `index` 省略は末尾
     pub fn insert_layer_in_timeline(
         &mut self,
         timeline_id: TimelineId,
@@ -464,11 +443,8 @@ impl Project {
             .any(|timeline| timeline.has_unloaded_chunks())
     }
 
-    /// プロジェクトフォルダのチャンクファイルを読み書きするストアを、
-    /// 全タイムラインへ付けます。
-    ///
-    /// プロジェクトフォルダを開いた・作ったタイミングで呼びます。
-    /// フォルダを移動したら、新しい場所で付け直す必要があります。
+    /// フォルダのチャンクストアを全タイムラインへ付ける。開いた・作った
+    /// タイミングで呼ぶ。フォルダ移動時は付け直し必須
     pub fn attach_folder_chunk_stores(&mut self, project_dir: &Path) {
         for (timeline_id, timeline) in self.timelines.iter_mut() {
             let timeline_dir = project_dir.join("timelines").join(timeline_id.to_string());
@@ -500,10 +476,7 @@ impl Project {
         self.timelines.values().map(TimelineMeta::from).collect()
     }
 
-    /// メタ情報一覧からプロジェクトを復元します。
-    ///
-    /// 各タイムライン・レイヤーの ID を `IdGenerator` に記録し、
-    /// 整合性を保った状態で再構築します。
+    /// メタ一覧から復元。各 ID を `IdGenerator` に記録して再構築
     pub fn from_meta(timelines: Vec<TimelineMeta>) -> Self {
         let mut project = Self::new();
         for meta in timelines {
@@ -519,10 +492,8 @@ impl Project {
         project
     }
 
-    /// 権威側（core）から配信された kind 表でミラーを置き換えます。
-    ///
-    /// プロジェクト開始時に全表を受け取るためのもので、既存の配置が
-    /// 持つ連番は配信側の採番と一致している前提です。
+    /// 配信された kind 表でミラー置換（開始時の全表受信用）。
+    /// 既存配置の連番が配信側採番と一致する前提
     pub fn replace_kind_table(&self, entries: Vec<NamespacedID>) {
         let table = KindTable::from_order(entries);
         let mut guard = self

@@ -31,14 +31,11 @@ pub enum ComponentHook {
     Finalize,
 }
 
-/// コンポーネントの定義。
+/// コンポーネント定義。プラグインが TOML 宣言し Registry へ登録
 ///
-/// プラグインが TOML で宣言し、Component Registry に登録される。
-/// ネイティブ側では ID による種別判定より `capabilities` を通じた
-/// 能力ベースのアクセスを原則とする。
-/// コンポーネントは独立した部品であり、どのクリップ種別がどのコンポーネントで
-/// 構成されるかはクリップ種別（`ClipKind`）側が宣言する。定義は Kind ごとに1つ、
-/// 状態（Runtime State）は Clip Instance ごとに独立する。
+/// 本体は ID 種別判定でなく `capabilities` 経由の能力ベースアクセスが原則。
+/// どの kind がどのコンポーネントで構成されるかは `ClipKind` 側が宣言。
+/// 定義は kind ごとに1つ、状態は Clip Instance ごとに独立
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ComponentDefinition {
     pub id: NamespacedID,
@@ -49,11 +46,8 @@ pub struct ComponentDefinition {
     /// プラグイン共通の script.rhai ではなく、コンポーネントごとに個別のスクリプトを持つ。
     #[serde(default)]
     pub script: Option<String>,
-    /// このコンポーネントが提供するプロパティスキーマの一覧。
-    /// コンポーネントが自身のプロパティを宣言し、ClipInstance は各コンポーネントの
-    /// プロパティを保持する。スケジューラがスクリプトへ渡す props は
-    /// サンドボックス化されており、自コンポーネントのプロパティ（ローカル名）と、
-    /// `[[requires]]` で宣言した依存先コンポーネントのプロパティだけが解決できる。
+    /// 提供プロパティスキーマ一覧。props はサンドボックス化され、自プロパティ
+    /// （ローカル名）と `[[requires]]` 依存先だけ解決可
     #[serde(default)]
     pub properties: Vec<PropertySchema>,
     /// 他コンポーネントへの依存宣言（`[[requires]]`）。
@@ -63,11 +57,9 @@ pub struct ComponentDefinition {
     pub requires: Vec<ComponentRequire>,
 }
 
-/// コンポーネントが他のコンポーネントへ宣言する依存。
-///
-/// 依存先は capability ではなくコンポーネント ID で直接指定する。
-/// デフォルトは任意依存で、満たせない場合は props に現れない。
-/// `required = true` の依存が kind の構成で満たせなければ定義解決時にエラーになる。
+/// 他コンポーネントへの依存宣言。依存先は ID 直接指定（capability でない）。
+/// 既定は任意依存（満たせなければ props に現れない）。`required = true` が
+/// 満たせなければ定義解決時エラー
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ComponentRequire {
     /// 依存先の値を props に混ぜるときのローカル名
@@ -105,11 +97,8 @@ impl RuntimeDefinition {
         }
     }
 
-    /// `[[requires]]` の依存先をコンポーネント ID で解決する単一の規則。
-    ///
-    /// 構成コンポーネントの中から、依存元自身を除いて、依存先 ID に一致する
-    /// コンポーネントを探す。Scheduler の props 構築と、必須依存の検証
-    /// （`resolve_definition`）はこの規則を共有する。満たせない場合は `None`。
+    /// 依存先解決の単一規則。構成内から依存元自身を除き ID 一致を探す。
+    /// props 構築と必須依存検証で共有。満たせなければ `None`
     pub fn resolve_requirement<'a>(
         &'a self,
         owner: &ComponentDefinition,
@@ -141,11 +130,8 @@ pub enum RequirementResolution<'a> {
     DeclaredOnly { component: &'a ComponentDefinition },
 }
 
-/// コンポーネントの実行時インスタンス。
-///
-/// 定義（ComponentDefinition / RuntimeDefinition）は Kind ごとに1つ共有されるが、
-/// 状態は Clip Instance ごとに独立する。ネットワーク経由で同期される
-/// `crate::project::clip::Clip` とは別物（実行時のみの構造）。
+/// 実行時インスタンス。定義は kind ごとに共有、状態は Clip Instance ごとに
+/// 独立。同期される `Clip` とは別物（実行時のみ）
 #[derive(Debug, Clone)]
 pub struct ClipInstance {
     pub kind_id: NamespacedID,
@@ -395,12 +381,8 @@ pub struct FileDropOutcome {
     pub clip_duration_seconds: Option<f64>,
 }
 
-/// コンポーネントの能力を順に実行するスケジューラ。
-///
-/// ComponentDefinition に登録された能力（frame-provider, prefetchable など）を、
-/// プラグインの Rhai スクリプトの標準関数として呼び出す。
-/// 各能力は標準関数名（render_frame, prefetch など）とフックタイミングを持ち、
-/// フックタイミング順に実行される。
+/// 能力スケジューラ。宣言能力（frame-provider 等）の標準関数を
+/// フックタイミング順に Rhai スクリプトで呼ぶ
 #[derive(Debug, Default)]
 pub struct Scheduler;
 
@@ -452,13 +434,11 @@ impl Scheduler {
         }
     }
 
-    /// クリップの左エッジが変更された（トリム・分割）ことを、対応能力を
-    /// 持つコンポーネントに通知する。
+    /// 左エッジ変更（トリム・分割）を対応能力持ちコンポーネントへ通知
     ///
-    /// 各コンポーネントの関数は `(props, delta_ticks)` を受け取り、プロパティ
-    /// パッチ（プロパティパス → 値）を返す。返されたパッチは呼び出し側が
-    /// クリップにマージする。コア側はプロパティ ID をハードコードせず、
-    /// プラグインが宣言する能力と返されるパスに従う（AGENTS.md 第9条）。
+    /// 関数は `(props, delta_ticks)` を受けプロパティパッチを返す。
+    /// マージは呼び出し側。コアはプロパティ ID をハードコードしない
+    /// （AGENTS.md 第9条）
     pub fn notify_clip_move_observable(
         &self,
         loader: &PluginLoader,
@@ -538,16 +518,11 @@ impl Scheduler {
         Ok(patches)
     }
 
-    /// FileDropHandler を実行し、戻り値を初期プロパティとして適用します。
+    /// FileDropHandler 実行、戻り値を初期プロパティとして適用
     ///
-    /// ハンドラにはパスだけでなく素材の寸法・長さと配置設定を持つ
-    /// `FileDropContext` を渡します。`media` は呼び出し側が判別用に
-    /// プローブ済みの情報で、`media` 権限が無いプラグインには渡しません
-    /// （寸法・長さが `()` になります）。
-    /// `canvas` はドロップ先タイムラインの解像度です。クリップ長は
-    /// プロパティではないため、ハンドラが `ctx.set_clip_duration` で
-    /// 指定した秒数を結果に含めて返します（tick への変換はタイムラインの
-    /// tps を知る呼び出し側の責務です）。
+    /// `media` 権限なしプラグインへは寸法・長さを渡さない（`()`）。
+    /// クリップ長はプロパティでないため `ctx.set_clip_duration` の秒数を
+    /// 結果に含める。tick 変換は tps を知る呼び出し側の責務
     pub fn file_drop_properties(
         &self,
         loader: &PluginLoader,

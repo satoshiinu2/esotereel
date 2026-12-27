@@ -1,27 +1,21 @@
-//! プロジェクトの保存・読み込みです（フォルダ形式）。
+//! プロジェクト保存・読み込み（フォルダ形式）
 //!
 //! ```text
 //! <folder>/
 //!   project.json                  — version、プロジェクト ID、timeline 一覧、assets レジストリ
-//!   assets/                       — アセットの実ディレクトリ（実体と `.esoref` 参照ファイル）
+//!   assets/                       — 実体と `.esoref` 参照ファイル
 //!   timelines/<id>/timeline.json  — tps、outline、レイヤー定義、チャンクマニフェスト
-//!   timelines/<id>/overview.json  — 全クリップの配置（所属レイヤー・position・duration・kind_id）
-//!   timelines/<id>/chunks/<n>.json — 開始位置がその時間範囲に入るクリップ実体
+//!   timelines/<id>/overview.json  — 全クリップ配置（レイヤー・position・duration・kind_id）
+//!   timelines/<id>/chunks/<n>.json — 開始位置が範囲内のクリップ実体
 //! ```
 //!
-//! - チャンク幅は実行時の `CHUNK_TICKS`（30_000 tick）に合わせます。
-//!   クリップの所有は開始位置が属するチャンクです。
-//! - 書き込みは実ファイル（chunks / overview / timeline）を先に書き、
-//!   最後に project.json を差し替えるのがコミットポイントです。
-//!   各ファイルは一時ファイル＋リネームの原子書き込みです。
-//! - ロードは遅延読み込みです。配置は overview から復元し、クリップ
-//!   実体はチャンクストア経由でオンデマンドに読み込みます。overview は
-//!   配置のキャッシュで、正はチャンク実体です。overview が欠落・破損・
-//!   古い（指紋／チャンクサイズの不一致）場合は、全実体を読んで
-//!   overview を作り直すフォールバックで復旧します。設計は
-//!   `docs/architecture/lazy-chunk-loading.md` を参照。
-//! - `IdGenerator` は保存せず、ロード時にリセットして読み込んだ全 ID を
-//!   `observe_*` で引き上げます。
+//! - チャンク幅は `CHUNK_TICKS`、所有は開始位置のチャンク
+//! - 書き込みは実ファイル先行、最後の project.json 差し替えがコミットポイント。
+//!   各ファイルは一時ファイル＋リネームの原子書き込み
+//! - ロードは遅延読み込み（配置は overview、実体はオンデマンド）。overview は
+//!   キャッシュで正はチャンク実体。欠落・破損・古い場合は全実体読みで再生成。
+//!   設計は `docs/architecture/lazy-chunk-loading.md`
+//! - `IdGenerator` は保存せず、ロード時に全 ID を `observe_*` で引き上げ
 
 
 mod format;

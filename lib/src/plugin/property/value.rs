@@ -9,10 +9,7 @@ use crate::project::ids::{AssetRef, parse_asset_ref};
 use crate::util::color::RgbaColor;
 use crate::util::rkyv_with::{PathAsString, UuidAsBytes};
 
-/// プロパティ値の変換・検証で発生しうるエラーです。
-///
-/// TOML 値を `FieldValue` に変換する際の型不一致・範囲外・無効な色・
-/// 無効な列挙型値などを表現します。
+/// 値の変換・検証エラー（型不一致・範囲外・無効な色・無効な列挙値等）
 #[derive(Debug, thiserror::Error)]
 pub enum ConvertError {
     #[error("型が一致しません: 期待値 {expected}, 実際値 {got}")]
@@ -25,10 +22,8 @@ pub enum ConvertError {
     InvalidOption(String),
 }
 
-/// プロパティフィールドの種類（スキーマ）を表します。
-///
-/// 各バリアントは対応する TOML 表現と `FieldValue` への変換規則を持ち、
-/// `parse_toml_to` で変換・検証されます。
+/// フィールド種類。各バリアントが TOML 表現と変換規則を持ち
+/// `parse_toml_to` で変換・検証
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 pub enum FieldTypeKind {
     Bool,
@@ -67,10 +62,7 @@ pub enum FieldTypeKind {
     Any,
 }
 
-/// プロパティ値の実体を表す列挙体です。
-///
-/// `rkyv` によるアーカイブ化（シリアライゼーション）と `serde` による
-/// シリアライゼーションの両方に対応し、ネットワーク転送や保存に使用されます。
+/// プロパティ値の実体。rkyv＋serde 両対応（転送・保存用）
 #[derive(
     Archive,
     rkyv::Deserialize,
@@ -111,10 +103,8 @@ pub enum FieldValue {
         BTreeMap<String, FieldValue>,
     ),
 
-    /// アセットレジストリへの参照です。文字列化して解釈する受け渡しは
-    /// せず、`AssetRef`（UUID）そのものを保持します。未設定は nil UUID
-    /// で表します。serde では UUID の文字列として保存されますが、
-    /// `String` バリアントとはタグで区別されます。
+    /// アセット参照。文字列化せず `AssetRef`（UUID）そのものを保持
+    /// （未設定は nil UUID）。serde では UUID 文字列、`String` とはタグで区別
     AssetRef(#[with(UuidAsBytes)] AssetRef),
 }
 
@@ -220,10 +210,8 @@ impl FieldValue {
 }
 
 impl FieldTypeKind {
-    /// TOML 値をこのフィールド種類に従って `FieldValue` に変換します。
-    ///
-    /// 型不一致や範囲外、無効な列挙型値・色文字列の場合は `ConvertError` を返します。
-    /// `Float` に `Integer` が渡された場合はエラー救済として `Float` に変換します。
+    /// TOML 値を `FieldValue` へ変換。型不一致・範囲外・無効値は
+    /// `ConvertError`。`Float` への `Integer` は救済として変換
     pub fn parse_toml_to(&self, value: &toml::Value) -> Result<FieldValue, ConvertError> {
         match (self, value) {
             // Bool

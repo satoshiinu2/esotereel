@@ -1,16 +1,10 @@
-//! メディアファイルのメタデータ取得です。
+//! メディアのメタデータ取得。デコードせずヘッダだけ読む
 //!
-//! ファイルドロップ時に、素材の寸法・長さをハンドラへ渡すために使います。
-//! デコードはせず、コンテナとストリームのヘッダだけを読みます。
-//!
-//! あわせて、クリップ種別の判別（`asset_candidate` ルール）に使う素材の事実
-//! （mime・拡張子・`#`タグ）を組み立てます。タグの付け方はここが正です:
-//!
-//! - `#has-video-stream`: 表紙画像（attached_pic）と静止画ストリームを
-//!   除く映像ストリームがあるとき。静止画には付けません。
-//! - `#has-audio-stream`: 音声ストリームがあるとき。
-//! - `#animated`: 複数フレームを持つとき（アニメ GIF / APNG /
-//!   アニメ WebP 等）。
+//! kind 判別（`asset_candidate`）用の事実（mime・拡張子・`#`タグ）も組み立てる。
+//! タグ付けの正はここ:
+//! - `#has-video-stream`: attached_pic・静止画を除く映像ストリームあり
+//! - `#has-audio-stream`: 音声ストリームあり
+//! - `#animated`: 複数フレーム（アニメ GIF / APNG / WebP 等）
 
 extern crate ffmpeg_next as ffmpeg;
 
@@ -76,11 +70,8 @@ fn is_still_image_codec(codec: CodecId) -> bool {
     )
 }
 
-/// メディアファイルを開いて寸法・長さ・ストリーム構成を取得します。
-///
-/// 開けない場合は `None` を返します（呼び出し側は情報なしとして続行する
-/// 前提です）。映像ストリームが無いファイル（音声のみ等）は、長さだけが
-/// 入った `MediaInfo` を返します。
+/// 寸法・長さ・ストリーム構成取得。開けなければ `None`（情報なしで続行前提）。
+/// 映像なし（音声のみ等）は長さだけの `MediaInfo`
 pub fn probe_media(path: &Path) -> Option<MediaInfo> {
     let ictx = ffmpeg::format::input(path).ok()?;
     let format_name = ictx.format().name().to_string();
@@ -160,11 +151,8 @@ pub fn probe_media(path: &Path) -> Option<MediaInfo> {
     Some(info)
 }
 
-/// ストリームが複数フレームを持つ（アニメーション）かどうかです。
-///
-/// APNG / アニメ WebP はコーデック自体がアニメーションを表します。
-/// GIF 等はフレーム数（`nb_frames`）で判定し、フレーム数が不明な場合は
-/// 長さとフレームレートの積で補います。
+/// 複数フレーム（アニメーション）か。APNG / アニメ WebP はコーデック自体で
+/// 判定、GIF 等は `nb_frames`、不明なら長さ×フレームレートで補完
 fn is_animated_stream(codec: CodecId, stream: &ffmpeg::format::stream::Stream) -> bool {
     if codec == CodecId::APNG {
         return true;
@@ -186,11 +174,8 @@ fn is_animated_stream(codec: CodecId, stream: &ffmpeg::format::stream::Stream) -
     false
 }
 
-/// 判別式に渡す素材の事実を組み立てます。
-///
-/// mime はマジックバイト判定を優先し、次に拡張子表を使います
-/// （拡張子は嘘をつくため）。probe できなかった素材でも mime と
-/// 拡張子だけで判別できるよう、`info` は任意です。
+/// 判別用の素材の事実。mime はマジックバイト優先、次に拡張子表
+/// （拡張子は嘘をつくため）。`info` 任意（probe 失敗でも判別可）
 pub fn asset_facts(path: &Path, info: Option<&MediaInfo>) -> AssetFacts {
     let extension = path
         .extension()

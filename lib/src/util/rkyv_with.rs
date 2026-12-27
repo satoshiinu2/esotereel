@@ -6,11 +6,8 @@ use rkyv::{
 };
 use uuid::Uuid;
 
-/// `PathBuf` を rkyv でシリアライズ/デシリアライズする際に、
-/// `ArchivedString` として扱うためのアダプタです。
-///
-/// `to_string_lossy()` を使用することで、非 UTF-8 なパスでもエラーを出さずに
-/// 文字列化できます。
+/// `PathBuf` を `ArchivedString` として扱う rkyv アダプタ。
+/// `to_string_lossy()` で非 UTF-8 パスもエラーなし
 pub struct PathAsString;
 
 pub struct UuidAsBytes;
@@ -132,10 +129,8 @@ impl<D: Fallible + ?Sized> DeserializeWith<rkyv::string::ArchivedString, PathBuf
     }
 }
 
-/// `check_archived_root` で検証済みのペイロードをデシリアライズします。
-///
-/// エラー型が `Infallible` なので失敗し得ませんが、検証の前提が崩れた場合に
-/// panic ではなくコンパイルエラーで気付けるよう、網羅的に受けます。
+/// 検証済みペイロードのデシリアライズ。失敗し得ない前提が崩れたら
+/// panic でなくコンパイルエラーで気付ける形
 pub fn deserialize_validated<T, A>(archived: &A) -> T
 where
     A: rkyv::Deserialize<T, rkyv::Infallible>,

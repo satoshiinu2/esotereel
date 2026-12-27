@@ -17,10 +17,8 @@ use super::{ChunkActivity, ChunkSaveInfo, Timeline};
 impl Timeline {
     // Clip: チャンクの常駐管理（読み込み／アンロード）
 
-    /// チャンク実体の外部ストレージを付け替えます。
-    ///
-    /// アンロード済みのチャンクがある間は付け替えないでください
-    /// （そのチャンクの実体は前のストレージにしかありません）。
+    /// 外部ストレージ付け替え。アンロード済みチャンクがある間は禁止
+    /// （実体は前のストレージにしかない）
     pub fn set_chunk_store(&mut self, store: Option<Box<dyn ChunkStore>>) {
         self.chunk_store = store;
     }
@@ -60,22 +58,16 @@ impl Timeline {
         }
     }
 
-    /// 実体未読みのチャンクを登録します（遅延読み込み用）。
-    ///
-    /// 配置は `insert_placement_only` で後から登録します。
-    /// `deleted_clips` はチャンクファイルに残る削除済み実体の ID 一覧で、
-    /// 読み込み時のフィルタと保存時の再出力のために常駐させます。
+    /// 実体未読みチャンク登録（遅延読み込み用）。配置は後から
+    /// `insert_placement_only`。`deleted_clips` はフィルタ・再出力用に常駐
     pub(crate) fn add_unloaded_chunk(&mut self, chunk_id: ChunkId, deleted_clips: Vec<ClipId>) {
         self.chunks
             .insert(chunk_id, Chunk::new_unloaded(deleted_clips));
     }
 
-    /// 配置だけを登録します（遅延読み込み用。実体は読み込みません）。
-    ///
-    /// レイヤーの順序索引とロケータも合わせて登録し、kind は
-    /// overview の文字列から intern します。dirty も変更マークも
-    /// 立てません。対象チャンクは `add_unloaded_chunk` で登録済みの
-    /// 前提です。
+    /// 配置だけ登録（遅延読み込み用、実体なし）。順序索引・ロケータも登録、
+    /// kind は overview 文字列から intern。dirty・変更マークなし。
+    /// 前提: `add_unloaded_chunk` 登録済み
     pub(crate) fn insert_placement_only(
         &mut self,
         layer_id: LayerId,
@@ -142,11 +134,8 @@ impl Timeline {
         entry.access_count += 1;
     }
 
-    /// チャンクが読み込み済みであることを保証します。(副作用あり)
-    ///
-    /// アンロード中ならストレージから読み込みます。読み込み中は
-    /// `ChunkState::Loading` に遷移させ、再入した要求は弾きます。
-    /// チャンク自体が無ければ何もしません。
+    /// 読み込み済みを保証（副作用あり）。アンロード中は読み込み、
+    /// `Loading` 遷移で再入を弾く。チャンク不在は何もしない
     pub fn ensure_chunk_loaded(&mut self, chunk_id: ChunkId) -> EsotereelResult<()> {
         let Some(chunk) = self.chunks.get(&chunk_id) else {
             return Ok(());
@@ -165,11 +154,9 @@ impl Timeline {
         }
     }
 
-    /// クリップ実体が読み込まれていることを保証します。(副作用あり)
-    ///
-    /// 配置が無ければ `ClipNotFound`、チャンク読み込みに失敗すればその
-    /// エラーをそのまま返します（未読みクリップを「存在しない」と
-    /// 誤報しないため）。
+    /// クリップ実体読み込みを保証（副作用あり）。配置なしは
+    /// `ClipNotFound`、読み込み失敗はそのまま返す（未読みを「不存在」と
+    /// 誤報しない）
     pub fn ensure_clip_body_loaded(&mut self, clip_id: ClipId) -> anyhow::Result<()> {
         if self.get_placement(clip_id).is_none() {
             return Err(EsotereelError::ClipNotFound(clip_id).into());
@@ -281,10 +268,8 @@ impl Timeline {
         }
     }
 
-    /// ストレージから返った実体が配置と一致するか検証します。
-    ///
-    /// 配置に無い実体、欠けている実体、レイヤー・位置・duration・kind が
-    /// 配置と食い違う実体は、黙って取り込まずエラーにします。
+    /// 実体と配置の一致検証。配置に無い・欠けている・食い違う実体は
+    /// 黙って取り込まずエラー
     pub(super) fn validate_loaded_bodies(
         &self,
         chunk_id: ChunkId,
@@ -346,11 +331,8 @@ impl Timeline {
         Ok(())
     }
 
-    /// チャンクをアンロードします。
-    ///
-    /// 実体はストレージへ書き出してから落とします。書き出しに失敗したら
-    /// 実体はメモリに戻し、`Loaded` のままエラーを返します。
-    /// 既にアンロード済みなら何もしません。
+    /// アンロード。実体を書き出してから落とす。書き出し失敗時は実体を
+    /// 戻し `Loaded` のままエラー。済みなら何もしない
     pub fn unload_chunk(&mut self, chunk_id: ChunkId) -> EsotereelResult<()> {
         let Some(chunk) = self.chunks.get(&chunk_id) else {
             return Ok(());
@@ -412,11 +394,8 @@ impl Timeline {
         }
     }
 
-    /// 長く使われていないチャンクをまとめてアンロードし、その数を返します。
-    ///
-    /// 判定は `ChunkResidencyConfig` に従います: 最終アクセスからの経過が
-    /// `idle_timeout` を超え、かつ累積アクセス数が
-    /// `frequent_access_threshold`（0 なら無効）未満のチャンクが対象です。
+    /// アイドルチャンクをまとめてアンロードし数を返す。対象は経過が
+    /// `idle_timeout` 超過かつアクセス数が閾値未満（閾値 0 は無効）
     pub fn unload_idle_chunks(&mut self, config: &ChunkResidencyConfig) -> EsotereelResult<usize> {
         let now = Instant::now();
         let candidates: Vec<ChunkId> = {

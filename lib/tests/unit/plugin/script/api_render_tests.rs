@@ -89,11 +89,9 @@ fn standard_video_script_uses_pixel_dimensions_from_transform_scale() {
     transform_map.insert("rotation".into(), vec([0.0, 0.0, 0.0]));
     transform_map.insert("scale".into(), vec([1.0, 1.0, 1.0]));
 
-    // Scheduler と同じ経路で props を構築する: render_frame を担う media
-    // コンポーネントは、自プロパティと [[requires]] で宣言した transform
-    // 依存がローカル名で解決できる。
-    // media の source にアセット参照を入れる。スクリプトはこの参照と
-    // 素材時刻でテクスチャを取り、実パス解決はホスト側の表で行う。
+    // Scheduler と同じ経路で props 構築（自プロパティ＋transform 依存が
+    // ローカル名で解決可）。source の参照と素材時刻でテクスチャ取得、
+    // 実パス解決はホスト側の表
     let asset_ref = uuid::Uuid::new_v4();
     let media_value = props
         .get_mut(

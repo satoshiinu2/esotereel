@@ -18,10 +18,8 @@ const BUFFER_KEEP_SECONDS_BEFORE: MediaSec = 2.0;
 /// 現在位置より後に保持する秒数（バッファの後方マージン）。
 const BUFFER_KEEP_SECONDS_AFTER: MediaSec = 5.0;
 
-/// ストリームのフェッチ状態を表します。
-///
-/// `Idle` はアイドル、`Fetching` はリクエスト時刻と求める範囲を保持した
-/// フェッチ中状態です。`FETCH_TIMEOUT`（10秒）を超えると非アクティブとみなします。
+/// フェッチ状態。`Fetching` はリクエスト時刻と範囲保持。
+/// `FETCH_TIMEOUT`（10秒）超過で非アクティブ扱い
 pub enum FetchState {
     Idle,
     Fetching {
@@ -45,14 +43,8 @@ impl FetchState {
     }
 }
 
-/// ストリームプレイヤーです。
-///
-/// デコーダ・スケーラを持ち、サーバーから届いたパケットをデコードして
-/// フレームバッファ（`frames`）に保持します。`active_windows` に基づき
-/// 不要なフレームを `free_no_needed_frames` で解放し、メモリ使用量を抑えます。
-///
-/// `frames` は `OrderedFloat<MediaSec>`（秒数）をキーに `Video` フレームを保持し、
-/// `get_frame_at` で指定秒数に最も近いフレームを取得できます。
+/// パケットをデコードして `frames` に保持。不要分は `free_no_needed_frames` で解放
+/// （`active_windows` 基準）。キーは `OrderedFloat<MediaSec>`、取得は `get_frame_at`
 pub struct StreamPlayer {
     decoder: VideoDecoder,
     scaler: Option<Scaler>,
@@ -83,13 +75,11 @@ impl fmt::Debug for StreamPlayer {
 }
 
 impl StreamPlayer {
-    /// メタデータからデコーダとスケーラを初期化します。
+    /// メタデータからデコーダ・スケーラ初期化。codec_id は判別値 u16
+    /// （送信側 `VideoStreamer::get_init_packet` と対）
     ///
-    /// `unsafe` で FFmpeg の `AVCodecContext` に幅・高さ・extradata を直接設定し、
-    /// extradata の末尾には FFmpeg が要求するパディングを付加します。
-    /// プロトコル上の codec_id（`ffmpeg::codec::Id` の判別値を u16 にした
-    /// もの。送信側 `VideoStreamer::get_init_packet` と対）から初期化します。
-    /// 変換はここに閉じ、呼び出し側に unsafe を持ち込みません。
+    /// `unsafe` で `AVCodecContext` へ直接設定、extradata 末尾に FFmpeg 要求の
+    /// パディング付加。unsafe はここに閉じる
     pub fn new_from_wire_metadata(
         codec_id: u16,
         width: u32,
@@ -159,10 +149,8 @@ impl StreamPlayer {
         (self.target_width, self.target_height)
     }
 
-    /// サーバーから届いたパケット（バイナリ）をデコードしてフレームバッファに保持します。
-    ///
-    /// 古い世代のパケットは無視し、`discontinuous` フラグが立っている場合はデコーダをフラッシュします。
-    /// 初回フレーム受信時にスケーラを遅延初期化し、RGBA フレームを `frames` に挿入します。
+    /// パケットをデコードしてバッファ保持。古い世代は無視、
+    /// `discontinuous` 時はデコーダフラッシュ。スケーラは初回フレームで遅延初期化
     pub fn process_packet(
         &mut self,
         packet_data: &[u8],
@@ -229,10 +217,8 @@ impl StreamPlayer {
         Ok(())
     }
 
-    /// 不要なフレームをバッファから解放します。
-    ///
-    /// `active_ranges` の各範囲（前後 `BUFFER_KEEP_SECONDS` 分をマージン）に含まれない
-    /// フレームを削除し、メモリ使用量を抑えます。
+    /// 不要フレーム解放。`active_ranges`（前後 `BUFFER_KEEP_SECONDS`
+    /// マージン）に含まれないものを削除
     pub fn free_no_needed_frames(&mut self, active_ranges: &[Range<f64>]) {
         if active_ranges.is_empty() {
             return;
@@ -247,10 +233,7 @@ impl StreamPlayer {
         });
     }
 
-    /// 指定秒数に最も近いフレームをバッファから取得します。
-    ///
-    /// 前後のフレームを比較し、差分が 0.1 秒以内の場合のみ `Some` を返します。
-    /// それ以外は `None` を返します。
+    /// 指定秒数に最も近いフレーム。差分 0.1 秒以内のみ `Some`、他は `None`
     pub fn get_frame_at(&self, seconds: f64) -> Option<&Video> {
         let target = OrderedFloat(seconds);
 

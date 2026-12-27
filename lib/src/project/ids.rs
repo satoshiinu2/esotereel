@@ -29,10 +29,8 @@ pub type ClientId = u32;
 /// アセット識別子（`Uuid`）。
 pub type AssetRef = Uuid;
 
-/// 文字列境界（TOML・旧形式プロジェクト・スクリプト戻り値）で
-/// アセット ID を解釈する唯一の経路です。ワイヤ形式
-/// （Request / Response）と FFI では `AssetRef` のまま受け渡し、
-/// ここを通しません。
+/// 文字列境界（TOML・旧形式・スクリプト戻り値）で ID を解釈する唯一の経路。
+/// ワイヤ・FFI では `AssetRef` のまま（ここを通さない）
 pub fn parse_asset_ref(asset_id: &str) -> Result<AssetRef, EsotereelError> {
     asset_id
         .parse()

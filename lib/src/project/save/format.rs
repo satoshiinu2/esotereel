@@ -21,34 +21,21 @@ use crate::project::size::Resolution;
 use crate::project::timeline::Timeline;
 
 
+/// 形式バージョン履歴。リリース前のため 0 系、旧 1.x は互換対象外で拒否
 ///
-/// リリース前のため形式バージョンは 0 系です。旧 1.x 系として
-/// 書かれたファイルは互換対象外で、読み込み時に拒否します。
+/// - 0.1.0: メディア source が文字列 → `AssetRef` 型。旧リーダー（0.0.x）は
+///   読めないため minor 上げ。0.0.x は `UnsupportedVersion` で拒否
+/// - 0.1.1: タイムライン解像度追加（`timeline.json` の `resolution`）。
+///   旧ファイルは既定で補完、旧リーダーは未知フィールド無視で読めるため revision
+/// - 0.2.0: マニフェストに `deleted_clips` 追加。旧リーダーは無視すると
+///   削除済み実体を孤立として拒否するため minor
+/// - 0.2.1: `overview_fingerprint` とチャンク `file_size` 追加。旧リーダーは
+///   無視して全実体を読むため revision
 ///
-/// 0.1.0: メディア source の値が文字列から `AssetRef` 型の値になった。
-/// 旧リーダー（0.0.x）は新しい値表現を読めないため minor を上げています。
-/// 旧形式（0.0.x、文字列 source）は互換対象外で、読み込み時に
-/// `UnsupportedVersion` で拒否します。
-/// 0.1.1: タイムラインごとに解像度を持った（`timeline.json` に
-/// `resolution` を追加）。旧ファイルは既定解像度で補完し、旧リーダーは
-/// 未知フィールドを無視して読めるため revision の上げに留めています。
-/// 0.2.0: チャンクマニフェストに `deleted_clips`（引き継ぐチャンク
-/// ファイルに残る削除済みクリップの ID 一覧）を追加。旧リーダーは
-/// このフィールドを無視すると削除済み実体を孤立として拒否してしまう
-/// ため minor を上げています。
-/// 0.2.1: 遅延読み込みの古い overview 検出用に、`timeline.json` へ
-/// overview の指紋（`overview_fingerprint`）とチャンクごとのファイル
-/// サイズ（`file_size`）を追加。旧リーダーは無視して全実体を読むため
-/// 誤動作せず、revision の上げに留めています。
-///
-/// バージョンを上げるかの判断基準:
-/// 1. 旧リーダーが変更を無視しても安全か。安全なら revision、
-///    壊れるなら minor を上げる。フィールド追加は原則ここで終わる。
-/// 2. 既に書かれたデータの表現・意味が変わるか。変わる場合は
-///    リリース前は旧形式を互換対象外として明示的に拒否する
-///    （0.0.x の文字列 source が該当）。バージョン番号は警告表示
-///    （`VersionStatus`）の判定にも使う。
-/// 詳細は `docs/architecture/lazy-chunk-loading.md` を参照。
+/// 上げ方の基準: 旧リーダーが無視しても安全なら revision、壊れるなら minor。
+/// 既存データの表現・意味が変わる場合はリリース前は互換対象外として明示拒否。
+/// 番号は警告表示（`VersionStatus`）判定にも使う。
+/// 詳細は `docs/architecture/lazy-chunk-loading.md`
 pub const CURRENT_PROJECT_VERSION: ProjectVersion = ProjectVersion {
     major: 0,
     minor: 2,
@@ -102,11 +89,8 @@ impl std::fmt::Display for ProjectVersion {
     }
 }
 
-/// ファイルのバージョンが読み取り側に対してどういう位置にあるか。
-///
-/// 判定だけを lib で行い、ダイアログの表示は呼び出し側（GUI）の責務です。
-/// 永続化はされないため serde の derive は付けず、プロトコル転送用に
-/// rkyv:: の derive だけを付けます。
+/// バージョンの位置づけ。判定のみ lib、ダイアログは GUI 責務。
+/// 永続化なしのため serde derive なし、転送用に rkyv のみ
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Archive, rkyv::Deserialize, rkyv::Serialize)]
 #[archive_attr(derive(CheckBytes))]
 pub enum VersionStatus {
@@ -168,10 +152,8 @@ pub struct LoadedProject {
     pub status: VersionStatus,
 }
 
-/// `project.json` の内容です。
-///
-/// `assets` は `AssetRegistry` の JSON 値そのものです。`Project` は
-/// レジストリを借用でしか渡せないため、値として保持します。
+/// `project.json` 内容。`assets` はレジストリの JSON 値そのもの
+/// （借用でしか渡せないため値保持）
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct ProjectFile {
     pub(super) version: ProjectVersion,
@@ -193,10 +175,8 @@ pub(super) struct TimelineFile {
     pub(super) outline: LayerOutline,
     pub(super) chunk_ticks: i64,
     pub(super) chunks: Vec<ChunkManifestEntry>,
-    /// overview の配置の指紋（BLAKE3 hex）。遅延読み込みで、overview が
-    /// この timeline.json と同じ保存世代のものか照合するために使います。
-    /// 0.2.1 で追加。旧ファイルには無いため、無い場合は全実体を読む
-    /// フォールバックになります。
+    /// overview 配置の指紋（BLAKE3 hex）。同じ保存世代かの照合用。
+    /// 0.2.1 追加、無い旧ファイルは全実体読みフォールバック
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) overview_fingerprint: Option<String>,
 }
@@ -213,11 +193,9 @@ pub(super) struct ChunkManifestEntry {
     /// スキップします。0.2.0 で追加。旧ファイルには無いため空で補完します。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) deleted_clips: Vec<ClipId>,
-    /// チャンクファイルのバイト数。遅延読み込みで、チャンクファイルが
-    /// このマニフェストと同じ保存世代のものか照合するために使います
-    /// （mtime はフォルダコピーで変わるため使いません）。0.2.1 で追加。
-    /// 旧ファイルには無いため、無い場合は全実体を読むフォールバックに
-    /// なります。
+    /// チャンクファイルのバイト数。同じ保存世代かの照合用
+    /// （mtime はコピーで変わるため不使用）。0.2.1 追加、無い旧ファイルは
+    /// 全実体読みフォールバック
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) file_size: Option<u64>,
 }

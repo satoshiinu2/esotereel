@@ -17,15 +17,12 @@ use crate::{
     util::rkyv_with::UuidAsBytes,
 };
 
-// Esotereel コア全体で共通に使用するエラー型と結果型です。
+// コア共通のエラー型・結果型
 //
-// 各エラーは「何をしようとして失敗したか」を文脈付きで表現し、GUI やネットワーク
-// 層へエラーとして伝播させます。本番コードでは `panic!`/`expect()`/`unwrap()` を避け、
-// 層を越える戻り値（lib → gui-lib、gui-lib → FFI、サーバー →
-// クライアント）は `EsotereelError` で詳細を型のまま運び、層の中で
-// 完結して表示・ログで終わるものは `anyhow::Result` の柔軟さを使います。
-// anyhow → `EsotereelError` の変換は境界でだけ行い、逆向きはしません
-// （CONTRIBUTING.md「Error handling」、AGENTS.md 第9条）。
+// 層を越える戻り値（lib → gui-lib → FFI、サーバー → クライアント）は
+// `EsotereelError` で型のまま運び、層内で表示・ログで終わるものは
+// `anyhow::Result`。anyhow → `EsotereelError` 変換は境界のみ、逆向きなし
+// （CONTRIBUTING.md「Error handling」、AGENTS.md 第9条）
 
 /// 失敗した操作の種別です。`OperationFailed` の文脈として型のまま運び、
 /// 表示文字列は最後の表示段（`Display`）で生成します。
@@ -184,13 +181,9 @@ pub enum EsotereelError {
     Unclassified(String),
     /// スレッドのパニックを回収したもの。ペイロードは文字列しか残らない。
     Panic(String),
-    /// 素材判別（`asset_candidate`）のどのルールにも当たらなかったため、
-    /// ユーザーに kind を選んでもらう必要がある、という例外です。
-    /// 失敗ではなくプロンプト分類（`ErrorHandling::Prompt`）で、
-    /// クライアントは候補から選ばせ、明示指定で追加を再送します。
-    /// `add_clip` は再送に必要な文脈（タイムライン・レイヤー・位置）を
-    /// そのまま保持します。候補は登録済み全 kind です（判別は
-    /// デフォルト補助であり、`asset_candidate` の有無で候補を絞りません）。
+    /// 判別不一致でユーザーに kind 選択が要る例外。失敗でなく Prompt 分類。
+    /// `add_clip` は再送用文脈を保持。候補は全 kind（判別はデフォルト補助で
+    /// `asset_candidate` 有無で絞らない）
     ClipKindSelectionRequired {
         #[with(UuidAsBytes)]
         asset_id: AssetRef,
@@ -243,30 +236,17 @@ pub enum EsotereelError {
     },
 }
 
-/// エラーをユーザーへどう扱わせるかの分類です（5段階）。
+/// エラーの扱い分類（5段階）。深刻さでなく「次に何が起きるか」順
 ///
-/// 深刻さの順ではなく「次に何が起きるか」で分けます。下へ行くほど
-/// 影響範囲が広くなります。
+/// 1. `StatusBar`: 失敗したが入力なしで先へ進める。下部表示のみ
+/// 2. `Prompt`: ユーザー選択・入力で回復。文脈はエラー側が持つ
+/// 3. `Resync`: サーバーとの不整合。再同期で回復
+///    （`Response::CommandRejected` の現在値合わせ、`Request::ProjectAll` 再取得）
+/// 4. `EndSession`: 再同期でも不可。セッション終了（アプリ終了とは限らない）。
+///    `Response::SessionEnded` で表現。ほとんど起きない想定
+/// 5. `EndClient`: プロセス続行不可。GUI `main` 等がローカル処理
 ///
-/// 1. `StatusBar`: 操作は失敗したが、ユーザーの入力なしに先へ進める。
-///    下部（ステータスバー）に表示するだけ。
-/// 2. `Prompt`: ユーザーの選択・入力で回復できる。プロンプトを出し、
-///    選んだ内容で操作をやり直す。回復に必要な文脈はエラー側が持つ。
-/// 3. `Resync`: サーバーとの不整合。再同期で取り返せる
-///    （既存経路では `Response::CommandRejected` が現在値を送り、
-///    クライアントがローカル状態を合わせ直す形がこれに当たる）。
-/// 4. `EndSession`: 再同期でも取り返せない不整合など、セッション
-///    （接続・プロジェクト）を終了する。アプリ全体の終了とは限らない。
-///    ほとんど起きない想定。
-/// 5. `EndClient`: クライアント自体を終了する最下段。GUI 起動失敗など、
-///    プロセスが続行できない場面。
-///
-/// 分類の割り当ては `EsotereelError::handling()` に集約します。
-/// `Resync` の代表経路は `Response::CommandRejected`（現在値を送って
-/// クライアントが合わせ直す）と、型付き失敗を受けたクライアントが
-/// `Request::ProjectAll` で全量を取り直す経路です。`EndSession` は
-/// `Response::SessionEnded` とクライアント側のセッション状態で表現し、
-/// `EndClient` は GUI の `main` 等がローカルに処理します。
+/// 割り当ては `EsotereelError::handling()` に集約
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorHandling {
     StatusBar,
@@ -390,10 +370,8 @@ impl EsotereelError {
         }
     }
 
-    /// `anyhow::Error` を型付きエラーへ変換します。原因チェーンに
-    /// `EsotereelError` があればそれをそのまま取り出し、`std::io::Error`
-    /// があれば種別付きの `IoError` にします。どちらも無ければ、文字列
-    /// しか残らない失敗として `Unclassified` に原因チェーン全体を入れます。
+    /// `anyhow` → 型付きエラー。チェーンに `EsotereelError` があればそのまま、
+    /// `io::Error` は種別付き `IoError`、どちらも無ければ `Unclassified`
     pub fn from_anyhow(error: &anyhow::Error) -> Self {
         for cause in error.chain() {
             if let Some(typed) = cause.downcast_ref::<EsotereelError>() {
@@ -542,10 +520,8 @@ impl fmt::Display for EsotereelError {
 /// 層境界の戻り値では使わず `Result<T, EsotereelError>` と書きます。
 pub type EsotereelResult<T> = Result<T>;
 
-/// スパン／スレッド境界で回収されたパニックペイロードを文字列に変換します。
-///
-/// `Box<dyn Any + Send>` は `std::panic::catch_unwind` 等で回収されたペイロードを想定し、
-/// `&str` / `String` の場合はそのまま返し、それ以外は「Unknown panic or error payload」を返します。
+/// パニックペイロード文字列化。`&str` / `String` はそのまま、
+/// 他は固定文言
 pub fn format_any_error(error: Box<dyn Any + Send>) -> String {
     format_panic_payload(&*error)
 }
@@ -561,14 +537,11 @@ pub fn format_panic_payload(payload: &(dyn Any + Send)) -> String {
     }
 }
 
-/// ロック取得時のミューテックスポイズン（スレッドがパニックを起こしながら
-/// ロックを保持していた状態）から回復するための拡張トレイトです。
+/// ポイズン（パニック中にロック保持）からの回復用拡張トレイト
 ///
-/// 毒性は「パニックしたスレッドがデータを不整合な状態で残したかもしれない」
-/// という印であり、ロック機構自体の故障ではありません。そのため毒性時は
-/// `into_inner` でガードを回復し、`log::error` に回復した事実を残して処理を
-/// 継続します。毒性をエラーとして伝播させると、1 回のパニックでそのロックを
-/// 使う全操作がプロセス終了まで恒久的に失敗してしまうため、それを避けます。
+/// 毒性はデータ不整合の可能性の印でロック故障ではない。`into_inner` で
+/// 回復し `log::error` に残して継続（伝播させると1回のパニックでその
+/// ロックの全操作がプロセス終了まで恒久失敗するため）
 pub trait LockExt<T> {
     /// 書き込みロックを取得します。毒性時は回復してガードを返します。
     fn write_or_err(&self) -> Result<RwLockWriteGuard<'_, T>>;

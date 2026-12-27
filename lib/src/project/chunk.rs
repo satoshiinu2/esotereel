@@ -1,12 +1,9 @@
-//! 時間範囲で区切ったクリップの所有単位（チャンク）です。
+//! 時間範囲で区切ったクリップ所有単位（チャンク）。所有は開始位置のチャンク、
+//! 幅は保存形式と揃えて `CHUNK_TICKS`
 //!
-//! クリップは開始位置が属するチャンクが実体を所有します。チャンク幅は
-//! 保存形式（`save` モジュール）と揃えて `CHUNK_TICKS` です。
-//!
-//! チャンク内には実体（`Clip`）とは別に、全クリップ分の「配置」を常駐
-//! させます。配置は所属レイヤー・duration・kind 参照（連番）だけの軽い
-//! 情報で、実体がアンロードされても残り、ズームアウト描画や範囲検索の
-//! 候補列挙に使えます。配置の正はここ（チャンク側）です。
+//! 実体とは別に全クリップ分の配置（レイヤー・duration・kind 連番）を常駐。
+//! アンロード後も残り、ズームアウト描画・範囲検索の候補列挙に使う。
+//! 配置の正はここ
 
 use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
@@ -29,11 +26,8 @@ pub fn chunk_of(position: i64) -> ChunkId {
     position.div_euclid(CHUNK_TICKS)
 }
 
-/// チャンクの読み込み状態です。
-///
-/// `Loading` は読み込み処理の最中だけの遷移状態で、読み込みが終われば
-/// `Loaded`、失敗すれば `Unloaded` に戻ります。再入した読み込み要求は
-/// この状態を見て弾かれます。
+/// 読み込み状態。`Loading` は遷移状態のみ（完了で `Loaded`、失敗で
+/// `Unloaded` へ戻る）。再入要求はこの状態で弾く
 #[derive(
     Archive,
     rkyv::Deserialize,
@@ -58,10 +52,8 @@ pub enum ChunkState {
     Unloaded,
 }
 
-/// チャンク内に常駐するクリップ1件分の配置です。
-///
-/// 開始位置は保持側（`Chunk.placements`）のキーが持ちます。実体が
-/// アンロードされてもこの情報は残ります。
+/// 常駐配置。開始位置は保持側（`Chunk.placements`）のキー。
+/// アンロード後も残る
 #[derive(
     Archive,
     rkyv::Deserialize,
@@ -117,12 +109,9 @@ pub struct Chunk {
     max_end: i64,
     /// 最後に読み込まれてから実体が変更されたかどうかです。
     dirty: bool,
-    /// 外部ストレージ側のファイルに実体が残っている削除済みクリップの
-    /// ID 一覧です。遅延読み込みで実体を読まずに開いたチャンクでは、
-    /// 保存時にマニフェストへ再出力し、読み込み時に実体をフィルタする
-    /// ために常駐させます。実体を読み込んでフィルタした時点と、
-    /// 実体を書き出した時点で空になります（ファイル側が掃除済みに
-    /// なるため）。
+    /// 外部ファイルに実体が残る削除済みクリップ ID。遅延読み込み時は
+    /// 保存でマニフェストへ再出力し読み込みでフィルタするため常駐。
+    /// 実体読み込み・書き出し時点で空になる
     #[serde(default)]
     deleted_clips: Vec<ClipId>,
 }
@@ -141,10 +130,8 @@ impl Chunk {
         }
     }
 
-    /// 実体未読み（`Unloaded`）のチャンクを作成します（遅延読み込み用）。
-    ///
-    /// 配置は後から `insert_placement_clean` で登録します。
-    /// `deleted_clips` は外部ファイルに残る削除済み実体の ID 一覧です。
+    /// `Unloaded` チャンク作成（遅延読み込み用）。配置は後から登録、
+    /// `deleted_clips` は外部ファイルに残る削除済み実体 ID
     pub(crate) fn new_unloaded(deleted_clips: Vec<ClipId>) -> Self {
         Self {
             state: ChunkState::Unloaded,
@@ -242,12 +229,8 @@ impl Chunk {
         self.clips.values()
     }
 
-    /// 配置と実体を登録します。
-    ///
-    /// 配置の開始位置・duration は実体と一致している前提です
-    /// （呼び出し側の `Timeline` が保証します）。実体を保持するため、
-    /// チャンクは `Loaded` でなければなりません（アンロード中のチャンクへは
-    /// 先に読み込んでから登録します）。
+    /// 配置と実体を登録。前提: 配置の開始・duration が実体と一致
+    /// （`Timeline` が保証）、チャンクは `Loaded`
     pub fn insert(&mut self, placement: ChunkPlacement, clip: Clip) {
         debug_assert!(self.is_loaded());
         let position = clip.position;
@@ -286,10 +269,8 @@ impl Chunk {
         self.dirty = true;
     }
 
-    /// 配置だけを登録します（遅延読み込みの構築用）。
-    ///
-    /// ファイル側の内容をそのまま写す構築なので、dirty は立てません。
-    /// これにより、無編集の初回保存で全チャンクを書き直さなくなります。
+    /// 配置だけ登録（構築用）。dirty なし（無編集初回保存で
+    /// 全チャンク書き直し回避）
     pub(crate) fn insert_placement_clean(&mut self, placement: ChunkPlacement, position: i64) {
         self.max_end = self.max_end.max(placement.end(position));
         self.insert_placement_at(placement, position);
@@ -372,16 +353,11 @@ impl Chunk {
     }
 }
 
-/// チャンク実体の外部ストレージです。
-///
-/// アンロードした実体の行き先と、再読み込みの取得元を抽象化します。
-/// 実装はプロジェクトフォルダのチャンクファイルなど、実体を
-/// チャンク単位で出し入れできるものを想定します。
+/// チャンク実体の外部ストレージ。アンロード先・再読み込み元の抽象化
+/// （チャンク単位で出し入れできる実装想定）
 pub trait ChunkStore: std::fmt::Debug + Send + Sync {
-    /// チャンクの実体をすべて読み込みます。
-    ///
-    /// 返した実体は、そのチャンクの配置（レイヤー・位置・duration・kind）と
-    /// 一致していなければならず、`Timeline` 側で検証されます。
+    /// 実体全読み込み。配置（レイヤー・位置・duration・kind）との一致は
+    /// `Timeline` 側で検証
     fn load_chunk(&mut self, chunk_id: ChunkId) -> EsotereelResult<Vec<(LayerId, Clip)>>;
 
     /// チャンクの実体をすべて書き出します。
@@ -391,20 +367,15 @@ pub trait ChunkStore: std::fmt::Debug + Send + Sync {
         clips: &[(LayerId, Clip)],
     ) -> EsotereelResult<()>;
 
-    /// 実体を読まずに複製できる場合、その複製物のバイト数を返します。
-    ///
-    /// 別フォルダへの保存やオートセーブで、未読みチャンクを実体化せずに
-    /// 保存先へ引き継ぐための照会です。複製できないストアは `None` を
-    /// 返し、保存側は見える失敗にします。
+    /// 実体を読まず複製できる場合の複製バイト数（未読みチャンク引継ぎ用）。
+    /// 複製不可は `None`、保存側は見える失敗にする
     fn preserved_chunk_size(&self, _chunk_id: ChunkId) -> Option<u64> {
         None
     }
 
-    /// 実体を読まずに `dest_path` へ複製し、複製したバイト数を返します。
-    ///
-    /// `preserved_chunk_size` が `Some` を返したチャンクに対してだけ
-    /// 呼ばれます。複製は保存先で中途半端なファイルが残らない形
-    /// （一時ファイル＋リネーム等）で行ってください。
+    /// 実体を読まず `dest_path` へ複製しバイト数を返す。
+    /// `preserved_chunk_size` が `Some` の場合のみ呼ばれる。
+    /// 中途半端なファイルを残さない形（一時ファイル＋リネーム等）で
     fn copy_preserved_chunk(
         &self,
         _chunk_id: ChunkId,

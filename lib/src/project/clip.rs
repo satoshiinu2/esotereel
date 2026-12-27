@@ -14,15 +14,9 @@ use crate::{
     },
 };
 
-/// クリップに適用する compute シェーダ 1 件分のスタックエントリです。
-///
-/// `shader_id` でシェーダ定義（例: `std:wave_compute`）を参照し、`properties` に
-/// そのシェーダ固有プロパティの値を保持します。キーはシェーダ定義側で宣言された
-/// ローカルキーで、`pack_params` の固有プロパティ値としてそのまま渡されます。
-/// 値が無いプロパティはシェーダ定義の `default` が使われます。
-///
-/// スタックはクリップ種別やコンポーネントのプロパティではなく lib が所有する
-/// 汎用データであり、特定プラグインのプロパティ ID には依存しません。
+/// compute シェーダ1件分のスタックエントリ。`shader_id` で定義参照、
+/// `properties` はシェーダ宣言のローカルキー→値（欠落は定義の `default`）。
+/// lib 所有の汎用データで特定プラグインのプロパティ ID に依存しない
 #[derive(
     Archive,
     rkyv::Deserialize,
@@ -39,17 +33,11 @@ pub struct ShaderStackEntry {
     pub properties: HashMap<String, FieldValue>,
 }
 
-/// タイムライン上のクリップ実体です。
+/// クリップ実体。`position` / `duration` で配置、`kind_id` で種別参照、
+/// プロパティ値は `properties` に `ClipBindingValue` で保持
 ///
-/// `id` で識別され、`position`/`duration` で配置範囲を持ち、`kind_id` で
-/// クリップ種別（`NamespacedID`）を参照します。プロパティ値は
-/// `properties` マップに `ClipBindingValue` として保持されます。
-///
-/// `shader_stack` はクリップへ適用する compute シェーダ（エフェクト）の
-/// 順序付きリストで、描画時に先頭から順に頂点へ適用されます。
-///
-/// Clip 実体は `Timeline` のチャンクが所有し、`Layer.clips` は位置 → `ClipId`
-/// の参照のみを保持します。
+/// `shader_stack` は描画時に先頭から順に頂点へ適用。実体はチャンク所有、
+/// `Layer.clips` は位置 → `ClipId` の参照のみ
 #[derive(
     Archive, rkyv::Deserialize, rkyv::Serialize, serde::Serialize, serde::Deserialize, Debug, Clone,
 )]
@@ -112,10 +100,7 @@ impl Clip {
         relative_frame as f64 / tps
     }
 
-    /// 配置開始位置を変更します。
-    ///
-    /// `position`/`duration` を変更する場合は `Timeline::move_clip` を経由することで、
-    /// `layer.clips` と配置の整合性を保ちます。
+    /// 開始位置変更。整合性のため通常は `Timeline::move_clip` 経由
     pub fn set_position(&mut self, new_pos: i64) {
         self.position = new_pos;
     }
@@ -125,18 +110,12 @@ impl Clip {
         self.properties.get(key)
     }
 
-    /// プロパティパス（`PropertyPath`）を辿って値を取得します。
-    ///
-    /// グループ型プロパティのメンバー値にアクセスする際に使用します。
-    /// パスを辿れない場合（グループでない、メンバーが不在など）は `None` を返します。
+    /// パスを辿って値取得。辿れなければ `None`
     pub fn get_property_path(&self, path: &PropertyPath) -> Option<&FieldValue> {
         path.get_from(&self.properties)
     }
 
-    /// プロパティパスを辿って値を設定します。
-    ///
-    /// ルートがグループ型の場合、メンバー単位で値を更新します。
-    /// パスが不正な場合はエラーを返します。
+    /// パスを辿って値設定（グループはメンバー単位更新）。不正パスはエラー
     pub fn set_property_path(
         &mut self,
         path: &PropertyPath,
@@ -156,14 +135,9 @@ impl Clip {
     }
 }
 
-/// クリップ種別の定義です。
-///
-/// プラグインが `clips/` ディレクトリ下の TOML で宣言し、
-/// `ClipKindRegistry` に登録されます。
-///
-/// `components` はこの種別のクリップを構成するコンポーネントの列で、
-/// クリップの初期構成を担保します。コンポーネントは独立した部品として
-/// 定義され、複数のクリップ種別から再利用できます。
+/// クリップ種別定義。プラグインが `clips/` TOML で宣言し
+/// `ClipKindRegistry` へ登録。`components` が初期構成を担保し、
+/// コンポーネントは複数種別から再利用可
 #[derive(Debug, Clone)]
 pub struct ClipKind {
     pub render_script: String,
@@ -176,10 +150,8 @@ pub struct ClipKind {
     pub components: Vec<NamespacedID>,
 }
 
-/// クリッププロパティの値です。
-///
-/// 現在は `Static(FieldValue)` のみですが、将来的にキーフレーム
-/// （`Vec<(TimelineTick, FieldValue)>` 等）を追加予定です。
+/// プロパティ値。現在は `Static(FieldValue)` のみ
+/// （キーフレーム追加予定）
 #[derive(
     Archive,
     rkyv::Deserialize,
@@ -220,10 +192,8 @@ impl ClipBindingValue {
     }
 }
 
-/// プロパティマップから `PropertyPath` を辿って値を取り出します。
-///
-/// `Clip::get_property_path` と同じ辿り方を、まだ `Clip` になっていない
-/// プロパティマップに対して行います。
+/// プロパティマップからパスを辿って取得（`Clip` 化前用、
+/// 辿り方は `Clip::get_property_path` と同じ）
 impl PropertyPath {
     pub fn get_from<'a>(
         &self,
@@ -239,10 +209,7 @@ impl PropertyPath {
         Some(value)
     }
 
-    /// プロパティマップへこのパスを辿って値を設定します。
-    ///
-    /// `Clip::set_property_path` と同じ辿り方を、まだ `Clip` になっていない
-    /// プロパティマップに対して行います。パスが不正な場合はエラーを返します。
+    /// プロパティマップへパス設定（`Clip` 化前用）。不正パスはエラー
     pub fn set_in(
         &self,
         properties: &mut HashMap<PropertyKey, ClipBindingValue>,
@@ -278,10 +245,8 @@ impl PropertyPath {
     }
 }
 
-/// タイムラインへの参照種別です。
-///
-/// `Mirror` は複数クリップが同じ `TimelineId` を共有し、
-/// `Independent` はこのクリップ専用のプライベートタイムラインを指します。
+/// タイムライン参照種別。`Mirror` は複数クリップで共有、
+/// `Independent` は専用プライベートタイムライン
 #[derive(
     Archive,
     rkyv::Deserialize,

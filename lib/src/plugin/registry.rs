@@ -1,11 +1,7 @@
 use std::{borrow::Borrow, collections::HashMap, hash::Hash};
 
-/// プラグインから供給される定義（`ClipKind`, `CompiledScript` など）を、
-/// ID 衝突チェック付きで集約する共通コンテナです。
-///
-/// `K` は ID 型（`NamespacedID` など）、`V` は定義の型です。
-/// 組み込み／他プラグインと ID が衝突する場合は `merge` でエラーを返し、
-/// どのプラグインがどの ID を所有するかを明確にします。
+/// 定義（`ClipKind` 等）の ID 衝突チェック付き集約コンテナ。
+/// 衝突時は `merge` がエラー（所有プラグインを明確化）
 #[derive(Debug)]
 pub struct PluginDefinitionRegistry<K, V> {
     entries: HashMap<K, V>,

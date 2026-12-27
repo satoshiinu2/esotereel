@@ -23,10 +23,8 @@ use crate::project::timeline::Timeline;
 
 use super::format::{CURRENT_PROJECT_VERSION, ProjectFile, ProjectVersion, SaveError, VersionStatus};
 
-/// `project.json` だけを読んで、バージョンとプロジェクト ID を返します。
-///
-/// プロジェクトを開く前の事前確認（バージョン警告の段階判定）用です。
-/// 本体は読み込みません。
+/// `project.json` のみ読みバージョンと ID 返却（開く前の事前確認用、
+/// 本体は読まない）
 pub fn inspect_project(dir: &Path) -> Result<(ProjectVersion, VersionStatus, Uuid), SaveError> {
     let text = fs::read_to_string(dir.join("project.json"))?;
     let file: ProjectFile = serde_json::from_str(&text)?;
@@ -34,10 +32,8 @@ pub fn inspect_project(dir: &Path) -> Result<(ProjectVersion, VersionStatus, Uui
     Ok((file.version, status, file.id))
 }
 
-/// プロジェクトフォルダのバックアップを、同じ親フォルダ内に
-/// `<フォルダ名>.backup-<UNIX ミリ秒>` として複製し、そのパスを返します。
-///
-/// 新しいバージョンのプロジェクトを古い読み取り側で開く前の保険です。
+/// フォルダを同親へ `<フォルダ名>.backup-<UNIX ミリ秒>` として複製。
+/// 新バージョンを古い読み取り側で開く前の保険
 pub fn backup_project_folder(dir: &Path) -> Result<PathBuf, SaveError> {
     let name = dir
         .file_name()
@@ -105,11 +101,8 @@ pub(super) fn existing_chunk_sizes(chunks_dir: &Path) -> HashMap<ChunkId, u64> {
     out
 }
 
-/// マニフェストに無い古いチャンクファイルを消します。
-///
-/// 保存後に残った古いチャンクはロードでは読まれませんが、フォルダ内に
-/// 溜まり続けるため掃除します。削除に失敗しても保存自体は成功しているので、
-/// 警告ログに留めます。
+/// マニフェスト外の古いチャンクファイル削除（溜まり防止）。
+/// 削除失敗は警告ログのみ（保存自体は成功済み）
 pub(super) fn remove_stale_chunks(chunks_dir: &Path, live: HashSet<i64>) {
     let Ok(entries) = fs::read_dir(chunks_dir) else {
         return;

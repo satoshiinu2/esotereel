@@ -1,10 +1,8 @@
-//! 欠落アセットの再発見検索です。
+//! 欠落アセット再発見検索
 //!
-//! 検索ルート配下を走査し、fingerprint（size + BLAKE3 hash）と
-//! 照合します。size が事前フィルタで、size が一致した候補だけ
-//! ハッシュします。size と hash の両方が一致した候補は同一
-//! ファイルの証明になるため自動 relink でき、それ以外（名前だけ
-//! 一致、hash 不一致など）は弱い候補としてユーザー確認に回します。
+//! size が事前フィルタ、一致候補だけハッシュ。size＋hash 完全一致は
+//! 同一ファイルの証明として自動 relink、それ以外は弱い候補として
+//! ユーザー確認へ
 
 use std::{
     collections::HashSet,
@@ -82,11 +80,8 @@ impl AssetSearchMatches {
     }
 }
 
-/// 欠落アセット群を検索ルート配下から探します。
-///
-/// ルートは重複・包含を許し、同じファイルは1回だけ数えます。
-/// シンボリックリンクは辿りません（循環回避）。読めない
-/// ディレクトリは黙って飛ばします。
+/// 欠落アセット検索。ルートの重複・包含可、同一ファイルは1回だけ数える。
+/// シンボリックリンクは辿らない（循環回避）。読めないディレクトリは飛ばす
 pub fn search_missing_assets(
     targets: &[AssetEntry],
     roots: &[PathBuf],
@@ -102,10 +97,8 @@ pub fn search_missing_assets(
         .collect()
 }
 
-/// 候補パス1件を fingerprint と照合します。
-///
-/// 接頭辞リマップで得た候補の検証にも使います。証明できない
-/// ものは `Weak`、無関係なものは `None` です。
+/// 候補1件を fingerprint と照合（接頭辞リマップ候補の検証にも使う）。
+/// 証明不可は `Weak`、無関係は `None`
 pub fn verify_candidate(
     path: &Path,
     target: &AssetEntry,
@@ -117,13 +110,8 @@ pub fn verify_candidate(
     classify(path, metadata.len(), target, true)
 }
 
-/// 接頭辞リマップの候補パスを計算します。
-///
-/// フォルダごと移動した場合、1件見つかれば残りの欠落アセットも
-/// 同じ接頭辞置換で見つかるはずです。`found_previous` と
-/// `other_previous` の共通祖先を基準に、`found_new` 側の対応する
-/// 祖先へ置き換えたパスを返します。共通祖先がルートだけの場合は
-/// 推測が効かないため `None` です。
+/// 接頭辞リマップ候補。共通祖先を基準に `found_new` 側の対応祖先へ
+/// 置換したパス。共通祖先がルートだけなら推測不可で `None`
 pub fn prefix_remap_candidate(
     found_previous: &Path,
     found_new: &Path,

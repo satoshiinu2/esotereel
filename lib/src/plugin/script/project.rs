@@ -20,12 +20,8 @@ use crate::{
     util::result::MutexExt,
 };
 
-/// プラグインスクリプトからプロジェクトへの書き込みリクエストを発行する
-/// ためのコンテキスト。`ctx.project` で渡される。
-///
-/// 書き込みそのものは行わない。ホストが回収した `Request` をサーバーへ
-/// 送り、サーバー側でコマンド実行と履歴記録を行う。読み取りは
-/// `ctx.get_property` など直接の API を使う。
+/// `ctx.project`。書き込み自体はせず、ホストが回収した `Request` を
+/// サーバーへ送る（実行・履歴記録はサーバー側）。読み取りは直接 API
 #[derive(Clone)]
 pub struct PluginProjectContext {
     timeline_id: TimelineId,
@@ -96,11 +92,9 @@ impl PluginProjectContext {
         self.push(Request::Redo { timeline_id })
     }
 
-    /// クリッププロパティの値を設定するリクエストを発行します。
-    ///
-    /// 値の正規化規則は旧 `ctx.set_property` と同じです。クリップの
-    /// 存在やスキーマの検証はサーバー側のコマンド実行で行うため、ここでは
-    /// パスの構文と `cross_plugin` の所有者チェックだけを行います。
+    /// プロパティ値設定リクエスト。正規化は旧 `ctx.set_property` と同じ。
+    /// ここではパス構文と `cross_plugin` 所有者チェックのみ（存在・スキーマ
+    /// 検証はサーバー側）
     pub fn request_set_clip_property_value(
         &self,
         clip_id: u64,
@@ -129,11 +123,9 @@ impl PluginProjectContext {
         })
     }
 
-    /// 複数クリップの移動リクエストを発行します。
-    ///
-    /// 各要素は `#{clip_id, base_position, base_duration, new_position,
-    /// new_duration, new_layer_id}` のマップです。`base_*` はクライアント
-    /// が認識している現在値で、サーバー側のステールネス検出に使います。
+    /// 複数クリップ移動リクエスト。各要素は `#{clip_id, base_position,
+    /// base_duration, new_position, new_duration, new_layer_id}`。
+    /// `base_*` はステールネス検出用の現在値
     pub fn request_clips_move(&self, clips: Array) -> Result<(), Box<rhai::EvalAltResult>> {
         let mut entries = Vec::with_capacity(clips.len());
         for clip in clips {
@@ -152,10 +144,8 @@ impl PluginProjectContext {
         self.push_command(CommandRequest::ClipsMove { clips: entries })
     }
 
-    /// 複数クリップのリサイズリクエストを発行します。
-    ///
-    /// 各要素は `#{clip_id, left_edge, base_position, base_duration,
-    /// new_position, new_duration}` のマップです。
+    /// 複数クリップリサイズリクエスト。各要素は `#{clip_id, left_edge,
+    /// base_position, base_duration, new_position, new_duration}`
     pub fn request_clips_resize(&self, clips: Array) -> Result<(), Box<rhai::EvalAltResult>> {
         let mut entries = Vec::with_capacity(clips.len());
         for clip in clips {
@@ -174,12 +164,9 @@ impl PluginProjectContext {
         self.push_command(CommandRequest::ClipsResize { clips: entries })
     }
 
-    /// 複数クリップの分割リクエストを発行します。
-    ///
-    /// 各要素は `#{clip_id, base_position, base_duration,
-    /// split_position}` のマップです。`split_position` は分割位置
-    /// （絶対ティック）で、クリップの内側でなければサーバー側で
-    /// 拒否されます。
+    /// 複数クリップ分割リクエスト。各要素は
+    /// `#{clip_id, base_position, base_duration, split_position}`。
+    /// `split_position`（絶対 tick）がクリップ内側でなければサーバー拒否
     pub fn request_clips_split(&self, clips: Array) -> Result<(), Box<rhai::EvalAltResult>> {
         let mut entries = Vec::with_capacity(clips.len());
         for clip in clips {
@@ -196,13 +183,11 @@ impl PluginProjectContext {
         self.push_command(CommandRequest::ClipsSplit { clips: entries })
     }
 
-    /// 新しいクリップの追加リクエストを発行します。
+    /// クリップ追加リクエスト。`properties` はキー→値マップ、
+    /// `drop_source_path` は unit か文字列
     ///
-    /// `properties` はプロパティキー（`"std:media#media"` 形式）から値への
-    /// マップです。`drop_source_path` は unit（なし）か文字列です。
-    /// 各プロパティキーは所有者のチェックを受け、他プラグインのプロパティを
-    /// 初期値に入れるには `cross_plugin` 権限が必要です。
-    /// クリップ種別やレイヤーの存在はサーバー側で検証します。
+    /// 他プラグインのプロパティを初期値に入れるには `cross_plugin` 権限必須。
+    /// kind・レイヤー存在はサーバー検証
     pub fn request_add_clip(
         &self,
         layer_id: i64,
@@ -297,10 +282,8 @@ impl PluginProjectContext {
         })
     }
 
-    /// クリップのシェーダスタックを丸ごと差し替えるリクエストを発行します。
-    ///
-    /// 各要素は `#{shader_id, properties}` のマップです。`properties` は
-    /// 省略でき、その場合は空になります。
+    /// シェーダスタック丸ごと差し替えリクエスト。各要素は
+    /// `#{shader_id, properties}`（`properties` 省略時は空）
     pub fn request_set_clip_shader_stack(
         &self,
         clip_id: u64,
@@ -442,12 +425,9 @@ fn opt_string(value: &Dynamic, field: &str) -> Result<Option<String>, Box<rhai::
         .ok_or_else(|| Box::<rhai::EvalAltResult>::from(format!("`{field}` must be a string or unit")))
 }
 
-/// `ctx.project` のゲッターと `request_*` をエンジンへ登録する。
-///
-/// `ctx.project` 自体と読み取り API は常時登録する。`request_undo` /
-/// `request_redo` は `history` 権限がある場合だけ、プロパティ書き込み系は
-/// `property_write` 権限がある場合だけ、構造変更系（移動・リサイズ・分割・
-/// 追加・解像度）は `edit` 権限がある場合だけ登録する。
+/// `ctx.project` と `request_*` 登録。ゲッター・読み取りは常時、
+/// undo/redo は `history`、プロパティ書き込みは `property_write`、
+/// 構造変更は `edit` 権限時のみ
 pub fn register_project_api(engine: &mut rhai::Engine, manifest: &PluginManifest) {
     engine.register_type_with_name::<PluginProjectContext>("ProjectContext");
     engine.register_get(

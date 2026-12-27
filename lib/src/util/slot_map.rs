@@ -41,10 +41,7 @@ impl PartialEq for ArchivedSlotMapKey {
     }
 }
 
-/// スロットマップです。
-///
-/// インデックスベースのストレージに世代番号を組み合わせることで、
-/// 削除後のキー再利用を安全に検知します。
+/// スロットマップ。インデックス＋世代番号で削除後キー再利用を検知
 #[derive(Archive, Deserialize, Serialize, Debug, Clone)]
 #[archive_attr(derive(CheckBytes))]
 pub struct SlotMap<V> {
@@ -79,10 +76,7 @@ impl<V> SlotMap<V> {
         SlotMapKey::new(idx, slot.generation)
     }
 
-    /// 値を挿入し、そのキーを返します。
-    ///
-    /// 空きインデックスがあれば再利用し、なければ末尾に追加します。
-    /// 世代番号は再利用時にインクリメントされます。
+    /// 挿入してキー返却。空き再利用時は世代インクリメント
     pub fn insert(&mut self, val: V) -> SlotMapKey {
         if let Some(idx) = self.free_indices.pop() {
             // 1. 空き地を再利用

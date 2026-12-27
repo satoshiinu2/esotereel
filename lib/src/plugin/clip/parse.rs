@@ -40,12 +40,9 @@ struct ClipKindFile {
     kinds: Vec<ClipKindRaw>,
 }
 
-/// ClipKind の実体を TOML テキストからパースする。
-///
-/// この関数は `[[kinds]]` セクションのみを扱う。コンポーネント定義は
-/// `components/` ディレクトリ下の別 TOML ファイルから `parse_component_definitions`
-/// で個別に読み込む。クリップ側のプロパティ宣言（`[[properties]]`）は廃止され、
-/// プロパティは各コンポーネントが自身のスキーマとして提供する。
+/// `[[kinds]]` のみパース。コンポーネント定義は `components/` 別 TOML
+/// （`parse_component_definitions`）。クリップ側プロパティ宣言は廃止済みで
+/// 各コンポーネントが自スキーマ提供
 impl ClipKind {
     /// 宣言順を保った列で返します（判別の同点時に登録順で決めるため）。
     pub fn parse_toml(

@@ -22,12 +22,8 @@ use anyhow::Context;
 /// FFmpeg の時間基準（マイクロ秒単位）です。
 const AV_TIME_BASE: f64 = 1_000_000.0;
 
-/// 動画ストリームのデコーダ・スケーラを保持し、フレーム単位のデコードを行います。
-///
-/// `Input`（デマルチプレクサ）、`VideoDecoder`、スケーラを内部に持ち、
-/// `next_frame` で次のフレームを、`get_frame_at_time` で指定時刻のフレームを
-/// 取得します。`Client` 側で使用され、サーバーからのストリームデータとは
-/// 別の独立したデコード経路です。
+/// フレーム単位デコード。`Input` / `VideoDecoder` / スケーラ保持。
+/// Client 側の独立経路（サーバーストリームとは別）
 pub struct VideoStreamer {
     pub ictx: Input,
     decoder: VideoDecoder,
@@ -47,11 +43,8 @@ impl VideoStreamer {
         Self::from_input(input(&path)?)
     }
 
-    /// アップロード中のファイルを開き、デコーダとスケーラを初期化します。
-    ///
-    /// 入力は [`GrowingFile`] 経由で、未到着バイトでは EOF を返さず到着を
-    /// 待つため、アップロード完了前にデコードを開始できます。読み進められる
-    /// 範囲やシークの制約は `decode::growing` のドキュメントを参照してください。
+    /// アップロード中ファイルを開く。[`GrowingFile`] 経由で未到着は待機、
+    /// 完了前にデコード開始可。制約は `decode::growing` 参照
     pub fn new_growing<P: AsRef<Path>>(
         path: P,
         progress: Arc<UploadProgress>,
@@ -111,10 +104,7 @@ impl VideoStreamer {
         self.generation
     }
 
-    /// 次のフレームをデコードして取得します。
-    ///
-    /// パケットを読み込みデコーダに流し込み、RGBA にスケーリングした
-    /// `Video` フレームを返します。デコードに失敗したパケットはスキップします。
+    /// 次フレームをデコードして RGBA で返す。失敗パケットはスキップ
     pub fn next_frame(&mut self) -> Option<Video> {
         let mut decoded = Video::empty();
 
@@ -143,10 +133,8 @@ impl VideoStreamer {
         None
     }
 
-    /// 指定秒数のフレームをピンポイントで取得します。
-    ///
-    /// 1. 指定位置の直前のキーフレームへシーク
-    /// 2. 目的の秒数を超えるまでデコードを進める
+    /// 指定秒数のフレーム取得。直前キーフレームへシークし、
+    /// 目的秒数を超えるまでデコード
     pub fn get_frame_at_time(&mut self, seconds: MediaSec) -> Option<Video> {
         // 1. 指定位置の直前のキーフレームへシーク
         if self.seek(seconds).is_err() {
@@ -163,10 +151,8 @@ impl VideoStreamer {
         None
     }
 
-    /// ストリーム初期化パケット（`StreamMetadata` レスポンス）を構築します。
-    ///
-    /// コーデック ID、解像度、時間基準、extradata などを含みます。
-    /// コーデック ID は `unsafe` で `transmute` して `u16` に変換します。
+    /// 初期化パケット構築（コーデック ID・解像度・時間基準・extradata）。
+    /// コーデック ID は `transmute` で `u16` 化
     pub fn get_init_packet(&self, path: &str, resource_id: ResourceId) -> Response {
         let codec_id = self.codec_id();
         let width = self.width();
@@ -186,10 +172,8 @@ impl VideoStreamer {
             extradata,
         }
     }
-    /// 指定範囲のストリームデータをバッチで取得します。
-    ///
-    /// 範囲を開始時刻でソートし、各範囲ごとに `fetch_stream_data_single` を呼び出し、
-    /// 最後に `StreamDataEnd` を追加して返します。
+    /// 範囲データをバッチ取得。開始時刻でソートし範囲ごとに処理、
+    /// 最後に `StreamDataEnd` 追加
     pub fn fetch_stream_data_batch(
         &mut self,
         resource_id: ResourceId,
@@ -235,10 +219,8 @@ impl VideoStreamer {
         Ok(to_sends)
     }
 
-    /// 単一の時刻範囲についてストリームデータを取得します。
-    ///
-    /// 現在位置から範囲が遠い場合はシークを実行し、パケットを順に読み出して
-    /// `StreamData` レスポンスを生成します。範囲終了時刻に達すると終了します。
+    /// 単一範囲のデータ取得。遠ければシーク、パケットを順に読み出し、
+    /// 範囲終了時刻で終了
     fn fetch_stream_data_single(
         &mut self,
         resource_id: ResourceId,
@@ -321,10 +303,8 @@ impl VideoStreamer {
         self.decoder.height()
     }
 
-    /// extradata が存在しない場合を考慮し、`Option` で包んで返します。
-    ///
-    /// `unsafe` で FFmpeg の `AVCodecContext` から `extradata` ポインタを取得し、
-    /// ヌルチェックの上でスライスとして返します。
+    /// extradata を `Option` で返す。`AVCodecContext` からポインタ取得、
+    /// ヌルチェックの上でスライス化
     pub fn extradata(&self) -> Option<&[u8]> {
         unsafe {
             let codec_context = self.decoder.as_ptr();

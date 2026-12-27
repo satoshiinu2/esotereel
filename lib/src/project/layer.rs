@@ -33,10 +33,8 @@ pub enum BlendMode {
     Screen,
 }
 
-/// レイヤーの実体です。
-///
-/// `position -> ClipId` のマップを保持しますが、クリップ実体は
-/// `Timeline` のチャンクが持つため、ここでは参照のみを管理します。
+/// レイヤー実体。`position -> ClipId` 参照のみ保持
+/// （実体はチャンク所有）
 #[derive(
     rkyv::Archive,
     rkyv::Deserialize,
