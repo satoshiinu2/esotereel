@@ -1,11 +1,7 @@
-//! ロック順序の回帰テスト（docs/architecture/lock-order.md）。
-//!
-//! 旧実装では、ネットワークスレッドのレスポンス処理が
-//! State -> Project の順にロックを取り、GUI スレッドが Project の
-//! read ガードを保持したまま State を取る FFI（設定取得等）を呼ぶと
-//! AB-BA デッドロックした。本テストはそのパターンを API レベルで
-//! 並行に再現し、制限時間内に全ワーカーが完了することを確認する。
-//! タイムアウト = デッドロック検出として失敗扱いにする。
+//! ロック順序回帰テスト（docs/architecture/lock-order.md）
+//! 旧実装: ネットワーク側 State -> Project、GUI 側 Project read ガード保持のまま State 取得 FFI で
+//! AB-BA デッドロック
+//! そのパターンを API レベルで並行再現、制限時間内に全ワーカー完了が条件。タイムアウト＝デッドロックで失敗
 
 use std::sync::Arc;
 

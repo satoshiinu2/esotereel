@@ -378,15 +378,10 @@ pub struct FfiClipPropertiesSnapshot {
 
 pub type FfiClipPropertiesSnapshotResult = FfiResult<FfiClipPropertiesSnapshot>;
 
-/// `timeline_id` 上の `clip_ids` について、共通フィールド定義＋現在値、
-/// 先頭クリップのシェーダスタック（定義・現在値・エントリ）と追加可能な
-/// compute シェーダ一覧を、所有値スナップショットとして一度に返します。
-///
-/// Project と PluginLoader の read ロックはこの関数内でのみ取得し
-/// （docs/architecture/lock-order.md の順序どおり Project → PluginLoader）、
-/// 呼び出し側がガードを保持したまま他の FFI を呼ぶ連鎖を断ちます。
-/// 定義が見つからないシェーダの固有プロパティは警告ログを出して省きます
-/// （エントリ自体は `shader_stack` に残るため、表示側で未ロードと示せます）。
+/// `timeline_id` 上 `clip_ids` の共通フィールド定義＋現在値、
+/// 先頭クリップのシェーダスタック（定義・現在値・エントリ）、追加可能 compute シェーダ一覧を所有値スナップショットで一括返却
+/// Project → PluginLoader の read ロックは関数内のみ（lock-order.md）、ガード保持のまま他 FFI を呼ぶ連鎖を断つため
+/// 定義なしシェーダの固有プロパティは警告して省略、エントリは `shader_stack` に残し未ロード表示可能
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn clip_get_properties_snapshot(
     ptr_state: *const ClientStateHandle,

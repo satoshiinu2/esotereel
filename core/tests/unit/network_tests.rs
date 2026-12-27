@@ -42,10 +42,8 @@ fn test_server_state(tag: &str) -> (Arc<ServerState>, PathBuf) {
     (Arc::new(ServerState::new(dirs, None)), working_dir)
 }
 
-/// Starts the server on an ephemeral port and returns the bound address.
-///
-/// The address comes from `run()` itself, which reports the port the OS
-/// actually assigned.
+/// ephemeral ポートでサーバー起動、bind 済みアドレス返却
+/// アドレスは `run()` 報告値（OS 実割当ポート）
 async fn start_server(state: &Arc<ServerState>) -> String {
     let (tx, rx) = tokio::sync::oneshot::channel::<String>();
     let network = Arc::clone(&state.network);
@@ -93,12 +91,8 @@ async fn read_frame(reader: &mut OwnedReadHalf) -> Vec<u8> {
     buf
 }
 
-/// Calls `send` until a frame arrives, then returns it.
-///
-/// The server only registers a client after `run()` accepts its
-/// connection, so a send issued before registration is dropped.
-/// Retrying until a frame lands is what makes the test observe the
-/// delivery instead of the registration race.
+/// フレーム到着まで `send` 繰り返し、到着フレーム返却
+/// クライアント登録は `run()` の接続受付後、登録前の送信は破棄される。リトライで登録レースでなく配信を観測
 async fn read_frame_after_send(send: impl Fn(), reader: &mut OwnedReadHalf) -> Vec<u8> {
     send();
     for _ in 0..50 {
@@ -120,12 +114,9 @@ fn decode_response(frame: &[u8]) -> Response {
         .expect("archived Response must deserialize")
 }
 
-/// A response the server sends must arrive on the wire and read back
-/// as the same response.
-///
-/// This pins the `serialize_response` → `send` / `send_to_many` →
-/// `check_archived_root` round-trip from issue #34 (RF-011), over a
-/// real TCP connection, for both send paths.
+/// サーバー送信レスポンスがワイヤ経由で同一レスポンスとして読み戻せる
+/// issue #34 (RF-011): 実 TCP 上で両送信経路の `serialize_response` → `send` /
+/// `send_to_many` → `check_archived_root` 往復固定
 #[tokio::test]
 async fn sent_response_reads_back_as_the_same_response() {
     let (state, dir) = test_server_state("round-trip");
@@ -237,10 +228,8 @@ fn install_project(state: &Arc<ServerState>, project: Project) {
     *guard = Some(project);
 }
 
-/// Registers `timeline_id` as watched by sending a real
-/// `FetchClipsInRange` request, then flushes the changes accumulated
-/// while setting the project up, so the next `on_project_event`
-/// only delivers the deliberate change under test.
+/// 実 `FetchClipsInRange` で `timeline_id` を視聴登録、セットアップ中の変更を flush
+/// 次の `on_project_event` がテスト対象の変更だけを配信するため
 async fn watch_timeline_and_flush_setup(
     state: &Arc<ServerState>,
     writer: &mut OwnedWriteHalf,
@@ -262,11 +251,8 @@ async fn watch_timeline_and_flush_setup(
     wait_for_response(rx, |resp| matches!(resp, Response::UpdateClip { .. })).await;
 }
 
-/// An added clip must reach a watching client as `UpdateClip`
-/// carrying that clip.
-///
-/// This pins the `clips_upserted` → `UpdateClip` leg of the
-/// change → delivery mapping from issue #34 (RF-011).
+/// 追加クリップが視聴中クライアントへ当該クリップ入り `UpdateClip` で届く
+/// issue #34 (RF-011): `clips_upserted` → `UpdateClip` 対応固定
 #[tokio::test]
 async fn added_clip_is_delivered_as_update_clip() {
     let (state, dir) = test_server_state("change-delivery-add");
@@ -308,11 +294,8 @@ async fn added_clip_is_delivered_as_update_clip() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A removed clip must reach a watching client as `RemoveClip`
-/// carrying that clip's id.
-///
-/// This pins the `clips_removed` → `RemoveClip` leg of the
-/// change → delivery mapping from issue #34 (RF-011).
+/// 削除クリップが視聴中クライアントへ当該クリップ id 入り `RemoveClip` で届く
+/// issue #34 (RF-011): `clips_removed` → `RemoveClip` 対応固定
 #[tokio::test]
 async fn removed_clip_is_delivered_as_remove_clip() {
     let (state, dir) = test_server_state("change-delivery-remove");
@@ -358,15 +341,11 @@ fn view_handler() -> ServerNetworkHandler {
     ServerNetworkHandler::new(Arc::new(Notify::new()))
 }
 
-/// Only clients whose view overlaps the queried range are returned.
-///
-/// Client 0 watches 0..100, client 1 watches 200..300 on the same
-/// timeline, client 2 watches another timeline. A query must return
-/// exactly the overlapping clients, and ranges that only touch at
-/// an edge do not count as overlapping.
-///
-/// This pins the `FetchClipsInRange` → `update_client_view` →
-/// `clients_watching_in` correspondence from issue #34 (RF-011).
+/// 視界が範囲と重なるクライアントのみ返却
+/// client 0: 0..100、client 1: 200..300（同一 timeline）、client 2: 別 timeline。
+/// 端で接するだけは重なり扱いなし
+/// issue #34 (RF-011): `FetchClipsInRange` → `update_client_view` →
+/// `clients_watching_in` 対応の固定
 #[test]
 fn clients_watching_in_returns_only_overlapping_views() {
     let network = view_handler();
@@ -403,11 +382,8 @@ fn updating_a_view_replaces_the_previous_range() {
     assert_eq!(network.clients_watching_in(0, &(250..260)), vec![0]);
 }
 
-/// A disconnected client's view must not linger.
-///
-/// The client registers a view with a real `FetchClipsInRange`
-/// request, then drops the connection; the server removes the view
-/// on disconnect, so `clients_watching_in` must become empty.
+/// 切断クライアントの視界が残らない
+/// 実 `FetchClipsInRange` で視界登録後に切断、サーバーが視界除去し `clients_watching_in` が空になる
 #[tokio::test]
 async fn view_is_gone_after_the_client_disconnects() {
     let (state, dir) = test_server_state("view-disconnect");
@@ -452,14 +428,9 @@ async fn view_is_gone_after_the_client_disconnects() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// 外部素材の登録＋クリップ追加（Add Clip / ドロップ経路）が
-/// `UpdateClip` として届き、続けて2件目も追加できること。
-///
-/// 回帰防止: fingerprint 後埋めがアセットレジストリの Mutex を
-/// 走査中に取り直して自己デッドロックし、プロジェクトの read
-/// ロックを握ったまま止まるため、クリップの差分配信も後続の
-/// リクエストも全部止まっていた（素材だけパネルに増えて
-/// クリップが出ない症状）。
+/// 外部素材登録＋クリップ追加（Add Clip / ドロップ経路）が `UpdateClip` で届き、2件目も追加可能
+/// 回帰防止: fingerprint 後埋めがレジストリ Mutex を走査中に取り直して自己デッドロック、project read
+/// ロック保持のまま差分配信・後続リクエスト全停止（素材だけ増えてクリップが出ない症状）
 #[tokio::test]
 async fn register_asset_reference_with_add_clip_delivers_update_clip_twice() {
     use esotereel_lib::plugin::PluginLoader;

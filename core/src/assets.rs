@@ -1,9 +1,6 @@
-//! アセットまわりの処理です。
-//!
-//! アップロード受付（`UploadManager`）に加え、アセット表の同期配信、
-//! アセット操作リクエスト（名前変更・削除・付け替え・Managed 化）、
-//! 実ファイル存在チェックと fingerprint の後埋めをここに置きます。
-//! 欠落アセットの再発見検索は `asset_search` 側です。
+//! アセット処理: アップロード受付（`UploadManager`）、アセット表同期配信、
+//! 操作リクエスト（名前変更・削除・付け替え・Managed 化）、実ファイル存在チェック、fingerprint 後埋め
+//! 再発見検索は `asset_search`
 
 use std::{
     collections::{HashMap, HashSet},
@@ -66,12 +63,9 @@ impl Drop for UploadSession {
     }
 }
 
-/// クライアントからのアップロードを受け付ける処理器。
-///
-/// アセットの台帳は持たない。受け取ったファイルの置き場所と転送の進捗だけを
-/// 管理し、完了したファイルは呼び出し側がプロジェクトの `AssetRegistry`
-/// （`Project::register_managed_asset`）へ登録する。参照登録についても同様で、
-/// 実体は `Project::register_external_asset` が台帳に載せる。
+/// アップロード受付。アセット台帳は持たず、置き場所と転送進捗のみ管理
+/// 完了ファイルの登録は呼び出し側（`Project::register_managed_asset`）、参照登録は
+/// `Project::register_external_asset` が台帳へ
 pub struct UploadManager {
     /// プロジェクトフォルダが無い場合の退避先です。
     root_dir: PathBuf,
@@ -91,14 +85,10 @@ impl UploadManager {
         }
     }
 
-    /// アップロードを開始し、保存先の空ファイルを用意する。
-    ///
-    /// 保存先はプロジェクトの `assets/<folder>/` 配下です（実体は
-    /// ファイルマネージャーで見える普通のファイルとして置きます）。
-    /// プロジェクトフォルダが無い場合だけ、従来の
-    /// `data_dir/assets/<AssetRef>/` へ退避します。ファイル名は
-    /// そのまま使うため、パス区切りを含む名前は受け付けません。
-    /// 同名ファイルが既にあれば番号を付けて衝突を避けます。
+    /// アップロード開始、保存先に空ファイル用意
+    /// 保存先はプロジェクト `assets/<folder>/`（実ファイルとして可視）、プロジェクトフォルダなしの場合のみ
+    /// `data_dir/assets/<AssetRef>/` へ退避
+    /// ファイル名はそのまま使用、パス区切り入りは拒否。同名は番号付けで衝突回避
     pub fn begin_in(
         &mut self,
         asset_id: AssetRef,
@@ -159,12 +149,9 @@ impl UploadManager {
         self.begin_in(asset_id, file_name, total_size, client_id, None)
     }
 
-    /// 外部ファイルを管理ストレージへコピーし、保存先パスを返します。
-    ///
-    /// 保存先は `dest_dir`（プロジェクトの `assets/<folder>/`）配下で、
-    /// 無ければ従来の data_dir 配置です。同名ファイルが既にあれば
-    /// 番号を付けて衝突を避けます。コピー元が保存先そのものだった
-    /// 場合はコピーしません。
+    /// 外部ファイルを管理ストレージへコピー、保存先パス返却
+    /// 保存先は `dest_dir`（プロジェクト `assets/<folder>/`）配下、無ければ従来 data_dir 配置。
+    /// 同名は番号付け、コピー元＝保存先ならコピーなし
     pub fn copy_to_managed_storage(
         &self,
         asset_id: AssetRef,
@@ -200,10 +187,8 @@ impl UploadManager {
         Ok(path)
     }
 
-    /// 指定クライアントの未完了セッションをすべて破棄します。
-    ///
-    /// セッションの破棄で読み側は中断として目覚め、部分ファイルも消します。
-    /// クライアント切断時に呼び、セッションとファイルが残留しないようにします。
+    /// 指定クライアントの未完了セッション全破棄（切断時、残留防止）
+    /// 破棄で読み側は中断として目覚め、部分ファイルも削除
     pub fn abort_client_sessions(&mut self, client_id: ClientId) {
         let aborted: Vec<UploadSession> = self
             .sessions
@@ -220,10 +205,8 @@ impl UploadManager {
         }
     }
 
-    /// 指定パスへアップロード中のセッションの進捗を返します。
-    ///
-    /// ストリーム初期化時に、対象ファイルがアップロード中かどうかを
-    /// 判定するために使います。該当セッションが無ければ `None` です。
+    /// 指定パスへアップロード中セッションの進捗返却（ストリーム初期化時の判定用）
+    /// 該当なしは `None`
     pub fn progress_for_path(&self, path: &Path) -> Option<Arc<UploadProgress>> {
         self.sessions
             .values()
@@ -286,14 +269,9 @@ impl UploadManager {
         Ok(())
     }
 
-    /// アップロードの完了を検証し、登録用に（ファイル名, 保存先パス, BLAKE3 ハッシュ）を返す。
-    ///
-    /// ハッシュは受信しながら計算したものを使い、順不同の受信で接頭辞が
-    /// 途切れた場合だけ完了時にファイルを読み直して計算します
-    /// （順序通りの受信では追加 I/O は発生しません）。
-    ///
-    /// 宣言された総サイズと受信量・実ファイルサイズが一致しない場合はエラーにし、
-    /// セッションは残す（不足分のチャンクを送って再試行できる）。
+    /// アップロード完了検証、（ファイル名, 保存先パス, BLAKE3 ハッシュ, フォルダ）返却
+    /// ハッシュは受信中計算分、順不同で接頭辞が途切れた場合のみ完了時に読み直し（順序通りなら追加 I/O なし）
+    /// 総サイズと受信量・実ファイルサイズ不一致はエラー、セッション保持（不足チャンク再送で再試行可能）
     pub fn complete(
         &mut self,
         asset_id: AssetRef,
@@ -431,11 +409,8 @@ pub fn materialize_and_scan(project_dir: &Path, project: &mut Project) -> AssetT
     AssetTreeReport { notices, changed }
 }
 
-/// アセット表の全量をクライアントへ送り、配信済みスナップショットを
-/// 作り直します（プロジェクト開始バンドル用）。
-///
-/// `in_use` は近似です（`Project::asset_entries_with_in_use` を参照）。
-/// 全チャンクを読み込んで正確化はしません。
+/// アセット表全量をクライアントへ送信、配信済みスナップショット再作成（開始バンドル用）
+/// `in_use` は近似（`Project::asset_entries_with_in_use` 参照）、全チャンク読み込みでの正確化なし
 pub fn send_asset_table_sync(state: &ServerState, client_id: ClientId) -> anyhow::Result<()> {
     let (entries, folders): (Vec<(AssetEntry, bool)>, Vec<String>) = {
         let project_guard = state.project.read_or_err()?;
@@ -475,13 +450,9 @@ pub fn send_asset_table_sync(state: &ServerState, client_id: ClientId) -> anyhow
     Ok(())
 }
 
-/// アセット表が配信済みスナップショットから変わっていたら、差分だけを
-/// 全クライアントへ配信します。
-///
-/// 変更イベントのたびと、アセットを直接触るリクエストの成功後に
-/// 呼ばれます。差分の検出はエントリと使用中フラグの組の比較なので、
-/// 登録・名前変更・fingerprint の後埋めなど、どの経路の変更でも
-/// 拾えます。
+/// アセット表が配信済みスナップショットから変化していれば差分のみ全クライアントへ配信
+/// 変更イベント時＋アセット直接操作リクエスト成功後に呼ばれる。エントリと使用中フラグの組比較のため、登録・名前変更・
+/// fingerprint 後埋め等どの経路の変更も検出可能
 pub fn broadcast_asset_updates(state: &ServerState) {
     let entries = current_asset_entries(state);
     let folders = current_asset_folders(state);
@@ -557,10 +528,8 @@ pub fn handle_rename_asset(state: &ServerState, client_id: ClientId, id: AssetRe
     }
 }
 
-/// アセットをレジストリから削除します。
-///
-/// クリップが参照しているアセットは黙って消さず、失敗として返します
-/// （参照の判定は全チャンクを読み込んでから正確に行います）。
+/// アセットをレジストリから削除
+/// クリップ参照中は黙って消さず失敗返却（参照判定は全チャンク読み込みで正確に）
 pub fn handle_remove_asset(state: &ServerState, client_id: ClientId, id: AssetRef) {
     let result = (|| -> anyhow::Result<()> {
         let mut project_guard = state.project.write_or_err()?;
@@ -596,10 +565,8 @@ pub fn handle_remove_asset(state: &ServerState, client_id: ClientId, id: AssetRe
     }
 }
 
-/// アセットの参照先を別の外部ファイルへ付け替えます。
-///
-/// fingerprint はサイズを取り直して hash は未計算に戻り、登録時と
-/// 同じ後埋め（`spawn_fingerprint_backfill`）で再計算されます。
+/// アセット参照先を別外部ファイルへ付け替え
+/// fingerprint はサイズ再取得、hash は未計算へ戻し `spawn_fingerprint_backfill` で再計算
 pub fn handle_relink_asset(
     state: &Arc<ServerState>,
     client_id: ClientId,
@@ -644,12 +611,9 @@ pub fn handle_relink_asset(
     }
 }
 
-/// 外部アセットの実ファイルを管理ストレージへコピーし、所在を
-/// Managed へ切り替えます。
-///
-/// クリップは `AssetRef` で参照するため付け替えは不要で、内容が
-/// 同じなので fingerprint もそのまま有効です。既に Managed の
-/// ものと Missing のものは黙って成功扱いにせず失敗として返します。
+/// 外部アセット実ファイルを管理ストレージへコピー、所在を Managed へ切替
+/// クリップは `AssetRef` 参照のため付け替え不要、内容同一で fingerprint も有効
+/// 既に Managed／Missing は黙って成功扱いにせず失敗返却
 pub fn handle_convert_asset_to_managed(state: &ServerState, client_id: ClientId, id: AssetRef) {
     let result = (|| -> anyhow::Result<()> {
         let source_path = {
@@ -887,11 +851,8 @@ pub fn handle_move_asset_folder(
     }
 }
 
-/// アセットフォルダを中身ごと削除します。
-///
-/// 未登録ファイルも含めて中身を把握するため、先に再スキャンして
-/// 取り込み、クリップ参照の判定は全チャンクを読み込んで正確に
-/// 行います（単体 Remove と同じ作法）。
+/// アセットフォルダを中身ごと削除
+/// 未登録ファイル把握のため先に再スキャン取り込み、クリップ参照判定は全チャンク読み込みで正確に（単体 Remove と同作法）
 pub fn handle_delete_asset_folder(state: &ServerState, client_id: ClientId, folder: &str) {
     let result = (|| -> anyhow::Result<Vec<String>> {
         let project_folder = current_project_folder(state)
@@ -1042,16 +1003,12 @@ pub fn place_uploaded_asset(
     Ok(())
 }
 
-/// 全アセットの実ファイル存在をバックグラウンドで確認し、導出
-/// Missing・サイズ不一致の状態を反映します。
-///
-/// Missing は導出状態で、プロジェクトを開いただけでは dirty にも
-/// 永続化もされません（保存されるのは元のパスだけです）。ファイルが
-/// 戻っていれば次回チェックで自動的に Available へ復帰します。
-/// 例外は所在そのものの訂正で、Managed の期待パス
-/// （`data_dir/assets/<ID>/<ファイル名>`）に実体があった場合と、
-/// 永続化された Missing の以前のパスに実体が戻っていた場合は、
-/// `source` を直して dirty にします。
+/// 全アセット実ファイル存在をバックグラウンド確認、導出 Missing・サイズ不一致を反映
+/// Missing は導出状態: 開いただけでは dirty 化・永続化なし（保存は元のパスだけ）、ファイル復帰で次回
+/// Available へ自動復帰
+/// 例外（所在訂正で `source` 修正＋dirty 化）: Managed 実体がプロジェクト `assets/<tree_path>`、
+/// または `data_dir/assets/<ID>/<ファイル名>` にある場合
+/// 永続化 Missing の以前のパスに実体が戻った場合も同様
 pub fn spawn_asset_existence_check(state: &Arc<ServerState>) {
     let state = Arc::clone(state);
     tokio::spawn(async move {
@@ -1075,7 +1032,6 @@ pub fn spawn_asset_existence_check(state: &Arc<ServerState>) {
         let data_dir = state.dir.data_dir().ok();
         let project_folder = current_project_folder(&state);
 
-        // wtf is ts
         let checked = tokio::task::spawn_blocking(move || {
             entries
                 .into_iter()
@@ -1247,10 +1203,8 @@ pub fn spawn_asset_existence_check(state: &Arc<ServerState>) {
     });
 }
 
-/// パスに対応するアセットを導出 Missing にします。
-///
-/// ストリーム初期化が死んだパスで失敗したときに呼び、開く時の
-/// 存在チェックをすり抜けた（セッション中に消えた）欠落を拾います。
+/// パス対応アセットを導出 Missing 化
+/// ストリーム初期化が死んだパスで失敗したときに呼び、開く時の存在チェックをすり抜けた（セッション中に消えた）欠落を拾う
 pub fn mark_asset_missing_by_path(state: &ServerState, path: &Path) {
     let changed = {
         let Ok(mut project_guard) = state.project.write_or_err() else {
@@ -1275,12 +1229,9 @@ pub fn mark_asset_missing_by_path(state: &ServerState, path: &Path) {
     }
 }
 
-/// fingerprint の hash が未計算のアセットを、低並行（最大2件）で
-/// バックグラウンド後埋めします。
-///
-/// 対象はプロジェクトを開いた時点と External 登録のたびに呼びます。
-/// 再生・エクスポート中の後回しは、判定できる状態信号が現状の core に
-/// 無いため行いません（信号ができたらここで間引きます）。
+/// fingerprint hash 未計算アセットを低並行（最大2件）でバックグラウンド後埋め
+/// 呼び出しはプロジェクトオープン時＋External 登録時。再生・エクスポート中の後回しは判定信号が
+/// core に無いため未実施（信号ができたらここで間引き）
 pub fn spawn_fingerprint_backfill(state: &Arc<ServerState>) {
     let state = Arc::clone(state);
     tokio::spawn(async move {
@@ -1374,15 +1325,10 @@ pub fn spawn_fingerprint_backfill(state: &Arc<ServerState>) {
     });
 }
 
-/// 登録直後の1アセット（`asset_id`）についてだけ指紋ハッシュを後埋めします。
-///
-/// `RegisterAssetReference`（ファイルドロップ/インポート）のたびに
-/// `spawn_fingerprint_backfill()` を走らせると、未ハッシュのアセットを
-/// 全走査して全計算し直すため、一括インポート時に同じファイルのハッシュ
-/// を重複して計算することになります。1ファイルだけを対象にすれば、
-/// 登録直後のアセットのみを計算し、既にハッシュ済みのアセットに触れません。
-/// プロジェクトオープン時やオートセーブ復旧時の一括処理は
-/// `spawn_fingerprint_backfill` に任せます。
+/// 登録直後の1アセット（`asset_id`）だけ指紋ハッシュ後埋め
+/// 全走査版（`spawn_fingerprint_backfill`）を `RegisterAssetReference` の
+/// たびに走らせると一括インポートで重複計算になるため
+/// ハッシュ済みには触れない。一括処理（オープン時・オートセーブ復旧時）は `spawn_fingerprint_backfill`
 pub fn spawn_fingerprint_backfill_for(state: &Arc<ServerState>, asset_id: AssetRef) {
     let state = Arc::clone(state);
     tokio::spawn(async move {

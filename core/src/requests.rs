@@ -829,14 +829,10 @@ fn deserialize_add_clip(
     }
 }
 
-/// FileDropHandler で初期プロパティを生成し、アセットを指すクリップを追加する。
-///
-/// kind が明示されていない場合は、素材をプローブして `asset_candidate`
-/// ルールで判別します（ドロップ経路とアセットパネル経路はどちらもここを
-/// 通るため、判別は1箇所に集まります）。判別は追加しやすくするための
-/// デフォルトであり、どのルールにも当たらなければ失敗ではなく
-/// `ClipKindSelectionRequired` 例外（プロンプト分類）を返して、
-/// クライアントに kind を選ばせます。黙って別の kind にはしません。
+/// FileDropHandler で初期プロパティ生成、アセット参照クリップ追加
+/// kind 未明示なら素材プローブ＋`asset_candidate` ルールで判別（ドロップ／アセットパネル両経路共通、判別は1箇所）
+/// 判別はデフォルトに過ぎず、不一致時は失敗でなく `ClipKindSelectionRequired`（プロンプト分類）でクライアントに
+/// kind 選択させる。黙って別 kind にしない
 fn add_clip_from_asset(
     project: &mut Project,
     loader_arc: &Arc<RwLock<PluginLoader>>,

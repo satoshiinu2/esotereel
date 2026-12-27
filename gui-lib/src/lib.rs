@@ -26,11 +26,9 @@ pub mod settings;
 pub mod state;
 pub mod vocab;
 
-/// C ABI 側が変換に使う `esotereel_lib` の型の再エクスポートです。
-///
-/// `esotereel_gui_lib_c` は `esotereel_lib` へ直接依存せず、必要な型は
-/// ここから受け取ります。実装・検証・状態操作はこのクレートの型付き
-/// API（`ClientState` のメソッド等）側に置きます。
+/// C ABI 側変換用の `esotereel_lib` 型再エクスポート。`esotereel_gui_lib_c` は
+/// `esotereel_lib` へ直接依存せずここから受領
+/// 実装・検証・状態操作はこのクレートの型付き API（`ClientState` メソッド等）側
 pub use esotereel_lib::{
     decode::streamplayer::StreamPlayer,
     dirs::Directories,

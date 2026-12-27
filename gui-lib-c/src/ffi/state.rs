@@ -197,12 +197,10 @@ pub unsafe extern "C" fn client_state_project_lock_read(
 
         let project_ptr: *const Option<Project> = &*project_guard;
 
-        // Extend lifetime to 'static - this is sound here because:
-        // 1. The guard is owned by the Box and will only be freed when unlock is called
-        // 2. The Box also owns an Arc clone of the RwLock the guard borrows from
-        //    (`_project_arc`), so the RwLock outlives the guard even if the
-        //    owning ClientState is dropped first
-        // 3. C++ side is responsible for calling unlock to free the guard
+        // 'static へ寿命延長が健全な理由: ガードは Box 所有で unlock 時のみ解放
+        // Box が RwLock の Arc クローン（`_project_arc`）も所有し、ClientState が
+        // 先に落ちても RwLock がガードより長生き
+        // unlock 呼び出しは C++ 側責任
         let extended_guard = unsafe {
             std::mem::transmute::<
                 RwLockReadGuard<'_, Option<Project>>,

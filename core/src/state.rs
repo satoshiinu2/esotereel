@@ -55,10 +55,8 @@ pub struct ServerState {
     /// `KindTableAppended` で配るために使います。
     pub kind_sync_len: Arc<Mutex<usize>>,
 
-    /// クライアントへ配信済みのアセット表（アセット ID → エントリと
-    /// 使用中フラグ）です。現在のレジストリとの差分だけを
-    /// `AssetTableUpdated` で配るために使います。プロジェクトが
-    /// 差し替わったら全量配信側で作り直します。
+    /// 配信済みアセット表（アセット ID → エントリ＋使用中フラグ）
+    /// 現在のレジストリとの差分のみ `AssetTableUpdated` 配信用。プロジェクト差し替え時は全量配信側で再作成
     pub asset_sync_snapshot: Arc<Mutex<(HashMap<AssetRef, (AssetEntry, bool)>, Vec<String>)>>,
 
     /// 欠落アセットの再発見検索が実行中かどうかです。同時実行を

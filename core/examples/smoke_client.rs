@@ -1,10 +1,8 @@
-//! Core サーバーのスモークテスト用クライアント。
-//!
-//! `scripts/smoke-test.sh` から起動された core サーバー (127.0.0.1:12345) に
-//! 接続し、NewProject -> FetchClipsInRange -> Command(AddLayer) の順に
-//! リクエストを送り、対応するレスポンス (ProjectMeta / UpdateClip /
-//! UpdateLayer) が制限時間内に返ることを確認する。
-//! タイムアウトした場合は異常終了する（= フリーズ/デッドロック検出）。
+//! Core サーバー スモークテスト用クライアント
+//! `scripts/smoke-test.sh` 起動の core（127.0.0.1:12345）へ NewProject ->
+//! FetchClipsInRange -> Command(AddLayer) 送信、ProjectMeta / UpdateClip /
+//! UpdateLayer が制限時間内に返るか確認
+//! タイムアウトは異常終了（フリーズ／デッドロック検出）
 
 use std::{collections::VecDeque, time::Duration};
 

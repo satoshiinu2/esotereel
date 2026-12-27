@@ -32,10 +32,8 @@ async fn main() {
 /// The listen address used when `ESOTEREEL_SERVER_ADDR` is unset or blank.
 const DEFAULT_SERVER_ADDR: &str = "0.0.0.0:12345";
 
-/// Resolve the server listen address from an `ESOTEREEL_SERVER_ADDR` value.
-///
-/// A value is used as-is after trimming surrounding whitespace. An unset,
-/// empty, or whitespace-only value falls back to [`DEFAULT_SERVER_ADDR`].
+/// `ESOTEREEL_SERVER_ADDR` からサーバー listen アドレス解決
+/// 前後空白を除いてそのまま使用。未設定／空／空白のみは [`DEFAULT_SERVER_ADDR`]
 fn resolve_server_addr(value: Option<&str>) -> String {
     match value.map(str::trim) {
         Some(addr) if !addr.is_empty() => addr.to_string(),

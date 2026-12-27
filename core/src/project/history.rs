@@ -107,12 +107,10 @@ pub fn execute_command_with_history(
     Ok(())
 }
 
-/// 自分の接続の直近の操作を1件戻します。
-///
-/// 他接続が対象を変更済みのエントリは、相手の作業を上書きしないよう
-/// 捨てて次の候補へ進みます（`history_entry_applicable`）。照合を
-/// 通っても適用に失敗したエントリも捨てます。残すと以後の undo が
-/// 永久に塞がるためです。適用できた時点で1件だけ戻して終わります。
+/// 自接続の直近操作を1件 undo
+/// 他接続変更済みエントリは捨てて次候補へ（`history_entry_applicable`、相手の作業を上書きしないため）。
+/// 照合通過後の適用失敗も捨てる（残すと以後の undo が永久に塞がるため）
+/// 適用できた時点で1件だけ戻して終了
 pub fn undo_command(
     project: &mut Project,
     timeline_id: TimelineId,

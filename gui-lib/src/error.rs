@@ -1,8 +1,6 @@
-//! 層境界でのエラー変換です。
-//!
-//! gui-lib の内部では `anyhow` の柔軟さを使い、FFI へ渡る公開 API の
-//! 戻り値では `EsotereelError` へ変換して詳細を型のまま運びます。
-//! 変換はこの境界でだけ行い、逆向き（型付き → anyhow）はしません。
+//! 層境界エラー変換。内部は `anyhow`、FFI へ渡る公開 API 戻り値は `EsotereelError` へ
+//! 変換し詳細を型のまま保持
+//! 変換はこの境界のみ、逆向き（型付き → anyhow）なし
 
 use esotereel_lib::util::result::EsotereelError;
 

@@ -766,17 +766,10 @@ pub enum HistoryDirection {
     Redo,
 }
 
-/// 履歴エントリが現在の状態に適用できるか照合します。
-///
-/// 接続別 undo の競合ポリシーです。自分の操作の後に他接続が対象を
-/// 変更していたら、相手の作業を上書きせず、呼び出し側がエントリを
-/// 捨てて次の候補へ進みます。照合は undo では「現在値 == エントリの
-/// 新値」、redo では「現在値 == エントリの旧値」です。移動・リサイズ
-/// では戻し先（進め先）に重なりが無いことも含めます。
-///
-/// 配置で判定できるものは配置（常駐）で判定し、実体が要るものだけ
-/// チャンクを読み込みます。対象が無い・読み込みに失敗した場合は
-/// 適用不可として扱います。
+/// 履歴エントリの適用可否照合（接続別 undo 競合ポリシー）
+/// 他接続が対象変更済みなら不可、呼び出し側が捨てて次候補へ（相手の作業を上書きしないため）
+/// undo: 現在値 == 新値、redo: 現在値 == 旧値。移動・リサイズは戻し先／進め先の重なりなしも条件
+/// 配置で判定可能なものは配置のみ、実体が要るものだけチャンク読み込み。対象なし／読み込み失敗は適用不可
 pub fn history_entry_applicable(
     project: &mut Project,
     timeline_id: TimelineId,
@@ -1027,11 +1020,9 @@ pub fn history_entry_applicable(
     }
 }
 
-/// Batch 履歴が現在の状態に適用できるか照合します。
-///
-/// 各エントリの照合に加え、Undo では Batch 自身が追加したレイヤーに
-/// Batch 自身のクリップだけが入っている場合を許容します（単体の
-/// AddLayer 照合では「中身が増えた」として弾かれるため）。
+/// Batch 履歴の適用可否照合
+/// 各エントリ照合に加え、Undo では Batch 自身が追加したレイヤーに Batch 自身のクリップだけ入っている場合を許容
+/// （単体 AddLayer 照合では「中身が増えた」で弾かれるため）
 fn batch_history_applicable(
     project: &mut Project,
     timeline_id: TimelineId,
@@ -1097,13 +1088,9 @@ fn load_clip_body<'a>(
     timeline.get_clip(clip_id)
 }
 
-/// クリップ分割を実行します。左半分は元の ID のまま縮み、右半分は
-/// 同じレイヤー・種別・プロパティ・シェーダスタックで追加されます。
-///
-/// 右半分の `source_offset` 等の追随は、左エッジリサイズと同じく
-/// クリップ移動通知（`clip-move-observable`）でプラグインに任せます。
-/// パッチは配置を変える前に計算し、最終プロパティを履歴へ確定させる
-/// ため、Redo で追随が二重に適用されることはありません。
+/// クリップ分割。左半分は元 ID のまま縮小、右半分は同レイヤー・種別・プロパティ・シェーダスタックで追加
+/// 右半分の `source_offset` 等追随は左エッジリサイズと同じく `clip-move-observable` でプラグイン任せ。
+/// パッチは配置変更前に計算し最終プロパティを履歴へ確定、Redo で二重適用なし
 fn execute_clips_split(
     project: &mut Project,
     timeline_id: TimelineId,
@@ -1332,12 +1319,9 @@ fn undo_clips_split(
     Ok(())
 }
 
-/// 分割履歴が現在の状態に適用できるか照合します。
-///
-/// Undo では右半分が分割直後のままであることまで確認します（他接続が
-/// 右半分を編集していたら、その作業ごと消さないため）。左半分は
-/// 配置だけを見ます。左半分へのプロパティ編集は Undo/Redo のどちらでも
-/// 保持されるためです。
+/// 分割履歴の適用可否照合
+/// Undo は右半分が分割直後のままかまで確認（他接続の編集ごと消さないため）。左半分は配置のみ、プロパティ編集は
+/// Undo/Redo とも保持
 fn split_history_applicable(
     project: &mut Project,
     timeline_id: TimelineId,
@@ -1410,10 +1394,8 @@ fn split_history_applicable(
     true
 }
 
-/// クリップ移動通知でプラグインが返すプロパティパッチを計算します。
-///
-/// 種別定義が解決できない場合は警告を残して空のパッチを返し、移動・
-/// 分割自体を失敗させません（既存の左エッジリサイズと同じ扱い）。
+/// クリップ移動通知でプラグインが返すプロパティパッチ計算
+/// 種別定義が解決不可なら警告＋空パッチ、移動・分割は失敗させない（左エッジリサイズと同扱い）
 fn clip_move_patches(
     loader: &PluginLoader,
     kind_id: &NamespacedID,
@@ -1430,17 +1412,11 @@ fn clip_move_patches(
     Scheduler::new().notify_clip_move_observable(loader, &definition, properties, delta_ticks)
 }
 
-/// クリップの左エッジ変更（トリム）をプラグインに通知し、返されたプロパティ
-/// パッチをクリップに適用する。
-///
-/// `delta_ticks` は配置位置の変更量（ティック）。プラグインの
-/// `clip-move-observable` 関数が返すパッチ（`source_offset` 等）をクリップ
-/// プロパティにマージし、ルートプロパティごとに `touch_property_changed`
-/// を発行して配信する。
-///
-/// コア側はプロパティ ID をハードコードせず、プラグインが宣言する能力と
-/// 返されるパスに従う（AGENTS.md 第9条）。種別定義が解決できない場合は
-/// 警告を残してスキップし、移動自体を失敗させない。
+/// 左エッジ変更（トリム）をプラグインへ通知、返ったパッチ適用
+/// `delta_ticks`: 配置位置の変更量。`clip-move-observable` のパッチ（`source_offset` 等）を
+/// マージ、ルートごとに `touch_property_changed` 配信
+/// プロパティ ID ハードコード禁止（AGENTS.md 第9条）、宣言能力と返却パスに従う
+/// 種別定義が解決不可なら警告してスキップ、移動は失敗させない
 fn apply_clip_move_notification(
     project: &mut Project,
     timeline_id: TimelineId,

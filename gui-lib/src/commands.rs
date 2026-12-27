@@ -151,12 +151,9 @@ impl CommandQueue {
         layer_id: LayerId,
         source_path: &str,
     ) -> Result<(), EsotereelError> {
-        // kind はサーバーが素材を判別して決める（kind_id: None）。
-        // アセット参照（UUID）はクライアントが採番し、サーバーへの参照登録と
-        // クライアント側レジストリへの登録を対にする。こうするとサーバーが
-        // クリップに持たせる参照とクライアントがプレビュー描画で解決する参照が
-        // 一致する。プロジェクトが無い場合はサーバー側でも失敗するので、
-        // ここで同じエラーにする。
+        // kind はサーバー判別（kind_id: None）。アセット参照（UUID）はクライアント採番、
+        // サーバー参照登録とクライアント側レジストリ登録を対にし、クリップ参照とプレビュー解決参照を一致させる
+        // プロジェクトなしはサーバー側でも失敗するためここで同じエラー
         let project_arc = state.project_arc();
         let mut project_guard = project_arc.write_or_err().typed()?;
         let project = project_guard
@@ -184,14 +181,11 @@ impl CommandQueue {
         Ok(())
     }
 
-    /// 登録済みアセットの参照からクリップを追加します。
-    ///
-    /// パスはクライアント側ミラーのレジストリから ID で解決します。
-    /// ミラーのパスはサーバーから同期された表のものと一致するため、
-    /// サーバー側の `register_external_asset` は冪等に成功し、クリップ
-    /// 追加では FileDropContext 経由で同じ ID が `AssetRef` 値として
-    /// 渡ります。二重登録や ID の取り違えは起きません。Missing のアセットは
-    /// 解決が失敗してここで見える失敗になります。
+    /// 登録済みアセット参照からクリップ追加
+    /// パスはクライアント側ミラーのレジストリから ID 解決。ミラーとサーバーのパス一致により
+    /// `register_external_asset` は冪等成功、FileDropContext 経由で同一 ID が
+    /// `AssetRef` として渡る
+    /// Missing は解決失敗としてここで表面化
     pub fn req_cmd_add_clip_from_asset(
         &mut self,
         state: &ClientState,

@@ -1,9 +1,6 @@
-//! パネルレジストリです。
-//!
-//! GUI が起動時に使えるパネル定義を申告し（`panels_register`）、
-//! Window メニュー生成やパネル解決はこのレジストリを見ます。
-//! 変化通知はイベントバスを作らず、`on_panels_changed`
-//! コールバック1本（`on_actions_changed` と同じ形）です。
+//! パネルレジストリ。GUI 起動時に使えるパネル定義を申告（`panels_register`）、Window メニュー生成・
+//! パネル解決はこれを参照
+//! 変化通知はイベントバスなし、`on_panels_changed` コールバック1本（`on_actions_changed` と同形）
 
 use std::{collections::HashMap, sync::RwLock};
 

@@ -107,11 +107,10 @@ pub fn on_responce_recveve(
         ArchivedResponse::UpdateClip { timeline_id, clips } => {
             let (project_arc, fn_ptr) = project_and_callback(state);
 
-            // Project ロックを取る前にデシリアライズを済ませる。
+            // Project ロック前にデシリアライズ完了。
             // ミラーのアセットレジストリはアセットテーブル同期
-            // （AssetTableSync / AssetTableUpdated）で収束させるため、
-            // クリップの source から個別に登録することはしない。source は
-            // AssetRef 型の値で届くので、文字列の解釈も要らない。
+            // （AssetTableSync / AssetTableUpdated）で収束、クリップ source から個別登録しない
+            // source は AssetRef 型で届くため文字列解釈不要
             let deserialized: Vec<(LayerId, Clip)> = clips
                 .iter()
                 .map(|(layer_id, archived_clip)| (*layer_id, deserialize_validated(archived_clip)))

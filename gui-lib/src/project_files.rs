@@ -1,9 +1,6 @@
-//! プロジェクトフォルダの開閉・保存、オートセーブ復旧、アセット表、
-//! セッション状態に関する型付き API です。
-//!
-//! 開く流れは2段階です: `req_inspect_project` でバージョン判定を受け、
-//! GUI 側が段階表示（警告・バックアップ選択）をしてから
-//! `req_open_project` を送ります。結果は `take_*` で取り出します。
+//! プロジェクトフォルダ開閉・保存、オートセーブ復旧、アセット表、セッション状態の型付き API
+//! 開く流れは2段階: `req_inspect_project` でバージョン判定、GUI 側段階表示（警告・バックアップ選択）後に
+//! `req_open_project`。結果は `take_*` で取得
 
 use esotereel_lib::{
     project::{asset::AssetEntry, ids::AssetRef},
@@ -85,21 +82,16 @@ impl ClientState {
             .send(&Request::ConvertAssetToManaged { asset_id });
     }
 
-    /// ファイルパスをアセットとして登録し、採番された参照を返します。
-    ///
-    /// ドロップ経路（`req_cmd_add_clip_with_source`）と同じく、参照は
-    /// クライアントが採番してミラーへ登録し、サーバーへは参照登録だけを
-    /// 送ります（クリップは作りません）。
+    /// ファイルパスをアセット登録、採番参照返却
+    /// ドロップ経路（`req_cmd_add_clip_with_source`）同様、参照はクライアント採番＋ミラー登録、
+    /// サーバーへは参照登録のみ（クリップ作成なし）
     pub fn req_register_asset_reference(&self, path: String) -> Result<AssetRef, EsotereelError> {
         self.req_register_asset_reference_in_folder(path, String::new())
     }
 
-    /// ファイルを指定フォルダへ新規アセットとして登録します。
-    ///
-    /// 同じ外部ファイルを複数フォルダへ入れた場合は、参照ファイル
-    /// ごとに別 AssetRef になります（同一パスでも潰しません）。
-    /// ミラーへも同じ ID・所属で登録し、サーバー側の実配置は
-    /// 同期で収束します。
+    /// ファイルを指定フォルダへ新規アセット登録
+    /// 同じ外部ファイルを複数フォルダへ入れた場合は参照ファイルごとに別 AssetRef（同一パスでも潰さない）
+    /// ミラーへも同 ID・所属で登録、サーバー側実配置は同期で収束
     pub fn req_register_asset_reference_in_folder(
         &self,
         path: String,

@@ -1,9 +1,7 @@
-//! C ABI の薄いラッパー（cdylib）。
-//!
-//! 処理は `esotereel_gui_lib`（純 Rust）に置き、ここはポインター変換と
-//! `extern "C"` 関数だけを持つ。`unsafe` はこのクレート内に閉じる。
-//! 生成ヘッダは従来どおり `build/include/esotereel_gui_helper.h`、
-//! namespace も `esotereel_gui_helper` のまま。
+//! C ABI 薄ラッパー（cdylib）。処理は `esotereel_gui_lib`（純 Rust）、
+//! ここはポインター変換＋`extern "C"` のみ、`unsafe` はこのクレート内
+//! 生成ヘッダは `build/include/esotereel_gui_helper.h`、namespace は
+//! `esotereel_gui_helper`
 
 use std::sync::Arc;
 
@@ -49,9 +47,8 @@ impl From<GuiCallbacks> for ClientCallbacks {
 
 /// # Safety
 ///
-/// If `len > 0` and `ptr` is non-null, `ptr` must point to a valid
-/// contiguous array of at least `len` initialized `T`s, and the memory
-/// must remain valid for the returned slice's lifetime.
+/// `len > 0` かつ `ptr` 非 null の場合、`ptr` は初期化済み `T` が `len` 個以上連続する有効配列を指し、
+/// 返却スライスの寿命中メモリが有効であること
 pub unsafe fn slice_from_ptr_or_empty<'a, T>(ptr: *const T, len: usize) -> &'a [T] {
     if len == 0 || ptr.is_null() {
         &[]

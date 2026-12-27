@@ -1,9 +1,6 @@
-//! プロジェクトフォルダの開閉・保存、オートセーブ復旧、セッション
-//! 状態に関する FFI です。
-//!
-//! 開く流れは2段階です: `req_inspect_project` でバージョン判定を受け、
-//! C++ 側が段階表示（警告・バックアップ選択）をしてから
-//! `req_open_project` を送ります。結果は `client_take_*` で取り出します。
+//! プロジェクトフォルダ開閉・保存、オートセーブ復旧、セッション状態の FFI
+//! 開く流れは2段階: `req_inspect_project` でバージョン判定、C++ 側段階表示（警告・バックアップ選択）後に
+//! `req_open_project`。結果は `client_take_*` で取得
 
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -289,11 +286,9 @@ pub unsafe extern "C" fn req_convert_asset_to_managed(
     }
 }
 
-/// ファイルパスをアセットとして登録し、採番された参照を返します。
-///
-/// ドロップ経路（`req_cmd_add_clip_with_source`）と同じく、参照は
-/// クライアントが採番してミラーへ登録し、サーバーへは参照登録だけを
-/// 送ります（クリップは作りません）。参照はバイト列のまま返します。
+/// ファイルパスをアセット登録、採番参照返却
+/// ドロップ経路（`req_cmd_add_clip_with_source`）同様、参照はクライアント採番＋ミラー登録、
+/// サーバーへは参照登録のみ（クリップ作成なし）。参照はバイト列のまま返却
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn req_register_asset_reference(
     ptr_state: *const ClientStateHandle,
@@ -459,12 +454,10 @@ pub extern "C" fn client_mark_clean_exit(ptr_state: *const ClientStateHandle) ->
     }
 }
 
-/// 同期済みアセット1件です。`id` は UUID を文字列化せずバイト列の
-/// まま渡します。`availability` は所在の種別で、0=External、
-/// 1=Managed、2=Missing（存在チェックで導出した欠落も含む）。
-/// `path` は種別に応じたパス（Missing では以前のパス）です。
-/// `size_mismatch` は実ファイルのサイズが fingerprint と食い違う
-/// 警告状態です。
+/// 同期済みアセット1件。`id` は UUID 文字列化なしバイト列、`availability` は 0=External、
+/// 1=Managed、2=Missing（導出欠落含む）
+/// `path` は種別に応じたパス（Missing は以前のパス）、`size_mismatch` は実ファイルサイズと
+/// fingerprint 不一致の警告状態
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct CAssetEntry {
@@ -607,10 +600,8 @@ pub unsafe extern "C" fn req_search_missing_assets(
     }
 }
 
-/// 再発見検索の1アセット分の結果です。`status` は 0=自動付け替え
-/// 済み（`path` が新しい所在、`also_found` は同じ内容の他の
-/// コピー）、1=候補あり（`candidates` からユーザーが選ぶ）、
-/// 2=見つからなかった、です。
+/// 再発見検索1アセット分の結果。`status`: 0=自動付け替え済み（`path` が新所在、`also_found` は
+/// 同内容の他コピー）、1=候補あり（`candidates` からユーザー選択）、2=見つからず
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct CAssetSearchOutcome {

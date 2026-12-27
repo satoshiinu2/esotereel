@@ -14,10 +14,8 @@ use crate::{error::TypedResult, state::ClientState};
 /// C ABI 側が変換に使う設定型の再エクスポートです。
 pub use esotereel_lib::plugin::settings::{Layer, ListedSetting, SettingScope};
 
-/// Int/Float kind が宣言する min/max。
-///
-/// kind が Int/Float でない場合や bound が未宣言の場合は `None` になる。
-/// C ABI 構造体への展開は `esotereel_gui_lib_c` 側で行う。
+/// Int/Float kind 宣言の min/max
+/// Int/Float 以外／bound 未宣言は `None`。C ABI 構造体への展開は `esotereel_gui_lib_c` 側
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct NumericRange {
     pub min_int: Option<i64>,

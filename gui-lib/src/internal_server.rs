@@ -1,8 +1,6 @@
-//! 内蔵サーバー（同一プロセス内の `esotereel_core`）の起動です。
-//!
-//! core への依存はこのモジュールだけが持ち、`internal-server` feature
-//! で切り分けます。feature を無効にすれば gui-lib 単体は core 無しで
-//! ビルドできます。
+//! 内蔵サーバー（同一プロセス内 `esotereel_core`）起動
+//! core 依存はこのモジュールのみ、`internal-server` feature で切替。無効時は gui-lib 単体で
+//! core なしビルド可能
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -15,11 +13,9 @@ use crate::state::ClientState;
 pub type OnServerReady = Arc<dyn Fn(bool, &str) + Send + Sync>;
 
 impl ClientState {
-    /// 内蔵サーバーをバックグラウンドスレッドで起動します。
-    ///
-    /// プラグインローダーはクライアントと共有します。runtime 作成に
-    /// 失敗した場合とスレッドが panic した場合は、待ち続けさせないよう
-    /// `on_server_ready(false, addr)` で GUI 側へも伝えます。
+    /// 内蔵サーバーをバックグラウンドスレッドで起動。プラグインローダーはクライアントと共有
+    /// runtime 作成失敗／スレッド panic 時は待ち続けさせないよう
+    /// `on_server_ready(false, addr)` で GUI へ通知
     pub fn start_internal_server(
         self: &Arc<Self>,
         addr: String,

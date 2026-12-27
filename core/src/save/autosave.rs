@@ -1,14 +1,8 @@
-//! オートセーブの定期実行、世代の一覧・復元リクエスト処理と、
-//! 滞留チャンクのアンロードパスです。
-//!
-//! 変更は `on_project_event` が `project_dirty` を立てることで伝わり、
-//! このループが設定の間隔ごとに世代を `data_dir/autosave/` へ書きます
-//! （保存済み・未保存の区別なく同じ扱い）。世代の実処理は lib の
-//! `autosave` API に委ねます。
-//!
-//! 同じ周期で、滞留チャンクのアンロード判定も回します。閾値は設定
-//! （`chunk.unload_after_secs` / `chunk.keep_frequently_used`）から
-//! `ChunkResidencyConfig` へ供給します。
+//! オートセーブ定期実行、世代一覧・復元、滞留チャンクのアンロード
+//! `on_project_event` が `project_dirty` を立て、設定間隔で `data_dir/autosave/` へ
+//! 世代書き込み（保存済み／未保存とも同扱い）。世代実処理は lib `autosave` API
+//! 同周期でアンロード判定。閾値は `chunk.unload_after_secs` /
+//! `chunk.keep_frequently_used` → `ChunkResidencyConfig`
 
 use std::{
     path::PathBuf,
@@ -175,10 +169,8 @@ pub fn handle_list_autosave_generations(state: &ServerState, client_id: ClientId
     }
 }
 
-/// オートセーブ世代から復元して開きます。
-///
-/// 復元先は仮フォルダで、通常の保存と同じ形に書き出してから開きます
-/// （保存済み・未保存の区別なく同じ扱いにするため）。
+/// オートセーブ世代から復元して開く
+/// 復元先は仮フォルダ、通常保存と同形に書き出してから開く（保存済み／未保存とも同扱いのため）
 pub fn handle_restore_autosave_generation(
     state: &Arc<ServerState>,
     client_id: ClientId,

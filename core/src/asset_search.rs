@@ -1,9 +1,6 @@
-//! 欠落アセットの再発見検索リクエスト処理です。
-//!
-//! 検索はサーバーのファイルシステムに対して行います（リモート
-//! クライアントからでも、フォルダ指定はサーバー側のパスです）。
-//! size と hash が完全一致したものだけ自動で付け替え、それ以外は
-//! 候補として要求元クライアントへ返し、ユーザーの確認を待ちます。
+//! 欠落アセット再発見検索
+//! 検索対象はサーバー FS（リモートからでもフォルダ指定はサーバー側パス）
+//! size＋hash 完全一致のみ自動付け替え、それ以外は候補を要求元クライアントへ返してユーザー確認待ち
 
 use std::{
     collections::HashSet,
@@ -223,10 +220,8 @@ fn apply_matches(
     Ok(outcomes)
 }
 
-/// 1 件のアセットを `chosen` に付け替えます。
-///
-/// プロジェクトの assets/ 配下や Managed の期待パスで見つかった
-/// ものは Managed、それ以外は External になります。
+/// 1件のアセットを `chosen` へ付け替え
+/// プロジェクト assets/ 配下／Managed 期待パスで発見なら Managed、それ以外は External
 fn relink_asset(
     project: &mut Project,
     project_folder: Option<&Path>,

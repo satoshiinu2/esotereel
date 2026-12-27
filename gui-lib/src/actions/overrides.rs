@@ -86,10 +86,8 @@ pub(super) fn rule_to_override_value(rule: &PlacementRule) -> FieldValue {
     FieldValue::Map(map)
 }
 
-/// 編集 UI のチェックリスト（配置名列）を完全置換の上書き値へ変換
-/// します。既存の実効ルールと同じ配置先が残っている場合は、その
-/// ルールをそのまま引き継ぎ、`when` 条件式やメニューの `group` を
-/// 静かに落としません。新しく付けた配置は条件なしで追加します。
+/// 編集 UI チェックリスト（配置名列）を完全置換の上書き値へ変換
+/// 既存実効ルールと同配置先が残ればルール引き継ぎ、`when`／メニュー `group` を静かに落とさない。新規配置は条件なし追加
 pub(super) fn placement_entries_override(
     existing: &[PlacementRule],
     entries: &[&str],
@@ -162,12 +160,9 @@ pub(super) fn parse_override_rules(items: &[FieldValue]) -> anyhow::Result<Vec<P
     items.iter().map(parse_override_rule).collect()
 }
 
-/// パッチ形式（`{ add, remove, set }`）を定義側 placements へ適用します。
-///
-/// 適用順序は remove → set → add です。`remove` は where が一致する
-/// ルールを全て外し、`set` は where が一致するルールを全て差し替え
-/// （無ければ追加）、`add` は同じ where が既にあれば何もしません
-/// （既存の `when` を残すため。条件を変えたいときは `set` を使います）。
+/// パッチ形式（`{ add, remove, set }`）を定義側 placements へ適用。順序は remove → set → add
+/// `remove`: where 一致を全除去。`set`: where 一致を全差し替え、無ければ追加
+/// `add`: 同じ where が既にあれば無操作（既存 `when` 保持のため、条件変更は `set`）
 pub(super) fn apply_placement_patch(
     base: &[PlacementRule],
     patch: &BTreeMap<String, FieldValue>,
@@ -222,10 +217,9 @@ pub(super) fn apply_placement_patch(
     Ok(rules)
 }
 
-/// 設定値をアクション上書きへ解決します。不正なフィールドはその
-/// フィールドだけ無視して定義側へ戻し、理由をエラー一覧へ返します。
-/// 存在しないアクション ID への上書きは無視します（設定からは
-/// 消しません）が、無言にはせずエラー一覧へ残して診断に出します。
+/// 設定値をアクション上書きへ解決
+/// 不正フィールドはそのフィールドのみ無視して定義側へ、理由はエラー一覧へ。存在しないアクション ID への
+/// 上書きは無視（設定からは消さない）がエラー一覧に残して診断へ
 pub(super) fn resolve_action_overrides(
     value: Option<FieldValue>,
     registry: &ActionRegistry,
@@ -533,12 +527,11 @@ impl ClientState {
         self.actions_reset_override(layer, action_id, "key")
     }
 
-    /// 指定層でアクション上書きの1フィールドを変更します。
-    /// `field` は key / placements / category / label / icon です。
-    /// placements の値はカンマ区切りの配置名列（`timeline_toolbar` /
-    /// `menu:file` 形式）で、完全置換として保存します。残っている
-    /// 配置の `when` 式とメニューの `group` は既存の実効ルールから
-    /// 引き継ぎます（手書き設定のパッチ形式は編集 UI では作りません）。
+    /// 指定層でアクション上書き1フィールド変更。`field` は key / placements /
+    /// category / label / icon
+    /// placements 値はカンマ区切り配置名列（`timeline_toolbar` / `menu:file`）、完全置換で保存。
+    /// 残る配置の `when` とメニュー `group` は既存実効ルールから引き継ぎ
+    /// 手書き設定のパッチ形式は編集 UI では作らない
     pub fn actions_set_override(
         &self,
         layer: Layer,

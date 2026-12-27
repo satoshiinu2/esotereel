@@ -1,16 +1,9 @@
-//! 統一された設定の FFI です。
-//!
-//! 組み込みキーとプラグインの設定キーを1つのレジストリ（`SettingsStore`）
-//! で扱い、`settings.toml` ファイルを層ごとに読み書きします。
-//! 層は 0=ユーザー、1=プロジェクトです。プロジェクト層のファイルは、
-//! サーバーが現在開いているプロジェクトフォルダ内の `settings.toml` です。
-//!
-//! 値はクリッププロパティと同じ `CFieldValue` で受け渡しします。
-//! `core:log.level`／`core:log.filters` は層ファイルではなく
-//! PreBootstrapSettings で永続化します（`core_backed`）。
-//!
-//! 実装は `esotereel_gui_lib::settings`（`ClientState` のメソッド）に
-//! あり、ここは C 構造体への詰め替えだけを行います。
+//! 設定 FFI。組み込みキー＋プラグインキーを `SettingsStore` で一元管理、層ごとに `settings.toml` 読み書き
+//! 層: 0=ユーザー、1=プロジェクト（開いているプロジェクトフォルダ内 `settings.toml`）。値は `CFieldValue`
+//! 例外: `core:log.level`／`core:log.filters` は層ファイルでなく
+//! `PreBootstrapSettings` 永続化（`core_backed`）
+//! 実装は `esotereel_gui_lib::settings`（`ClientState` メソッド）、ここは
+//! C 構造体への詰め替えのみ
 
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
