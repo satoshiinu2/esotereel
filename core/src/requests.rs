@@ -20,7 +20,7 @@ use esotereel_lib::{
         ids::{AssetRef, ClientId, TimelineId},
     },
     requests::{AddClipFromAsset, ArchivedAddClipFromAsset, ArchivedRequest},
-    responces::Response,
+    responses::Response,
     util::{
         result::{EsotereelError, EsotereelResult, FailedOperation, LockExt, MutexExt},
         rkyv_with::deserialize_validated,

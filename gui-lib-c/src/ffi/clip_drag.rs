@@ -1,7 +1,9 @@
 //! クリップのパネル間ドラッグ用 FFI です。処理は gui-lib の
 //! `clip_drag` にあり、ここはポインター変換だけを行います。
 
-use esotereel_gui_lib::{LayerId, TimelineId, TimelineTick, clip_drag::resolve_drop_mode};
+use esotereel_gui_lib::{
+    EsotereelError, LayerId, TimelineId, TimelineTick, clip_drag::resolve_drop_mode,
+};
 
 use crate::{
     ffi::{
@@ -32,7 +34,7 @@ pub unsafe extern "C" fn clip_drop_mode(
 pub unsafe extern "C" fn project_id_ffi(
     ptr_state: *const ClientStateHandle,
 ) -> FfiResult<FfiOwnedString> {
-    fn inner(ptr_state: *const ClientStateHandle) -> anyhow::Result<FfiOwnedString> {
+    fn inner(ptr_state: *const ClientStateHandle) -> Result<FfiOwnedString, EsotereelError> {
         let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
         Ok(FfiOwnedString::from_string(state.project_id()?))
     }
@@ -54,7 +56,7 @@ pub unsafe extern "C" fn clip_template_json_ffi(
         clip_ids_ptr: *const u64,
         clip_ids_len: usize,
         name: FfiStringView,
-    ) -> anyhow::Result<FfiOwnedString> {
+    ) -> Result<FfiOwnedString, EsotereelError> {
         let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
         let clip_ids = unsafe { slice_from_ptr_or_empty(clip_ids_ptr, clip_ids_len) };
         Ok(FfiOwnedString::from_string(state.clip_template_json(
@@ -63,7 +65,13 @@ pub unsafe extern "C" fn clip_template_json_ffi(
             name.as_str()?.to_string(),
         )?))
     }
-    FfiResult::from_result(inner(ptr_state, timeline_id, clip_ids_ptr, clip_ids_len, name))
+    FfiResult::from_result(inner(
+        ptr_state,
+        timeline_id,
+        clip_ids_ptr,
+        clip_ids_len,
+        name,
+    ))
 }
 
 /// 同一プロジェクト内のタイムライン間移動／複写を要求します。
@@ -87,7 +95,7 @@ pub unsafe extern "C" fn transfer_clips_ffi(
         layer_id: LayerId,
         position: TimelineTick,
         move_clips: bool,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
         let clip_ids = unsafe { slice_from_ptr_or_empty(clip_ids_ptr, clip_ids_len) };
         state.req_transfer_clips(
@@ -127,7 +135,7 @@ pub unsafe extern "C" fn expand_clip_template_data_ffi(
         timeline_id: TimelineId,
         layer_id: LayerId,
         position: TimelineTick,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
         state.req_expand_clip_template_data(
             template_json.as_str()?.to_string(),
@@ -137,7 +145,13 @@ pub unsafe extern "C" fn expand_clip_template_data_ffi(
         );
         Ok(())
     }
-    FfiResultVoid::from_result(inner(ptr_state, template_json, timeline_id, layer_id, position))
+    FfiResultVoid::from_result(inner(
+        ptr_state,
+        template_json,
+        timeline_id,
+        layer_id,
+        position,
+    ))
 }
 
 /// クリップ削除を要求します。
@@ -153,7 +167,7 @@ pub unsafe extern "C" fn remove_clips_ffi(
         timeline_id: TimelineId,
         clip_ids_ptr: *const u64,
         clip_ids_len: usize,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
         let clip_ids = unsafe { slice_from_ptr_or_empty(clip_ids_ptr, clip_ids_len) };
         state.req_remove_clips(timeline_id, clip_ids.to_vec());

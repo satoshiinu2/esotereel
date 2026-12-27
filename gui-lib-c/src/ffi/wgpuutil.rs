@@ -12,7 +12,7 @@ pub type WGpuUtilNewResult = FfiResult<*mut WGpuUtil>;
 
 #[unsafe(no_mangle)]
 pub extern "C" fn wgpuutil_new(width: u32, height: u32) -> WGpuUtilNewResult {
-    fn inner(width: u32, height: u32) -> anyhow::Result<*mut WGpuUtil> {
+    fn inner(width: u32, height: u32) -> Result<*mut WGpuUtil, EsotereelError> {
         Ok(Box::into_raw(Box::new(new_wgpu_util(width, height))))
     }
 
@@ -25,7 +25,7 @@ pub extern "C" fn wgpuutil_new(width: u32, height: u32) -> WGpuUtilNewResult {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wgpuutil_drop(ptr: *mut WGpuUtil) -> FfiResultVoid {
-    fn inner(ptr: *mut WGpuUtil) -> anyhow::Result<()> {
+    fn inner(ptr: *mut WGpuUtil) -> Result<(), EsotereelError> {
         if ptr.is_null() {
             return Err(EsotereelError::NullPointer("ptr".to_string()).into());
         }
@@ -52,7 +52,7 @@ pub extern "C" fn offscreen_target_new(
         ptr_wgpu: *mut WGpuUtil,
         width: u32,
         height: u32,
-    ) -> anyhow::Result<*mut OffscreenTarget> {
+    ) -> Result<*mut OffscreenTarget, EsotereelError> {
         if ptr_wgpu.is_null() {
             return Err(EsotereelError::NullPointer("ptr_wgpu".to_string()).into());
         }
@@ -71,7 +71,7 @@ pub extern "C" fn offscreen_target_new(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn offscreen_target_drop(ptr: *mut OffscreenTarget) -> FfiResultVoid {
-    fn inner(ptr: *mut OffscreenTarget) -> anyhow::Result<()> {
+    fn inner(ptr: *mut OffscreenTarget) -> Result<(), EsotereelError> {
         if ptr.is_null() {
             return Err(EsotereelError::NullPointer("ptr".to_string()).into());
         }

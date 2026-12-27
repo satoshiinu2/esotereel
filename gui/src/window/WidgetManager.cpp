@@ -2,34 +2,32 @@
 
 namespace esotereel::window {
 
-WidgetManager::WidgetManager(ads::CDockManager* dockManager)
-    : dockManager_(dockManager) {}
+WidgetManager::WidgetManager(ads::CDockManager *dockManager) : dockManager_(dockManager) {}
 
-ads::CDockWidget* WidgetManager::createDock(QWidget* widget, 
-                                           const QString& name,
-                                           ads::DockWidgetArea area,
-                                           ads::CDockWidget* reference,
-                                           bool visible) {
-    auto* dock = new ads::CDockWidget(dockManager_, name);
+ads::CDockWidget *WidgetManager::createDock(QWidget *widget, const QString &panelId,
+                                            const QString &label,
+                                            ads::DockWidgetArea area,
+                                            ads::CDockWidget *reference, bool visible,
+                                            bool closable) {
+    auto *dock = new ads::CDockWidget(dockManager_, label);
+    // レイアウト保存・復元は表示名ではなく安定 ID 基準にします。
+    dock->setObjectName(panelId);
+    dock->setFeature(ads::CDockWidget::DockWidgetClosable, closable);
     dock->setWidget(widget);
-    
+
     if (reference) {
         dockManager_->addDockWidget(area, dock, reference->dockAreaWidget());
     } else {
         dockManager_->addDockWidget(area, dock);
     }
-    
+
     dock->toggleView(visible);
-    docks_[name] = dock;
+    docks_[panelId] = dock;
     return dock;
 }
 
-void WidgetManager::addToMenu(QMenu* menu, ads::CDockWidget* dock) {
-    menu->addAction(dock->toggleViewAction());
-}
-
-ads::CDockWidget* WidgetManager::getDock(const QString& name) const {
-    return docks_.value(name, nullptr);
+ads::CDockWidget *WidgetManager::getDock(const QString &panelId) const {
+    return docks_.value(panelId, nullptr);
 }
 
 } // namespace esotereel::window

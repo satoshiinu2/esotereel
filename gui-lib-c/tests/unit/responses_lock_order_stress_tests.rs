@@ -17,7 +17,7 @@ use crate::ffi::{
 };
 use esotereel_gui_lib::{
     Directories, LayerId, LayerMeta, Project, Resolution, Response, TimelineId,
-    responces::on_responce_recveve,
+    responses::on_responce_recveve,
     state::{ClientCallbacks, ClientState},
 };
 use rkyv::ser::{Serializer, serializers::AllocSerializer};
@@ -37,6 +37,7 @@ fn make_state() -> Arc<ClientState> {
         on_connected: Arc::new(|| {}),
         on_assets_changed: Arc::new(|| {}),
         on_actions_changed: Arc::new(|| {}),
+        on_panels_changed: Arc::new(|| {}),
     };
     // ClientState::new はセッションマーカーを data_dir へ書くため、実データ
     // ディレクトリではなくプロセス専用の一時ワークディレクトリを使う。

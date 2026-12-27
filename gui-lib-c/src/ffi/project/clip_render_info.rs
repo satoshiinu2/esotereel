@@ -63,9 +63,9 @@ pub unsafe extern "C" fn render_rows_build(
         open_folder_ids_ptr: *const u64,
         open_folder_ids_len: usize,
         out: *mut *mut RenderRowsResult,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         if project.is_null() || timeline.is_null() || out.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("render_rows_build".to_string()));
+            return Err(EsotereelError::NullPointer("render_rows_build".to_string()));
         }
         let project = unsafe { &*project };
         let timeline = unsafe { &*timeline };
@@ -82,12 +82,7 @@ pub unsafe extern "C" fn render_rows_build(
                 .collect()
         };
 
-        let layer_rows = build_render_rows(
-            project.as_ref(),
-            timeline,
-            &open_ids,
-            &open_folder_ids,
-        );
+        let layer_rows = build_render_rows(project.as_ref(), timeline, &open_ids, &open_folder_ids);
 
         // フラット化: rows + clips の2本の配列に変換
         let mut rows = Vec::with_capacity(layer_rows.len());
@@ -155,9 +150,11 @@ pub unsafe extern "C" fn render_rows_get_rows(
         ptr: *const RenderRowsResult,
         out_ptr: *mut *const FfiLayerRow,
         out_len: *mut usize,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         if ptr.is_null() || out_ptr.is_null() || out_len.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("render_rows_get_rows".to_string()));
+            return Err(EsotereelError::NullPointer(
+                "render_rows_get_rows".to_string(),
+            ));
         }
         let result = unsafe { &*ptr };
         unsafe {
@@ -181,9 +178,11 @@ pub unsafe extern "C" fn render_rows_get_clips(
         ptr: *const RenderRowsResult,
         out_ptr: *mut *const ClipRenderInfo,
         out_len: *mut usize,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         if ptr.is_null() || out_ptr.is_null() || out_len.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("render_rows_get_clips".to_string()));
+            return Err(EsotereelError::NullPointer(
+                "render_rows_get_clips".to_string(),
+            ));
         }
         let result = unsafe { &*ptr };
         unsafe {

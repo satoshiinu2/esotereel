@@ -114,6 +114,7 @@ bool handleAssetDrop(TimelineCanvasWidget *canvas, const QDropEvent *event) {
             if (entry.id == assetId &&
                 entry.treePath.endsWith(QStringLiteral(".esotemplate"), Qt::CaseInsensitive)) {
                 ActionInvocation invocation;
+                invocation.trigger = QStringLiteral("drop");
                 invocation.timelineId = canvas->timelineId;
                 invocation.tick = target->first;
                 invocation.layerId = target->second;

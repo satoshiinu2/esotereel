@@ -25,8 +25,20 @@ ActionInfo convertAction(FfiActionInfo ffi) {
     info.actionType = takeString(ffi.action_type);
     const QString placements = takeString(ffi.placements);
     info.placements = placements.isEmpty() ? QStringList() : placements.split(",");
+    info.category = takeString(ffi.category);
     info.defaultKey = takeString(ffi.default_key);
     info.key = takeString(ffi.key);
+    info.defaultLabel = takeString(ffi.default_label);
+    info.defaultCategory = takeString(ffi.default_category);
+    info.defaultIcon = takeString(ffi.default_icon);
+    const QString overridden = takeString(ffi.overridden_fields);
+    info.overriddenFields = overridden.isEmpty() ? QStringList() : overridden.split(",");
+    const QString entries = takeString(ffi.placement_entries);
+    info.placementEntries = entries.isEmpty() ? QStringList() : entries.split(",");
+    const QString defaultEntries = takeString(ffi.default_placement_entries);
+    info.defaultPlacementEntries =
+        defaultEntries.isEmpty() ? QStringList() : defaultEntries.split(",");
+    info.menuGroup = takeString(ffi.menu_group);
     return info;
 }
 
@@ -58,6 +70,63 @@ HostEffect convertEffect(FfiHostEffect ffi) {
     case esotereel_gui_helper::FfiHostEffectKind::AssetPanelNav:
         effect.kind = HostEffect::Kind::AssetPanelNav;
         break;
+    case esotereel_gui_helper::FfiHostEffectKind::HostCommand:
+        effect.kind = HostEffect::Kind::HostCommand;
+        break;
+    case esotereel_gui_helper::FfiHostEffectKind::Panel:
+        effect.kind = HostEffect::Kind::Panel;
+        break;
+    }
+    switch (ffi.operation) {
+    case esotereel_gui_helper::FfiPanelOperation::Open:
+        effect.operation = HostEffect::PanelOperation::Open;
+        break;
+    case esotereel_gui_helper::FfiPanelOperation::Close:
+        effect.operation = HostEffect::PanelOperation::Close;
+        break;
+    case esotereel_gui_helper::FfiPanelOperation::Toggle:
+        effect.operation = HostEffect::PanelOperation::Toggle;
+        break;
+    }
+    switch (ffi.command) {
+    case esotereel_gui_helper::FfiHostCommand::OpenProject:
+        effect.command = HostEffect::HostCommand::OpenProject;
+        break;
+    case esotereel_gui_helper::FfiHostCommand::SaveProject:
+        effect.command = HostEffect::HostCommand::SaveProject;
+        break;
+    case esotereel_gui_helper::FfiHostCommand::SaveProjectAs:
+        effect.command = HostEffect::HostCommand::SaveProjectAs;
+        break;
+    case esotereel_gui_helper::FfiHostCommand::AutosaveRecovery:
+        effect.command = HostEffect::HostCommand::AutosaveRecovery;
+        break;
+    case esotereel_gui_helper::FfiHostCommand::OpenSettings:
+        effect.command = HostEffect::HostCommand::OpenSettings;
+        break;
+    case esotereel_gui_helper::FfiHostCommand::ResetWindowLayout:
+        effect.command = HostEffect::HostCommand::ResetWindowLayout;
+        break;
+    case esotereel_gui_helper::FfiHostCommand::NewWindow:
+        effect.command = HostEffect::HostCommand::NewWindow;
+        break;
+    case esotereel_gui_helper::FfiHostCommand::About:
+        effect.command = HostEffect::HostCommand::About;
+        break;
+    }
+    switch (ffi.nav_kind) {
+    case esotereel_gui_helper::FfiAssetNavKind::Back:
+        effect.navKind = HostEffect::AssetNavKind::Back;
+        break;
+    case esotereel_gui_helper::FfiAssetNavKind::Forward:
+        effect.navKind = HostEffect::AssetNavKind::Forward;
+        break;
+    case esotereel_gui_helper::FfiAssetNavKind::Up:
+        effect.navKind = HostEffect::AssetNavKind::Up;
+        break;
+    case esotereel_gui_helper::FfiAssetNavKind::ToggleView:
+        effect.navKind = HostEffect::AssetNavKind::ToggleView;
+        break;
     }
     effect.value = ffi.value;
     effect.id = takeString(ffi.id);
@@ -79,6 +148,7 @@ auto convertArray(FfiArrayT &array, Convert convert) -> QVector<decltype(convert
 }
 
 struct InvocationArgs {
+    QByteArray triggerUtf8;
     QByteArray nameUtf8;
     QByteArray assetFolderUtf8;
     QByteArray pathUtf8;
@@ -88,6 +158,7 @@ struct InvocationArgs {
 
 InvocationArgs packInvocation(const ActionInvocation &invocation) {
     InvocationArgs args;
+    args.triggerUtf8 = invocation.trigger.toUtf8();
     args.nameUtf8 = invocation.name.value_or(QString()).toUtf8();
     args.assetFolderUtf8 = invocation.assetFolder.value_or(QString()).toUtf8();
     args.pathUtf8 = invocation.path.value_or(QString()).toUtf8();
@@ -172,7 +243,8 @@ Result<QVector<HostEffect>> Actions::execute(ClientState *state, const QString &
         invocation.assetFolder.has_value(), StringView::fromQUtf8String(args.pathUtf8),
         invocation.path.has_value(), StringView::fromQUtf8String(args.destFolderUtf8),
         invocation.destFolder.has_value(), invocation.includeAssets.value_or(false),
-        invocation.includeAssets.has_value());
+        invocation.includeAssets.has_value(),
+        StringView::fromQUtf8String(args.triggerUtf8));
     if (!result.is_ok) {
         return Result<QVector<HostEffect>>::err(OwnedString::intoStdString(result.value.err));
     }
@@ -198,7 +270,8 @@ Actions::executeKey(ClientState *state, const QString &key, const ActionInvocati
         invocation.assetFolder.has_value(), StringView::fromQUtf8String(args.pathUtf8),
         invocation.path.has_value(), StringView::fromQUtf8String(args.destFolderUtf8),
         invocation.destFolder.has_value(), invocation.includeAssets.value_or(false),
-        invocation.includeAssets.has_value());
+        invocation.includeAssets.has_value(),
+        StringView::fromQUtf8String(args.triggerUtf8));
     if (!result.is_ok) {
         return Result<std::optional<QVector<HostEffect>>>::err(
             OwnedString::intoStdString(result.value.err));
@@ -273,6 +346,113 @@ Result<void> Actions::resetKeybinding(ClientState *state, uint8_t layer, const Q
         return Result<void>::err(OwnedString::intoStdString(result.err));
     }
     return Result<void>::ok();
+}
+
+Result<QVector<MenuInfo>> Actions::menus(ClientState *state) {
+    if (!state) {
+        return Result<QVector<MenuInfo>>::err("State is null");
+    }
+    auto result = esotereel_gui_helper::actions_menus(*state);
+    if (!result.is_ok) {
+        return Result<QVector<MenuInfo>>::err(OwnedString::intoStdString(result.value.err));
+    }
+    auto &array = result.value.ok;
+    return Result<QVector<MenuInfo>>::ok(convertArray(array, [](auto ffi) {
+        MenuInfo info;
+        info.id = takeString(ffi.id);
+        info.label = takeString(ffi.label);
+        info.parent = takeString(ffi.parent);
+        return info;
+    }));
+}
+
+Result<QVector<ActionInfo>> Actions::listMenu(ClientState *state, const QString &menuId,
+                                              const QStringList &tags) {
+    if (!state) {
+        return Result<QVector<ActionInfo>>::err("State is null");
+    }
+    QByteArray menuUtf8 = menuId.toUtf8();
+    QVector<QByteArray> tagUtf8;
+    QVector<RawStringView> tagViews;
+    for (const QString &tag : tags) {
+        tagUtf8.append(tag.toUtf8());
+    }
+    for (const QByteArray &utf8 : tagUtf8) {
+        tagViews.append(StringView::fromQUtf8String(utf8));
+    }
+    auto result = esotereel_gui_helper::actions_list_menu(
+        *state, StringView::fromQUtf8String(menuUtf8), tagViews.data(),
+        static_cast<size_t>(tagViews.size()));
+    if (!result.is_ok) {
+        return Result<QVector<ActionInfo>>::err(OwnedString::intoStdString(result.value.err));
+    }
+    auto &array = result.value.ok;
+    return Result<QVector<ActionInfo>>::ok(convertArray(array, convertAction));
+}
+
+Result<void> Actions::setOverride(ClientState *state, uint8_t layer, const QString &actionId,
+                                  const QString &field, const QString &value) {
+    if (!state) {
+        return Result<void>::err("State is null");
+    }
+    QByteArray idUtf8 = actionId.toUtf8();
+    QByteArray fieldUtf8 = field.toUtf8();
+    QByteArray valueUtf8 = value.toUtf8();
+    auto result = esotereel_gui_helper::actions_set_override(
+        *state, layer, StringView::fromQUtf8String(idUtf8),
+        StringView::fromQUtf8String(fieldUtf8), StringView::fromQUtf8String(valueUtf8));
+    if (!result.is_ok) {
+        return Result<void>::err(OwnedString::intoStdString(result.err));
+    }
+    return Result<void>::ok();
+}
+
+Result<void> Actions::resetOverride(ClientState *state, uint8_t layer, const QString &actionId,
+                                    const QString &field) {
+    if (!state) {
+        return Result<void>::err("State is null");
+    }
+    QByteArray idUtf8 = actionId.toUtf8();
+    QByteArray fieldUtf8 = field.toUtf8();
+    auto result = esotereel_gui_helper::actions_reset_override(
+        *state, layer, StringView::fromQUtf8String(idUtf8),
+        StringView::fromQUtf8String(fieldUtf8));
+    if (!result.is_ok) {
+        return Result<void>::err(OwnedString::intoStdString(result.err));
+    }
+    return Result<void>::ok();
+}
+
+Result<QVector<ActionDiagnostic>> Actions::diagnostics(ClientState *state,
+                                                       const QStringList &tags) {
+    if (!state) {
+        return Result<QVector<ActionDiagnostic>>::err("State is null");
+    }
+    QVector<QByteArray> tagUtf8;
+    QVector<RawStringView> tagViews;
+    for (const QString &tag : tags) {
+        tagUtf8.append(tag.toUtf8());
+    }
+    for (const QByteArray &utf8 : tagUtf8) {
+        tagViews.append(StringView::fromQUtf8String(utf8));
+    }
+    auto result = esotereel_gui_helper::actions_diagnostics(
+        *state, tagViews.data(), static_cast<size_t>(tagViews.size()));
+    if (!result.is_ok) {
+        return Result<QVector<ActionDiagnostic>>::err(
+            OwnedString::intoStdString(result.value.err));
+    }
+    auto &array = result.value.ok;
+    return Result<QVector<ActionDiagnostic>>::ok(convertArray(array, [](auto ffi) {
+        ActionDiagnostic info;
+        info.id = takeString(ffi.id);
+        info.label = takeString(ffi.label);
+        const QString visible = takeString(ffi.visible_in);
+        info.visibleIn = visible.isEmpty() ? QStringList() : visible.split(",");
+        const QString reasons = takeString(ffi.reasons);
+        info.reasons = reasons.isEmpty() ? QStringList() : reasons.split("\n");
+        return info;
+    }));
 }
 
 } // namespace esotereel

@@ -1,10 +1,12 @@
 #pragma once
 #include "ffi/Requests.h"
+#include "ffi/Actions.h"
 #include "ffi/project/CommandQueue.h"
 #include <DockManager.h>
 #include <QAction>
 #include <QMainWindow>
 #include <QMap>
+#include <QMenu>
 #include <QTimer>
 #include <functional>
 #include <cstddef>
@@ -45,6 +47,10 @@ struct WindowGState {
     CameraInfo *camera{};
     // open_panel アクションの表示先（MainWindow が設定します）。
     std::function<void(const QString &)> openPanel;
+    // ctx.host_command の適用先（MainWindow が設定します）。
+    std::function<void(HostEffect::HostCommand)> hostCommand;
+    // 型付きパネル操作要求の適用先（MainWindow が設定します）。
+    std::function<void(const QString &, HostEffect::PanelOperation)> panelRequest;
 };
 
 class MainWindow : public QMainWindow {
@@ -87,11 +93,22 @@ class MainWindow : public QMainWindow {
     void setupDockManager();
     void setupWidgets(WidgetManager &widgetManager);
     void setupConnections();
-    void setupMenus(WidgetManager &widgetManager);
+    void setupMenus();
+    void rebuildMenus();
+    void populateMenu(const QString &menuId, QMenu *menu);
+    void runHostCommand(HostEffect::HostCommand command);
+    void applyPanelRequest(const QString &panelId, HostEffect::PanelOperation operation);
+  public:
+    // パネルレジストリ変更通知（メインスレッドへキューしてメニューを作り直す）。
+    void reloadPanels();
+
+  private:
     void setupActions();
     void openPanel(const QString &panelId);
 
     ads::CDockManager *dockManager;
+    QMap<QString, ads::CDockWidget *> docks;
+    QByteArray initialLayoutState;
     QTimer *asyncErrorTimer;
     GpuPreviewWidget *previewWidget = nullptr;
     TimelineWidget *timelineWidget;

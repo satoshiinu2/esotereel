@@ -57,6 +57,7 @@ void ActionToolbarWidget::loadActions(WindowGState &windowState, const QString &
         QObject::connect(btn, &QToolButton::clicked, this,
                          [&windowState, &canvasTarget, actionId]() {
                              ActionInvocation invocation;
+                             invocation.trigger = QStringLiteral("toolbar");
                              invocation.timelineId = canvasTarget.timelineId;
                              invocation.tick = canvasTarget.playhead;
                              invocation.clipIds.assign(canvasTarget.selectedClipIds.begin(),

@@ -1,18 +1,18 @@
 [[actions]]
 id = "zoom_in"
 label = "Zoom In"
-placements = []
+placements = [{ where = "menu", menu = "view", group = "zoom" }]
 default_key = "Ctrl+="
 
 [[actions]]
 id = "zoom_out"
 label = "Zoom Out"
-placements = []
+placements = [{ where = "menu", menu = "view", group = "zoom" }]
 default_key = "Ctrl+-"
 
 [[actions]]
 id = "toggle_playback"
 label = "Play/Pause"
 icon = ":/icons/lucide/play.svg"
-placements = ["timeline_toolbar"]
+placements = ["timeline_toolbar", { where = "menu", menu = "view", group = "playback" }]
 default_key = "Space"

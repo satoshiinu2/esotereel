@@ -1042,7 +1042,7 @@ fn stale_command_on_unloaded_clip_returns_current_placement() {
         command::{ClipMoveCtx, ClipResizeCtx, CommandRequest},
         save::{load_project, save_project},
     };
-    use esotereel_lib::responces::Response;
+    use esotereel_lib::responses::Response;
 
     use crate::requests::build_command_rejected_responses;
 

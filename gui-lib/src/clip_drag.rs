@@ -16,7 +16,7 @@ use esotereel_lib::{
     util::result::{EsotereelError, LockExt},
 };
 
-use crate::state::ClientState;
+use crate::{error::TypedResult, state::ClientState};
 
 /// ドロップ時の操作種別です。Windows Explorer 方式で決まります。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,12 +31,7 @@ pub enum ClipDropMode {
 /// 既定は同一プロジェクト内が移動、別プロジェクトへはコピーです
 /// （境界で反転します）。Ctrl はコピー強制、Shift は移動強制、
 /// Alt はリンクです。複数同時押しは Alt > Ctrl > Shift の順で優先します。
-pub fn resolve_drop_mode(
-    same_project: bool,
-    ctrl: bool,
-    shift: bool,
-    alt: bool,
-) -> ClipDropMode {
+pub fn resolve_drop_mode(same_project: bool, ctrl: bool, shift: bool, alt: bool) -> ClipDropMode {
     if alt {
         ClipDropMode::Link
     } else if ctrl {
@@ -52,8 +47,8 @@ pub fn resolve_drop_mode(
 
 impl ClientState {
     /// 現在のプロジェクト ID（UUID 文字列）。プロジェクトが無ければ空です。
-    pub fn project_id(&self) -> anyhow::Result<String> {
-        let guard = self.common.project.read_or_err()?;
+    pub fn project_id(&self) -> Result<String, EsotereelError> {
+        let guard = self.common.project.read_or_err().typed()?;
         Ok(guard
             .as_ref()
             .map(|project| project.id().to_string())
@@ -67,10 +62,14 @@ impl ClientState {
         timeline_id: TimelineId,
         clip_ids: &[u64],
         name: String,
-    ) -> anyhow::Result<String> {
-        let mut guard = self.common.project.write_or_err()?;
+    ) -> Result<String, EsotereelError> {
+        let mut guard = self.common.project.write_or_err().typed()?;
         let project = guard.as_mut().ok_or(EsotereelError::ProjectNotFound)?;
-        project.clip_template(timeline_id, clip_ids, name)?.to_json()
+        project
+            .clip_template(timeline_id, clip_ids, name)
+            .typed()?
+            .to_json()
+            .typed()
     }
 
     /// 同一プロジェクト内のタイムライン間移動／複写を要求します。
@@ -113,10 +112,7 @@ impl ClientState {
     /// 受け側コピー成功後に送り側が消すために使います）。
     pub fn req_remove_clips(&self, timeline_id: TimelineId, clip_ids: Vec<u64>) {
         let mut commands = std::collections::VecDeque::new();
-        commands.push_back((
-            timeline_id,
-            CommandRequest::RemoveClips { clip_ids },
-        ));
+        commands.push_back((timeline_id, CommandRequest::RemoveClips { clip_ids }));
         self.network.send(&Request::Command { commands });
     }
 }
@@ -127,11 +123,29 @@ mod tests {
 
     #[test]
     fn drop_mode_defaults_flip_at_project_boundary() {
-        assert_eq!(resolve_drop_mode(true, false, false, false), ClipDropMode::Move);
-        assert_eq!(resolve_drop_mode(false, false, false, false), ClipDropMode::Copy);
-        assert_eq!(resolve_drop_mode(true, true, false, false), ClipDropMode::Copy);
-        assert_eq!(resolve_drop_mode(false, false, true, false), ClipDropMode::Move);
-        assert_eq!(resolve_drop_mode(true, false, false, true), ClipDropMode::Link);
-        assert_eq!(resolve_drop_mode(false, true, true, true), ClipDropMode::Link);
+        assert_eq!(
+            resolve_drop_mode(true, false, false, false),
+            ClipDropMode::Move
+        );
+        assert_eq!(
+            resolve_drop_mode(false, false, false, false),
+            ClipDropMode::Copy
+        );
+        assert_eq!(
+            resolve_drop_mode(true, true, false, false),
+            ClipDropMode::Copy
+        );
+        assert_eq!(
+            resolve_drop_mode(false, false, true, false),
+            ClipDropMode::Move
+        );
+        assert_eq!(
+            resolve_drop_mode(true, false, false, true),
+            ClipDropMode::Link
+        );
+        assert_eq!(
+            resolve_drop_mode(false, true, true, true),
+            ClipDropMode::Link
+        );
     }
 }

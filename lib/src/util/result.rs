@@ -21,8 +21,11 @@ use crate::{
 //
 // 各エラーは「何をしようとして失敗したか」を文脈付きで表現し、GUI やネットワーク
 // 層へエラーとして伝播させます。本番コードでは `panic!`/`expect()`/`unwrap()` を避け、
-// ここで定義された `EsotereelError` を返すか `anyhow::Result` で伝播することを原則とします
-// （AGENTS.md 第9条：パニックの使用制限）。
+// 層を越える戻り値（lib → gui-lib、gui-lib → FFI、サーバー →
+// クライアント）は `EsotereelError` で詳細を型のまま運び、層の中で
+// 完結して表示・ログで終わるものは `anyhow::Result` の柔軟さを使います。
+// anyhow → `EsotereelError` の変換は境界でだけ行い、逆向きはしません
+// （CONTRIBUTING.md「Error handling」、AGENTS.md 第9条）。
 
 /// 失敗した操作の種別です。`OperationFailed` の文脈として型のまま運び、
 /// 表示文字列は最後の表示段（`Display`）で生成します。
@@ -226,6 +229,18 @@ pub enum EsotereelError {
     InternalInvariant(String),
     /// クライアントの認識が古い（ステール）要求。再同期で取り返せる。
     StaleRequest(String),
+    /// アクション上書き（`core:actions.overrides`）の不正。帰属判定を
+    /// 表示文字列の照合に頼らないよう、対象アクションとフィールドを
+    /// 型のまま保持する。`action_id` は ID 自体が不正な場合のみ `None`
+    /// で、その場合も書かれた文字列を `action_id_text` に残す。
+    ActionOverrideInvalid {
+        action_id: Option<NamespacedID>,
+        action_id_text: String,
+        field: Option<String>,
+        #[omit_bounds]
+        #[archive_attr(omit_bounds)]
+        reason: Box<EsotereelError>,
+    },
 }
 
 /// エラーをユーザーへどう扱わせるかの分類です（5段階）。
@@ -320,6 +335,7 @@ impl EsotereelError {
             | EsotereelError::ActionNotFound(_)
             | EsotereelError::SettingScopeViolation(_)
             | EsotereelError::PluginDefinitionInvalid(_)
+            | EsotereelError::ActionOverrideInvalid { .. }
             | EsotereelError::Unclassified(_) => ErrorHandling::StatusBar,
         }
     }
@@ -370,6 +386,7 @@ impl EsotereelError {
             EsotereelError::SerializationFailed(_) => 40,
             EsotereelError::InternalInvariant(_) => 41,
             EsotereelError::StaleRequest(_) => 42,
+            EsotereelError::ActionOverrideInvalid { .. } => 43,
         }
     }
 
@@ -502,12 +519,27 @@ impl fmt::Display for EsotereelError {
                 write!(f, "internal invariant violated: {message}")
             }
             EsotereelError::StaleRequest(message) => write!(f, "{message}"),
+            EsotereelError::ActionOverrideInvalid {
+                action_id_text,
+                field,
+                reason,
+                ..
+            } => match field {
+                Some(field) => write!(
+                    f,
+                    "action override `{field}` for `{action_id_text}` ignored: {reason}"
+                ),
+                None => write!(
+                    f,
+                    "action override for `{action_id_text}` ignored: {reason}"
+                ),
+            },
         }
     }
 }
 
 /// Esotereel の結果型の省略形です。現状は `anyhow::Result` の別名で、
-/// `EsotereelError` への型付けは未実施です。
+/// 層境界の戻り値では使わず `Result<T, EsotereelError>` と書きます。
 pub type EsotereelResult<T> = Result<T>;
 
 /// スパン／スレッド境界で回収されたパニックペイロードを文字列に変換します。

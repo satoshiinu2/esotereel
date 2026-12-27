@@ -22,8 +22,29 @@ struct ActionInfo {
     QString icon;
     QString actionType;
     QStringList placements;
+    QString category;
     QString defaultKey;
     QString key;
+    QString defaultLabel;
+    QString defaultCategory;
+    QString defaultIcon;
+    QStringList overriddenFields;
+    QStringList placementEntries;
+    QStringList defaultPlacementEntries;
+    QString menuGroup;
+};
+
+struct MenuInfo {
+    QString id;
+    QString label;
+    QString parent;
+};
+
+struct ActionDiagnostic {
+    QString id;
+    QString label;
+    QStringList visibleIn;
+    QStringList reasons;
 };
 
 struct PanelInfo {
@@ -35,8 +56,34 @@ struct PanelInfo {
 };
 
 struct HostEffect {
-    enum class Kind { ZoomBy, TogglePlayback, OpenPanel, AddClipFromFile, AssetPanelNav };
+    enum class Kind {
+        ZoomBy,
+        TogglePlayback,
+        OpenPanel,
+        AddClipFromFile,
+        AssetPanelNav,
+        HostCommand,
+        Panel
+    };
+    enum class PanelOperation { Open, Close, Toggle };
+    // HostCommand 効果のコマンド種別。
+    enum class HostCommand {
+        OpenProject,
+        SaveProject,
+        SaveProjectAs,
+        AutosaveRecovery,
+        OpenSettings,
+        ResetWindowLayout,
+        NewWindow,
+        About
+    };
+    // AssetPanelNav 効果の移動種別。
+    enum class AssetNavKind { Back, Forward, Up, ToggleView };
     Kind kind;
+    // Panel 効果の操作種別（id がパネル ID）。
+    PanelOperation operation = PanelOperation::Toggle;
+    HostCommand command = HostCommand::OpenProject;
+    AssetNavKind navKind = AssetNavKind::Back;
     double value = 0.0;
     QString id;
     // AddClipFromFile の追加先（それ以外では未使用）。
@@ -62,6 +109,8 @@ struct ActionInvocation {
     std::optional<QString> destFolder;
     // テンプレート保存で素材を含めるかどうか。
     std::optional<bool> includeAssets;
+    // 呼び出し経路（"toolbar" / "context_menu" / "keybinding" / "drop"）。
+    QString trigger;
 };
 
 class Actions {
@@ -87,6 +136,19 @@ class Actions {
                                       const QString &key);
     static Result<void> resetKeybinding(ClientState *state, uint8_t layer,
                                         const QString &actionId);
+    static Result<QVector<MenuInfo>> menus(ClientState *state);
+    static Result<QVector<ActionInfo>> listMenu(ClientState *state, const QString &menuId,
+                                                const QStringList &tags = {});
+    // field: key / placements / category / label / icon。
+    // placements の値はカンマ区切り配置名（menu:file 形式含む）で完全置換。
+    // 残っている配置の when / group は既存ルールから引き継がれる。
+    static Result<void> setOverride(ClientState *state, uint8_t layer, const QString &actionId,
+                                    const QString &field, const QString &value);
+    // field が空なら全フィールドを既定に戻す。
+    static Result<void> resetOverride(ClientState *state, uint8_t layer, const QString &actionId,
+                                      const QString &field);
+    static Result<QVector<ActionDiagnostic>> diagnostics(ClientState *state,
+                                                         const QStringList &tags);
 };
 
 } // namespace esotereel

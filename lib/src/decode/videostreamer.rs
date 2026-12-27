@@ -15,7 +15,7 @@ use std::sync::Arc;
 use crate::decode::growing::{GrowingFile, UploadProgress};
 use crate::project::MediaSec;
 use crate::project::ids::ResourceId;
-use crate::responces::Response;
+use crate::responses::Response;
 use crate::util::result::{EsotereelError, EsotereelResult};
 use anyhow::Context;
 

@@ -128,6 +128,13 @@ call the interface change out in the description.
 - Never let a panic cross the FFI boundary. Production Rust code avoids
   `panic!`, `unwrap()`, and `expect()` outside genuinely unrecoverable
   states; propagate errors with `Result` instead.
+- Error types split by layer boundary. `EsotereelError` exists to avoid
+  anyhow's ambiguity: returns that cross a layer boundary (lib → gui-lib,
+  gui-lib → FFI, server → client) use `Result<T, EsotereelError>` so the
+  detail travels as a type, not a string. `anyhow` stays for flexibility
+  inside a layer, where the failure ends in display or logging. Convert
+  anyhow → `EsotereelError` at the boundary only
+  (`EsotereelError::from_anyhow`); never convert back.
 
 ## Code style
 

@@ -2,7 +2,7 @@ use std::sync::{Arc, RwLock};
 
 use esotereel_lib::network::{NetworkHandler, MAX_FRAME_SIZE};
 use esotereel_lib::requests::Request;
-use esotereel_lib::responces::Response;
+use esotereel_lib::responses::Response;
 use esotereel_lib::util::result::{EsotereelError, LockExt};
 use rkyv::ser::serializers::AllocSerializer;
 use rkyv::ser::Serializer;
@@ -11,7 +11,7 @@ use tokio::io::{split, AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 
-use crate::responces::on_responce_recveve;
+use crate::responses::on_responce_recveve;
 use crate::state::ClientState;
 
 type ClientSender = mpsc::UnboundedSender<AlignedVec>;

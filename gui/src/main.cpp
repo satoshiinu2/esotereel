@@ -58,6 +58,11 @@ int main(int argc, char **argv) {
             mainWindow->reloadActionToolbars();
         }
     };
+    callbacks.on_panels_changed = +[]() {
+        if (mainWindow) {
+            mainWindow->reloadPanels();
+        }
+    };
 
     // 初期化（ClientState 構築・bootstrap・MainWindow 構築）も含めて例外を拾う。
     // ここで投げられると terminate して理由が残らないため、exec だけを囲わない。

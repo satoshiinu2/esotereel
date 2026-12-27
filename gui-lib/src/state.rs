@@ -29,7 +29,7 @@ use esotereel_lib::{
     util::result::{ErrorHandling, EsotereelError, LockExt, MutexExt, format_panic_payload},
 };
 
-use crate::network::ClientNetworkHandler;
+use crate::{error::TypedResult, network::ClientNetworkHandler};
 
 /// GUI 側への通知コールバック（純 Rust）。
 ///
@@ -43,6 +43,10 @@ pub struct ClientCallbacks {
     /// bootstrap スレッドから呼ばれるため、GUI 側でメインスレッドへ
     /// キューしてツールバー等を作り直す。
     pub on_actions_changed: Arc<dyn Fn() + Send + Sync>,
+    /// パネルレジストリが差し替わった通知（`on_actions_changed` と
+    /// 同じ形）。GUI 側でメインスレッドへキューして Window メニュー
+    /// 等を作り直す。
+    pub on_panels_changed: Arc<dyn Fn() + Send + Sync>,
 }
 
 pub struct ClientState {
@@ -70,6 +74,14 @@ pub struct ClientState {
     pub settings: Arc<RwLock<SettingsStore>>,
     /// アクションストア。settings と同じくストア単位の `RwLock` で保護する。
     pub actions: Arc<RwLock<ActionStore>>,
+
+    /// パネルレジストリ。GUI が起動時に申告し、Window メニュー生成や
+    /// パネル解決が見る。クライアントだけの概念でサーバーには無い。
+    pub panels: Arc<crate::panels::SharedPanelRegistry>,
+
+    /// タグ／arg 語彙レジストリ。GUI が起動時に申告し、診断と
+    /// 表示フィルタが見る。クライアントだけの概念でサーバーには無い。
+    pub vocab: Arc<crate::vocab::SharedVocabRegistry>,
 
     pub gui_callbacks: ClientCallbacks,
 
@@ -125,7 +137,7 @@ pub struct ClientState {
 
     /// 欠落アセット再発見検索の直近の結果。GUI が取り出して
     /// 候補確認ダイアログに使う（取り出すと空になる）。
-    pub asset_search_result: Arc<Mutex<Option<Vec<esotereel_lib::responces::AssetSearchOutcome>>>>,
+    pub asset_search_result: Arc<Mutex<Option<Vec<esotereel_lib::responses::AssetSearchOutcome>>>>,
 
     /// サーバーが現在開いているプロジェクトフォルダ（開く／保存の
     /// 応答で更新される）。プロジェクト設定タブの編集先に使う。
@@ -243,6 +255,8 @@ impl ClientState {
             last_stream_fetch: DashMap::new(),
             settings: Arc::new(RwLock::new(settings)),
             actions: Arc::new(RwLock::new(ActionStore::default())),
+            panels: Arc::new(RwLock::new(crate::panels::PanelRegistry::default())),
+            vocab: Arc::new(RwLock::new(crate::vocab::VocabRegistry::default())),
             media_fetch_cache: Arc::new(MediaFetchCache::default()),
             gui_callbacks,
             async_error: Arc::new(Mutex::new(VecDeque::new())),
@@ -292,10 +306,12 @@ impl ClientState {
                 let runtime = match tokio::runtime::Runtime::new() {
                     Ok(rt) => rt,
                     Err(e) => {
-                        let _ = async_error_inner.lock_or_err().map(|mut g| g.push_back(EsotereelError::IoError {
+                        let _ = async_error_inner.lock_or_err().map(|mut g| {
+                            g.push_back(EsotereelError::IoError {
                                 kind: e.kind().into(),
                                 message: format!("Failed to create tokio runtime: {e}"),
-                            }));
+                            })
+                        });
                         return;
                     }
                 };
@@ -368,10 +384,12 @@ impl ClientState {
                 let runtime = match tokio::runtime::Runtime::new() {
                     Ok(rt) => rt,
                     Err(e) => {
-                        let _ = async_error_inner.lock_or_err().map(|mut g| g.push_back(EsotereelError::IoError {
+                        let _ = async_error_inner.lock_or_err().map(|mut g| {
+                            g.push_back(EsotereelError::IoError {
                                 kind: e.kind().into(),
                                 message: format!("Failed to create tokio runtime: {e}"),
-                            }));
+                            })
+                        });
                         return;
                     }
                 };
@@ -400,13 +418,13 @@ impl ClientState {
     }
 
     /// バックグラウンドスレッドで発生した非同期エラーを取得・クリアします。
-    pub fn take_async_error(&self) -> anyhow::Result<()> {
+    pub fn take_async_error(&self) -> Result<(), EsotereelError> {
         for error in self.network.take_send_errors() {
             self.report_async_error(error);
         }
-        let mut queue = self.async_error.lock_or_err()?;
+        let mut queue = self.async_error.lock_or_err().typed()?;
         if let Some(error) = queue.pop_front() {
-            return Err(error.into());
+            return Err(error);
         }
         Ok(())
     }
@@ -416,8 +434,7 @@ impl ClientState {
     /// プロンプト・セッション終了・クライアント終了分類は抑制しません。
     pub fn report_async_error(&self, error: EsotereelError) {
         let key = format!("{}:{error}", error.code());
-        if error.handling() == ErrorHandling::StatusBar
-            || error.handling() == ErrorHandling::Resync
+        if error.handling() == ErrorHandling::StatusBar || error.handling() == ErrorHandling::Resync
         {
             if let Ok(mut reported) = self.reported_errors.lock() {
                 let now = std::time::Instant::now();
@@ -428,15 +445,15 @@ impl ClientState {
                 }
                 reported.insert(key, now);
                 // 古い記録を溜め込まない。
-                reported.retain(|_, at| now.duration_since(*at) < std::time::Duration::from_secs(60));
+                reported
+                    .retain(|_, at| now.duration_since(*at) < std::time::Duration::from_secs(60));
             }
         }
         if let Ok(mut queue) = self.async_error.lock() {
             // 列の中に同じ失敗が既にあれば重ねない。
-            if queue
-                .iter()
-                .any(|queued| queued.code() == error.code() && queued.to_string() == error.to_string())
-            {
+            if queue.iter().any(|queued| {
+                queued.code() == error.code() && queued.to_string() == error.to_string()
+            }) {
                 return;
             }
             queue.push_back(error);
@@ -485,8 +502,10 @@ impl ClientState {
     }
 
     /// kind 選択プロンプトを1件取り出します（無ければ `None`）。
-    pub fn take_kind_selection_prompt(&self) -> anyhow::Result<Option<KindSelectionPrompt>> {
-        let mut prompts = self.kind_selection_prompts.lock_or_err()?;
+    pub fn take_kind_selection_prompt(
+        &self,
+    ) -> Result<Option<KindSelectionPrompt>, EsotereelError> {
+        let mut prompts = self.kind_selection_prompts.lock_or_err().typed()?;
         Ok(prompts.pop_front())
     }
 
@@ -495,12 +514,15 @@ impl ClientState {
     /// ガードの寿命を延ばす場合に一緒に保持します）。
     pub fn project_read_lock(
         &self,
-    ) -> anyhow::Result<(
-        Arc<RwLock<Option<Project>>>,
-        RwLockReadGuard<'_, Option<Project>>,
-    )> {
+    ) -> Result<
+        (
+            Arc<RwLock<Option<Project>>>,
+            RwLockReadGuard<'_, Option<Project>>,
+        ),
+        EsotereelError,
+    > {
         let project_arc = self.project_arc();
-        let guard = self.common.project.read_or_err()?;
+        let guard = self.common.project.read_or_err().typed()?;
         Ok((project_arc, guard))
     }
 
@@ -550,10 +572,10 @@ impl ClientState {
         }
     }
 
-    pub fn save_prebootstrap_settings(&self) -> anyhow::Result<()> {
+    pub fn save_prebootstrap_settings(&self) -> Result<(), EsotereelError> {
         let mut settings = PreBootstrapSettings::default();
 
-        let store = self.settings.read_or_err()?;
+        let store = self.settings.read_or_err().typed()?;
 
         if let Some(FieldValue::Enum(level) | FieldValue::String(level)) =
             store.effective_value(&declared::LOG_LEVEL).as_ref()
@@ -576,8 +598,8 @@ impl ClientState {
                 .collect();
         }
 
-        let path = self.dir.prebootstrap_settings_path()?;
-        settings.save(&path)
+        let path = self.dir.prebootstrap_settings_path().typed()?;
+        settings.save(&path).typed()
     }
 
     // メンバー取得アクセサ群。FFI やレスポンス処理は ClientState 全体を
@@ -625,12 +647,13 @@ impl HostState for ClientState {
     type NetworkHandler = ClientNetworkHandler;
 
     fn apply_extra_plugin_fields(&self) -> anyhow::Result<()> {
-        let (schemas, plugin_actions, panels, action_errors) = {
+        let (schemas, plugin_actions, panels, menus, action_errors) = {
             let loader = self.plugin_loader.read_or_err()?;
             (
                 loader.get_settings_schemas().to_vec(),
                 loader.get_actions().to_vec(),
                 loader.get_panels().to_vec(),
+                loader.get_menus().to_vec(),
                 loader.action_errors().to_vec(),
             )
         };
@@ -661,7 +684,12 @@ impl HostState for ClientState {
 
         {
             let mut actions = self.actions.write_or_err()?;
-            *actions = ActionStore::from_plugin_actions(plugin_actions, panels, action_errors);
+            *actions = ActionStore::from_plugin_actions_and_menus(
+                plugin_actions,
+                panels,
+                menus,
+                action_errors,
+            );
         }
         // GUI は bootstrap と並行して構築されるため、構築時点では
         // レジストリが空のことがある。差し替え後に通知して作り直させる。

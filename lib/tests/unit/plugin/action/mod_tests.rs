@@ -14,7 +14,7 @@ script = "actions/play.rhai"
 placements = ["timeline_toolbar", "timeline_context"]
 default_key = "ctrl+space"
 "#;
-    let parsed = ActionSpec::parse_toml(text, "std", None).unwrap();
+    let parsed = ActionSpec::parse_toml(text, "std", None, None).unwrap();
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
     assert_eq!(parsed.actions.len(), 1);
     assert_eq!(parsed.actions[0].id.full(), "std:play");
@@ -65,14 +65,36 @@ default_key = "Ctrl+K"
 id = "no_script"
 label = "No script"
 placements = ["timeline_toolbar"]
+
+[[actions]]
+id = "Bad Id!"
+label = "Bad id"
+script = "actions/x.rhai"
+placements = ["timeline_toolbar"]
 "#;
-    let parsed = ActionSpec::parse_toml(text, "std", None).unwrap();
+    let parsed = ActionSpec::parse_toml(text, "std", None, None).unwrap();
     assert_eq!(parsed.actions.len(), 2);
     assert_eq!(parsed.actions[0].id.full(), "std:ok");
     // 空 placements はキー割り当て専用として有効。
     assert_eq!(parsed.actions[1].id.full(), "std:key_only");
     assert!(parsed.actions[1].placements.is_empty());
-    assert_eq!(parsed.errors.len(), 3, "{:?}", parsed.errors);
+    assert_eq!(parsed.errors.len(), 4, "{:?}", parsed.errors);
+    // 無効化されても元の id / label が残る。id 自体が不正な場合は
+    // 書かれた文字列そのままを保持する。
+    let identities: Vec<(&str, &str)> = parsed
+        .errors
+        .iter()
+        .map(|error| (error.id.as_str(), error.label.as_str()))
+        .collect();
+    assert_eq!(
+        identities,
+        vec![
+            ("std:no_placements", "No placements"),
+            ("std:bad_placement", "Bad placement"),
+            ("std:no_script", "No script"),
+            ("Bad Id!", "Bad id"),
+        ]
+    );
 }
 
 #[test]
@@ -85,7 +107,7 @@ action_type = "open_panel"
 panel = "about"
 placements = ["timeline_toolbar"]
 "#;
-    let parsed = ActionSpec::parse_toml(text, "std", None).unwrap();
+    let parsed = ActionSpec::parse_toml(text, "std", None, None).unwrap();
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
     assert_eq!(parsed.actions[0].action_type, ActionType::OpenPanel);
     assert_eq!(
@@ -110,7 +132,7 @@ script = "actions/undo.rhai"
 placements = ["timeline_toolbar"]
 default_key = "Ctrl+Z"
 "#;
-    let parsed = ActionSpec::parse_toml(text, "std", None).unwrap();
+    let parsed = ActionSpec::parse_toml(text, "std", None, None).unwrap();
     ActionRegistry::from_plugin_actions(parsed.actions, Vec::new(), Vec::new())
 }
 
@@ -154,7 +176,7 @@ label = "A"
 script = "actions/a.rhai"
 placements = ["timeline_toolbar"]
 "#;
-    let parsed = ActionSpec::parse_toml(text, "std", None).unwrap();
+    let parsed = ActionSpec::parse_toml(text, "std", None, None).unwrap();
     let mut store = ActionStore::from_plugin_actions(parsed.actions, Vec::new(), Vec::new());
     let a = NamespacedID::new("std", "a").unwrap();
     assert_eq!(
@@ -224,8 +246,16 @@ fn action_script_loading_via_loader() {
     );
     assert_eq!(loader.get_actions().len(), 1);
     // entry 関数が無いアクションだけ無効化され、理由が残る。
-    assert_eq!(loader.action_errors().len(), 1, "{:?}", loader.action_errors());
-    assert!(loader.action_errors()[0].contains("missing_entry"));
+    assert_eq!(
+        loader.action_errors().len(),
+        1,
+        "{:?}",
+        loader.action_errors()
+    );
+    assert!(loader.action_errors()[0].message.contains("missing_entry"));
+    // 無効化されても元の id / label が残り、診断で特定できる。
+    assert_eq!(loader.action_errors()[0].id, "action-test:missing_entry");
+    assert_eq!(loader.action_errors()[0].label, "Missing");
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -314,8 +344,9 @@ fn std_actions_load_and_clip_split_script_enqueues_split() {
     let manifest = loader.plugin_manifest("std").unwrap().clone();
     let mut engine = crate::plugin::script::new_script_engine();
     crate::plugin::script::api::register_fn_for(&mut engine, &plugin_dir, &manifest);
+    let arg = context.action_arg();
     script
-        .call::<crate::plugin::script::Dynamic>(&engine, "clip_split", (context.clone(),))
+        .call::<crate::plugin::script::Dynamic>(&engine, "clip_split", (context.clone(), arg))
         .unwrap();
     match context.take_packets().as_slice() {
         [Request::Command { commands }] => {
@@ -352,25 +383,193 @@ label = "Bad"
 script = "actions/group.rhai"
 placements = [{ where = "timeline_context", when = "#clpi" }]
 "##;
-    let parsed = ActionSpec::parse_toml(text, "std", None).unwrap();
-    // 未知タグのアクションだけ無効化される。
-    assert_eq!(parsed.actions.len(), 2, "{:?}", parsed.errors);
-    assert_eq!(parsed.errors.len(), 1, "{:?}", parsed.errors);
-    assert!(parsed.errors[0].contains("#clpi"), "{:?}", parsed.errors);
+    let parsed = ActionSpec::parse_toml(text, "std", None, None).unwrap();
+    // タグ語彙は開いているため、未知タグでも無効化されない
+    // （GUI がそのタグを渡さない限り表示されないだけ）。
+    assert_eq!(parsed.actions.len(), 3, "{:?}", parsed.errors);
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
 
     let split = &parsed.actions[0];
-    let clip: EnumSet<PlacementTag> = [PlacementTag::Clip].into_iter().collect();
-    let layer: EnumSet<PlacementTag> = [PlacementTag::Layer].into_iter().collect();
-    assert!(split.visible_in(ActionPlacement::TimelineContext, clip));
-    assert!(!split.visible_in(ActionPlacement::TimelineContext, layer));
+    let clip: HashSet<PlacementTag> = ["clip".to_string()].into_iter().collect();
+    let layer: HashSet<PlacementTag> = ["layer".to_string()].into_iter().collect();
+    assert!(split.visible_in(ActionPlacement::TimelineContext, &clip));
+    assert!(!split.visible_in(ActionPlacement::TimelineContext, &layer));
     // 無条件の placement はタグによらず表示される。
-    assert!(split.visible_in(ActionPlacement::TimelineToolbar, EnumSet::empty()));
+    assert!(split.visible_in(ActionPlacement::TimelineToolbar, &HashSet::new()));
 
     let add = &parsed.actions[1];
-    assert!(add.visible_in(ActionPlacement::TimelineContext, clip));
-    assert!(add.visible_in(ActionPlacement::TimelineContext, layer));
+    assert!(add.visible_in(ActionPlacement::TimelineContext, &clip));
+    assert!(add.visible_in(ActionPlacement::TimelineContext, &layer));
     assert!(!add.visible_in(
         ActionPlacement::TimelineContext,
-        [PlacementTag::Empty].into_iter().collect()
+        &["empty".to_string()].into_iter().collect()
     ));
+
+    // GUI が渡せば未知だったタグでも一致する。
+    let bad_tag = &parsed.actions[2];
+    assert!(!bad_tag.visible_in(ActionPlacement::TimelineContext, &clip));
+    assert!(bad_tag.visible_in(
+        ActionPlacement::TimelineContext,
+        &["clpi".to_string()].into_iter().collect()
+    ));
+}
+
+#[test]
+fn action_args_declaration_and_arg_map() {
+    use std::sync::{Arc, RwLock};
+
+    use crate::plugin::script::action::{ActionInvocation, PluginActionContext};
+
+    let text = r#"
+[[actions]]
+id = "split"
+label = "Split"
+script = "actions/group.rhai"
+args = ["clip", "time"]
+placements = ["timeline_context"]
+
+[[actions]]
+id = "bad"
+label = "Bad"
+script = "actions/group.rhai"
+args = ["selection"]
+placements = ["timeline_context"]
+"#;
+    let parsed = ActionSpec::parse_toml(text, "std", None, None).unwrap();
+    // 未知の引数名は読み込みエラーにしない（語彙は出す側の申告で、
+    // 診断で「出す側に無い」と表示する）。
+    assert_eq!(parsed.actions.len(), 2, "{:?}", parsed.errors);
+    assert_eq!(parsed.actions[0].args, vec!["clip", "time"]);
+    assert_eq!(parsed.actions[1].args, vec!["selection"]);
+    assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+
+    // arg はプロパティ形式で読め、渡されなかったものは unit。
+    // キーバインド経由では全引数が unit になる。
+    let make_context = |trigger: &str| {
+        PluginActionContext::new(
+            Arc::new(RwLock::new(None)),
+            0,
+            "std".to_owned(),
+            false,
+            false,
+        )
+        .with_invocation(ActionInvocation {
+            tick: Some(25),
+            clip_ids: vec![7],
+            trigger: trigger.to_string(),
+            ..ActionInvocation::default()
+        })
+    };
+    let arg = make_context("context_menu").action_arg();
+    let map = arg.as_map_ref().unwrap();
+    assert_eq!(map["clip"].as_int().unwrap(), 7);
+    assert_eq!(map["time"].as_int().unwrap(), 25);
+    assert!(map["asset"].is_unit());
+    let arg = make_context("keybinding").action_arg();
+    let map = arg.as_map_ref().unwrap();
+    assert!(map["clip"].is_unit());
+    assert!(map["time"].is_unit());
+}
+
+#[test]
+fn action_category_explicit_and_default() {
+    assert_eq!(category_from_file_stem("10-timeline"), "Timeline");
+    assert_eq!(category_from_file_stem("30-assets"), "Assets");
+    assert_eq!(category_from_file_stem("my-group_file"), "My Group File");
+    assert_eq!(category_from_file_stem("10"), "General");
+
+    let text = r#"
+[[actions]]
+id = "split"
+label = "Split"
+script = "actions/group.rhai"
+category = "Timeline / Clip"
+placements = ["timeline_context"]
+
+[[actions]]
+id = "undo"
+label = "Undo"
+script = "actions/group.rhai"
+placements = ["timeline_toolbar"]
+
+[[actions]]
+id = "bad"
+label = "Bad"
+script = "actions/group.rhai"
+category = "Timeline//Clip"
+placements = ["timeline_toolbar"]
+"#;
+    let parsed = ActionSpec::parse_toml(text, "std", None, Some("Timeline")).unwrap();
+    assert_eq!(parsed.actions.len(), 2, "{:?}", parsed.errors);
+    // 明示指定が優先され、セグメントは trim される。
+    assert_eq!(parsed.actions[0].category, "Timeline/Clip");
+    // 省略時は定義ファイル由来の既定値。
+    assert_eq!(parsed.actions[1].category, "Timeline");
+    assert_eq!(parsed.errors.len(), 1, "{:?}", parsed.errors);
+}
+
+#[test]
+fn menu_hierarchy_rules_and_unknown_menu_disables_action() {
+    // トップレベルは std のみ。プラグインのサブメニューは
+    // file/<plugin-id>/... 形式でなければならない。
+    let std_menus = MenuSpec::parse_toml(
+        "[[menus]]\nid = \"file\"\nlabel = \"File\"\n[[menus]]\nid = \"file/export\"\nlabel = \"Export\"\n",
+        "std",
+    )
+    .unwrap();
+    assert_eq!(std_menus.menus.len(), 2, "{:?}", std_menus.errors);
+
+    let plugin_menus = MenuSpec::parse_toml(
+        "[[menus]]\nid = \"tools\"\nlabel = \"Tools\"\n\
+         [[menus]]\nid = \"file/other\"\nlabel = \"Other\"\n\
+         [[menus]]\nid = \"file/my-plugin/tools\"\nlabel = \"Tools\"\n",
+        "my-plugin",
+    )
+    .unwrap();
+    assert_eq!(plugin_menus.menus.len(), 1, "{:?}", plugin_menus.errors);
+    assert_eq!(plugin_menus.errors.len(), 2, "{:?}", plugin_menus.errors);
+
+    // 存在しないメニューを指すアクションは無効化される。
+    let text = r#"
+[[actions]]
+id = "export"
+label = "Export"
+script = "actions/group.rhai"
+placements = [{ where = "menu", menu = "file/export", group = "io" }]
+
+[[actions]]
+id = "lost"
+label = "Lost"
+script = "actions/group.rhai"
+placements = [{ where = "menu", menu = "file/nope" }]
+
+[[actions]]
+id = "no_menu_id"
+label = "No Menu"
+script = "actions/group.rhai"
+placements = [{ where = "menu" }]
+"#;
+    let parsed = ActionSpec::parse_toml(text, "std", None, None).unwrap();
+    assert_eq!(parsed.actions.len(), 2, "{:?}", parsed.errors);
+    let registry = ActionRegistry::from_plugin_actions_and_menus(
+        parsed.actions,
+        Vec::new(),
+        std_menus.menus,
+        Vec::new(),
+    );
+    assert_eq!(registry.actions().len(), 1, "{:?}", registry.errors);
+    // 未知メニューで無効化されたアクションも id / label が残る。
+    assert_eq!(registry.errors.len(), 1, "{:?}", registry.errors);
+    assert_eq!(registry.errors[0].id, "std:lost");
+    assert_eq!(registry.errors[0].label, "Lost");
+    assert_eq!(registry.actions()[0].id.local_id(), "export");
+    assert_eq!(
+        registry.actions()[0].placements[0].menu.as_deref(),
+        Some("file/export")
+    );
+    assert_eq!(
+        registry.actions()[0].placements[0].group.as_deref(),
+        Some("io")
+    );
+    assert!(registry.has_menu("file/export"));
 }

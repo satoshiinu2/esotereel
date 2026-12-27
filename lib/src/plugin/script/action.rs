@@ -1,13 +1,14 @@
 use std::sync::{Arc, Mutex, RwLock};
 
 use crate::{
+    panel::{PanelOperation, PanelRequest},
     plugin::{NamespacedID, property::PropertyPath},
     project::{
         Project,
         ids::{AssetRef, TimelineId},
     },
     requests::Request,
-    util::result::{LockExt, MutexExt},
+    util::result::{EsotereelError, LockExt, MutexExt},
 };
 
 /// アクション実行時の文脈です。右クリック・キー・ツールバーの
@@ -39,6 +40,10 @@ pub struct ActionInvocation {
     pub dest_folder: Option<String>,
     /// テンプレート保存で素材を含めるかどうか（GUI が選択）。
     pub include_assets: Option<bool>,
+    /// 呼び出し経路。`toolbar` / `context_menu` / `keybinding` /
+    /// `menu` / `drop` / `script`（`ctx.actions` 経由）。スクリプトからは
+    /// `ctx.trigger` で読めます。未設定は空文字列です。
+    pub trigger: String,
 }
 
 /// スクリプトがホスト（GUI）へ依頼する効果です。実行後に GUI が適用します。
@@ -56,6 +61,63 @@ pub enum HostEffect {
     /// アセットパネルの表示移動（戻る・進む・上へ・表示切替）。
     /// 履歴は GUI ローカル状態なので、適用は GUI 側で行います。
     AssetPanelNav(AssetNavKind),
+    /// GUI ローカルのホストコマンド（プロジェクトを開く、設定を開く、
+    /// レイアウト リセット、新規ウィンドウ等）。型付き enum で運び、
+    /// 未知の名前はスクリプト実行時にエラーになります。
+    /// パネル操作は [`HostEffect::Panel`] を使います。
+    HostCommand(HostCommand),
+    /// 組み込みパネルの開く／閉じる／トグル要求（型付き）。
+    Panel(PanelRequest),
+}
+
+/// GUI ローカルのホストコマンド種別です。スクリプトからは
+/// `ctx.host_command("open_project")` の名前で指定し、境界で
+/// この enum へ変換されます（未知の名前はエラー）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostCommand {
+    OpenProject,
+    SaveProject,
+    SaveProjectAs,
+    AutosaveRecovery,
+    OpenSettings,
+    ResetWindowLayout,
+    NewWindow,
+    About,
+}
+
+impl HostCommand {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            HostCommand::OpenProject => "open_project",
+            HostCommand::SaveProject => "save_project",
+            HostCommand::SaveProjectAs => "save_project_as",
+            HostCommand::AutosaveRecovery => "autosave_recovery",
+            HostCommand::OpenSettings => "open_settings",
+            HostCommand::ResetWindowLayout => "reset_window_layout",
+            HostCommand::NewWindow => "new_window",
+            HostCommand::About => "about",
+        }
+    }
+}
+
+impl std::str::FromStr for HostCommand {
+    type Err = EsotereelError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text {
+            "open_project" => Ok(HostCommand::OpenProject),
+            "save_project" => Ok(HostCommand::SaveProject),
+            "save_project_as" => Ok(HostCommand::SaveProjectAs),
+            "autosave_recovery" => Ok(HostCommand::AutosaveRecovery),
+            "open_settings" => Ok(HostCommand::OpenSettings),
+            "reset_window_layout" => Ok(HostCommand::ResetWindowLayout),
+            "new_window" => Ok(HostCommand::NewWindow),
+            "about" => Ok(HostCommand::About),
+            other => Err(EsotereelError::InvalidInput(format!(
+                "unknown host command `{other}`"
+            ))),
+        }
+    }
 }
 
 /// アセットパネルの表示移動の種別です。
@@ -172,6 +234,11 @@ impl PluginActionContext {
         self
     }
 
+    pub fn with_trigger(mut self, trigger: &str) -> Self {
+        self.invocation.trigger = trigger.to_string();
+        self
+    }
+
     pub fn with_invoker(mut self, invoker: Arc<dyn ActionInvoker>) -> Self {
         self.invoker = Some(invoker);
         self
@@ -179,6 +246,80 @@ impl PluginActionContext {
 
     pub fn invocation(&self) -> &ActionInvocation {
         &self.invocation
+    }
+
+    /// エントリ関数の第2引数 `arg` です。`arg.clip` のように読めます。
+    ///
+    /// 語彙は clip（対象クリップ ID）/ clips（対象クリップ ID の配列）/
+    /// layer（レイヤー ID）/ asset（アセット参照、型のまま）/ folder
+    /// （アセットフォルダーのプロジェクト相対パス）/ time（tick）です。
+    /// 渡されなかった引数は unit になり、アクセスしても落ちません。
+    /// キーバインド経由では全引数が unit です（選択状態から補完しません。
+    /// 経路の判別は `ctx.trigger` で行います）。
+    pub fn action_arg(&self) -> rhai::Dynamic {
+        let mut map = rhai::Map::new();
+        let empty = self.invocation.trigger == "keybinding";
+        let invocation = &self.invocation;
+        let clip = if empty {
+            rhai::Dynamic::UNIT
+        } else {
+            invocation
+                .clip_ids
+                .first()
+                .map(|id| rhai::Dynamic::from(*id as i64))
+                .unwrap_or(rhai::Dynamic::UNIT)
+        };
+        map.insert("clip".into(), clip);
+        let clips = if empty {
+            rhai::Dynamic::UNIT
+        } else {
+            rhai::Dynamic::from_array(
+                invocation
+                    .clip_ids
+                    .iter()
+                    .map(|id| rhai::Dynamic::from(*id as i64))
+                    .collect(),
+            )
+        };
+        map.insert("clips".into(), clips);
+        let layer = if empty {
+            rhai::Dynamic::UNIT
+        } else {
+            invocation
+                .layer_id
+                .map(|id| rhai::Dynamic::from(id as i64))
+                .unwrap_or(rhai::Dynamic::UNIT)
+        };
+        map.insert("layer".into(), layer);
+        let asset = if empty {
+            rhai::Dynamic::UNIT
+        } else {
+            invocation
+                .asset_id
+                .map(rhai::Dynamic::from)
+                .unwrap_or(rhai::Dynamic::UNIT)
+        };
+        map.insert("asset".into(), asset);
+        let folder = if empty {
+            rhai::Dynamic::UNIT
+        } else {
+            invocation
+                .asset_folder
+                .clone()
+                .map(rhai::Dynamic::from)
+                .unwrap_or(rhai::Dynamic::UNIT)
+        };
+        map.insert("folder".into(), folder);
+        let time = if empty {
+            rhai::Dynamic::UNIT
+        } else {
+            invocation
+                .tick
+                .map(rhai::Dynamic::from)
+                .unwrap_or(rhai::Dynamic::UNIT)
+        };
+        map.insert("time".into(), time);
+        rhai::Dynamic::from_map(map)
     }
 
     pub fn depth(&self) -> usize {
@@ -207,13 +348,14 @@ impl PluginActionContext {
         }
     }
 
-    pub fn take_effects(&self) -> Vec<HostEffect> {
-        match self.effects.lock_or_err() {
-            Ok(mut guard) => std::mem::take(&mut *guard),
-            Err(_) => {
-                log::warn!("effects lock poisoned");
-                Vec::new()
-            }
+    /// 積まれたホスト効果を回収します。effects ロックが poison した
+    /// 場合は、panic で中途半端な状態の効果を適用しないよう
+    /// fail-closed でエラーを返します（`LockExt` の回復方針は
+    /// ここでは使いません。push 側も同じくエラーです）。
+    pub fn take_effects(&self) -> Result<Vec<HostEffect>, EsotereelError> {
+        match self.effects.lock() {
+            Ok(mut guard) => Ok(std::mem::take(&mut *guard)),
+            Err(_) => Err(EsotereelError::LockPoisoned("effects".to_string())),
         }
     }
 
@@ -225,7 +367,8 @@ impl PluginActionContext {
     }
 
     fn push_effect(&self, effect: HostEffect) -> Result<(), Box<rhai::EvalAltResult>> {
-        match self.effects.lock_or_err() {
+        // take_effects と同じく poison 時は fail-closed。
+        match self.effects.lock() {
             Ok(mut guard) => {
                 guard.push(effect);
                 Ok(())
@@ -360,6 +503,12 @@ pub(super) fn register_action_api(engine: &mut rhai::Engine) {
         },
     );
 
+    // 呼び出し経路（"toolbar" / "context_menu" / "keybinding" /
+    // "drop" / "script"）。
+    engine.register_fn("trigger", |ctx: &mut PluginActionContext| {
+        ctx.invocation.trigger.clone()
+    });
+
     // 実行文脈の読み取り。無い値は unit を返します。
     engine.register_fn("timeline_id", |ctx: &mut PluginActionContext| {
         ctx.timeline_id as i64
@@ -475,6 +624,15 @@ pub(super) fn register_action_api(engine: &mut rhai::Engine) {
         },
     );
     engine.register_fn(
+        "host_command",
+        |ctx: &mut PluginActionContext, command: &str| {
+            let command = command.parse::<HostCommand>().map_err(|error| {
+                Box::<rhai::EvalAltResult>::from(format!("{error}"))
+            })?;
+            ctx.push_effect(HostEffect::HostCommand(command))
+        },
+    );
+    engine.register_fn(
         "host_open_panel",
         |ctx: &mut PluginActionContext, panel_id: &str| {
             let panel_id = NamespacedID::parse(panel_id).map_err(|e| {
@@ -483,4 +641,44 @@ pub(super) fn register_action_api(engine: &mut rhai::Engine) {
             ctx.push_effect(HostEffect::OpenPanel(panel_id))
         },
     );
+    engine.register_fn(
+        "host_panel",
+        |ctx: &mut PluginActionContext, panel_id: &str, operation: &str| {
+            let panel = NamespacedID::parse(panel_id).map_err(|e| {
+                Box::<rhai::EvalAltResult>::from(format!("invalid panel id `{panel_id}`: {e}"))
+            })?;
+            let operation = PanelOperation::parse(operation).map_err(|e| {
+                Box::<rhai::EvalAltResult>::from(format!("{e:#}"))
+            })?;
+            ctx.push_effect(HostEffect::Panel(PanelRequest { panel, operation }))
+        },
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn poisoned_effects_lock_fails_closed_on_push_and_take() {
+        let context = PluginActionContext::new(
+            Arc::new(RwLock::new(None)),
+            0,
+            "std".to_string(),
+            false,
+            false,
+        );
+        // ロックを保持したまま panic させて poison させる。
+        let effects = Arc::clone(&context.effects);
+        let _ = std::thread::spawn(move || {
+            let _guard = effects.lock().unwrap();
+            panic!("poison effects lock");
+        })
+        .join();
+        assert!(context.push_effect(HostEffect::TogglePlayback).is_err());
+        assert!(matches!(
+            context.take_effects(),
+            Err(EsotereelError::LockPoisoned(_))
+        ));
+    }
 }

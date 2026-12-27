@@ -339,3 +339,118 @@ fn default_folder_cannot_be_renamed_moved_or_deleted() {
     assert!(delete_asset_folder(&project, &mut registry, "", &HashSet::new()).is_err());
     let _ = fs::remove_dir_all(&project);
 }
+
+#[test]
+fn materialize_and_scan_keep_embedded_template_asset_in_companion() {
+    // 素材込みテンプレート展開で未登録アセットが登録された状態:
+    // 実体は付属素材ディレクトリ配下、tree_path は持たない。
+    let project = temp_dir("embedded-companion");
+    let root = ensure_asset_tree(&project).unwrap();
+    let companion = root.join("imported/intro.esotemplate.assets");
+    fs::create_dir_all(&companion).unwrap();
+    fs::write(companion.join("clip.mp4"), b"clip").unwrap();
+    fs::write(root.join("imported/intro.esotemplate"), b"{}").unwrap();
+
+    let id = Uuid::new_v4();
+    let mut registry = AssetRegistry::default();
+    registry
+        .add_managed(id, "clip.mp4".to_string(), companion.join("clip.mp4"))
+        .unwrap();
+    registry
+        .set_entry_placement(id, "imported".to_string(), None)
+        .unwrap();
+
+    for _ in 0..2 {
+        let report = materialize_asset_tree(&project, &mut registry).unwrap();
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+        let report = scan_asset_tree(&project, &mut registry).unwrap();
+        assert!(
+            !report
+                .notices
+                .iter()
+                .any(|notice| notice.contains("no longer")),
+            "{:?}",
+            report.notices
+        );
+    }
+    let entry = registry.get(id).unwrap();
+    assert_eq!(entry.folder, "imported");
+    assert_eq!(entry.tree_path, None);
+    assert!(!entry.derived_missing);
+    assert!(
+        !root.join("imported/clip.mp4").exists(),
+        "通常アセットとしてコピーされない"
+    );
+    let _ = fs::remove_dir_all(&project);
+}
+
+#[test]
+fn materialize_relinks_embedded_template_asset_after_project_copy() {
+    // Save As / 複製相当: 保存済み絶対パスは旧プロジェクト配下で、
+    // 新プロジェクト側に付属素材のコピーがある。
+    let old_project = temp_dir("embedded-old");
+    let new_project = temp_dir("embedded-new");
+    let old_companion = assets_dir(&old_project).join("imported/intro.esotemplate.assets");
+    fs::create_dir_all(&old_companion).unwrap();
+    fs::write(old_companion.join("clip.mp4"), b"clip").unwrap();
+    let new_root = ensure_asset_tree(&new_project).unwrap();
+    let new_companion = new_root.join("imported/intro.esotemplate.assets");
+    fs::create_dir_all(&new_companion).unwrap();
+    fs::write(new_companion.join("clip.mp4"), b"clip").unwrap();
+
+    let id = Uuid::new_v4();
+    let mut registry = AssetRegistry::default();
+    registry
+        .add_managed(id, "clip.mp4".to_string(), old_companion.join("clip.mp4"))
+        .unwrap();
+    registry
+        .set_entry_placement(id, "imported".to_string(), None)
+        .unwrap();
+
+    materialize_asset_tree(&new_project, &mut registry).unwrap();
+    scan_asset_tree(&new_project, &mut registry).unwrap();
+
+    let entry = registry.get(id).unwrap();
+    assert_eq!(entry.tree_path, None);
+    assert_eq!(
+        registry.resolve(id).unwrap(),
+        new_companion.join("clip.mp4").as_path()
+    );
+    assert!(!new_root.join("imported/clip.mp4").exists());
+    let _ = fs::remove_dir_all(&old_project);
+    let _ = fs::remove_dir_all(&new_project);
+}
+
+#[test]
+fn materialize_heals_contaminated_companion_tree_path() {
+    // 過去の実体化で tree_path / folder が付属素材配下に汚染された
+    // 保存済みプロジェクトの治癒。
+    let project = temp_dir("embedded-heal");
+    let root = ensure_asset_tree(&project).unwrap();
+    let companion = root.join("imported/intro.esotemplate.assets");
+    fs::create_dir_all(&companion).unwrap();
+    fs::write(companion.join("clip.mp4"), b"clip").unwrap();
+
+    let id = Uuid::new_v4();
+    let mut registry = AssetRegistry::default();
+    registry
+        .add_managed(id, "clip.mp4".to_string(), companion.join("clip.mp4"))
+        .unwrap();
+    registry
+        .set_entry_placement(
+            id,
+            "imported/intro.esotemplate.assets".to_string(),
+            Some("imported/intro.esotemplate.assets/clip.mp4".to_string()),
+        )
+        .unwrap();
+    registry.set_derived_state(id, true, false);
+
+    materialize_asset_tree(&project, &mut registry).unwrap();
+    scan_asset_tree(&project, &mut registry).unwrap();
+
+    let entry = registry.get(id).unwrap();
+    assert_eq!(entry.folder, "imported");
+    assert_eq!(entry.tree_path, None);
+    assert!(!entry.derived_missing);
+    let _ = fs::remove_dir_all(&project);
+}

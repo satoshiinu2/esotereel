@@ -9,7 +9,7 @@ use esotereel_lib::project::Project;
 use esotereel_lib::project::Resolution;
 use esotereel_lib::project::ids::{ClipId, LayerId, TimelineId};
 use esotereel_lib::requests::Request;
-use esotereel_lib::responces::Response;
+use esotereel_lib::responses::Response;
 use rkyv::ser::Serializer;
 use rkyv::ser::serializers::AllocSerializer;
 use rkyv::{AlignedVec, Deserialize, check_archived_root};

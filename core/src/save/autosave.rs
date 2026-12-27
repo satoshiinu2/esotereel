@@ -28,7 +28,7 @@ use esotereel_lib::{
         ids::ClientId,
         save::save_project,
     },
-    responces::Response,
+    responses::Response,
     util::result::{EsotereelError, FailedOperation, LockExt},
 };
 

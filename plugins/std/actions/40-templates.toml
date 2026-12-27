@@ -1,10 +1,12 @@
 [[actions]]
 id = "save_clip_template"
+args = ["clips"]
 label = "Save Selected Clips as Template..."
 placements = [{ where = "timeline_context", when = "#clip" }]
 
 [[actions]]
 id = "expand_clip_template"
+args = ["asset", "layer", "time"]
 label = "Expand Template"
 # 展開先（レイヤー・位置）が要るため入口はタイムラインへのドロップだけ。
 placements = []

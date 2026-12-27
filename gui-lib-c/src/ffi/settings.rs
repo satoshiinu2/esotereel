@@ -27,7 +27,7 @@ use crate::ffi::{
     array::FfiArray,
     field_value::CFieldValue,
     option::FfiOption,
-    result::{FfiResult, FfiResultVoid},
+    result::{FfiResult, FfiResultVoid, TypedResult},
     state::ClientStateHandle,
     stringview::{FfiOwnedString, FfiStringView},
 };
@@ -175,9 +175,12 @@ pub extern "C" fn settings_list(
     ptr_state: *const ClientStateHandle,
     layer: u8,
 ) -> CSettingArrayResult {
-    fn inner(ptr_state: *const ClientStateHandle, layer: u8) -> anyhow::Result<FfiArray<CSetting>> {
-        let entries =
-            ClientStateHandle::checked_from_ptr(ptr_state)?.settings_list(Layer::from_index(layer)?)?;
+    fn inner(
+        ptr_state: *const ClientStateHandle,
+        layer: u8,
+    ) -> Result<FfiArray<CSetting>, EsotereelError> {
+        let entries = ClientStateHandle::checked_from_ptr(ptr_state)?
+            .settings_list(Layer::from_index(layer).typed()?)?;
         let entries: Vec<CSetting> = entries
             .into_iter()
             .map(|entry| {
@@ -220,7 +223,7 @@ pub unsafe extern "C" fn settings_get_value(
     fn inner(
         ptr_state: *const ClientStateHandle,
         key: FfiStringView,
-    ) -> anyhow::Result<Option<CFieldValue>> {
+    ) -> Result<Option<CFieldValue>, EsotereelError> {
         let key = NamespacedID::parse(key.as_str()?)?;
         let value = ClientStateHandle::checked_from_ptr(ptr_state)?.settings_get_value(&key)?;
         Ok(value.map(|value| CFieldValue::wrap_ffi(&value)))
@@ -244,8 +247,8 @@ pub unsafe extern "C" fn settings_set(
         layer: u8,
         key: FfiStringView,
         value: CFieldValue,
-    ) -> anyhow::Result<()> {
-        let layer = Layer::from_index(layer)?;
+    ) -> Result<(), EsotereelError> {
+        let layer = Layer::from_index(layer).typed()?;
         let key = NamespacedID::parse(key.as_str()?)?;
         let value = value.unwrap_ffi()?;
         ClientStateHandle::checked_from_ptr(ptr_state)?.settings_set(layer, &key, value)
@@ -266,8 +269,8 @@ pub unsafe extern "C" fn settings_reset(
         ptr_state: *const ClientStateHandle,
         layer: u8,
         key: FfiStringView,
-    ) -> anyhow::Result<()> {
-        let layer = Layer::from_index(layer)?;
+    ) -> Result<(), EsotereelError> {
+        let layer = Layer::from_index(layer).typed()?;
         let key = NamespacedID::parse(key.as_str()?)?;
         ClientStateHandle::checked_from_ptr(ptr_state)?.settings_reset(layer, &key)
     }

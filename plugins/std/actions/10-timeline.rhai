@@ -22,17 +22,21 @@ fn add_folder(ctx) {
     ctx.project.request_add_folder(ctx.parent_folder_id(), ctx.insert_index(), name);
 }
 
-fn add_clip(ctx) {
-    let layer_id = ctx.layer_id();
-    let tick = ctx.tick();
+fn add_clip(ctx, arg) {
+    let layer_id = arg.layer;
+    let tick = arg.time;
     if layer_id == () || tick == () {
         throw "add_clip requires a layer and a position";
     }
     ctx.host_add_clip_from_file(layer_id, tick);
 }
 
-fn clip_split(ctx) {
-    let tick = ctx.tick();
+fn clip_split(ctx, arg) {
+    // キーバインド経由では arg が空なので ctx 側へフォールバックする。
+    let tick = arg.time;
+    if tick == () {
+        tick = ctx.tick();
+    }
     if tick == () {
         throw "clip_split requires a playhead position";
     }

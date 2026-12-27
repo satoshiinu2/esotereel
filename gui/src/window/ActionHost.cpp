@@ -119,7 +119,21 @@ void ActionHost::applyTimelineEffect(WindowGState &windowState, TimelineCanvasWi
             break;
         case HostEffect::Kind::AssetPanelNav:
             // アセットパネル側の効果。タイムライン経由では適用先が無い。
-            qWarning() << "ActionHost: asset panel navigation from timeline:" << effect.id;
+            qWarning() << "ActionHost: asset panel navigation from timeline";
+            break;
+        case HostEffect::Kind::Panel:
+            if (windowState.panelRequest) {
+                windowState.panelRequest(effect.id, effect.operation);
+            } else {
+                qWarning() << "ActionHost: no panel request handler for" << effect.id;
+            }
+            break;
+        case HostEffect::Kind::HostCommand:
+            if (windowState.hostCommand) {
+                windowState.hostCommand(effect.command);
+            } else {
+                qWarning() << "ActionHost: no host command handler";
+            }
             break;
         }
 }
@@ -168,6 +182,7 @@ bool ActionHost::execute(WindowGState &windowState, TimelineCanvasWidget &canvas
 
 bool ActionHost::executeKey(WindowGState &windowState, TimelineCanvasWidget &canvas,
                             const QString &key, ActionInvocation invocation) {
+    invocation.trigger = QStringLiteral("keybinding");
     // 名前入力が要るアクションはキー経由でも同じ扱いにします。
     // 割り当て先が分からない段階では入力できないため、まず割り当てを
     // 引いてから実行する経路に寄せます。

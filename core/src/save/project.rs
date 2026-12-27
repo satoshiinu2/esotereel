@@ -20,7 +20,7 @@ use esotereel_lib::{
         ids::ClientId,
         save::{backup_project_folder, inspect_project, load_project, save_project},
     },
-    responces::Response,
+    responses::Response,
     util::result::{EsotereelError, FailedOperation, LockExt, MutexExt},
 };
 

@@ -18,7 +18,7 @@ use esotereel_lib::{
         layer_outline::{Meta, OutlineNode},
         timeline::TimelineMeta,
     },
-    responces::{ArchivedResponse, AssetSearchOutcome},
+    responses::{ArchivedResponse, AssetSearchOutcome},
     util::{
         result::{ErrorHandling, EsotereelError, EsotereelResult, LockExt},
         rkyv_with::deserialize_validated,

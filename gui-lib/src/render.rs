@@ -6,7 +6,7 @@ use esotereel_lib::{
     util::result::{EsotereelError, LockExt},
 };
 
-use crate::state::ClientState;
+use crate::{error::TypedResult, state::ClientState};
 
 /// C ABI 側が変換に使う型の再エクスポートです。
 pub use esotereel_lib::{
@@ -44,7 +44,7 @@ pub fn render_frame_to_bytes(
     camera_info: &CameraInfo,
     timeline_id: TimelineId,
     current_frame: i64,
-) -> anyhow::Result<RenderedFrame> {
+) -> Result<RenderedFrame, EsotereelError> {
     // Phase 1: GPUレンダリングコマンドを記録（高速）。
     // Project の read ロックはスナップショット抽出の間だけ保持される。
     render_frame(
@@ -79,9 +79,9 @@ pub fn render_frame(
     camera_info: &CameraInfo,
     timeline_id: TimelineId,
     current_frame: i64,
-) -> anyhow::Result<()> {
+) -> Result<(), EsotereelError> {
     let snapshot = {
-        let project_guard = state.project.read_or_err()?;
+        let project_guard = state.project.read_or_err().typed()?;
 
         let project = match project_guard.as_ref() {
             Some(project) => Ok(project),
@@ -106,7 +106,7 @@ pub fn render_frame(
         current_frame,
     };
 
-    render_frame_offscreen(wgpuutil, offscreen, &ctx)?;
+    render_frame_offscreen(wgpuutil, offscreen, &ctx).typed()?;
 
     // 一時停止プレビューでもメディア初期化/フェッチは実行。
     for request in request_stream_packets_for_time(
