@@ -56,7 +56,9 @@ struct PanelInfo {
 };
 
 struct HostEffect {
+    // Invalid は未知コード（Rust 側だけ variant 追加時）。適用側で無視
     enum class Kind {
+        Invalid,
         ZoomBy,
         TogglePlayback,
         OpenPanel,
@@ -65,9 +67,10 @@ struct HostEffect {
         HostCommand,
         Panel
     };
-    enum class PanelOperation { Open, Close, Toggle };
+    enum class PanelOperation { Invalid, Open, Close, Toggle };
     // HostCommand 効果のコマンド種別。
     enum class HostCommand {
+        Invalid,
         OpenProject,
         SaveProject,
         SaveProjectAs,
@@ -78,12 +81,12 @@ struct HostEffect {
         About
     };
     // AssetPanelNav 効果の移動種別。
-    enum class AssetNavKind { Back, Forward, Up, ToggleView };
-    Kind kind;
+    enum class AssetNavKind { Invalid, Back, Forward, Up, ToggleView };
+    Kind kind = Kind::Invalid;
     // Panel 効果の操作種別（id がパネル ID）。
-    PanelOperation operation = PanelOperation::Toggle;
-    HostCommand command = HostCommand::OpenProject;
-    AssetNavKind navKind = AssetNavKind::Back;
+    PanelOperation operation = PanelOperation::Invalid;
+    HostCommand command = HostCommand::Invalid;
+    AssetNavKind navKind = AssetNavKind::Invalid;
     double value = 0.0;
     QString id;
     // AddClipFromFile の追加先（それ以外では未使用）。

@@ -1,12 +1,12 @@
 //! アクションの FFI です。実装は `esotereel_gui_lib::actions` にあり、
 //! ここは C 構造体への詰め替えだけを行います。
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use esotereel_gui_lib::{
-    EsotereelError, TimelineId,
     actions::{ActionDiagnostic, ActionInfo, AssetNavKind, GuiHostEffect, HostCommand, MenuInfo},
     settings::Layer,
+    EsotereelError, TimelineId,
 };
 
 use crate::ffi::{
@@ -309,6 +309,54 @@ impl From<&GuiHostEffect> for FfiHostEffect {
     }
 }
 
+/// アクション引数値の型タグ
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FfiArgValueKind {
+    U64 = 0,
+    I64 = 1,
+    Bool = 2,
+    String = 3,
+    U64Array = 4,
+    AssetRef = 5,
+}
+
+/// u64 配列の借用ビュー
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct FfiU64ArrayView {
+    pub ptr: *const u64,
+    pub len: usize,
+}
+
+/// 引数値の中身。読むフィールドは kind で決まる
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub union FfiArgValueData {
+    pub u64_value: u64,
+    pub i64_value: i64,
+    pub bool_value: bool,
+    pub string_value: FfiStringView,
+    pub u64_array_value: FfiU64ArrayView,
+    pub asset_ref_value: CAssetRef,
+}
+
+/// 型タグ付き引数値。文字列へ潰さず型のまま運ぶ
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct FfiArgValue {
+    pub kind: FfiArgValueKind,
+    pub data: FfiArgValueData,
+}
+
+/// 名前と値の組。配列で渡し、名前は語彙申告名と照合
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct FfiActionArg {
+    pub name: FfiStringView,
+    pub value: FfiArgValue,
+}
+
 /// キー実行の結果です。割り当てが無ければ `handled` が false です。
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -317,69 +365,136 @@ pub struct FfiKeyExecution {
     pub effects: FfiArray<FfiHostEffect>,
 }
 
-#[allow(clippy::too_many_arguments)]
+fn arg_kind_error(name: &str) -> EsotereelError {
+    EsotereelError::InvalidInput(format!("action arg `{name}` has wrong value kind"))
+}
+
+/// 名前と値の配列 → ActionInvocation。未知の名前・重複・型違いはエラー
 fn invocation(
     timeline_id: TimelineId,
-    tick: i64,
-    has_tick: bool,
-    clip_ids: *const u64,
-    clip_ids_len: usize,
-    layer_id: u64,
-    has_layer_id: bool,
-    parent_folder_id: u64,
-    has_parent_folder_id: bool,
-    insert_index: u64,
-    has_insert_index: bool,
-    name: FfiStringView,
-    has_name: bool,
-    asset_id: CAssetRef,
-    has_asset_id: bool,
-    asset_folder: FfiStringView,
-    has_asset_folder: bool,
-    path: FfiStringView,
-    has_path: bool,
-    dest_folder: FfiStringView,
-    has_dest_folder: bool,
-    include_assets: bool,
-    has_include_assets: bool,
+    args: *const FfiActionArg,
+    args_len: usize,
     trigger: FfiStringView,
 ) -> Result<esotereel_gui_lib::actions::ActionInvocationExport, EsotereelError> {
-    let clip_ids = if clip_ids.is_null() || clip_ids_len == 0 {
-        Vec::new()
+    let args: &[FfiActionArg] = if args.is_null() || args_len == 0 {
+        &[]
     } else {
-        unsafe { std::slice::from_raw_parts(clip_ids, clip_ids_len) }.to_vec()
+        unsafe { std::slice::from_raw_parts(args, args_len) }
     };
-    Ok(esotereel_gui_lib::actions::ActionInvocationExport {
+    let mut invocation = esotereel_gui_lib::actions::ActionInvocationExport {
         timeline_id,
-        tick: has_tick.then_some(tick),
-        clip_ids,
-        layer_id: has_layer_id.then_some(layer_id),
-        parent_folder_id: has_parent_folder_id.then_some(parent_folder_id),
-        insert_index: has_insert_index.then_some(insert_index),
-        name: if has_name {
-            Some(name.as_str()?.to_string())
-        } else {
-            None
-        },
-        asset_id: has_asset_id.then(|| asset_id.into()),
-        asset_folder: if has_asset_folder {
-            Some(asset_folder.as_str()?.to_string())
-        } else {
-            None
-        },
-        path: if has_path {
-            Some(path.as_str()?.to_string())
-        } else {
-            None
-        },
-        dest_folder: if has_dest_folder {
-            Some(dest_folder.as_str()?.to_string())
-        } else {
-            None
-        },
-        include_assets: has_include_assets.then_some(include_assets),
         trigger: trigger.as_str()?.to_string(),
-    })
+        ..Default::default()
+    };
+    let mut seen: Vec<&str> = Vec::new();
+    for arg in args {
+        let name = arg.name.as_str()?;
+        if seen.contains(&name) {
+            return Err(EsotereelError::InvalidInput(format!(
+                "duplicate action arg `{name}`"
+            )));
+        }
+        seen.push(name);
+        let value = &arg.value;
+        // SAFETY: kind に対応するフィールドだけ読む
+        match name {
+            "clip" => {
+                if value.kind != FfiArgValueKind::U64 {
+                    return Err(arg_kind_error(name));
+                }
+                if seen.contains(&"clips") {
+                    return Err(EsotereelError::InvalidInput(
+                        "action args `clip` and `clips` conflict".to_string(),
+                    ));
+                }
+                invocation.clip_ids = vec![unsafe { value.data.u64_value }];
+            }
+            "clips" => {
+                if value.kind != FfiArgValueKind::U64Array {
+                    return Err(arg_kind_error(name));
+                }
+                if seen.contains(&"clip") {
+                    return Err(EsotereelError::InvalidInput(
+                        "action args `clip` and `clips` conflict".to_string(),
+                    ));
+                }
+                let view = unsafe { value.data.u64_array_value };
+                invocation.clip_ids = if view.ptr.is_null() || view.len == 0 {
+                    Vec::new()
+                } else {
+                    unsafe { std::slice::from_raw_parts(view.ptr, view.len) }.to_vec()
+                };
+            }
+            "layer" => {
+                if value.kind != FfiArgValueKind::U64 {
+                    return Err(arg_kind_error(name));
+                }
+                invocation.layer_id = Some(unsafe { value.data.u64_value });
+            }
+            "parent_folder" => {
+                if value.kind != FfiArgValueKind::U64 {
+                    return Err(arg_kind_error(name));
+                }
+                invocation.parent_folder_id = Some(unsafe { value.data.u64_value });
+            }
+            "insert_index" => {
+                if value.kind != FfiArgValueKind::U64 {
+                    return Err(arg_kind_error(name));
+                }
+                invocation.insert_index = Some(unsafe { value.data.u64_value });
+            }
+            "time" => {
+                if value.kind != FfiArgValueKind::I64 {
+                    return Err(arg_kind_error(name));
+                }
+                invocation.tick = Some(unsafe { value.data.i64_value });
+            }
+            "asset" => {
+                if value.kind != FfiArgValueKind::AssetRef {
+                    return Err(arg_kind_error(name));
+                }
+                invocation.asset_id = Some(unsafe { value.data.asset_ref_value }.into());
+            }
+            "folder" => {
+                if value.kind != FfiArgValueKind::String {
+                    return Err(arg_kind_error(name));
+                }
+                invocation.asset_folder =
+                    Some(unsafe { value.data.string_value }.as_str()?.to_string());
+            }
+            "name" => {
+                if value.kind != FfiArgValueKind::String {
+                    return Err(arg_kind_error(name));
+                }
+                invocation.name = Some(unsafe { value.data.string_value }.as_str()?.to_string());
+            }
+            "path" => {
+                if value.kind != FfiArgValueKind::String {
+                    return Err(arg_kind_error(name));
+                }
+                invocation.path = Some(unsafe { value.data.string_value }.as_str()?.to_string());
+            }
+            "dest_folder" => {
+                if value.kind != FfiArgValueKind::String {
+                    return Err(arg_kind_error(name));
+                }
+                invocation.dest_folder =
+                    Some(unsafe { value.data.string_value }.as_str()?.to_string());
+            }
+            "include_assets" => {
+                if value.kind != FfiArgValueKind::Bool {
+                    return Err(arg_kind_error(name));
+                }
+                invocation.include_assets = Some(unsafe { value.data.bool_value });
+            }
+            other => {
+                return Err(EsotereelError::InvalidInput(format!(
+                    "unknown action arg `{other}`"
+                )));
+            }
+        }
+    }
+    Ok(invocation)
 }
 
 /// placement が空文字列なら全アクション、そうでなければその配置の
@@ -484,34 +599,13 @@ pub unsafe extern "C" fn actions_errors(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn actions_execute(
     ptr_state: *const ClientStateHandle,
     action_id: FfiStringView,
     timeline_id: TimelineId,
-    tick: i64,
-    has_tick: bool,
-    clip_ids: *const u64,
-    clip_ids_len: usize,
-    layer_id: u64,
-    has_layer_id: bool,
-    parent_folder_id: u64,
-    has_parent_folder_id: bool,
-    insert_index: u64,
-    has_insert_index: bool,
-    name: FfiStringView,
-    has_name: bool,
-    asset_id: CAssetRef,
-    has_asset_id: bool,
-    asset_folder: FfiStringView,
-    has_asset_folder: bool,
-    path: FfiStringView,
-    has_path: bool,
-    dest_folder: FfiStringView,
-    has_dest_folder: bool,
-    include_assets: bool,
-    has_include_assets: bool,
+    args: *const FfiActionArg,
+    args_len: usize,
     trigger: FfiStringView,
 ) -> FfiResult<FfiArray<FfiHostEffect>> {
     fn inner(
@@ -526,32 +620,7 @@ pub unsafe extern "C" fn actions_execute(
             effects.iter().map(FfiHostEffect::from).collect(),
         ))
     }
-    let invocation = match invocation(
-        timeline_id,
-        tick,
-        has_tick,
-        clip_ids,
-        clip_ids_len,
-        layer_id,
-        has_layer_id,
-        parent_folder_id,
-        has_parent_folder_id,
-        insert_index,
-        has_insert_index,
-        name,
-        has_name,
-        asset_id,
-        has_asset_id,
-        asset_folder,
-        has_asset_folder,
-        path,
-        has_path,
-        dest_folder,
-        has_dest_folder,
-        include_assets,
-        has_include_assets,
-        trigger,
-    ) {
+    let invocation = match invocation(timeline_id, args, args_len, trigger) {
         Ok(invocation) => invocation,
         Err(e) => return FfiResult::err(e),
     };
@@ -562,34 +631,13 @@ pub unsafe extern "C" fn actions_execute(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn actions_execute_key(
     ptr_state: *const ClientStateHandle,
     key: FfiStringView,
     timeline_id: TimelineId,
-    tick: i64,
-    has_tick: bool,
-    clip_ids: *const u64,
-    clip_ids_len: usize,
-    layer_id: u64,
-    has_layer_id: bool,
-    parent_folder_id: u64,
-    has_parent_folder_id: bool,
-    insert_index: u64,
-    has_insert_index: bool,
-    name: FfiStringView,
-    has_name: bool,
-    asset_id: CAssetRef,
-    has_asset_id: bool,
-    asset_folder: FfiStringView,
-    has_asset_folder: bool,
-    path: FfiStringView,
-    has_path: bool,
-    dest_folder: FfiStringView,
-    has_dest_folder: bool,
-    include_assets: bool,
-    has_include_assets: bool,
+    args: *const FfiActionArg,
+    args_len: usize,
     trigger: FfiStringView,
 ) -> FfiResult<FfiKeyExecution> {
     fn inner(
@@ -610,32 +658,7 @@ pub unsafe extern "C" fn actions_execute_key(
             }),
         }
     }
-    let invocation = match invocation(
-        timeline_id,
-        tick,
-        has_tick,
-        clip_ids,
-        clip_ids_len,
-        layer_id,
-        has_layer_id,
-        parent_folder_id,
-        has_parent_folder_id,
-        insert_index,
-        has_insert_index,
-        name,
-        has_name,
-        asset_id,
-        has_asset_id,
-        asset_folder,
-        has_asset_folder,
-        path,
-        has_path,
-        dest_folder,
-        has_dest_folder,
-        include_assets,
-        has_include_assets,
-        trigger,
-    ) {
+    let invocation = match invocation(timeline_id, args, args_len, trigger) {
         Ok(invocation) => invocation,
         Err(e) => return FfiResult::err(e),
     };

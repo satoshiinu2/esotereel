@@ -34,6 +34,14 @@ inline constexpr auto kArgAsset = "asset";
 inline constexpr auto kArgFolder = "folder";
 inline constexpr auto kArgTime = "time";
 
+// 実行文脈のみの名前（args 宣言の対象外、ctx.* で読む）
+inline constexpr auto kInvocationParentFolder = "parent_folder";
+inline constexpr auto kInvocationInsertIndex = "insert_index";
+inline constexpr auto kInvocationName = "name";
+inline constexpr auto kInvocationPath = "path";
+inline constexpr auto kInvocationDestFolder = "dest_folder";
+inline constexpr auto kInvocationIncludeAssets = "include_assets";
+
 /// arg の供給条件。suppliedWhenTags（対象タグ）か
 /// suppliedInPlacements（配置名）のどちらかで渡せる
 struct ArgDefinition {

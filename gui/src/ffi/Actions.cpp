@@ -1,9 +1,13 @@
 #include "Actions.h"
+#include "ActionVocab.h"
 #include "ClientState.h"
 #include "StringView.h"
 
 #include "esotereel_gui_helper.h"
 #include "ffi/ClientState.h"
+
+#include <QDebug>
+#include <cstring>
 
 namespace esotereel {
 namespace {
@@ -76,6 +80,10 @@ HostEffect convertEffect(FfiHostEffect ffi) {
     case esotereel_gui_helper::FfiHostEffectKind::Panel:
         effect.kind = HostEffect::Kind::Panel;
         break;
+    default:
+        qWarning() << "Actions: unknown host effect kind" << static_cast<int>(ffi.kind);
+        effect.kind = HostEffect::Kind::Invalid;
+        break;
     }
     switch (ffi.operation) {
     case esotereel_gui_helper::FfiPanelOperation::Open:
@@ -86,6 +94,10 @@ HostEffect convertEffect(FfiHostEffect ffi) {
         break;
     case esotereel_gui_helper::FfiPanelOperation::Toggle:
         effect.operation = HostEffect::PanelOperation::Toggle;
+        break;
+    default:
+        qWarning() << "Actions: unknown panel operation" << static_cast<int>(ffi.operation);
+        effect.operation = HostEffect::PanelOperation::Invalid;
         break;
     }
     switch (ffi.command) {
@@ -113,6 +125,10 @@ HostEffect convertEffect(FfiHostEffect ffi) {
     case esotereel_gui_helper::FfiHostCommand::About:
         effect.command = HostEffect::HostCommand::About;
         break;
+    default:
+        qWarning() << "Actions: unknown host command" << static_cast<int>(ffi.command);
+        effect.command = HostEffect::HostCommand::Invalid;
+        break;
     }
     switch (ffi.nav_kind) {
     case esotereel_gui_helper::FfiAssetNavKind::Back:
@@ -126,6 +142,10 @@ HostEffect convertEffect(FfiHostEffect ffi) {
         break;
     case esotereel_gui_helper::FfiAssetNavKind::ToggleView:
         effect.navKind = HostEffect::AssetNavKind::ToggleView;
+        break;
+    default:
+        qWarning() << "Actions: unknown asset nav kind" << static_cast<int>(ffi.nav_kind);
+        effect.navKind = HostEffect::AssetNavKind::Invalid;
         break;
     }
     effect.value = ffi.value;
@@ -147,27 +167,101 @@ auto convertArray(FfiArrayT &array, Convert convert) -> QVector<decltype(convert
     return out;
 }
 
+// ActionInvocation → 名前と値の配列。文字列の実体はここで保持
 struct InvocationArgs {
     QByteArray triggerUtf8;
-    QByteArray nameUtf8;
-    QByteArray assetFolderUtf8;
-    QByteArray pathUtf8;
-    QByteArray destFolderUtf8;
-    esotereel_gui_helper::CAssetRef assetId{};
+    QVector<QByteArray> stringUtf8;
+    QVector<esotereel_gui_helper::FfiActionArg> args;
+
+    void addU64(const char *name, uint64_t value) {
+        esotereel_gui_helper::FfiActionArg arg{};
+        arg.name = nameView(name);
+        arg.value.kind = esotereel_gui_helper::FfiArgValueKind::U64;
+        arg.value.data.u64_value = value;
+        args.append(arg);
+    }
+    void addI64(const char *name, int64_t value) {
+        esotereel_gui_helper::FfiActionArg arg{};
+        arg.name = nameView(name);
+        arg.value.kind = esotereel_gui_helper::FfiArgValueKind::I64;
+        arg.value.data.i64_value = value;
+        args.append(arg);
+    }
+    void addBool(const char *name, bool value) {
+        esotereel_gui_helper::FfiActionArg arg{};
+        arg.name = nameView(name);
+        arg.value.kind = esotereel_gui_helper::FfiArgValueKind::Bool;
+        arg.value.data.bool_value = value;
+        args.append(arg);
+    }
+    void addString(const char *name, const QString &value) {
+        stringUtf8.append(value.toUtf8());
+        esotereel_gui_helper::FfiActionArg arg{};
+        arg.name = nameView(name);
+        arg.value.kind = esotereel_gui_helper::FfiArgValueKind::String;
+        arg.value.data.string_value = StringView::fromQUtf8String(stringUtf8.last());
+        args.append(arg);
+    }
+    void addU64Array(const char *name, const std::vector<uint64_t> &values) {
+        esotereel_gui_helper::FfiActionArg arg{};
+        arg.name = nameView(name);
+        arg.value.kind = esotereel_gui_helper::FfiArgValueKind::U64Array;
+        arg.value.data.u64_array_value.ptr = values.data();
+        arg.value.data.u64_array_value.len = values.size();
+        args.append(arg);
+    }
+    void addAssetRef(const char *name, const std::array<uint8_t, 16> &value) {
+        esotereel_gui_helper::FfiActionArg arg{};
+        arg.name = nameView(name);
+        arg.value.kind = esotereel_gui_helper::FfiArgValueKind::AssetRef;
+        std::copy(value.begin(), value.end(),
+                  std::begin(arg.value.data.asset_ref_value.bytes));
+        args.append(arg);
+    }
+
+  private:
+    static RawStringView nameView(const char *name) {
+        return {reinterpret_cast<const uint8_t *>(name), std::strlen(name)};
+    }
 };
 
 InvocationArgs packInvocation(const ActionInvocation &invocation) {
-    InvocationArgs args;
-    args.triggerUtf8 = invocation.trigger.toUtf8();
-    args.nameUtf8 = invocation.name.value_or(QString()).toUtf8();
-    args.assetFolderUtf8 = invocation.assetFolder.value_or(QString()).toUtf8();
-    args.pathUtf8 = invocation.path.value_or(QString()).toUtf8();
-    args.destFolderUtf8 = invocation.destFolder.value_or(QString()).toUtf8();
-    if (invocation.assetId.has_value()) {
-        std::copy(invocation.assetId->begin(), invocation.assetId->end(),
-                  std::begin(args.assetId.bytes));
+    InvocationArgs packed;
+    packed.triggerUtf8 = invocation.trigger.toUtf8();
+    if (invocation.tick.has_value()) {
+        packed.addI64(vocab::kArgTime, *invocation.tick);
     }
-    return args;
+    if (!invocation.clipIds.empty()) {
+        packed.addU64Array(vocab::kArgClips, invocation.clipIds);
+    }
+    if (invocation.layerId.has_value()) {
+        packed.addU64(vocab::kArgLayer, *invocation.layerId);
+    }
+    if (invocation.parentFolderId.has_value()) {
+        packed.addU64(vocab::kInvocationParentFolder, *invocation.parentFolderId);
+    }
+    if (invocation.insertIndex.has_value()) {
+        packed.addU64(vocab::kInvocationInsertIndex, *invocation.insertIndex);
+    }
+    if (invocation.name.has_value()) {
+        packed.addString(vocab::kInvocationName, *invocation.name);
+    }
+    if (invocation.assetId.has_value()) {
+        packed.addAssetRef(vocab::kArgAsset, *invocation.assetId);
+    }
+    if (invocation.assetFolder.has_value()) {
+        packed.addString(vocab::kArgFolder, *invocation.assetFolder);
+    }
+    if (invocation.path.has_value()) {
+        packed.addString(vocab::kInvocationPath, *invocation.path);
+    }
+    if (invocation.destFolder.has_value()) {
+        packed.addString(vocab::kInvocationDestFolder, *invocation.destFolder);
+    }
+    if (invocation.includeAssets.has_value()) {
+        packed.addBool(vocab::kInvocationIncludeAssets, *invocation.includeAssets);
+    }
+    return packed;
 }
 
 } // namespace
@@ -233,18 +327,8 @@ Result<QVector<HostEffect>> Actions::execute(ClientState *state, const QString &
     QByteArray idUtf8 = actionId.toUtf8();
     InvocationArgs args = packInvocation(invocation);
     auto result = esotereel_gui_helper::actions_execute(
-        *state, StringView::fromQUtf8String(idUtf8), invocation.timelineId,
-        invocation.tick.value_or(0), invocation.tick.has_value(), invocation.clipIds.data(),
-        invocation.clipIds.size(), invocation.layerId.value_or(0), invocation.layerId.has_value(),
-        invocation.parentFolderId.value_or(0), invocation.parentFolderId.has_value(),
-        invocation.insertIndex.value_or(0), invocation.insertIndex.has_value(),
-        StringView::fromQUtf8String(args.nameUtf8), invocation.name.has_value(), args.assetId,
-        invocation.assetId.has_value(), StringView::fromQUtf8String(args.assetFolderUtf8),
-        invocation.assetFolder.has_value(), StringView::fromQUtf8String(args.pathUtf8),
-        invocation.path.has_value(), StringView::fromQUtf8String(args.destFolderUtf8),
-        invocation.destFolder.has_value(), invocation.includeAssets.value_or(false),
-        invocation.includeAssets.has_value(),
-        StringView::fromQUtf8String(args.triggerUtf8));
+        *state, StringView::fromQUtf8String(idUtf8), invocation.timelineId, args.args.data(),
+        static_cast<size_t>(args.args.size()), StringView::fromQUtf8String(args.triggerUtf8));
     if (!result.is_ok) {
         return Result<QVector<HostEffect>>::err(OwnedString::intoStdString(result.value.err));
     }
@@ -260,18 +344,8 @@ Actions::executeKey(ClientState *state, const QString &key, const ActionInvocati
     QByteArray keyUtf8 = key.toUtf8();
     InvocationArgs args = packInvocation(invocation);
     auto result = esotereel_gui_helper::actions_execute_key(
-        *state, StringView::fromQUtf8String(keyUtf8), invocation.timelineId,
-        invocation.tick.value_or(0), invocation.tick.has_value(), invocation.clipIds.data(),
-        invocation.clipIds.size(), invocation.layerId.value_or(0), invocation.layerId.has_value(),
-        invocation.parentFolderId.value_or(0), invocation.parentFolderId.has_value(),
-        invocation.insertIndex.value_or(0), invocation.insertIndex.has_value(),
-        StringView::fromQUtf8String(args.nameUtf8), invocation.name.has_value(), args.assetId,
-        invocation.assetId.has_value(), StringView::fromQUtf8String(args.assetFolderUtf8),
-        invocation.assetFolder.has_value(), StringView::fromQUtf8String(args.pathUtf8),
-        invocation.path.has_value(), StringView::fromQUtf8String(args.destFolderUtf8),
-        invocation.destFolder.has_value(), invocation.includeAssets.value_or(false),
-        invocation.includeAssets.has_value(),
-        StringView::fromQUtf8String(args.triggerUtf8));
+        *state, StringView::fromQUtf8String(keyUtf8), invocation.timelineId, args.args.data(),
+        static_cast<size_t>(args.args.size()), StringView::fromQUtf8String(args.triggerUtf8));
     if (!result.is_ok) {
         return Result<std::optional<QVector<HostEffect>>>::err(
             OwnedString::intoStdString(result.value.err));

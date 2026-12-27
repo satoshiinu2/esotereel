@@ -85,6 +85,9 @@ bool ActionHost::promptSaveTemplate(WindowGState &windowState, QWidget *parent,
 void ActionHost::applyTimelineEffect(WindowGState &windowState, TimelineCanvasWidget &canvas,
                                      const HostEffect &effect) {
         switch (effect.kind) {
+        case HostEffect::Kind::Invalid:
+            qWarning() << "ActionHost: invalid host effect ignored";
+            break;
         case HostEffect::Kind::ZoomBy:
             canvas.zoomBy(static_cast<float_t>(effect.value));
             break;

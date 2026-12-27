@@ -128,6 +128,20 @@ impl ClientState {
         }
     }
 
+    // 未知パネル ID の検証。申告前（レジストリ空）は誤検知回避で素通し。
+    // 効果は従来通り GUI へ渡し、ここでは StatusBar 級で報告のみ
+    fn report_unknown_panel(&self, panel: &NamespacedID) {
+        let known = match self.panels.read_or_err() {
+            Ok(registry) => registry.list().is_empty() || registry.resolve(panel).is_some(),
+            Err(_) => true,
+        };
+        if !known {
+            self.report_async_error(EsotereelError::InvalidInput(format!(
+                "unknown panel `{panel}`"
+            )));
+        }
+    }
+
     /// アクションを実行し、GUI が適用すべきホスト効果を返します。
     pub fn actions_execute(
         &self,
@@ -177,6 +191,7 @@ impl ClientState {
                 HostEffect::ZoomBy(factor) => gui_effects.push(GuiHostEffect::ZoomBy(factor)),
                 HostEffect::TogglePlayback => gui_effects.push(GuiHostEffect::TogglePlayback),
                 HostEffect::OpenPanel(panel) => {
+                    self.report_unknown_panel(&panel);
                     gui_effects.push(GuiHostEffect::OpenPanel(panel))
                 }
                 HostEffect::AddClipFromFile { layer_id, position } => {
@@ -193,6 +208,7 @@ impl ClientState {
                     gui_effects.push(GuiHostEffect::HostCommand(command));
                 }
                 HostEffect::Panel(request) => {
+                    self.report_unknown_panel(&request.panel);
                     gui_effects.push(GuiHostEffect::Panel {
                         panel_id: request.panel,
                         operation: request.operation,
