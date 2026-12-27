@@ -7,7 +7,6 @@ use uuid::Uuid;
 use crate::plugin::{NamespacedID, property::PropertyKey};
 use crate::project::asset::{AssetEntry, AssetRegistry, SharedAssetRegistry};
 use crate::project::change::ChangeSet;
-use crate::project::chunk::ChunkBodyLoadHook;
 use crate::project::clip::ClipBindingValue;
 use crate::project::ids::{AssetRef, ClipId, IdGenerator, LayerFolderId, LayerId, TimelineId};
 use crate::project::kind_table::{KindTable, SharedKindTable, new_shared_kind_table};
@@ -32,11 +31,9 @@ pub struct Project {
     id: Uuid,
     timelines: BTreeMap<TimelineId, Timeline>,
     ids: IdGenerator,
-    /// アセットレジストリ。チャンク読み込み時のレガシー変換フックが
-    /// プロジェクトの借用を介さず登録できるよう共有ハンドルで持つ。
+    /// アセットレジストリ。プロジェクトの借用を介さず登録できるよう
+    /// 共有ハンドルで持つ。
     assets: SharedAssetRegistry,
-    /// チャンク実体読み込み時の変換フック。全タイムラインへ伝播する。
-    chunk_body_load_hook: Option<ChunkBodyLoadHook>,
     /// kind 連番の intern テーブル。全タイムラインで共有し、採番の
     /// 権威はプロジェクト（サーバー側では core）です。保存はしません。
     kind_table: SharedKindTable,
@@ -56,7 +53,6 @@ impl Project {
             timelines: BTreeMap::new(),
             ids: IdGenerator::default(),
             assets: SharedAssetRegistry::default(),
-            chunk_body_load_hook: None,
             kind_table: new_shared_kind_table(),
         }
     }
@@ -157,7 +153,6 @@ impl Project {
             timelines,
             ids: IdGenerator::default(),
             assets: SharedAssetRegistry::new(assets),
-            chunk_body_load_hook: None,
             kind_table: shared,
         };
         for (&timeline_id, timeline) in &project.timelines {
@@ -186,7 +181,6 @@ impl Project {
         let id = self.ids.next_timeline_id();
         let mut timeline = Timeline::new_with_resolution(id, fps, resolution, &mut self.ids);
         timeline.set_shared_kind_table(self.kind_table.clone());
-        timeline.set_chunk_body_load_hook(self.chunk_body_load_hook.clone());
         self.timelines.insert(id, timeline);
         id
     }
@@ -315,20 +309,11 @@ impl Project {
 
     /// アセットレジストリの共有ハンドルを返します。
     ///
-    /// チャンク読み込み時のレガシー変換フックが、プロジェクトの
-    /// 借用を介さずに登録するために使います。
+    /// プロジェクトの借用を介さずに登録するために使います。
     pub fn shared_asset_registry(&self) -> SharedAssetRegistry {
         self.assets.clone()
     }
 
-    /// チャンク実体読み込み時の変換フックを付け替え、全タイムラインへ
-    /// 伝播します（レガシー変換用。core がプロジェクト開始時に付けます）。
-    pub fn set_chunk_body_load_hook(&mut self, hook: Option<ChunkBodyLoadHook>) {
-        for timeline in self.timelines.values_mut() {
-            timeline.set_chunk_body_load_hook(hook.clone());
-        }
-        self.chunk_body_load_hook = hook;
-    }
 
     /// 外部ファイルをプロジェクトのアセットとして登録し、その `AssetRef` を返す。
     ///
@@ -458,7 +443,6 @@ impl Project {
             .ok_or(EsotereelError::TimelineNotFound(source))?
             .deep_clone(&mut self.ids, new_id)?;
         let mut cloned = cloned;
-        cloned.set_chunk_body_load_hook(self.chunk_body_load_hook.clone());
         self.timelines.insert(new_id, cloned);
         Ok(new_id)
     }

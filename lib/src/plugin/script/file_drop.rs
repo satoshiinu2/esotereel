@@ -9,7 +9,11 @@ use std::sync::{Arc, Mutex};
 
 use rhai::Dynamic;
 
-use crate::{decode::probe::MediaInfo, project::Resolution, util::result::MutexExt};
+use crate::{
+    decode::probe::MediaInfo,
+    project::{Resolution, ids::AssetRef},
+    util::result::MutexExt,
+};
 
 /// `handle_file_drop(ctx)` の引数です。
 ///
@@ -17,6 +21,7 @@ use crate::{decode::probe::MediaInfo, project::Resolution, util::result::MutexEx
 /// 取れなかったメディア情報は `()` になります。
 ///
 /// - `ctx.path`: ドロップされたファイルのパス（文字列）
+/// - `ctx.asset_ref`: 登録済みアセットへの参照（`AssetRef`）
 /// - `ctx.dropped`: 素材の寸法（`Size`、ピクセル）。取れなければ `()`
 /// - `ctx.canvas`: ドロップ先タイムラインの解像度（`Size`、ピクセル）
 /// - `ctx.duration`: 素材の長さ（秒、浮動小数点数）
@@ -26,6 +31,7 @@ use crate::{decode::probe::MediaInfo, project::Resolution, util::result::MutexEx
 #[derive(Clone)]
 pub struct FileDropContext {
     path: String,
+    asset_ref: AssetRef,
     media: Option<MediaInfo>,
     fit_to_screen: bool,
     canvas: Resolution,
@@ -33,9 +39,16 @@ pub struct FileDropContext {
 }
 
 impl FileDropContext {
-    pub fn new(path: String, media: Option<MediaInfo>, fit_to_screen: bool, canvas: Resolution) -> Self {
+    pub fn new(
+        path: String,
+        asset_ref: AssetRef,
+        media: Option<MediaInfo>,
+        fit_to_screen: bool,
+        canvas: Resolution,
+    ) -> Self {
         Self {
             path,
+            asset_ref,
             media,
             fit_to_screen,
             canvas,
@@ -93,6 +106,7 @@ pub(crate) fn register_file_drop_api(engine: &mut rhai::Engine) {
     register_size_type(engine);
     engine.register_type_with_name::<FileDropContext>("FileDropContext");
     engine.register_get("path", |ctx: &mut FileDropContext| ctx.path.clone());
+    engine.register_get("asset_ref", |ctx: &mut FileDropContext| ctx.asset_ref);
     engine.register_get("dropped", |ctx: &mut FileDropContext| {
         match (
             ctx.media.and_then(|media| media.width),

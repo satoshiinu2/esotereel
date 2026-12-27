@@ -40,13 +40,20 @@ pub fn load_project(dir: &Path) -> Result<LoadedProject, SaveError> {
     let text = fs::read_to_string(dir.join(PROJECT_FILE))?;
     let file: ProjectFile = serde_json::from_str(&text)?;
 
-    // major が古いファイルだけ拒否する。major が新しいファイルは
-    // 拒否せず `NewerMajor` として読み込み、強い警告は呼び出し側
-    // （開く前の確認・バックアップ）に任せる。
-    if file.version.major < CURRENT_PROJECT_VERSION.major {
+    // 1.1.0 より古い形式はメディア source が文字列で、現行の
+    // AssetRef 表現とは互換が無いため明示的に拒否する。major が
+    // 新しいファイルは拒否せず `NewerMajor` として読み込み、強い
+    // 警告は呼び出し側（開く前の確認・バックアップ）に任せる。
+    if file.version.major < CURRENT_PROJECT_VERSION.major
+        || (file.version.major == 1 && file.version.minor < 1)
+    {
         return Err(SaveError::UnsupportedVersion {
             found: file.version,
-            supported: CURRENT_PROJECT_VERSION,
+            supported: super::format::ProjectVersion {
+                major: 1,
+                minor: 1,
+                revision: 0,
+            },
         });
     }
     let status = file.version.status_against(CURRENT_PROJECT_VERSION);

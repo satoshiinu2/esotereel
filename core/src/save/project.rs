@@ -24,7 +24,6 @@ use esotereel_lib::{
     util::result::{EsotereelError, FailedOperation, LockExt, MutexExt},
 };
 
-use super::legacy::{self, legacy_conversion_hook};
 use crate::{
     assets::{
         broadcast_asset_tree_notices, materialize_and_scan, send_asset_table_sync,
@@ -51,10 +50,6 @@ pub fn install_project(
     let tree_report = folder
         .as_ref()
         .map(|folder| materialize_and_scan(folder, &mut project));
-    // 遅延読み込みしたチャンクの旧形式 source は、読み込んだ時点で
-    // その分だけ変換する（未読みチャンクは旧形式のまま残る）。
-    let hook = legacy_conversion_hook(state.common.plugin_loader.clone(), &project);
-    project.set_chunk_body_load_hook(Some(hook));
     let timelines = project.timelines_meta();
     let kind_entries: Vec<String> = project
         .kind_table()
@@ -148,26 +143,14 @@ pub fn handle_open_project(state: &Arc<ServerState>, client_id: ClientId, path: 
         let version = loaded.version;
         let status = loaded.status;
         let mut project = loaded.project;
-        // 旧形式の文字列 source は、開くときに AssetRef 値へ変換する。
-        let converted = {
-            let loader = state.common.plugin_loader.read_or_err()?;
-            legacy::convert_legacy_media_sources(&mut project, &loader)
-        };
-        if converted > 0 {
-            log::info!("converted {converted} legacy media source(s) to asset references");
-        }
         project.attach_folder_chunk_stores(&dir);
-        anyhow::Ok((project, dir.clone(), version, status, converted))
+        anyhow::Ok((project, dir.clone(), version, status))
     })();
     match result {
-        Ok((project, dir, version, status, converted)) => {
+        Ok((project, dir, version, status)) => {
             if let Err(error) = install_project(state, client_id, project, Some(dir.clone())) {
                 send_failed(state, client_id, FailedOperation::OpenProject, &error);
                 return;
-            }
-            if converted > 0 {
-                // 変換結果をオートセーブで永続化できるよう、変更ありにする。
-                state.project_dirty.store(true, Ordering::SeqCst);
             }
             state.network.send(
                 client_id,

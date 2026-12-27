@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use crate::plugin::NamespacedID;
 use crate::project::chunk::{
-    Chunk, ChunkBodyLoadHook, ChunkId, ChunkPlacement, ChunkResidencyConfig, ChunkState,
+    Chunk, ChunkId, ChunkPlacement, ChunkResidencyConfig, ChunkState,
     ChunkStore, chunk_of,
 };
 use crate::project::clip::Clip;
@@ -31,10 +31,6 @@ impl Timeline {
         self.chunk_store.as_deref()
     }
 
-    /// チャンク実体を読み込んだ直後の変換フックを付け替えます。
-    pub fn set_chunk_body_load_hook(&mut self, hook: Option<ChunkBodyLoadHook>) {
-        self.chunk_body_load_hook = hook;
-    }
 
     /// チャンクの読み込み状態を返します。チャンクが無ければ `None`。
     pub fn chunk_state(&self, chunk_id: ChunkId) -> Option<ChunkState> {
@@ -234,12 +230,6 @@ impl Timeline {
                     .filter(|(_, clip)| !deleted.contains(&clip.id))
                     .collect();
                 let filtered = clips.len() != before;
-                let mut clips = clips;
-                // レガシー変換フック: 読んだチャンク分だけ変換する。
-                let converted = match &self.chunk_body_load_hook {
-                    Some(hook) => hook.convert(&mut clips),
-                    None => 0,
-                };
                 if let Err(e) = self.validate_loaded_bodies(chunk_id, &clips) {
                     if let Some(chunk) = self.chunks.get_mut(&chunk_id) {
                         chunk.set_state(ChunkState::Unloaded);
@@ -253,7 +243,7 @@ impl Timeline {
                     // ここで消す（ファイル側の掃除は dirty 経由の
                     // 書き直し、またはアンロード時の書き出しで行う）。
                     chunk.clear_deleted_clips();
-                    if filtered || converted > 0 {
+                    if filtered {
                         chunk.mark_dirty();
                     } else {
                         chunk.mark_clean();

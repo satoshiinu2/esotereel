@@ -189,8 +189,8 @@ impl CommandQueue {
     /// パスはクライアント側ミラーのレジストリから ID で解決します。
     /// ミラーのパスはサーバーから同期された表のものと一致するため、
     /// サーバー側の `register_external_asset` は冪等に成功し、クリップ
-    /// 追加では `clip_add_core` が同じ ID を `AssetRef` 値として確定させ
-    /// ます。二重登録や ID の取り違えは起きません。Missing のアセットは
+    /// 追加では FileDropContext 経由で同じ ID が `AssetRef` 値として
+    /// 渡ります。二重登録や ID の取り違えは起きません。Missing のアセットは
     /// 解決が失敗してここで見える失敗になります。
     pub fn req_cmd_add_clip_from_asset(
         &mut self,

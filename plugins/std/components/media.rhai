@@ -29,7 +29,7 @@ fn handle_file_drop(ctx) {
     // 静止画では ctx.duration が無いためクリップ長は既定長になる。
     let properties = #{
         ":#media": #{
-            source: ctx.path,
+            source: ctx.asset_ref,
         },
     };
 

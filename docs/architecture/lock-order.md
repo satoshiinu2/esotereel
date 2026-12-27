@@ -30,8 +30,7 @@ Esotereel は GUI スレッド・ネットワークスレッド・レンダー�
 1. Project RwLock（`Arc<RwLock<Option<Project>>>` の read / write）
 2. PluginLoader RwLock（`Arc<RwLock<PluginLoader>>`）
 3. AssetRegistry Mutex（プロジェクト共有の `SharedAssetRegistry`。
-   チャンク読み込み時のレガシー変換フックが Project ロック保持中に
-   取得する。PluginLoader とは同時保持しない）
+   PluginLoader とは同時保持しない）
 4. histories Mutex（core の `Mutex<HashMap<TimelineId, HistoryStack>>`）
 5. ストア／補助ロック（esotereel_gui_lib の settings / actions RwLock、
    `async_error` Mutex、core の uploads Mutex）
