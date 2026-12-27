@@ -176,7 +176,10 @@ impl UploadManager {
             .file_name()
             .and_then(|name| name.to_str())
             .ok_or_else(|| {
-                anyhow::anyhow!(EsotereelError::InvalidInput(format!("asset source `{}` has no file name", source.display())))
+                anyhow::anyhow!(EsotereelError::InvalidInput(format!(
+                    "asset source `{}` has no file name",
+                    source.display()
+                )))
             })?;
         let file_name = validate_file_name(file_name)?;
         let dir = match dest_dir {
@@ -236,24 +239,30 @@ impl UploadManager {
         offset: u64,
         data: &[u8],
     ) -> anyhow::Result<()> {
-        let session = self
-            .sessions
-            .get_mut(&asset_id)
-            .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("asset `{asset_id}` has no active upload"))))?;
+        let session = self.sessions.get_mut(&asset_id).ok_or_else(|| {
+            anyhow::anyhow!(EsotereelError::InvalidInput(format!(
+                "asset `{asset_id}` has no active upload"
+            )))
+        })?;
 
-        let end = offset
-            .checked_add(data.len() as u64)
-            .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("upload offset overflow for asset `{asset_id}`"))))?;
+        let end = offset.checked_add(data.len() as u64).ok_or_else(|| {
+            anyhow::anyhow!(EsotereelError::InvalidInput(format!(
+                "upload offset overflow for asset `{asset_id}`"
+            )))
+        })?;
+
         if end > session.total_size {
-            anyhow::bail!(EsotereelError::InvalidInput(format!("chunk for asset `{asset_id}` exceeds the declared total size ({} > {})",
-                end,
-                session.total_size)));
+            anyhow::bail!(EsotereelError::InvalidInput(format!(
+                "chunk for asset `{asset_id}` exceeds the declared total size ({} > {})",
+                end, session.total_size
+            )));
         }
 
         let mut file = fs::OpenOptions::new().write(true).open(&session.path)?;
         if offset > 0 {
             file.seek(SeekFrom::Start(offset))?;
         }
+
         file.write_all(data)?;
         session.progress.record_range(offset, data.len() as u64);
 
@@ -262,6 +271,7 @@ impl UploadManager {
         // ハッシュ済み範囲への書き込み（再送で内容が変わりうる）は
         // incremental な計算を無効化し、完了時の読み直しへ落とす。
         let mut invalidate = false;
+
         if let Some(hasher) = session.hasher.as_mut() {
             if offset == session.hashed_len {
                 hasher.update(data);
@@ -270,6 +280,7 @@ impl UploadManager {
                 invalidate = true;
             }
         }
+
         if invalidate {
             session.hasher = None;
         }
@@ -288,25 +299,29 @@ impl UploadManager {
         &mut self,
         asset_id: AssetRef,
     ) -> anyhow::Result<(String, PathBuf, blake3::Hash, String)> {
-        let session = self
-            .sessions
-            .get(&asset_id)
-            .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("asset `{asset_id}` has no active upload"))))?;
+        let session = self.sessions.get(&asset_id).ok_or_else(|| {
+            anyhow::anyhow!(EsotereelError::InvalidInput(format!(
+                "asset `{asset_id}` has no active upload"
+            )))
+        })?;
 
         // 受信済み範囲の末尾ではなく、先頭から連続して届いた長さで判定する。
         // 末尾だけ届いた場合、ファイル長は total_size と一致しても
         // 途中がゼロ埋めのまま完了扱いになってしまう。
         let received = session.progress.prefix_len();
         if received != session.total_size {
-            anyhow::bail!(EsotereelError::InvalidInput(format!("upload for asset `{asset_id}` is incomplete: {} of {} bytes received",
-                received,
-                session.total_size)));
+            anyhow::bail!(EsotereelError::InvalidInput(format!(
+                "upload for asset `{asset_id}` is incomplete: {} of {} bytes received",
+                received, session.total_size
+            )));
         }
+
         let actual_size = fs::metadata(&session.path)?.len();
         if actual_size != session.total_size {
-            anyhow::bail!(EsotereelError::InvalidInput(format!("upload for asset `{asset_id}` is incomplete: file holds {} of {} bytes",
-                actual_size,
-                session.total_size)));
+            anyhow::bail!(EsotereelError::InvalidInput(format!(
+                "upload for asset `{asset_id}` is incomplete: file holds {} of {} bytes",
+                actual_size, session.total_size
+            )));
         }
 
         session.progress.finish();
@@ -316,10 +331,12 @@ impl UploadManager {
             _ => hash_file_blake3(&session.path)?,
         };
 
-        let session = self
-            .sessions
-            .remove(&asset_id)
-            .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("asset `{asset_id}` has no active upload"))))?;
+        let session = self.sessions.remove(&asset_id).ok_or_else(|| {
+            anyhow::anyhow!(EsotereelError::InvalidInput(format!(
+                "asset `{asset_id}` has no active upload"
+            )))
+        })?;
+
         Ok((
             session.file_name.clone(),
             session.path.clone(),
@@ -335,10 +352,18 @@ fn validate_file_name(file_name: &str) -> anyhow::Result<String> {
     let name = Path::new(file_name)
         .file_name()
         .and_then(|name| name.to_str())
-        .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidPath(format!("invalid file name `{file_name}`"))))?;
+        .ok_or_else(|| {
+            anyhow::anyhow!(EsotereelError::InvalidPath(format!(
+                "invalid file name `{file_name}`"
+            )))
+        })?;
+
     if name != file_name {
-        anyhow::bail!(EsotereelError::InvalidPath(format!("invalid file name `{file_name}`")));
+        anyhow::bail!(EsotereelError::InvalidPath(format!(
+            "invalid file name `{file_name}`"
+        )));
     }
+
     Ok(name.to_string())
 }
 
@@ -435,6 +460,7 @@ pub fn send_asset_table_sync(state: &ServerState, client_id: ClientId) -> anyhow
             project.assets().folders().to_vec(),
         )
     };
+
     *state.asset_sync_snapshot.lock_or_err()? = (
         entries
             .iter()
@@ -442,12 +468,15 @@ pub fn send_asset_table_sync(state: &ServerState, client_id: ClientId) -> anyhow
             .collect(),
         folders.clone(),
     );
+
     let in_use: Vec<AssetRef> = entries
         .iter()
         .filter(|(_, in_use)| *in_use)
         .map(|(entry, _)| entry.id)
         .collect();
+
     let entries: Vec<AssetEntry> = entries.into_iter().map(|(entry, _)| entry).collect();
+
     state.network.send(
         client_id,
         &Response::AssetTableSync {
@@ -469,13 +498,17 @@ pub fn send_asset_table_sync(state: &ServerState, client_id: ClientId) -> anyhow
 pub fn broadcast_asset_updates(state: &ServerState) {
     let entries = current_asset_entries(state);
     let folders = current_asset_folders(state);
+
     let Ok(mut snapshot_guard) = state.asset_sync_snapshot.lock_or_err() else {
         return;
     };
-    let (snapshot, snapshot_folders) = &mut *snapshot_guard;
+
     let mut upserts: Vec<AssetEntry> = Vec::new();
     let mut upsert_in_use: Vec<AssetRef> = Vec::new();
     let mut current_ids: HashSet<AssetRef> = HashSet::new();
+
+    let (snapshot, snapshot_folders) = &mut *snapshot_guard;
+
     for (entry, in_use) in &entries {
         current_ids.insert(entry.id);
         match snapshot.get(&entry.id) {
@@ -489,18 +522,24 @@ pub fn broadcast_asset_updates(state: &ServerState) {
             }
         }
     }
+
     let removed: Vec<AssetRef> = snapshot
         .keys()
         .filter(|id| !current_ids.contains(id))
         .copied()
         .collect();
+
     let folders_changed = *snapshot_folders != folders;
+
     *snapshot = entries
         .into_iter()
         .map(|(entry, in_use)| (entry.id, (entry, in_use)))
         .collect();
+
     *snapshot_folders = folders.clone();
+
     drop(snapshot_guard);
+
     if !upserts.is_empty() || !removed.is_empty() || folders_changed {
         state.network.send_all(&Response::AssetTableUpdated {
             upserts,
@@ -521,6 +560,7 @@ pub fn handle_rename_asset(state: &ServerState, client_id: ClientId, id: AssetRe
         project.assets_mut().rename(id, name.to_string())?;
         Ok(())
     })();
+
     match result {
         Ok(()) => {
             state.project_dirty.store(true, Ordering::SeqCst);
@@ -540,11 +580,17 @@ pub fn handle_remove_asset(state: &ServerState, client_id: ClientId, id: AssetRe
         let project = project_guard
             .as_mut()
             .ok_or(EsotereelError::ProjectNotFound)?;
+
         project.ensure_all_chunks_loaded()?;
+
         if project.used_asset_refs().contains(&id) {
-            anyhow::bail!(EsotereelError::InvalidInput(format!("asset {id} is still referenced by one or more clips")));
+            anyhow::bail!(EsotereelError::InvalidInput(format!(
+                "asset {id} is still referenced by one or more clips"
+            )));
         }
+
         let entry = project.assets_mut().remove(id)?;
+
         // 実配置（実体または参照ファイル）を残すと再スキャンで
         // 復活してしまうため、ツリー側のファイルも消します。外部
         // 素材の参照先そのものは消しません。
@@ -553,6 +599,7 @@ pub fn handle_remove_asset(state: &ServerState, client_id: ClientId, id: AssetRe
         }
         Ok(())
     })();
+
     match result {
         Ok(()) => {
             state.project_dirty.store(true, Ordering::SeqCst);
@@ -577,11 +624,14 @@ pub fn handle_relink_asset(
         if !new_path.is_file() {
             anyhow::bail!(EsotereelError::AssetSourceNotFound(path.to_string()));
         }
+
         let mut project_guard = state.project.write_or_err()?;
         let project = project_guard
             .as_mut()
             .ok_or(EsotereelError::ProjectNotFound)?;
+
         project.assets_mut().relink_external(id, new_path)?;
+
         // 参照ファイルがあれば参照先も書き換え、開き直しても
         // 付け替えが残るようにします。実体ファイルだった場合は
         // ツリーに残るため、再スキャンで別アセットとして取り込まれます。
@@ -595,6 +645,7 @@ pub fn handle_relink_asset(
         }
         Ok(())
     })();
+
     match result {
         Ok(()) => {
             state.project_dirty.store(true, Ordering::SeqCst);
@@ -621,21 +672,31 @@ pub fn handle_convert_asset_to_managed(state: &ServerState, client_id: ClientId,
                 .ok_or(EsotereelError::ProjectNotFound)?;
             let assets = project.assets();
             let entry = assets.get(id).ok_or(EsotereelError::AssetNotFound(id))?;
+
             match &entry.source {
                 AssetAvailability::Available(AssetLocation::External { path }) => path.clone(),
                 AssetAvailability::Available(AssetLocation::Managed { .. }) => {
-                    anyhow::bail!(EsotereelError::InvalidInput(format!("asset {id} is already managed")))
+                    anyhow::bail!(EsotereelError::InvalidInput(format!(
+                        "asset {id} is already managed"
+                    )))
                 }
                 AssetAvailability::Missing { previous_path } => {
-                    anyhow::bail!(EsotereelError::InvalidInput(format!("asset {id} is missing (previous path: {previous_path:?})")))
+                    anyhow::bail!(EsotereelError::InvalidInput(format!(
+                        "asset {id} is missing (previous path: {previous_path:?})"
+                    )))
                 }
             }
         };
+
         if !source_path.is_file() {
-            anyhow::bail!(EsotereelError::InvalidInput(format!("asset source `{}` is not an existing file",
-                source_path.display())));
+            anyhow::bail!(EsotereelError::InvalidInput(format!(
+                "asset source `{}` is not an existing file",
+                source_path.display()
+            )));
         }
+
         let project_folder = current_project_folder(state);
+
         let entry_folder = {
             let project_guard = state.project.read_or_err()?;
             let project = project_guard
@@ -647,6 +708,7 @@ pub fn handle_convert_asset_to_managed(state: &ServerState, client_id: ClientId,
                 .map(|entry| entry.folder.clone())
                 .ok_or(EsotereelError::AssetNotFound(id))?
         };
+
         let dest_dir = project_folder.as_ref().map(|folder| {
             let root = assets_dir(folder);
             if entry_folder.is_empty() {
@@ -655,29 +717,39 @@ pub fn handle_convert_asset_to_managed(state: &ServerState, client_id: ClientId,
                 root.join(&entry_folder)
             }
         });
+
         let managed_path = {
             let uploads = state.uploads.lock_or_err()?;
             uploads.copy_to_managed_storage(id, &source_path, dest_dir.as_deref())?
         };
+
         let mut project_guard = state.project.write_or_err()?;
+
         let project = project_guard
             .as_mut()
             .ok_or(EsotereelError::ProjectNotFound)?;
-        let assets = project.assets();
-        let entry = assets.get(id).ok_or(EsotereelError::AssetNotFound(id))?;
-        match &entry.source {
-            AssetAvailability::Available(AssetLocation::External { path })
-                if *path == source_path => {}
-            _ => anyhow::bail!(EsotereelError::StaleRequest(format!("asset {id} changed while it was being converted"))),
-        }
-        let old_entry = entry.clone();
-        drop(assets);
+
+        let old_entry = {
+            let assets = project.assets();
+            let entry = assets.get(id).ok_or(EsotereelError::AssetNotFound(id))?;
+
+            match &entry.source {
+                AssetAvailability::Available(AssetLocation::External { path })
+                    if *path == source_path => {}
+                _ => anyhow::bail!(EsotereelError::StaleRequest(format!(
+                    "asset {id} changed while it was being converted"
+                ))),
+            }
+            entry.clone()
+        };
+
         project.assets_mut().relink(
             id,
             AssetLocation::Managed {
                 path: managed_path.clone(),
             },
         )?;
+
         if let Some(folder) = &project_folder {
             // 参照ファイルは実体に置き換わったので消し、実配置を
             // 実体ファイルへ付け替えます。
@@ -690,14 +762,21 @@ pub fn handle_convert_asset_to_managed(state: &ServerState, client_id: ClientId,
                 )?;
             }
         }
+
         Ok(())
     })();
+
     match result {
         Ok(()) => {
             state.project_dirty.store(true, Ordering::SeqCst);
             broadcast_asset_updates(state);
         }
-        Err(error) => send_failed(state, client_id, FailedOperation::ConvertAssetToManaged, &error),
+        Err(error) => send_failed(
+            state,
+            client_id,
+            FailedOperation::ConvertAssetToManaged,
+            &error,
+        ),
     }
 }
 
@@ -706,12 +785,15 @@ pub fn handle_create_asset_folder(state: &ServerState, client_id: ClientId, fold
     let result = (|| -> anyhow::Result<()> {
         let project_folder = current_project_folder(state)
             .ok_or_else(|| anyhow::anyhow!(EsotereelError::ProjectFolderNotSet))?;
+
         let mut project_guard = state.project.write_or_err()?;
         let project = project_guard
             .as_mut()
             .ok_or(EsotereelError::ProjectNotFound)?;
+
         create_asset_folder(&project_folder, &mut project.assets_mut(), folder)
     })();
+
     match result {
         Ok(()) => {
             state.project_dirty.store(true, Ordering::SeqCst);
@@ -726,15 +808,19 @@ pub fn handle_move_asset(state: &ServerState, client_id: ClientId, id: AssetRef,
     let result = (|| -> anyhow::Result<Vec<String>> {
         let project_folder = current_project_folder(state)
             .ok_or_else(|| anyhow::anyhow!(EsotereelError::ProjectFolderNotSet))?;
+
         let mut project_guard = state.project.write_or_err()?;
         let project = project_guard
             .as_mut()
             .ok_or(EsotereelError::ProjectNotFound)?;
+
         // 実配置がまだ無いエントリは先に実体化してから動かします。
         let report = materialize_and_scan(&project_folder, project);
+
         move_asset_in_tree(&project_folder, &mut project.assets_mut(), id, folder)?;
         Ok(report.notices)
     })();
+
     match result {
         Ok(notices) => {
             state.project_dirty.store(true, Ordering::SeqCst);
@@ -755,19 +841,18 @@ pub fn handle_rename_asset_folder(
     let result = (|| -> anyhow::Result<Vec<String>> {
         let project_folder = current_project_folder(state)
             .ok_or_else(|| anyhow::anyhow!(EsotereelError::ProjectFolderNotSet))?;
+
         let mut project_guard = state.project.write_or_err()?;
         let project = project_guard
             .as_mut()
             .ok_or(EsotereelError::ProjectNotFound)?;
+
         let report = materialize_and_scan(&project_folder, project);
-        rename_asset_folder(
-            &project_folder,
-            &mut project.assets_mut(),
-            folder,
-            new_name,
-        )?;
+
+        rename_asset_folder(&project_folder, &mut project.assets_mut(), folder, new_name)?;
         Ok(report.notices)
     })();
+
     match result {
         Ok(notices) => {
             state.project_dirty.store(true, Ordering::SeqCst);
@@ -788,11 +873,14 @@ pub fn handle_move_asset_folder(
     let result = (|| -> anyhow::Result<Vec<String>> {
         let project_folder = current_project_folder(state)
             .ok_or_else(|| anyhow::anyhow!(EsotereelError::ProjectFolderNotSet))?;
+
         let mut project_guard = state.project.write_or_err()?;
         let project = project_guard
             .as_mut()
             .ok_or(EsotereelError::ProjectNotFound)?;
+
         let report = materialize_and_scan(&project_folder, project);
+
         move_asset_folder(
             &project_folder,
             &mut project.assets_mut(),
@@ -801,6 +889,7 @@ pub fn handle_move_asset_folder(
         )?;
         Ok(report.notices)
     })();
+
     match result {
         Ok(notices) => {
             state.project_dirty.store(true, Ordering::SeqCst);
@@ -820,21 +909,21 @@ pub fn handle_delete_asset_folder(state: &ServerState, client_id: ClientId, fold
     let result = (|| -> anyhow::Result<Vec<String>> {
         let project_folder = current_project_folder(state)
             .ok_or_else(|| anyhow::anyhow!(EsotereelError::ProjectFolderNotSet))?;
+
         let mut project_guard = state.project.write_or_err()?;
         let project = project_guard
             .as_mut()
             .ok_or(EsotereelError::ProjectNotFound)?;
+
         let report = materialize_and_scan(&project_folder, project);
+
         project.ensure_all_chunks_loaded()?;
+
         let used = project.used_asset_refs();
-        delete_asset_folder(
-            &project_folder,
-            &mut project.assets_mut(),
-            folder,
-            &used,
-        )?;
+        delete_asset_folder(&project_folder, &mut project.assets_mut(), folder, &used)?;
         Ok(report.notices)
     })();
+
     match result {
         Ok(notices) => {
             state.project_dirty.store(true, Ordering::SeqCst);
@@ -857,6 +946,7 @@ pub fn handle_set_asset_position(
 ) {
     let result = (|| -> anyhow::Result<()> {
         let mut project_guard = state.project.write_or_err()?;
+
         let project = project_guard
             .as_mut()
             .ok_or(EsotereelError::ProjectNotFound)?;
@@ -864,6 +954,7 @@ pub fn handle_set_asset_position(
             .assets_mut()
             .set_position(id, AssetPosition { x, y })
     })();
+
     match result {
         Ok(()) => {
             state.project_dirty.store(true, Ordering::SeqCst);
@@ -879,12 +970,14 @@ pub fn handle_rescan_asset_tree(state: &Arc<ServerState>, client_id: ClientId) {
     let result = (|| -> anyhow::Result<AssetTreeReport> {
         let project_folder = current_project_folder(state)
             .ok_or_else(|| anyhow::anyhow!(EsotereelError::ProjectFolderNotSet))?;
+
         let mut project_guard = state.project.write_or_err()?;
         let project = project_guard
             .as_mut()
             .ok_or(EsotereelError::ProjectNotFound)?;
         Ok(materialize_and_scan(&project_folder, project))
     })();
+
     match result {
         Ok(report) => {
             if report.changed {
@@ -911,6 +1004,7 @@ pub fn place_external_reference(
     let Some(project_folder) = current_project_folder(state) else {
         return Ok(());
     };
+
     let entry = project
         .assets()
         .get(id)
@@ -919,13 +1013,16 @@ pub fn place_external_reference(
     if entry.tree_path.is_some() {
         return Ok(());
     }
+
     let folder = validate_asset_folder(folder)?;
     let folder = if folder.is_empty() {
         DEFAULT_ASSET_FOLDER.to_string()
     } else {
         folder
     };
+
     ensure_asset_tree(&project_folder)?;
+
     let tree_path = create_reference_file(
         &project_folder,
         &folder,
@@ -933,6 +1030,7 @@ pub fn place_external_reference(
         target,
         entry.fingerprint.as_ref(),
     )?;
+
     project
         .assets_mut()
         .set_entry_placement(id, folder, Some(tree_path))
@@ -982,11 +1080,15 @@ pub fn spawn_asset_existence_check(state: &Arc<ServerState>) {
                 project.assets().iter().cloned().collect::<Vec<_>>(),
             )
         };
+
         if entries.is_empty() {
             return;
         }
+
         let data_dir = state.dir.data_dir().ok();
         let project_folder = current_project_folder(&state);
+
+        // wtf is ts
         let checked = tokio::task::spawn_blocking(move || {
             entries
                 .into_iter()
@@ -1045,6 +1147,7 @@ pub fn spawn_asset_existence_check(state: &Arc<ServerState>) {
                 // チェック中にプロジェクトが差し替わったら捨てる。
                 return;
             }
+
             for (snapshot, existence, managed_correction) in checked {
                 let Some(current_source) = project
                     .assets()
@@ -1053,16 +1156,19 @@ pub fn spawn_asset_existence_check(state: &Arc<ServerState>) {
                 else {
                     continue;
                 };
+
                 if current_source != snapshot.source {
                     // チェック中に付け替えられたものは触らない。
                     continue;
                 }
+
                 if let Some(expected) = managed_correction {
                     log::info!(
                         "asset {} found at managed storage path {}",
                         snapshot.id,
                         expected.display()
                     );
+
                     if project
                         .assets_mut()
                         .relink(snapshot.id, AssetLocation::Managed { path: expected })
@@ -1073,6 +1179,7 @@ pub fn spawn_asset_existence_check(state: &Arc<ServerState>) {
                     }
                     continue;
                 }
+
                 if matches!(snapshot.source, AssetAvailability::Missing { .. })
                     && existence != AssetExistence::Missing
                 {
@@ -1086,6 +1193,7 @@ pub fn spawn_asset_existence_check(state: &Arc<ServerState>) {
                             previous_path
                                 .starts_with(dir.join("assets").join(snapshot.id.to_string()))
                         });
+
                     let location = if in_managed_storage {
                         AssetLocation::Managed {
                             path: previous_path,
@@ -1095,19 +1203,23 @@ pub fn spawn_asset_existence_check(state: &Arc<ServerState>) {
                             path: previous_path,
                         }
                     };
+
                     log::info!(
                         "asset {} is available again at {}",
                         snapshot.id,
                         snapshot.path().display()
                     );
+
                     if project.assets_mut().relink(snapshot.id, location).is_ok() {
                         changed = true;
                         corrected = true;
                     }
                     continue;
                 }
+
                 let derived_missing = existence == AssetExistence::Missing;
                 let size_mismatch = matches!(existence, AssetExistence::SizeMismatch { .. });
+
                 if project.assets_mut().set_derived_state(
                     snapshot.id,
                     derived_missing,
@@ -1138,6 +1250,7 @@ pub fn spawn_asset_existence_check(state: &Arc<ServerState>) {
                 }
             }
         }
+
         if corrected {
             state.project_dirty.store(true, Ordering::SeqCst);
         }
@@ -1162,12 +1275,14 @@ pub fn mark_asset_missing_by_path(state: &ServerState, path: &Path) {
         let Some(id) = project.assets().resolve_by_path(path) else {
             return;
         };
+
         let changed = project.assets_mut().set_derived_state(id, true, false);
         if changed {
             log::warn!("asset {id} is missing: {}", path.display());
         }
         changed
     };
+
     if changed {
         broadcast_asset_updates(state);
     }
@@ -1208,6 +1323,7 @@ pub fn spawn_fingerprint_backfill(state: &Arc<ServerState>) {
                 })
                 .collect()
         };
+
         if targets.is_empty() {
             return;
         }
@@ -1215,6 +1331,7 @@ pub fn spawn_fingerprint_backfill(state: &Arc<ServerState>) {
             "fingerprint backfill: {} asset(s) missing hashes",
             targets.len()
         );
+
         let semaphore = Arc::new(tokio::sync::Semaphore::new(2));
         let mut handles = Vec::new();
         for (asset_id, path) in targets {
@@ -1263,6 +1380,7 @@ pub fn spawn_fingerprint_backfill(state: &Arc<ServerState>) {
                 }
             }));
         }
+
         for handle in handles {
             let _ = handle.await;
         }
@@ -1294,13 +1412,16 @@ pub fn spawn_fingerprint_backfill_for(state: &Arc<ServerState>, asset_id: AssetR
                 .ok()
                 .map(|path| path.to_path_buf())
         };
+
         let Some(path) = path else {
             return;
         };
+
         let hashed = tokio::task::spawn_blocking(move || hash_file_blake3(&path)).await;
         let Ok(Ok(hash)) = hashed else {
             return;
         };
+
         if let Ok(mut project_guard) = state.project.write_or_err() {
             if let Some(project) = project_guard.as_mut() {
                 // 既に埋まっていたら上書きしない（重複登録や競合での保険）。

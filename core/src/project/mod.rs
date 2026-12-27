@@ -9,9 +9,7 @@ use esotereel_lib::{
     project::{
         Clip, Project, TimelineTick,
         asset::AssetRegistry,
-        clip::{
-            ClipBindingValue, ShaderStackEntry,
-        },
+        clip::{ClipBindingValue, ShaderStackEntry},
         command::{ClipMoveHistoryCtx, ClipResizeHistoryCtx},
         ids::{AssetRef, ClipId, LayerId, TimelineId, parse_asset_ref},
     },
@@ -111,15 +109,8 @@ pub(crate) fn clip_move_mul_core(
     }
 
     // 2. 移動先に配置
-    for (
-        _src_layer_id,
-        dest_layer_id,
-        _orig_pos,
-        _orig_dur,
-        new_pos,
-        new_dur,
-        mut clip,
-    ) in extracted
+    for (_src_layer_id, dest_layer_id, _orig_pos, _orig_dur, new_pos, new_dur, mut clip) in
+        extracted
     {
         clip.set_position(new_pos);
         clip.duration = new_dur;
@@ -236,9 +227,7 @@ pub(crate) fn resolve_source_to_asset_ref(
     properties: &mut HashMap<PropertyKey, ClipBindingValue>,
     source_path: &PropertyPath,
 ) -> bool {
-    let Some(FieldValue::String(source)) =
-        source_path.get_from(properties).cloned()
-    else {
+    let Some(FieldValue::String(source)) = source_path.get_from(properties).cloned() else {
         return false;
     };
     let Some(value) = legacy_source_string_to_asset_ref(assets, &source) else {

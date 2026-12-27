@@ -146,7 +146,7 @@ impl Timeline {
         entry.access_count += 1;
     }
 
-    /// チャンクが読み込み済みであることを保証します。
+    /// チャンクが読み込み済みであることを保証します。(副作用あり)
     ///
     /// アンロード中ならストレージから読み込みます。読み込み中は
     /// `ChunkState::Loading` に遷移させ、再入した要求は弾きます。
@@ -161,13 +161,28 @@ impl Timeline {
                 Ok(())
             }
             ChunkState::Loading => {
-                anyhow::bail!(EsotereelError::InvalidInput(format!("chunk {chunk_id} is already being loaded")))
+                anyhow::bail!(EsotereelError::InvalidInput(format!(
+                    "chunk {chunk_id} is already being loaded"
+                )))
             }
             ChunkState::Unloaded => self.load_chunk(chunk_id),
         }
     }
 
-    /// クリップが属するチャンクが読み込み済みであることを保証します。
+    /// クリップ実体が読み込まれていることを保証します。(副作用あり)
+    ///
+    /// 配置が無ければ `ClipNotFound`、チャンク読み込みに失敗すればその
+    /// エラーをそのまま返します（未読みクリップを「存在しない」と
+    /// 誤報しないため）。
+    pub fn ensure_clip_body_loaded(&self, clip_id: ClipId) -> anyhow::Result<()> {
+        if self.get_placement(clip_id).is_none() {
+            return Err(EsotereelError::ClipNotFound(clip_id).into());
+        }
+        self.ensure_clip_loaded(clip_id)?;
+        Ok(())
+    }
+
+    /// クリップが属するチャンクが読み込み済みであることを保証します。(副作用あり)
     pub fn ensure_clip_loaded(&mut self, clip_id: ClipId) -> EsotereelResult<()> {
         let Some(&chunk_id) = self.locator.get(&clip_id) else {
             return Err(EsotereelError::ClipNotFound(clip_id).into());
@@ -175,7 +190,7 @@ impl Timeline {
         self.ensure_chunk_loaded(chunk_id)
     }
 
-    /// 範囲に触れるチャンクがすべて読み込み済みであることを保証します。
+    /// 範囲に触れるチャンクがすべて読み込み済みであることを保証します。(副作用あり)
     pub fn ensure_range_loaded(&mut self, range: Range<i64>) -> EsotereelResult<()> {
         for chunk_id in self.candidate_chunk_ids(&range) {
             self.ensure_chunk_loaded(chunk_id)?;
@@ -202,7 +217,10 @@ impl Timeline {
     }
 
     /// 実体の登録先チャンクが読み込み済みであることを保証します。
-    pub(super) fn ensure_chunk_ready_for_insert(&mut self, chunk_id: ChunkId) -> EsotereelResult<()> {
+    pub(super) fn ensure_chunk_ready_for_insert(
+        &mut self,
+        chunk_id: ChunkId,
+    ) -> EsotereelResult<()> {
         match self.chunk_state(chunk_id) {
             None | Some(ChunkState::Loaded) => Ok(()),
             _ => self.ensure_chunk_loaded(chunk_id),
@@ -215,7 +233,9 @@ impl Timeline {
         }
         let result = match self.chunk_store.as_mut() {
             Some(store) => store.load_chunk(chunk_id),
-            None => Err(anyhow::anyhow!(EsotereelError::InvalidInput(format!("no chunk store attached to load chunk {chunk_id}")))),
+            None => Err(anyhow::anyhow!(EsotereelError::InvalidInput(format!(
+                "no chunk store attached to load chunk {chunk_id}"
+            )))),
         };
         match result {
             Ok(clips) => {
@@ -284,31 +304,37 @@ impl Timeline {
             return Ok(());
         };
         if clips.len() != chunk.clip_count() {
-            anyhow::bail!(EsotereelError::InvalidInput(format!("chunk store returned {} clips for chunk {chunk_id}, expected {}",
+            anyhow::bail!(EsotereelError::InvalidInput(format!(
+                "chunk store returned {} clips for chunk {chunk_id}, expected {}",
                 clips.len(),
-                chunk.clip_count())));
+                chunk.clip_count()
+            )));
         }
         let mut seen = std::collections::HashSet::new();
         for (layer_id, clip) in clips {
             if !seen.insert(clip.id) {
-                anyhow::bail!(EsotereelError::InvalidInput(format!("chunk store returned duplicate clip {} for chunk {chunk_id}",
-                    clip.id)));
+                anyhow::bail!(EsotereelError::InvalidInput(format!(
+                    "chunk store returned duplicate clip {} for chunk {chunk_id}",
+                    clip.id
+                )));
             }
             let Some((position, placement)) = chunk.placement_of(clip.id) else {
-                anyhow::bail!(EsotereelError::InvalidInput(format!("chunk store returned clip {} which has no placement in chunk {chunk_id}",
-                    clip.id)));
+                anyhow::bail!(EsotereelError::InvalidInput(format!(
+                    "chunk store returned clip {} which has no placement in chunk {chunk_id}",
+                    clip.id
+                )));
             };
             if *layer_id != placement.layer_id {
-                anyhow::bail!(EsotereelError::InvalidInput(format!("chunk store returned clip {} in layer {layer_id}, placement says {}",
-                    clip.id,
-                    placement.layer_id)));
+                anyhow::bail!(EsotereelError::InvalidInput(format!(
+                    "chunk store returned clip {} in layer {layer_id}, placement says {}",
+                    clip.id, placement.layer_id
+                )));
             }
             if clip.position != position || clip.duration != placement.duration {
-                anyhow::bail!(EsotereelError::InvalidInput(format!("chunk store returned clip {} at ({}, {}), placement says ({position}, {})",
-                    clip.id,
-                    clip.position,
-                    clip.duration,
-                    placement.duration)));
+                anyhow::bail!(EsotereelError::InvalidInput(format!(
+                    "chunk store returned clip {} at ({}, {}), placement says ({position}, {})",
+                    clip.id, clip.position, clip.duration, placement.duration
+                )));
             }
             let resolved = self
                 .kind_table
@@ -319,9 +345,11 @@ impl Timeline {
             match resolved {
                 Some(kind) if kind == clip.kind_id.full() => {}
                 _ => {
-                    anyhow::bail!(EsotereelError::InvalidInput(format!("chunk store returned clip {} with kind {}, placement says otherwise",
+                    anyhow::bail!(EsotereelError::InvalidInput(format!(
+                        "chunk store returned clip {} with kind {}, placement says otherwise",
                         clip.id,
-                        clip.kind_id.full())));
+                        clip.kind_id.full()
+                    )));
                 }
             }
         }
@@ -340,7 +368,9 @@ impl Timeline {
         match chunk.state() {
             ChunkState::Unloaded => return Ok(()),
             ChunkState::Loading => {
-                anyhow::bail!(EsotereelError::InvalidInput(format!("chunk {chunk_id} is being loaded")))
+                anyhow::bail!(EsotereelError::InvalidInput(format!(
+                    "chunk {chunk_id} is being loaded"
+                )))
             }
             ChunkState::Loaded => {}
         }
@@ -351,8 +381,10 @@ impl Timeline {
                 let mut layered = Vec::with_capacity(chunk.clip_count());
                 for clip in chunk.clips() {
                     let Some((_, placement)) = chunk.placement_of(clip.id) else {
-                        anyhow::bail!(EsotereelError::InvalidInput(format!("clip {} in chunk {chunk_id} has no placement to store with",
-                            clip.id)));
+                        anyhow::bail!(EsotereelError::InvalidInput(format!(
+                            "clip {} in chunk {chunk_id} has no placement to store with",
+                            clip.id
+                        )));
                     };
                     layered.push((placement.layer_id, clip.clone()));
                 }
@@ -361,7 +393,9 @@ impl Timeline {
             None => Vec::new(),
         };
         let Some(store) = self.chunk_store.as_mut() else {
-            anyhow::bail!(EsotereelError::InvalidInput(format!("no chunk store attached to unload chunk {chunk_id}")));
+            anyhow::bail!(EsotereelError::InvalidInput(format!(
+                "no chunk store attached to unload chunk {chunk_id}"
+            )));
         };
         let clips = self
             .chunks

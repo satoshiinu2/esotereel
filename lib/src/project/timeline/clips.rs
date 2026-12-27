@@ -5,9 +5,7 @@ use std::ops::Range;
 
 use crate::plugin::{NamespacedID, property::PropertyKey};
 use crate::project::TimelineTick;
-use crate::project::chunk::{
-    ChunkId, ChunkPlacement, chunk_of,
-};
+use crate::project::chunk::{ChunkId, ChunkPlacement, chunk_of};
 use crate::project::clip::Clip;
 use crate::project::clip::ClipBindingValue;
 use crate::project::ids::{ClipId, IdGenerator, LayerId};
@@ -114,7 +112,10 @@ impl Timeline {
     ///
     /// 戻り値は（実体、開始位置、配置）。アンロード中で実体が無い場合は
     /// 実体が `None` です。
-    pub(super) fn take_body(&mut self, clip_id: ClipId) -> Option<(Option<Clip>, i64, ChunkPlacement)> {
+    pub(super) fn take_body(
+        &mut self,
+        clip_id: ClipId,
+    ) -> Option<(Option<Clip>, i64, ChunkPlacement)> {
         let chunk_id = self.locator.remove(&clip_id)?;
         let (removed, empty) = {
             let chunk = self.chunks.get_mut(&chunk_id)?;
@@ -326,9 +327,11 @@ impl Timeline {
     /// レイヤーの順序索引・配置・チャンク所有の整合性を保つ唯一の経路です。
     /// 所属レイヤーは配置（ロケータ）から引くため線形スキャンは行いません。
     pub fn move_clip(&mut self, clip_id: ClipId, new_position: i64) -> EsotereelResult<()> {
-        let placement = self
-            .get_placement(clip_id)
-            .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput("Clip not found in any layer".to_string())))?;
+        let placement = self.get_placement(clip_id).ok_or_else(|| {
+            anyhow::anyhow!(EsotereelError::InvalidInput(
+                "Clip not found in any layer".to_string()
+            ))
+        })?;
         // アンロード中のクリップは、読み込んでから操作を受け付ける
         // （外部の実体が古い配置のまま残るのを防ぐため）。
         self.ensure_clip_loaded(clip_id)?;
