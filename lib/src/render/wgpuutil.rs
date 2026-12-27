@@ -149,11 +149,16 @@ impl OffscreenTarget {
 
         // 各行がpadded_bytes_per_rowでアラインされているので、
         // unpadded_bytes_per_row分だけ取り出して詰め直す
+        // パディング無し（幅×4 が256の倍数）は一括コピー
         let mut out = Vec::with_capacity((self.unpadded_bytes_per_row * self.height) as usize);
-        for row in 0..self.height {
-            let start = (row * self.padded_bytes_per_row) as usize;
-            let end = start + self.unpadded_bytes_per_row as usize;
-            out.extend_from_slice(&data[start..end]);
+        if self.padded_bytes_per_row == self.unpadded_bytes_per_row {
+            out.extend_from_slice(&data[..out.capacity()]);
+        } else {
+            for row in 0..self.height {
+                let start = (row * self.padded_bytes_per_row) as usize;
+                let end = start + self.unpadded_bytes_per_row as usize;
+                out.extend_from_slice(&data[start..end]);
+            }
         }
 
         drop(data);
