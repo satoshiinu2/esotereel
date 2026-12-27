@@ -154,6 +154,9 @@ void AssetsPanel::navigateTo(const QString &folder) {
 
 void AssetsPanel::applyNavEffect(HostEffect::AssetNavKind kind) {
     switch (kind) {
+    case HostEffect::AssetNavKind::Invalid:
+        qWarning() << "AssetsPanel: invalid nav kind ignored";
+        break;
     case HostEffect::AssetNavKind::Back:
         if (backStack.isEmpty()) {
             return;

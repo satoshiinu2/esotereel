@@ -6,6 +6,7 @@
 #include "esotereel_gui_helper.h"
 #include "ffi/ClientState.h"
 
+#include <QDebug>
 #include <cstring>
 
 namespace esotereel {
@@ -79,6 +80,10 @@ HostEffect convertEffect(FfiHostEffect ffi) {
     case esotereel_gui_helper::FfiHostEffectKind::Panel:
         effect.kind = HostEffect::Kind::Panel;
         break;
+    default:
+        qWarning() << "Actions: unknown host effect kind" << static_cast<int>(ffi.kind);
+        effect.kind = HostEffect::Kind::Invalid;
+        break;
     }
     switch (ffi.operation) {
     case esotereel_gui_helper::FfiPanelOperation::Open:
@@ -89,6 +94,10 @@ HostEffect convertEffect(FfiHostEffect ffi) {
         break;
     case esotereel_gui_helper::FfiPanelOperation::Toggle:
         effect.operation = HostEffect::PanelOperation::Toggle;
+        break;
+    default:
+        qWarning() << "Actions: unknown panel operation" << static_cast<int>(ffi.operation);
+        effect.operation = HostEffect::PanelOperation::Invalid;
         break;
     }
     switch (ffi.command) {
@@ -116,6 +125,10 @@ HostEffect convertEffect(FfiHostEffect ffi) {
     case esotereel_gui_helper::FfiHostCommand::About:
         effect.command = HostEffect::HostCommand::About;
         break;
+    default:
+        qWarning() << "Actions: unknown host command" << static_cast<int>(ffi.command);
+        effect.command = HostEffect::HostCommand::Invalid;
+        break;
     }
     switch (ffi.nav_kind) {
     case esotereel_gui_helper::FfiAssetNavKind::Back:
@@ -129,6 +142,10 @@ HostEffect convertEffect(FfiHostEffect ffi) {
         break;
     case esotereel_gui_helper::FfiAssetNavKind::ToggleView:
         effect.navKind = HostEffect::AssetNavKind::ToggleView;
+        break;
+    default:
+        qWarning() << "Actions: unknown asset nav kind" << static_cast<int>(ffi.nav_kind);
+        effect.navKind = HostEffect::AssetNavKind::Invalid;
         break;
     }
     effect.value = ffi.value;

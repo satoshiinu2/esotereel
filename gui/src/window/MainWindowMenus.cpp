@@ -172,6 +172,9 @@ void MainWindow::populateMenu(const QString &menuId, QMenu *menu) {
 
 void MainWindow::runHostCommand(HostEffect::HostCommand command) {
     switch (command) {
+    case HostEffect::HostCommand::Invalid:
+        qWarning() << "MainWindow: invalid host command ignored";
+        break;
     case HostEffect::HostCommand::OpenProject:
         openProject();
         break;
@@ -213,6 +216,9 @@ void MainWindow::applyPanelRequest(const QString &panelId,
         return;
     }
     switch (operation) {
+    case HostEffect::PanelOperation::Invalid:
+        qWarning() << "MainWindow: invalid panel operation ignored:" << panelId;
+        break;
     case HostEffect::PanelOperation::Open:
         dock->toggleView(true);
         break;
