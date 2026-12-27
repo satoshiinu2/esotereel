@@ -62,6 +62,9 @@ pub enum FieldTypeKind {
         value_kind: Box<FieldTypeKind>,
         known_keys: Option<Vec<String>>,
     },
+    /// 任意の TOML 値。構造の検証は利用側が行う設定
+    /// （例: placements 上書きの文字列／テーブル混合配列）用です。
+    Any,
 }
 
 /// プロパティ値の実体を表す列挙体です。
@@ -152,6 +155,22 @@ impl ToString for FieldValue {
 }
 
 impl FieldValue {
+    /// 値の種類名です（エラーメッセージ用）。
+    pub fn kind_name(&self) -> &'static str {
+        match self {
+            Self::Bool(_) => "bool",
+            Self::Int(_) => "int",
+            Self::Float(_) => "float",
+            Self::Enum(_) => "enum",
+            Self::String(_) => "string",
+            Self::Path(_) => "path",
+            Self::Color(_) => "color",
+            Self::Array(_) => "array",
+            Self::Map(_) => "map",
+            Self::AssetRef(_) => "asset-ref",
+        }
+    }
+
     /// 値の中に含まれるアセット参照を全部集める（map / array の中も）。
     /// 未設定（nil UUID）は含めない。アセット参照かどうかは型が語るので、
     /// capability 等の目印は要らない。
@@ -170,6 +189,29 @@ impl FieldValue {
             Self::Map(values) => {
                 for value in values.values() {
                     value.collect_asset_refs(out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// 値の中のアセット参照を対応表で置き換える（map / array の中も）。
+    /// 別プロジェクトへのドロップで UUID を新規採番するときに使う。
+    pub fn remap_asset_refs(&mut self, map: &std::collections::HashMap<AssetRef, AssetRef>) {
+        match self {
+            Self::AssetRef(asset_ref) => {
+                if let Some(new_ref) = map.get(asset_ref) {
+                    *asset_ref = *new_ref;
+                }
+            }
+            Self::Array(values) => {
+                for value in values {
+                    value.remap_asset_refs(map);
+                }
+            }
+            Self::Map(values) => {
+                for value in values.values_mut() {
+                    value.remap_asset_refs(map);
                 }
             }
             _ => {}
@@ -349,6 +391,9 @@ impl FieldTypeKind {
                 Ok(FieldValue::Map(values))
             }
 
+            // Any: 構造検証は利用側に任せ、汎用変換だけ行う
+            (FieldTypeKind::Any, value) => Self::any_from_toml(value),
+
             // 型不一致
             (expected_kind, actual_val) => Err(ConvertError::TypeMismatch {
                 expected: match expected_kind {
@@ -362,10 +407,38 @@ impl FieldTypeKind {
                     FieldTypeKind::Color => "String (Hex/Color)",
                     FieldTypeKind::Array { .. } => "Array",
                     FieldTypeKind::Map { .. } | FieldTypeKind::Group { .. } => "Table",
+                    FieldTypeKind::Any => "Any",
                 },
                 got: actual_val.type_str().to_string(),
             }),
         }
+    }
+
+    fn any_from_toml(value: &toml::Value) -> Result<FieldValue, ConvertError> {
+        Ok(match value {
+            toml::Value::Boolean(b) => FieldValue::Bool(*b),
+            toml::Value::Integer(i) => FieldValue::Int(*i),
+            toml::Value::Float(f) => FieldValue::Float(*f),
+            toml::Value::String(s) => FieldValue::String(s.clone()),
+            toml::Value::Array(items) => FieldValue::Array(
+                items
+                    .iter()
+                    .map(Self::any_from_toml)
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            toml::Value::Table(table) => FieldValue::Map(
+                table
+                    .iter()
+                    .map(|(key, value)| Ok((key.clone(), Self::any_from_toml(value)?)))
+                    .collect::<Result<BTreeMap<_, _>, ConvertError>>()?,
+            ),
+            toml::Value::Datetime(datetime) => {
+                return Err(ConvertError::TypeMismatch {
+                    expected: "Any (without datetime)",
+                    got: format!("Datetime({datetime})"),
+                });
+            }
+        })
     }
 
     // 補助関数: `#RRGGBBAA` または `#RRGGBB` の文字列から RgbaColor へ変換

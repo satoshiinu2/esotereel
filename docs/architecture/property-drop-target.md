@@ -14,7 +14,7 @@ Handler はプロパティ ID をキー、プロパティ値を値とする Rhai
 fn handle_file_drop(ctx) {
     #{
         "std:media#media": #{
-            source: ctx.path,
+            source: ctx.asset_ref,
         },
     }
 }
@@ -23,6 +23,7 @@ fn handle_file_drop(ctx) {
 引数の `ctx`（FileDropContext）からは次が参照できます。素材の寸法・長さはサーバーがプローブして渡しますが、`media` 権限が無いプラグインやプローブに失敗した場合は `()` になります。
 
 - `ctx.path`: ドロップされたファイルのパス
+- `ctx.asset_ref`: 登録済みアセットへの参照（`AssetRef`）。`asset-ref` 型プロパティにはこちらを入れる
 - `ctx.dropped`: 素材の寸法（`Size`、ピクセル）。取れなければ `()`
 - `ctx.canvas`: ドロップ先タイムラインの解像度（`Size`、ピクセル）
 - `ctx.duration`: 素材の長さ（秒）

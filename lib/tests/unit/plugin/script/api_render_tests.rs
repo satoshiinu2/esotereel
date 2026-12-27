@@ -308,6 +308,7 @@ fn media_api_is_registered_only_with_media_permission() {
         name: "test".to_string(),
         version: "0.0.0".to_string(),
         permissions: vec![],
+        panels: Vec::new(),
     };
     register_render_api(&mut denied_engine, &denied_manifest);
     let script = compile_probe(&denied_engine);
@@ -324,10 +325,15 @@ fn media_api_is_registered_only_with_media_permission() {
         name: "test".to_string(),
         version: "0.0.0".to_string(),
         permissions: vec![PluginPermission::Media],
+        panels: Vec::new(),
     };
     register_render_api(&mut allowed_engine, &allowed_manifest);
     let script = compile_probe(&allowed_engine);
-    let allowed = script.call::<i64>(&allowed_engine, "probe", (make_context(), uuid::Uuid::nil()));
+    let allowed = script.call::<i64>(
+        &allowed_engine,
+        "probe",
+        (make_context(), uuid::Uuid::nil()),
+    );
     assert_eq!(allowed.unwrap(), -1);
 }
 
@@ -345,4 +351,124 @@ fn transform_uses_degrees_and_rejects_invalid_vectors() {
     assert!((matrix.transform_point3(Vec3::X) - Vec3::new(10.0, 22.0, 0.0)).length() < 0.0001);
     assert!(transform_matrix(array(&[0.0]), array(&[0.0; 3]), array(&[1.0; 3])).is_err());
     assert!(transform_matrix(array(&[f64::NAN; 3]), array(&[0.0; 3]), array(&[1.0; 3])).is_err());
+}
+
+#[test]
+fn standard_image_script_renders_frame_at_source_time_zero() {
+    // std:image は source_offset を持たない。共有する media.rhai の
+    // render_frame が、クリップ内時刻によらず素材時刻 0 のフレームを
+    // 引くこと（目印 capability なしで静止画が描けること）を確認する。
+    let plugin = Plugin::load(std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../plugins/std"
+    )))
+    .unwrap();
+    let component = |name: &str| {
+        plugin
+            .component_definitions
+            .get(&crate::plugin::NamespacedID::new("std", name).unwrap())
+            .unwrap()
+            .clone()
+    };
+    let image_component = component("image");
+    let transform_component = component("transform");
+    let fields: Vec<_> = image_component
+        .properties
+        .iter()
+        .chain(transform_component.properties.iter())
+        .cloned()
+        .collect();
+    let mut props = ClipBindingValue::default_properties(&fields);
+    let asset_ref = uuid::Uuid::new_v4();
+    let set_map =
+        |props: &mut std::collections::HashMap<_, _>,
+         owner: &str,
+         key: &str,
+         entries: Vec<(&str, crate::plugin::property::value::FieldValue)>| {
+            let value = props
+                .get_mut(
+                    &crate::plugin::property::PropertyKey::new(
+                        crate::plugin::NamespacedID::new("std", owner).unwrap(),
+                        key,
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+            let ClipBindingValue::Static(crate::plugin::property::value::FieldValue::Map(map)) =
+                value
+            else {
+                panic!("{key} property must be a map")
+            };
+            for (name, entry) in entries {
+                map.insert(name.into(), entry);
+            }
+        };
+    use crate::plugin::property::value::FieldValue;
+    set_map(
+        &mut props,
+        "image",
+        "media",
+        vec![("source", FieldValue::AssetRef(asset_ref))],
+    );
+    let vec = |v: [f64; 3]| FieldValue::Array(v.into_iter().map(FieldValue::Float).collect());
+    set_map(
+        &mut props,
+        "transform",
+        "transform",
+        vec![
+            ("position", vec([0.0, 0.0, 0.0])),
+            ("rotation", vec([0.0, 0.0, 0.0])),
+            ("scale", vec([32.0, 24.0, 1.0])),
+        ],
+    );
+    let definition = RuntimeDefinition::new(
+        crate::plugin::NamespacedID::new("std", "image").unwrap(),
+        vec![image_component.clone(), transform_component],
+    );
+    let instance = ClipInstance {
+        kind_id: definition.kind_id.clone(),
+        properties: props,
+        state: std::collections::HashMap::new(),
+    };
+
+    // フレームは素材時刻 0 にだけある。クリップ内時刻 5 秒でも引けること。
+    let mut player =
+        StreamPlayer::new_from_metadata(ffmpeg_next::codec::Id::PNG, 32, 24, 1.0, &[]).unwrap();
+    player.frames.insert(
+        ordered_float::OrderedFloat(0.0),
+        ffmpeg_next::util::frame::video::Video::new(ffmpeg_next::format::Pixel::RGBA, 32, 24),
+    );
+    let path_to_stream = Arc::new(DashMap::new());
+    path_to_stream.insert("still.png".into(), StreamState::Loaded(7));
+    let streams = Arc::new(DashMap::new());
+    streams.insert(7, player);
+    let context = PluginRenderContext::new(
+        1,
+        5.0,
+        60.0,
+        Mat4::IDENTITY,
+        Arc::new(std::collections::HashMap::from([(
+            asset_ref,
+            "still.png".to_string(),
+        )])),
+        path_to_stream,
+        streams,
+        Arc::new(MediaFetchCache::default()),
+    );
+    let script = plugin
+        .component_scripts
+        .get(&crate::plugin::NamespacedID::new("std", "image").unwrap())
+        .unwrap();
+    script
+        .call::<()>(
+            &plugin.engine,
+            "render_frame",
+            (
+                context.clone(),
+                ComponentProps::build(&definition, &instance, &image_component).unwrap(),
+            ),
+        )
+        .unwrap();
+    let (batches, _) = context.into_parts();
+    assert_eq!(batches.len(), 1);
 }

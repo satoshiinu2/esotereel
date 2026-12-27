@@ -1,5 +1,5 @@
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet, VecDeque},
     ops::Range,
     path::PathBuf,
     sync::{Arc, Mutex, RwLock, RwLockReadGuard},
@@ -7,13 +7,14 @@ use std::{
 
 use dashmap::DashMap;
 use esotereel_lib::{
+    HostRole,
     decode::streamplayer::StreamPlayer,
     dirs::Directories,
     plugin::{
         PluginLoader,
+        action::ActionStore,
         property::value::FieldValue,
         settings::{SettingsStore, declared},
-        toolbar::ToolbarStore,
     },
     prebootstrap::PreBootstrapSettings,
     project::{
@@ -25,11 +26,10 @@ use esotereel_lib::{
     },
     render::video::MediaFetchCache,
     state::{CommonState, HostState},
-    util::result::{LockExt, MutexExt},
-    HostRole,
+    util::result::{ErrorHandling, EsotereelError, LockExt, MutexExt, format_panic_payload},
 };
 
-use crate::network::ClientNetworkHandler;
+use crate::{error::TypedResult, network::ClientNetworkHandler};
 
 /// GUI 側への通知コールバック（純 Rust）。
 ///
@@ -39,6 +39,14 @@ pub struct ClientCallbacks {
     pub mark_dirty_timeline: Arc<dyn Fn(TimelineId) + Send + Sync>,
     pub on_connected: Arc<dyn Fn() + Send + Sync>,
     pub on_assets_changed: Arc<dyn Fn() + Send + Sync>,
+    /// プラグイン読み込みで actions レジストリが差し替わった通知。
+    /// bootstrap スレッドから呼ばれるため、GUI 側でメインスレッドへ
+    /// キューしてツールバー等を作り直す。
+    pub on_actions_changed: Arc<dyn Fn() + Send + Sync>,
+    /// パネルレジストリが差し替わった通知（`on_actions_changed` と
+    /// 同じ形）。GUI 側でメインスレッドへキューして Window メニュー
+    /// 等を作り直す。
+    pub on_panels_changed: Arc<dyn Fn() + Send + Sync>,
 }
 
 pub struct ClientState {
@@ -64,14 +72,34 @@ pub struct ClientState {
     /// 設定ストア。読み取りが支配的で書き込みは設定変更時のみのため、
     /// ストア単位の `RwLock` で保護し、ClientState 全体のロックは持たない。
     pub settings: Arc<RwLock<SettingsStore>>,
-    /// ツールバーストア。settings と同じくストア単位の `RwLock` で保護する。
-    pub toolbar: Arc<RwLock<ToolbarStore>>,
+    /// アクションストア。settings と同じくストア単位の `RwLock` で保護する。
+    pub actions: Arc<RwLock<ActionStore>>,
+
+    /// パネルレジストリ。GUI が起動時に申告し、Window メニュー生成や
+    /// パネル解決が見る。クライアントだけの概念でサーバーには無い。
+    pub panels: Arc<crate::panels::SharedPanelRegistry>,
+
+    /// タグ／arg 語彙レジストリ。GUI が起動時に申告し、診断と
+    /// 表示フィルタが見る。クライアントだけの概念でサーバーには無い。
+    pub vocab: Arc<crate::vocab::SharedVocabRegistry>,
 
     pub gui_callbacks: ClientCallbacks,
 
-    /// バックグラウンドスレッド（bootstrap / network_run）で発生した非同期エラーを格納。
-    /// C++ 側は `client_state_take_error` で取得・クリアできる。
-    pub async_error: Arc<Mutex<Option<String>>>,
+    /// バックグラウンドスレッドや応答処理で発生した非同期エラーの列。
+    /// C++ 側は `client_state_take_error` で1件ずつ取得する。単一
+    /// スロットだと連続した失敗が上書きで消えるため列にし、同じ失敗の
+    /// 連打は `report_async_error` 側で抑制する。
+    pub async_error: Arc<Mutex<VecDeque<EsotereelError>>>,
+
+    /// セッション状態。終了後は送信を止め、GUI は操作を受け付けない
+    /// 状態にして理由を表示する。再接続は新しいセッションとして
+    /// `network_run` を呼び直す形（既存の接続導線）で、`begin_session`
+    /// が状態を戻す。
+    session: Arc<Mutex<SessionState>>,
+
+    /// 直近に報告したエラーのキーと時刻。描画ループ等から同じ失敗が
+    /// 繰り返し報告されても、表示が連打にならないよう抑制に使う。
+    reported_errors: Arc<Mutex<HashMap<String, std::time::Instant>>>,
 
     /// プロジェクトフォルダの事前確認（バージョン判定）結果。
     /// C++ 側は FFI で取り出して段階表示に使う。
@@ -95,10 +123,21 @@ pub struct ClientState {
     /// エントリ本体とは別に保持します。
     pub synced_assets_in_use: Arc<Mutex<HashSet<AssetRef>>>,
 
+    /// 同期されたフォルダツリー（`assets/` からの相対パスの集合）。
+    pub synced_asset_folders: Arc<Mutex<Vec<String>>>,
+
+    /// kind 判別に当たらず、ユーザー選択待ちのプロンプト列。
+    /// サーバーの `ClipKindSelectionRequired` 例外（プロンプト分類）を
+    /// ここへ積み、GUI が取り出して選択ダイアログを出す。
+    pub kind_selection_prompts: Arc<Mutex<VecDeque<KindSelectionPrompt>>>,
+
+    /// サーバーから届いたアセットツリーの通知（UUID 重複の振り直し
+    /// など）。GUI が取り出して表示する（取り出すと空になる）。
+    pub asset_tree_notices: Arc<Mutex<Vec<String>>>,
+
     /// 欠落アセット再発見検索の直近の結果。GUI が取り出して
     /// 候補確認ダイアログに使う（取り出すと空になる）。
-    pub asset_search_result:
-        Arc<Mutex<Option<Vec<esotereel_lib::responces::AssetSearchOutcome>>>>,
+    pub asset_search_result: Arc<Mutex<Option<Vec<esotereel_lib::responses::AssetSearchOutcome>>>>,
 
     /// サーバーが現在開いているプロジェクトフォルダ（開く／保存の
     /// 応答で更新される）。プロジェクト設定タブの編集先に使う。
@@ -109,6 +148,27 @@ pub struct ClientState {
 
     /// 正常終了マーカーのパス。正常終了時に消す。
     session_marker: Option<std::path::PathBuf>,
+}
+
+/// クライアントのセッション状態です。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionState {
+    Active,
+    Ended { reason: String },
+}
+
+/// kind 選択プロンプト1件分です。選んだ kind で明示指定の追加を
+/// 再送するために必要な文脈を持ちます。
+#[derive(Debug, Clone)]
+pub struct KindSelectionPrompt {
+    pub asset_id: AssetRef,
+    pub path: String,
+    pub timeline_id: TimelineId,
+    pub layer_id: esotereel_lib::project::ids::LayerId,
+    pub position: TimelineTick,
+    pub duration: TimelineTick,
+    /// 候補 kind ID（登録済み全 kind、登録順）。
+    pub candidates: Vec<String>,
 }
 
 /// プロジェクトフォルダの事前確認結果です。
@@ -194,16 +254,23 @@ impl ClientState {
             last_clips_fetch: DashMap::new(),
             last_stream_fetch: DashMap::new(),
             settings: Arc::new(RwLock::new(settings)),
-            toolbar: Arc::new(RwLock::new(ToolbarStore::default())),
+            actions: Arc::new(RwLock::new(ActionStore::default())),
+            panels: Arc::new(RwLock::new(crate::panels::PanelRegistry::default())),
+            vocab: Arc::new(RwLock::new(crate::vocab::VocabRegistry::default())),
             media_fetch_cache: Arc::new(MediaFetchCache::default()),
             gui_callbacks,
-            async_error: Arc::new(Mutex::new(None)),
+            async_error: Arc::new(Mutex::new(VecDeque::new())),
+            reported_errors: Arc::new(Mutex::new(HashMap::new())),
+            session: Arc::new(Mutex::new(SessionState::Active)),
             project_inspection: Arc::new(Mutex::new(None)),
             project_opened: Arc::new(Mutex::new(None)),
             project_saved: Arc::new(Mutex::new(None)),
             autosave_generations: Arc::new(Mutex::new(Vec::new())),
             synced_assets: Arc::new(Mutex::new(Vec::new())),
             synced_assets_in_use: Arc::new(Mutex::new(HashSet::new())),
+            synced_asset_folders: Arc::new(Mutex::new(vec!["imported".to_string()])),
+            kind_selection_prompts: Arc::new(Mutex::new(VecDeque::new())),
+            asset_tree_notices: Arc::new(Mutex::new(Vec::new())),
             asset_search_result: Arc::new(Mutex::new(None)),
             current_project_folder: Arc::new(RwLock::new(None)),
             previous_session_abnormal,
@@ -239,9 +306,12 @@ impl ClientState {
                 let runtime = match tokio::runtime::Runtime::new() {
                     Ok(rt) => rt,
                     Err(e) => {
-                        let _ = async_error_inner
-                            .lock_or_err()
-                            .map(|mut g| *g = Some(format!("Failed to create tokio runtime: {e}")));
+                        let _ = async_error_inner.lock_or_err().map(|mut g| {
+                            g.push_back(EsotereelError::IoError {
+                                kind: e.kind().into(),
+                                message: format!("Failed to create tokio runtime: {e}"),
+                            })
+                        });
                         return;
                     }
                 };
@@ -262,15 +332,26 @@ impl ClientState {
                     match plugin_loader.write_or_err() {
                         Ok(mut loader) => match loader.load_from_disk(&dir).await {
                             Ok(_) => log::info!("Plugins loaded successfully"),
-                            Err(e) => log::error!("Failed to load plugins: {:?}", e),
+                            Err(e) => {
+                                log::error!("Failed to load plugins: {:?}", e);
+                                state_arc.report_async_error(
+                                    EsotereelError::PluginDefinitionInvalid(format!(
+                                        "failed to load plugins: {e:#}"
+                                    )),
+                                );
+                            }
                         },
-                        Err(e) => log::error!("Failed to load plugins: {:?}", e),
+                        Err(e) => {
+                            log::error!("Failed to load plugins: {:?}", e);
+                            state_arc.report_async_error(EsotereelError::from_anyhow(&e));
+                        }
                     }
 
-                    // Phase 3: プラグインフィールド適用（settings / toolbar の
+                    // Phase 3: プラグインフィールド適用（settings / actions の
                     // ストア単位ロックだけで行う）
                     if let Err(e) = state_arc.apply_extra_plugin_fields() {
                         log::error!("Failed to apply settings: {:?}", e);
+                        state_arc.report_async_error(EsotereelError::from_anyhow(&e));
                     } else {
                         log::info!("Settings applied successfully");
                     }
@@ -278,9 +359,12 @@ impl ClientState {
             }));
 
             if let Err(ref panic) = result {
-                let _ = async_error
-                    .lock_or_err()
-                    .map(|mut g| *g = Some(format!("bootstrap thread panicked: {:?}", panic)));
+                let _ = async_error.lock_or_err().map(|mut g| {
+                    g.push_back(EsotereelError::Panic(format!(
+                        "bootstrap thread panicked: {}",
+                        format_panic_payload(&**panic)
+                    )));
+                });
             }
             crate::logger::log_if_panicked(result, "Client bootstrap thread");
         });
@@ -289,6 +373,7 @@ impl ClientState {
     /// サーバーへの接続と送受信をバックグラウンドスレッドで開始します。
     /// 失敗は `async_error` へ格納されます。
     pub fn network_run(self: &Arc<Self>, addr: String) {
+        self.begin_session();
         let state_clone = Arc::clone(self);
         let network = self.network_arc();
         let async_error = self.async_error_arc();
@@ -299,26 +384,32 @@ impl ClientState {
                 let runtime = match tokio::runtime::Runtime::new() {
                     Ok(rt) => rt,
                     Err(e) => {
-                        let _ = async_error_inner
-                            .lock_or_err()
-                            .map(|mut g| *g = Some(format!("Failed to create tokio runtime: {e}")));
+                        let _ = async_error_inner.lock_or_err().map(|mut g| {
+                            g.push_back(EsotereelError::IoError {
+                                kind: e.kind().into(),
+                                message: format!("Failed to create tokio runtime: {e}"),
+                            })
+                        });
                         return;
                     }
                 };
                 runtime.block_on(async {
                     log::info!("Client worker thread started for: {}", addr);
-                    if let Err(e) = network.run(state_clone, &addr).await {
-                        let _ = async_error_inner
-                            .lock_or_err()
-                            .map(|mut g| *g = Some(format!("network run error: {e}")));
+                    if let Err(e) = network.run(Arc::clone(&state_clone), &addr).await {
+                        state_clone.end_session(EsotereelError::Unclassified(format!(
+                            "network run error: {e}"
+                        )));
                     }
                 });
             }));
 
             if let Err(ref panic) = result {
-                let _ = async_error
-                    .lock_or_err()
-                    .map(|mut g| *g = Some(format!("network thread panicked: {:?}", panic)));
+                let _ = async_error.lock_or_err().map(|mut g| {
+                    g.push_back(EsotereelError::Panic(format!(
+                        "network thread panicked: {}",
+                        format_panic_payload(&**panic)
+                    )));
+                });
             }
             crate::logger::log_if_panicked(result, "Client worker thread");
 
@@ -327,12 +418,95 @@ impl ClientState {
     }
 
     /// バックグラウンドスレッドで発生した非同期エラーを取得・クリアします。
-    pub fn take_async_error(&self) -> anyhow::Result<()> {
-        let mut error = self.async_error.lock_or_err()?;
-        if let Some(msg) = error.take() {
-            return Err(anyhow::Error::msg(msg));
+    pub fn take_async_error(&self) -> Result<(), EsotereelError> {
+        for error in self.network.take_send_errors() {
+            self.report_async_error(error);
+        }
+        let mut queue = self.async_error.lock_or_err().typed()?;
+        if let Some(error) = queue.pop_front() {
+            return Err(error);
         }
         Ok(())
+    }
+
+    /// 非同期エラーを GUI 表示用に報告します。同じ失敗（種別＋文面）が
+    /// 短時間に繰り返されても表示は連打にせず、一定間隔で抑制します。
+    /// プロンプト・セッション終了・クライアント終了分類は抑制しません。
+    pub fn report_async_error(&self, error: EsotereelError) {
+        let key = format!("{}:{error}", error.code());
+        if error.handling() == ErrorHandling::StatusBar || error.handling() == ErrorHandling::Resync
+        {
+            if let Ok(mut reported) = self.reported_errors.lock() {
+                let now = std::time::Instant::now();
+                if let Some(last) = reported.get(&key) {
+                    if now.duration_since(*last) < std::time::Duration::from_secs(5) {
+                        return;
+                    }
+                }
+                reported.insert(key, now);
+                // 古い記録を溜め込まない。
+                reported
+                    .retain(|_, at| now.duration_since(*at) < std::time::Duration::from_secs(60));
+            }
+        }
+        if let Ok(mut queue) = self.async_error.lock() {
+            // 列の中に同じ失敗が既にあれば重ねない。
+            if queue.iter().any(|queued| {
+                queued.code() == error.code() && queued.to_string() == error.to_string()
+            }) {
+                return;
+            }
+            queue.push_back(error);
+        }
+    }
+
+    /// セッションを終了状態にし、理由を GUI へ報告します。
+    /// 既に終了している場合は最初の理由を保ち、二重に報告しません。
+    pub fn end_session(&self, error: EsotereelError) {
+        let reason = error.to_string();
+        if let Ok(mut session) = self.session.lock() {
+            if matches!(*session, SessionState::Ended { .. }) {
+                return;
+            }
+            *session = SessionState::Ended { reason };
+        }
+        self.network.set_session_active(false);
+        let wrapped = match error {
+            EsotereelError::SessionEnded { .. } => error,
+            other => EsotereelError::SessionEnded {
+                reason: Box::new(other),
+            },
+        };
+        self.report_async_error(wrapped);
+    }
+
+    /// 新しいセッションを開始状態へ戻します（再接続時）。
+    pub fn begin_session(&self) {
+        if let Ok(mut session) = self.session.lock() {
+            *session = SessionState::Active;
+        }
+        self.network.set_session_active(true);
+    }
+
+    pub fn session_state(&self) -> SessionState {
+        self.session
+            .lock()
+            .map(|session| session.clone())
+            .unwrap_or(SessionState::Ended {
+                reason: "session state lock poisoned".to_string(),
+            })
+    }
+
+    pub fn is_session_active(&self) -> bool {
+        matches!(self.session_state(), SessionState::Active)
+    }
+
+    /// kind 選択プロンプトを1件取り出します（無ければ `None`）。
+    pub fn take_kind_selection_prompt(
+        &self,
+    ) -> Result<Option<KindSelectionPrompt>, EsotereelError> {
+        let mut prompts = self.kind_selection_prompts.lock_or_err().typed()?;
+        Ok(prompts.pop_front())
     }
 
     /// Project の read ロックを取得します。返り値の `Arc` は、ガードが
@@ -340,9 +514,15 @@ impl ClientState {
     /// ガードの寿命を延ばす場合に一緒に保持します）。
     pub fn project_read_lock(
         &self,
-    ) -> anyhow::Result<(Arc<RwLock<Option<Project>>>, RwLockReadGuard<'_, Option<Project>>)> {
+    ) -> Result<
+        (
+            Arc<RwLock<Option<Project>>>,
+            RwLockReadGuard<'_, Option<Project>>,
+        ),
+        EsotereelError,
+    > {
         let project_arc = self.project_arc();
-        let guard = self.common.project.read_or_err()?;
+        let guard = self.common.project.read_or_err().typed()?;
         Ok((project_arc, guard))
     }
 
@@ -392,10 +572,10 @@ impl ClientState {
         }
     }
 
-    pub fn save_prebootstrap_settings(&self) -> anyhow::Result<()> {
+    pub fn save_prebootstrap_settings(&self) -> Result<(), EsotereelError> {
         let mut settings = PreBootstrapSettings::default();
 
-        let store = self.settings.read_or_err()?;
+        let store = self.settings.read_or_err().typed()?;
 
         if let Some(FieldValue::Enum(level) | FieldValue::String(level)) =
             store.effective_value(&declared::LOG_LEVEL).as_ref()
@@ -418,8 +598,8 @@ impl ClientState {
                 .collect();
         }
 
-        let path = self.dir.prebootstrap_settings_path()?;
-        settings.save(&path)
+        let path = self.dir.prebootstrap_settings_path().typed()?;
+        settings.save(&path).typed()
     }
 
     // メンバー取得アクセサ群。FFI やレスポンス処理は ClientState 全体を
@@ -453,11 +633,11 @@ impl ClientState {
         Arc::clone(&self.settings)
     }
 
-    pub fn toolbar_arc(&self) -> Arc<RwLock<ToolbarStore>> {
-        Arc::clone(&self.toolbar)
+    pub fn actions_arc(&self) -> Arc<RwLock<ActionStore>> {
+        Arc::clone(&self.actions)
     }
 
-    pub fn async_error_arc(&self) -> Arc<Mutex<Option<String>>> {
+    pub fn async_error_arc(&self) -> Arc<Mutex<VecDeque<EsotereelError>>> {
         Arc::clone(&self.async_error)
     }
 }
@@ -467,17 +647,20 @@ impl HostState for ClientState {
     type NetworkHandler = ClientNetworkHandler;
 
     fn apply_extra_plugin_fields(&self) -> anyhow::Result<()> {
-        let (schemas, toolbar_buttons) = {
+        let (schemas, plugin_actions, panels, menus, action_errors) = {
             let loader = self.plugin_loader.read_or_err()?;
             (
                 loader.get_settings_schemas().to_vec(),
-                loader.get_toolbar_buttons().to_vec(),
+                loader.get_actions().to_vec(),
+                loader.get_panels().to_vec(),
+                loader.get_menus().to_vec(),
+                loader.action_errors().to_vec(),
             )
         };
 
         // 先に層ファイルを読み込む。merge が失敗しても読み込みは
-        // 継続し、ツールバーの構築も行う。merge の失敗は、設定の
-        // 読み込みとツールバーの構築が済んでから呼び出し側へ返す
+        // 継続し、アクションの構築も行う。merge の失敗は、設定の
+        // 読み込みとアクションの構築が済んでから呼び出し側へ返す
         // （bootstrap がログに残す）。
         let merge_result = {
             let mut settings = self.settings.write_or_err()?;
@@ -500,10 +683,17 @@ impl HostState for ClientState {
         self.apply_logging_settings();
 
         {
-            let mut toolbar = self.toolbar.write_or_err()?;
-            *toolbar = ToolbarStore::from_plugin_buttons(toolbar_buttons);
-            toolbar.fill_missing_from_registry();
+            let mut actions = self.actions.write_or_err()?;
+            *actions = ActionStore::from_plugin_actions_and_menus(
+                plugin_actions,
+                panels,
+                menus,
+                action_errors,
+            );
         }
+        // GUI は bootstrap と並行して構築されるため、構築時点では
+        // レジストリが空のことがある。差し替え後に通知して作り直させる。
+        (self.gui_callbacks.on_actions_changed)();
 
         merge_result
     }

@@ -1,41 +1,25 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use esotereel_lib::{
     plugin::{
+        NamespacedID, PluginLoader,
         clip::component::Scheduler,
         property::{PropertyKey, PropertyPath, value::FieldValue},
-        PluginLoader,
     },
     project::{
         Clip, Project, Resolution, TimelineTick,
         clip::ClipBindingValue,
-        command::{ClipMoveHistoryCtx, ClipResizeHistoryCtx, CommandHistory, CommandRequest},
+        command::{
+            ClipMoveHistoryCtx, ClipResizeHistoryCtx, ClipSplitHistoryCtx, CommandHistory,
+            CommandRequest,
+        },
         ids::{ClipId, TimelineId},
         layer::LayerRemoveStrategy,
     },
     util::result::EsotereelError,
 };
 
-use crate::{
-    assets::resolve_asset_ref_paths,
-    project::{clip_add_core, clip_move_mul_core, clip_resize_core},
-};
-
-/// クリップ実体が読み込まれていることを保証します。
-///
-/// 配置が無ければ `ClipNotFound`、チャンク読み込みに失敗すればその
-/// エラーをそのまま返します（未読みクリップを「存在しない」と
-/// 誤報しないため）。
-fn ensure_clip_body(
-    timeline: &mut esotereel_lib::project::Timeline,
-    clip_id: ClipId,
-) -> anyhow::Result<()> {
-    if timeline.get_placement(clip_id).is_none() {
-        return Err(EsotereelError::ClipNotFound(clip_id).into());
-    }
-    timeline.ensure_clip_loaded(clip_id)?;
-    Ok(())
-}
+use crate::project::{clip_add_core, clip_move_mul_core, clip_resize_core};
 
 pub fn command_to_history(
     project: &mut Project,
@@ -61,10 +45,8 @@ pub fn command_to_history(
                     if placement.position != ctx.base_position
                         || placement.duration != ctx.base_duration
                     {
-                        anyhow::bail!(
-                            "stale move request for clip {}: client base ({}, {}) != server current ({}, {})",
-                            ctx.clip_id, ctx.base_position, ctx.base_duration, placement.position, placement.duration
-                        );
+                        anyhow::bail!(EsotereelError::StaleRequest(format!("stale move request for clip {}: client base ({}, {}) != server current ({}, {})",
+                            ctx.clip_id, ctx.base_position, ctx.base_duration, placement.position, placement.duration)));
                     }
 
                     Ok(ClipMoveHistoryCtx {
@@ -98,10 +80,8 @@ pub fn command_to_history(
                     if placement.position != ctx.base_position
                         || placement.duration != ctx.base_duration
                     {
-                        anyhow::bail!(
-                            "stale resize request for clip {}: client base ({}, {}) != server current ({}, {})",
-                            ctx.clip_id, ctx.base_position, ctx.base_duration, placement.position, placement.duration
-                        );
+                        anyhow::bail!(EsotereelError::StaleRequest(format!("stale resize request for clip {}: client base ({}, {}) != server current ({}, {})",
+                            ctx.clip_id, ctx.base_position, ctx.base_duration, placement.position, placement.duration)));
                     }
 
                     let position_delta = ctx.new_position - placement.position;
@@ -121,24 +101,98 @@ pub fn command_to_history(
                 .collect();
             CommandHistory::ClipsResize { clips: entries? }
         }
+        CommandRequest::ClipsSplit { clips } => {
+            if clips.is_empty() {
+                anyhow::bail!(EsotereelError::InvalidInput(
+                    "split request must contain at least one clip".to_string()
+                ));
+            }
+            let timeline = project
+                .timeline_mut(timeline_id)
+                .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+
+            let mut seen: HashSet<ClipId> = HashSet::new();
+            let mut entries: Vec<ClipSplitHistoryCtx> = Vec::with_capacity(clips.len());
+            for ctx in clips {
+                if !seen.insert(ctx.clip_id) {
+                    anyhow::bail!(EsotereelError::InvalidInput(format!(
+                        "duplicate clip {} in split request",
+                        ctx.clip_id
+                    )));
+                }
+                let placement = timeline
+                    .get_placement(ctx.clip_id)
+                    .ok_or(EsotereelError::ClipNotFound(ctx.clip_id))?;
+
+                if placement.position != ctx.base_position
+                    || placement.duration != ctx.base_duration
+                {
+                    anyhow::bail!(EsotereelError::StaleRequest(format!(
+                        "stale split request for clip {}: client base ({}, {}) != server current ({}, {})",
+                        ctx.clip_id,
+                        ctx.base_position,
+                        ctx.base_duration,
+                        placement.position,
+                        placement.duration
+                    )));
+                }
+
+                let end = placement
+                    .position
+                    .checked_add(placement.duration)
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(EsotereelError::InvalidInput(format!(
+                            "clip {} end position overflows",
+                            ctx.clip_id
+                        )))
+                    })?;
+                if ctx.split_position <= placement.position || ctx.split_position >= end {
+                    anyhow::bail!(EsotereelError::InvalidInput(format!(
+                        "split position {} is not inside clip {} ({}..{})",
+                        ctx.split_position, ctx.clip_id, placement.position, end
+                    )));
+                }
+
+                // 右半分へ引き継ぐ種別・プロパティ・シェーダスタックは
+                // 実体側にあるため、未読みでも先に読み込む。
+                timeline.ensure_clip_body_loaded(ctx.clip_id)?;
+                let clip = timeline
+                    .get_clip(ctx.clip_id)
+                    .ok_or(EsotereelError::ClipNotFound(ctx.clip_id))?;
+
+                entries.push(ClipSplitHistoryCtx {
+                    clip_id: ctx.clip_id,
+                    right_clip_id: None,
+                    layer_id: placement.layer_id,
+                    old_position: placement.position,
+                    old_duration: placement.duration,
+                    split_position: ctx.split_position,
+                    kind_id: clip.kind_id.clone(),
+                    original_properties: clip.properties.clone(),
+                    right_properties: None,
+                    shader_stack: clip.shader_stack().to_vec(),
+                });
+            }
+            CommandHistory::ClipsSplit { clips: entries }
+        }
         CommandRequest::AddClip {
             layer_id,
             position,
             duration,
             kind_id,
             properties,
+            shader_stack,
             drop_source_path,
-        } => {
-            CommandHistory::AddClip {
-                clip_id: None,
-                layer_id,
-                position,
-                duration,
-                kind_id,
-                properties,
-                drop_source_path,
-            }
-        }
+        } => CommandHistory::AddClip {
+            clip_id: None,
+            layer_id,
+            position,
+            duration,
+            kind_id,
+            properties,
+            shader_stack,
+            drop_source_path,
+        },
         CommandRequest::AddLayer {
             parent_folder_id: parent_layer_id,
             insert_index,
@@ -167,6 +221,42 @@ pub fn command_to_history(
                 name,
             }
         }
+        CommandRequest::RemoveClips { clip_ids } => {
+            if clip_ids.is_empty() {
+                anyhow::bail!(EsotereelError::InvalidInput(
+                    "remove request must contain at least one clip".to_string()
+                ));
+            }
+            let timeline = project
+                .timeline_mut(timeline_id)
+                .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+            let mut seen: HashSet<ClipId> = HashSet::new();
+            let mut entries = Vec::with_capacity(clip_ids.len());
+            for clip_id in clip_ids {
+                if !seen.insert(clip_id) {
+                    anyhow::bail!(EsotereelError::InvalidInput(format!(
+                        "duplicate clip {clip_id} in remove request"
+                    )));
+                }
+                let placement = timeline
+                    .get_placement(clip_id)
+                    .ok_or(EsotereelError::ClipNotFound(clip_id))?;
+                timeline.ensure_clip_body_loaded(clip_id)?;
+                let clip = timeline
+                    .get_clip(clip_id)
+                    .ok_or(EsotereelError::ClipNotFound(clip_id))?;
+                entries.push(CommandHistory::RemoveClip {
+                    clip_id,
+                    layer_id: placement.layer_id,
+                    position: placement.position,
+                    duration: placement.duration,
+                    kind_id: clip.kind_id.clone(),
+                    properties: clip.properties.clone(),
+                    shader_stack: clip.shader_stack().to_vec(),
+                });
+            }
+            CommandHistory::Batch { entries }
+        }
         CommandRequest::SetTimelineResolution { width, height } => {
             let timeline = project
                 .timeline_ref(timeline_id)
@@ -182,7 +272,7 @@ pub fn command_to_history(
                 .timeline_mut(timeline_id)
                 .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
             // 旧スタックは実体側にあるため、先に読み込む。
-            ensure_clip_body(timeline, clip_id)?;
+            timeline.ensure_clip_body_loaded(clip_id)?;
 
             let clip = timeline
                 .get_clip(clip_id)
@@ -203,7 +293,7 @@ pub fn command_to_history(
                 .timeline_mut(timeline_id)
                 .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
             // 旧値は実体側にあるため、先に読み込む。
-            ensure_clip_body(timeline, clip_id)?;
+            timeline.ensure_clip_body_loaded(clip_id)?;
 
             let clip = timeline
                 .get_clip(clip_id)
@@ -214,7 +304,11 @@ pub fn command_to_history(
                 .get_property_path(&key)
                 .cloned()
                 .map(ClipBindingValue::Static)
-                .ok_or_else(|| anyhow::anyhow!("property path `{key}` not found"))?;
+                .ok_or_else(|| {
+                    anyhow::anyhow!(EsotereelError::InvalidInput(format!(
+                        "property path `{key}` not found"
+                    )))
+                })?;
 
             CommandHistory::SetClipPropertyValue {
                 clip_id,
@@ -230,20 +324,24 @@ pub fn command_to_history(
             value,
         } => {
             if key.starts_with("core:") {
-                anyhow::bail!("core parameter `{key}` is supplied by lib and cannot be edited");
+                anyhow::bail!(EsotereelError::InvalidInput(format!(
+                    "core parameter `{key}` is supplied by lib and cannot be edited"
+                )));
             }
             let timeline = project
                 .timeline_mut(timeline_id)
                 .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
             // 旧値は実体側にあるため、先に読み込む。
-            ensure_clip_body(timeline, clip_id)?;
+            timeline.ensure_clip_body_loaded(clip_id)?;
 
             let clip = timeline
                 .get_clip(clip_id)
                 .ok_or(EsotereelError::ClipNotFound(clip_id))?;
 
             let entry = clip.shader_stack.get(stack_index as usize).ok_or_else(|| {
-                anyhow::anyhow!("shader stack index {stack_index} out of range for clip {clip_id}")
+                anyhow::anyhow!(EsotereelError::InvalidInput(format!(
+                    "shader stack index {stack_index} out of range for clip {clip_id}"
+                )))
             })?;
 
             CommandHistory::SetShaderStackPropertyValue {
@@ -267,17 +365,11 @@ pub fn execute_command(
 ) -> anyhow::Result<()> {
     match command {
         CommandHistory::ClipsMove { clips } => {
-            let applied: std::collections::HashMap<ClipId, TimelineTick> =
-                clip_move_mul_core(project, timeline_id, clips.as_slice())?
-                    .into_iter()
-                    .collect();
-            for ctx in clips.iter() {
-                if let Some(delta) = applied.get(&ctx.clip_id) {
-                    if *delta != 0 {
-                        apply_clip_move_notification(project, timeline_id, loader, ctx.clip_id, *delta)?;
-                    }
-                }
-            }
+            // クリップ全体の移動では clip-move-observable を通知しない。
+            // 通知は左エッジ変更（トリム・分割）専用で、素材の開始位置
+            // （source_offset 等）を内容がずれないよう追随させるためのもの。
+            // 移動でも追随させると、配置位置の分だけ素材時刻がずれる。
+            clip_move_mul_core(project, timeline_id, clips.as_slice())?;
         }
         CommandHistory::ClipsResize { clips } => {
             let applied: std::collections::HashMap<ClipId, TimelineTick> =
@@ -287,10 +379,19 @@ pub fn execute_command(
             for ctx in clips.iter() {
                 if let Some(delta) = applied.get(&ctx.clip_id) {
                     if *delta != 0 {
-                        apply_clip_move_notification(project, timeline_id, loader, ctx.clip_id, *delta)?;
+                        apply_clip_move_notification(
+                            project,
+                            timeline_id,
+                            loader,
+                            ctx.clip_id,
+                            *delta,
+                        )?;
                     }
                 }
             }
+        }
+        CommandHistory::ClipsSplit { clips } => {
+            execute_clips_split(project, timeline_id, clips, loader)?;
         }
         CommandHistory::AddClip {
             clip_id,
@@ -299,12 +400,9 @@ pub fn execute_command(
             duration,
             kind_id,
             properties,
-            drop_source_path,
+            shader_stack,
+            drop_source_path: _,
         } => {
-            // 文字列で渡されたアセット参照を確定させる葉は、スキーマの
-            // `asset-ref` 型宣言から解決する。定義が解決できなくても
-            // クリップ追加自体は進める。
-            let asset_ref_paths = resolve_asset_ref_paths(loader, kind_id);
             let actual_clip_id = clip_add_core(
                 project,
                 timeline_id,
@@ -313,11 +411,24 @@ pub fn execute_command(
                 *duration,
                 kind_id.clone(),
                 properties.clone(),
-                &asset_ref_paths,
+                shader_stack.clone(),
                 *clip_id,
             )?;
             // 履歴のIDを実際のIDで更新
             *clip_id = Some(actual_clip_id);
+        }
+        CommandHistory::RemoveClip { clip_id, .. } => {
+            let timeline = project
+                .timeline_mut(timeline_id)
+                .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+            if timeline.remove_clip_by_id(*clip_id).is_none() {
+                return Err(EsotereelError::ClipNotFound(*clip_id).into());
+            }
+        }
+        CommandHistory::Batch { entries } => {
+            for entry in entries.iter_mut() {
+                execute_command(project, timeline_id, entry, loader)?;
+            }
         }
         CommandHistory::AddLayer {
             layer_id,
@@ -328,12 +439,22 @@ pub fn execute_command(
             let parent_layer_id = parent_layer_id.as_ref().copied();
             let insert_index = insert_index.as_ref().map(|x| *x as usize);
 
-            let actual_layer_id = project.insert_layer_in_timeline(
-                timeline_id,
-                parent_layer_id,
-                insert_index,
-                name.to_string(),
-            )?;
+            // ID が確定済み（Redo・一括操作）ならその ID で再挿入する。
+            let actual_layer_id = match *layer_id {
+                Some(layer_id) => project.insert_layer_with_id_in_timeline(
+                    timeline_id,
+                    layer_id,
+                    parent_layer_id,
+                    insert_index,
+                    name.to_string(),
+                )?,
+                None => project.insert_layer_in_timeline(
+                    timeline_id,
+                    parent_layer_id,
+                    insert_index,
+                    name.to_string(),
+                )?,
+            };
             // 履歴のIDを実際のIDで更新
             *layer_id = Some(actual_layer_id);
         }
@@ -374,7 +495,7 @@ pub fn execute_command(
                 .timeline_mut(timeline_id)
                 .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
 
-            ensure_clip_body(timeline, *clip_id)?;
+            timeline.ensure_clip_body_loaded(*clip_id)?;
             let clip = timeline
                 .get_clip_mut(*clip_id)
                 .ok_or(EsotereelError::ClipNotFound(*clip_id))?;
@@ -392,7 +513,7 @@ pub fn execute_command(
                 .timeline_mut(timeline_id)
                 .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
 
-            ensure_clip_body(timeline, *clip_id)?;
+            timeline.ensure_clip_body_loaded(*clip_id)?;
             let clip = timeline
                 .get_clip_mut(*clip_id)
                 .ok_or(EsotereelError::ClipNotFound(*clip_id))?;
@@ -400,10 +521,7 @@ pub fn execute_command(
             clip.set_property_path(key, value.clone())?;
             let root_value = clip
                 .get_property_value(key.root())
-                .ok_or(EsotereelError::AccessError(format!(
-                    "root value not found for key: {}",
-                    key.root()
-                )))?
+                .ok_or_else(|| EsotereelError::PropertyRootNotFound(key.root().clone()))?
                 .clone();
             timeline.touch_property_changed(*clip_id, key.root().clone(), root_value);
         }
@@ -418,7 +536,7 @@ pub fn execute_command(
                 .timeline_mut(timeline_id)
                 .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
 
-            ensure_clip_body(timeline, *clip_id)?;
+            timeline.ensure_clip_body_loaded(*clip_id)?;
             let clip = timeline
                 .get_clip_mut(*clip_id)
                 .ok_or(EsotereelError::ClipNotFound(*clip_id))?;
@@ -427,9 +545,9 @@ pub fn execute_command(
                 .shader_stack
                 .get_mut(*stack_index as usize)
                 .ok_or_else(|| {
-                    anyhow::anyhow!(
+                    anyhow::anyhow!(EsotereelError::InvalidInput(format!(
                         "shader stack index {stack_index} out of range for clip {clip_id}"
-                    )
+                    )))
                 })?;
             entry.properties.insert(key.clone(), new_value.clone());
             timeline.touch_clip_upserted(*clip_id);
@@ -446,8 +564,7 @@ pub fn execute_command_undo(
 ) -> anyhow::Result<()> {
     match command {
         CommandHistory::ClipsMove { clips } => {
-            // クリップ移動のundoは、古い位置に戻す（履歴の逆転によりデルタも反転し、
-            // プラグインへの移動通知も逆方向に行われる）。
+            // クリップ移動のundoは、古い位置に戻すだけ（プロパティは動かない）。
             let undo_moves: Vec<_> = clips
                 .iter()
                 .map(|ctx| ClipMoveHistoryCtx {
@@ -485,6 +602,9 @@ pub fn execute_command_undo(
             };
             execute_command(project, timeline_id, &mut undo_command, loader)?;
         }
+        CommandHistory::ClipsSplit { clips } => {
+            undo_clips_split(project, timeline_id, &clips)?;
+        }
         CommandHistory::AddClip { clip_id, .. } => {
             // クリップ追加のundoは、クリップを削除する
             let timeline = project
@@ -492,6 +612,32 @@ pub fn execute_command_undo(
                 .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
             if let Some(id) = clip_id {
                 timeline.remove_clip_by_id(id);
+            }
+        }
+        CommandHistory::RemoveClip {
+            clip_id,
+            layer_id,
+            position,
+            duration,
+            kind_id,
+            properties,
+            shader_stack,
+        } => {
+            clip_add_core(
+                project,
+                timeline_id,
+                layer_id,
+                position,
+                duration,
+                kind_id,
+                properties,
+                shader_stack,
+                Some(clip_id),
+            )?;
+        }
+        CommandHistory::Batch { entries } => {
+            for entry in entries.into_iter().rev() {
+                execute_command_undo(project, timeline_id, entry, loader)?;
             }
         }
         CommandHistory::AddLayer {
@@ -541,7 +687,7 @@ pub fn execute_command_undo(
                 .timeline_mut(timeline_id)
                 .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
 
-            ensure_clip_body(timeline, clip_id)?;
+            timeline.ensure_clip_body_loaded(clip_id)?;
             let clip = timeline
                 .get_clip_mut(clip_id)
                 .ok_or(EsotereelError::ClipNotFound(clip_id))?;
@@ -560,7 +706,7 @@ pub fn execute_command_undo(
                 .timeline_mut(timeline_id)
                 .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
 
-            ensure_clip_body(timeline, clip_id)?;
+            timeline.ensure_clip_body_loaded(clip_id)?;
             let clip = timeline
                 .get_clip_mut(clip_id)
                 .ok_or(EsotereelError::ClipNotFound(clip_id))?;
@@ -569,10 +715,7 @@ pub fn execute_command_undo(
             clip.set_property_path(&key, old_value.clone())?;
             let root_value = clip
                 .get_property_value(key.root())
-                .ok_or(EsotereelError::AccessError(format!(
-                    "root value not found for key: {}",
-                    key.root()
-                )))?
+                .ok_or_else(|| EsotereelError::PropertyRootNotFound(key.root().clone()))?
                 .clone();
             timeline.touch_property_changed(clip_id, key.root().clone(), root_value);
         }
@@ -587,7 +730,7 @@ pub fn execute_command_undo(
                 .timeline_mut(timeline_id)
                 .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
 
-            ensure_clip_body(timeline, clip_id)?;
+            timeline.ensure_clip_body_loaded(clip_id)?;
             let clip = timeline
                 .get_clip_mut(clip_id)
                 .ok_or(EsotereelError::ClipNotFound(clip_id))?;
@@ -596,9 +739,9 @@ pub fn execute_command_undo(
                 .shader_stack
                 .get_mut(stack_index as usize)
                 .ok_or_else(|| {
-                    anyhow::anyhow!(
+                    anyhow::anyhow!(EsotereelError::InvalidInput(format!(
                         "shader stack index {stack_index} out of range for clip {clip_id}"
-                    )
+                    )))
                 })?;
             match old_value {
                 Some(value) => {
@@ -649,36 +792,45 @@ pub fn history_entry_applicable(
             };
             let exclude_ids: Vec<ClipId> = clips.iter().map(|ctx| ctx.clip_id).collect();
             clips.iter().all(|ctx| {
-                let (position, duration, layer_id, target_position, target_duration, target_layer_id) =
-                    if undo {
-                        (
-                            ctx.new_position,
-                            ctx.new_duration,
-                            ctx.new_layer_id,
-                            ctx.old_position,
-                            ctx.old_duration,
-                            ctx.old_layer_id,
-                        )
-                    } else {
-                        (
-                            ctx.old_position,
-                            ctx.old_duration,
-                            ctx.old_layer_id,
-                            ctx.new_position,
-                            ctx.new_duration,
-                            ctx.new_layer_id,
-                        )
-                    };
-                timeline.get_placement(ctx.clip_id).is_some_and(|placement| {
-                    placement.position == position
-                        && placement.duration == duration
-                        && placement.layer_id == layer_id
-                }) && timeline.can_place_clip_at(
-                    target_layer_id,
+                let (
+                    position,
+                    duration,
+                    layer_id,
                     target_position,
                     target_duration,
-                    &exclude_ids,
-                )
+                    target_layer_id,
+                ) = if undo {
+                    (
+                        ctx.new_position,
+                        ctx.new_duration,
+                        ctx.new_layer_id,
+                        ctx.old_position,
+                        ctx.old_duration,
+                        ctx.old_layer_id,
+                    )
+                } else {
+                    (
+                        ctx.old_position,
+                        ctx.old_duration,
+                        ctx.old_layer_id,
+                        ctx.new_position,
+                        ctx.new_duration,
+                        ctx.new_layer_id,
+                    )
+                };
+                timeline
+                    .get_placement(ctx.clip_id)
+                    .is_some_and(|placement| {
+                        placement.position == position
+                            && placement.duration == duration
+                            && placement.layer_id == layer_id
+                    })
+                    && timeline.can_place_clip_at(
+                        target_layer_id,
+                        target_position,
+                        target_duration,
+                        &exclude_ids,
+                    )
             })
         }
         CommandHistory::ClipsResize { clips } => {
@@ -702,17 +854,22 @@ pub fn history_entry_applicable(
                         ctx.new_duration,
                     )
                 };
-                timeline.get_placement(ctx.clip_id).is_some_and(|placement| {
-                    placement.position == position
-                        && placement.duration == duration
-                        && timeline.can_place_clip_at(
-                            placement.layer_id,
-                            target_position,
-                            target_duration,
-                            &exclude_ids,
-                        )
-                })
+                timeline
+                    .get_placement(ctx.clip_id)
+                    .is_some_and(|placement| {
+                        placement.position == position
+                            && placement.duration == duration
+                            && timeline.can_place_clip_at(
+                                placement.layer_id,
+                                target_position,
+                                target_duration,
+                                &exclude_ids,
+                            )
+                    })
             })
+        }
+        CommandHistory::ClipsSplit { clips } => {
+            split_history_applicable(project, timeline_id, clips, undo)
         }
         CommandHistory::AddClip {
             clip_id,
@@ -721,6 +878,7 @@ pub fn history_entry_applicable(
             duration,
             kind_id,
             properties,
+            shader_stack,
             ..
         } => {
             let Some(clip_id) = clip_id else {
@@ -754,14 +912,34 @@ pub fn history_entry_applicable(
             let Some(clip) = load_clip_body(project, timeline_id, *clip_id) else {
                 return false;
             };
-            if clip.kind_id != *kind_id || !clip.shader_stack.is_empty() {
+            if clip.kind_id != *kind_id || clip.shader_stack() != shader_stack.as_slice() {
                 return false;
             }
-            // 追加時にアセット参照の葉が文字列から AssetRef へ書き換わる
-            // ため、その葉だけ比較から外す（execute_command と同じ
-            // スキーマ型ベースの解決を使う）。
-            let asset_ref_paths = resolve_asset_ref_paths(loader, kind_id);
-            properties_unchanged(&clip.properties, properties, &asset_ref_paths)
+            clip.properties == *properties
+        }
+        CommandHistory::RemoveClip {
+            clip_id,
+            layer_id,
+            position,
+            duration,
+            ..
+        } => {
+            let Some(timeline) = project.timeline_ref(timeline_id) else {
+                return false;
+            };
+            if undo {
+                timeline.get_placement(*clip_id).is_none()
+                    && timeline.can_place_clip_at(*layer_id, *position, *duration, &[])
+            } else {
+                timeline.get_placement(*clip_id).is_some_and(|placement| {
+                    placement.layer_id == *layer_id
+                        && placement.position == *position
+                        && placement.duration == *duration
+                })
+            }
+        }
+        CommandHistory::Batch { entries } => {
+            batch_history_applicable(project, timeline_id, entries, direction, loader)
         }
         CommandHistory::AddLayer { layer_id, name, .. } => {
             let Some(layer_id) = layer_id else {
@@ -815,8 +993,11 @@ pub fn history_entry_applicable(
             old_value,
             new_value,
         } => {
-            let expected: Option<&FieldValue> =
-                if undo { Some(new_value) } else { old_value.as_ref() };
+            let expected: Option<&FieldValue> = if undo {
+                Some(new_value)
+            } else {
+                old_value.as_ref()
+            };
             load_clip_body(project, timeline_id, *clip_id).is_some_and(|clip| {
                 clip.shader_stack
                     .get(*stack_index as usize)
@@ -846,6 +1027,61 @@ pub fn history_entry_applicable(
     }
 }
 
+/// Batch 履歴が現在の状態に適用できるか照合します。
+///
+/// 各エントリの照合に加え、Undo では Batch 自身が追加したレイヤーに
+/// Batch 自身のクリップだけが入っている場合を許容します（単体の
+/// AddLayer 照合では「中身が増えた」として弾かれるため）。
+fn batch_history_applicable(
+    project: &mut Project,
+    timeline_id: TimelineId,
+    entries: &[CommandHistory],
+    direction: HistoryDirection,
+    loader: &PluginLoader,
+) -> bool {
+    for entry in entries {
+        if direction == HistoryDirection::Undo {
+            if let CommandHistory::AddLayer {
+                layer_id: Some(layer_id),
+                name,
+                ..
+            } = entry
+            {
+                let batch_clip_ids: HashSet<ClipId> = entries
+                    .iter()
+                    .filter_map(|candidate| match candidate {
+                        CommandHistory::AddClip {
+                            clip_id: Some(clip_id),
+                            layer_id: clip_layer_id,
+                            ..
+                        } if clip_layer_id == layer_id => Some(*clip_id),
+                        _ => None,
+                    })
+                    .collect();
+                let Some(timeline) = project.timeline_ref(timeline_id) else {
+                    return false;
+                };
+                let Some(layer) = timeline.get_layer(*layer_id) else {
+                    return false;
+                };
+                if layer.name != *name
+                    || !layer
+                        .clips
+                        .values()
+                        .all(|clip_id| batch_clip_ids.contains(clip_id))
+                {
+                    return false;
+                }
+                continue;
+            }
+        }
+        if !history_entry_applicable(project, timeline_id, entry, direction, loader) {
+            return false;
+        }
+    }
+    true
+}
+
 /// 照合のためにクリップ実体を読み込んで返します。配置が無い・読み込みに
 /// 失敗した場合は `None`（適用不可として扱われます）。
 fn load_clip_body<'a>(
@@ -861,53 +1097,340 @@ fn load_clip_body<'a>(
     timeline.get_clip(clip_id)
 }
 
-/// クリップ追加時のプロパティと現在値が同じかどうかを返します。
-/// アセット参照の葉だけは追加時の書き換え（文字列 → AssetRef）を
-/// 吸収するため、両側から取り除いて比べます。
-fn properties_unchanged(
-    current: &HashMap<PropertyKey, ClipBindingValue>,
-    entry: &HashMap<PropertyKey, ClipBindingValue>,
-    asset_ref_paths: &[PropertyPath],
+/// クリップ分割を実行します。左半分は元の ID のまま縮み、右半分は
+/// 同じレイヤー・種別・プロパティ・シェーダスタックで追加されます。
+///
+/// 右半分の `source_offset` 等の追随は、左エッジリサイズと同じく
+/// クリップ移動通知（`clip-move-observable`）でプラグインに任せます。
+/// パッチは配置を変える前に計算し、最終プロパティを履歴へ確定させる
+/// ため、Redo で追随が二重に適用されることはありません。
+fn execute_clips_split(
+    project: &mut Project,
+    timeline_id: TimelineId,
+    clips: &mut [ClipSplitHistoryCtx],
+    loader: &PluginLoader,
+) -> anyhow::Result<()> {
+    if clips.is_empty() {
+        anyhow::bail!(EsotereelError::InvalidInput(
+            "split request must contain at least one clip".to_string()
+        ));
+    }
+
+    // 変更前に全対象を検証し、途中で失敗して一部だけ分割される
+    // 状態を避ける。
+    {
+        let timeline = project
+            .timeline_ref(timeline_id)
+            .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+        let mut seen: HashSet<ClipId> = HashSet::new();
+        for ctx in clips.iter() {
+            ctx.validate_split_position()?;
+            if !seen.insert(ctx.clip_id) {
+                anyhow::bail!(EsotereelError::InvalidInput(format!(
+                    "duplicate clip {} in split request",
+                    ctx.clip_id
+                )));
+            }
+            if let Some(right_clip_id) = ctx.right_clip_id {
+                if !seen.insert(right_clip_id) {
+                    anyhow::bail!(EsotereelError::InvalidInput(format!(
+                        "duplicate clip {} in split request",
+                        right_clip_id
+                    )));
+                }
+                if timeline.get_placement(right_clip_id).is_some() {
+                    anyhow::bail!(EsotereelError::InvalidInput(format!(
+                        "right clip {} already exists",
+                        right_clip_id
+                    )));
+                }
+            }
+            let placement = timeline
+                .get_placement(ctx.clip_id)
+                .ok_or(EsotereelError::ClipNotFound(ctx.clip_id))?;
+            if placement.layer_id != ctx.layer_id
+                || placement.position != ctx.old_position
+                || placement.duration != ctx.old_duration
+            {
+                anyhow::bail!(EsotereelError::StaleRequest(format!(
+                    "stale split for clip {}: history base ({}, {}, layer {}) != server current ({}, {}, layer {})",
+                    ctx.clip_id,
+                    ctx.old_position,
+                    ctx.old_duration,
+                    ctx.layer_id,
+                    placement.position,
+                    placement.duration,
+                    placement.layer_id
+                )));
+            }
+        }
+        // 右半分が他クリップと重ならないことも変更前に確認する
+        // （place_clip 自体は重なりを検証しないため）。対象クリップ
+        // 自身の元の範囲は除外する。
+        let exclude_ids: Vec<ClipId> = clips.iter().map(|ctx| ctx.clip_id).collect();
+        for ctx in clips.iter() {
+            if !timeline.can_place_clip_at(
+                ctx.layer_id,
+                ctx.split_position,
+                ctx.right_duration(),
+                &exclude_ids,
+            ) {
+                anyhow::bail!(EsotereelError::InvalidInput(format!(
+                    "split of clip {} would overlap another clip on layer {}",
+                    ctx.clip_id, ctx.layer_id
+                )));
+            }
+        }
+    }
+
+    // 右半分の最終プロパティを確定させる。Redo では履歴に確定済みの
+    // 値をそのまま使い、移動通知を再適用しない。
+    for ctx in clips.iter_mut() {
+        if ctx.right_properties.is_none() {
+            let patches = clip_move_patches(
+                loader,
+                &ctx.kind_id,
+                &ctx.original_properties,
+                ctx.left_duration(),
+            )?;
+            let mut properties = ctx.original_properties.clone();
+            for (path, value) in patches {
+                path.set_in(&mut properties, value)?;
+            }
+            ctx.right_properties = Some(properties);
+        }
+        match ctx.right_clip_id {
+            Some(right_clip_id) => project.id_generator_mut().observe_clip(right_clip_id),
+            None => ctx.right_clip_id = Some(project.id_generator_mut().next_clip_id()),
+        }
+    }
+
+    let timeline = project
+        .timeline_mut(timeline_id)
+        .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+    // 実体と右半分の配置先チャンクを先に読み込む。
+    for ctx in clips.iter() {
+        timeline.ensure_clip_body_loaded(ctx.clip_id)?;
+        timeline.ensure_range_loaded(ctx.split_position..ctx.split_position + 1)?;
+    }
+
+    for ctx in clips.iter() {
+        let right_clip_id = ctx.right_clip_id.ok_or_else(|| {
+            anyhow::anyhow!(EsotereelError::InternalInvariant(
+                "right clip id was not assigned".to_string()
+            ))
+        })?;
+        let right_properties = ctx.right_properties.clone().ok_or_else(|| {
+            anyhow::anyhow!(EsotereelError::InternalInvariant(
+                "right clip properties were not prepared".to_string()
+            ))
+        })?;
+
+        let (mut left, layer_id) = timeline
+            .remove_clip_by_id(ctx.clip_id)
+            .ok_or(EsotereelError::ClipNotFound(ctx.clip_id))?;
+        left.duration = ctx.left_duration();
+        timeline.place_clip(layer_id, left)?;
+
+        let mut right = Clip::new(
+            right_clip_id,
+            ctx.split_position,
+            ctx.right_duration(),
+            ctx.kind_id.clone(),
+            right_properties,
+        );
+        right.set_shader_stack(ctx.shader_stack.clone());
+        timeline.place_clip(layer_id, right)?;
+    }
+    Ok(())
+}
+
+/// クリップ分割を戻します。右半分を削除し、左半分の長さを元に戻します。
+/// 左半分の現在のプロパティ・シェーダスタックは保持します（分割後に
+/// 左半分へ入った編集を巻き戻さないため）。
+fn undo_clips_split(
+    project: &mut Project,
+    timeline_id: TimelineId,
+    clips: &[ClipSplitHistoryCtx],
+) -> anyhow::Result<()> {
+    {
+        let timeline = project
+            .timeline_ref(timeline_id)
+            .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+        for ctx in clips {
+            let right_clip_id = ctx.right_clip_id.ok_or_else(|| {
+                anyhow::anyhow!(EsotereelError::InternalInvariant(
+                    "split history has no right clip id".to_string()
+                ))
+            })?;
+            let left = timeline
+                .get_placement(ctx.clip_id)
+                .ok_or(EsotereelError::ClipNotFound(ctx.clip_id))?;
+            let right = timeline
+                .get_placement(right_clip_id)
+                .ok_or(EsotereelError::ClipNotFound(right_clip_id))?;
+            if left.layer_id != ctx.layer_id
+                || left.position != ctx.old_position
+                || left.duration != ctx.left_duration()
+                || right.layer_id != ctx.layer_id
+                || right.position != ctx.split_position
+                || right.duration != ctx.right_duration()
+            {
+                anyhow::bail!(EsotereelError::StaleRequest(format!(
+                    "split state of clip {} has changed",
+                    ctx.clip_id
+                )));
+            }
+        }
+        let exclude_ids: Vec<ClipId> = clips
+            .iter()
+            .flat_map(|ctx| [Some(ctx.clip_id), ctx.right_clip_id])
+            .flatten()
+            .collect();
+        for ctx in clips {
+            if !timeline.can_place_clip_at(
+                ctx.layer_id,
+                ctx.old_position,
+                ctx.old_duration,
+                &exclude_ids,
+            ) {
+                anyhow::bail!(EsotereelError::InvalidInput(format!(
+                    "undoing split of clip {} would overlap another clip on layer {}",
+                    ctx.clip_id, ctx.layer_id
+                )));
+            }
+        }
+    }
+
+    let timeline = project
+        .timeline_mut(timeline_id)
+        .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+    for ctx in clips {
+        let right_clip_id = ctx.right_clip_id.ok_or_else(|| {
+            anyhow::anyhow!(EsotereelError::InternalInvariant(
+                "split history has no right clip id".to_string()
+            ))
+        })?;
+        timeline.ensure_clip_body_loaded(ctx.clip_id)?;
+        timeline.ensure_clip_body_loaded(right_clip_id)?;
+    }
+    for ctx in clips {
+        let right_clip_id = ctx.right_clip_id.ok_or_else(|| {
+            anyhow::anyhow!(EsotereelError::InternalInvariant(
+                "split history has no right clip id".to_string()
+            ))
+        })?;
+        timeline
+            .remove_clip_by_id(right_clip_id)
+            .ok_or(EsotereelError::ClipNotFound(right_clip_id))?;
+        let (mut left, layer_id) = timeline
+            .remove_clip_by_id(ctx.clip_id)
+            .ok_or(EsotereelError::ClipNotFound(ctx.clip_id))?;
+        left.duration = ctx.old_duration;
+        timeline.place_clip(layer_id, left)?;
+    }
+    Ok(())
+}
+
+/// 分割履歴が現在の状態に適用できるか照合します。
+///
+/// Undo では右半分が分割直後のままであることまで確認します（他接続が
+/// 右半分を編集していたら、その作業ごと消さないため）。左半分は
+/// 配置だけを見ます。左半分へのプロパティ編集は Undo/Redo のどちらでも
+/// 保持されるためです。
+fn split_history_applicable(
+    project: &mut Project,
+    timeline_id: TimelineId,
+    clips: &[ClipSplitHistoryCtx],
+    undo: bool,
 ) -> bool {
-    if asset_ref_paths.is_empty() {
-        return current == entry;
+    if clips.is_empty() {
+        return false;
     }
-    let mut current = current.clone();
-    let mut entry = entry.clone();
-    for path in asset_ref_paths {
-        remove_property_leaf(&mut current, path);
-        remove_property_leaf(&mut entry, path);
+    let exclude_ids: Vec<ClipId> = clips
+        .iter()
+        .flat_map(|ctx| [Some(ctx.clip_id), ctx.right_clip_id])
+        .flatten()
+        .collect();
+    for ctx in clips {
+        let (Some(right_clip_id), Some(right_properties)) =
+            (ctx.right_clip_id, ctx.right_properties.as_ref())
+        else {
+            return false;
+        };
+        let Some(timeline) = project.timeline_ref(timeline_id) else {
+            return false;
+        };
+        let Some(left) = timeline.get_placement(ctx.clip_id) else {
+            return false;
+        };
+        if left.layer_id != ctx.layer_id || left.position != ctx.old_position {
+            return false;
+        }
+        if undo {
+            let Some(right) = timeline.get_placement(right_clip_id) else {
+                return false;
+            };
+            if left.duration != ctx.left_duration()
+                || right.layer_id != ctx.layer_id
+                || right.position != ctx.split_position
+                || right.duration != ctx.right_duration()
+                || !timeline.can_place_clip_at(
+                    ctx.layer_id,
+                    ctx.old_position,
+                    ctx.old_duration,
+                    &exclude_ids,
+                )
+            {
+                return false;
+            }
+            let Some(right_clip) = load_clip_body(project, timeline_id, right_clip_id) else {
+                return false;
+            };
+            if right_clip.kind_id != ctx.kind_id
+                || right_clip.properties != *right_properties
+                || right_clip.shader_stack() != ctx.shader_stack.as_slice()
+            {
+                return false;
+            }
+        } else {
+            if left.duration != ctx.old_duration
+                || timeline.get_placement(right_clip_id).is_some()
+                || !timeline.can_place_clip_at(
+                    ctx.layer_id,
+                    ctx.split_position,
+                    ctx.right_duration(),
+                    &exclude_ids,
+                )
+            {
+                return false;
+            }
+        }
     }
-    current == entry
+    true
 }
 
-fn remove_property_leaf(
-    properties: &mut HashMap<PropertyKey, ClipBindingValue>,
-    path: &PropertyPath,
-) {
-    let Some((last, parents)) = path.members().split_last() else {
-        properties.remove(path.root());
-        return;
+/// クリップ移動通知でプラグインが返すプロパティパッチを計算します。
+///
+/// 種別定義が解決できない場合は警告を残して空のパッチを返し、移動・
+/// 分割自体を失敗させません（既存の左エッジリサイズと同じ扱い）。
+fn clip_move_patches(
+    loader: &PluginLoader,
+    kind_id: &NamespacedID,
+    properties: &HashMap<PropertyKey, ClipBindingValue>,
+    delta_ticks: TimelineTick,
+) -> anyhow::Result<Vec<(PropertyPath, ClipBindingValue)>> {
+    let definition = match loader.resolve_component_definition(kind_id) {
+        Ok(def) => def,
+        Err(error) => {
+            log::warn!("clip-move-observable: clip kind `{kind_id}` not found: {error:#}");
+            return Ok(Vec::new());
+        }
     };
-    let Some(ClipBindingValue::Static(value)) = properties.get_mut(path.root()) else {
-        return;
-    };
-    let mut current = value;
-    for member in parents {
-        let FieldValue::Map(values) = current else {
-            return;
-        };
-        let Some(next) = values.get_mut(member) else {
-            return;
-        };
-        current = next;
-    }
-    if let FieldValue::Map(values) = current {
-        values.remove(last);
-    }
+    Scheduler::new().notify_clip_move_observable(loader, &definition, properties, delta_ticks)
 }
 
-/// クリップ移動（または左エッジ変更）をプラグインに通知し、返されたプロパティ
+/// クリップの左エッジ変更（トリム）をプラグインに通知し、返されたプロパティ
 /// パッチをクリップに適用する。
 ///
 /// `delta_ticks` は配置位置の変更量（ティック）。プラグインの
@@ -935,15 +1458,7 @@ fn apply_clip_move_notification(
         (clip.kind_id.clone(), clip.properties.clone())
     };
 
-    let definition = match loader.resolve_component_definition(&kind_id) {
-        Ok(def) => def,
-        Err(error) => {
-            log::warn!("clip-move-observable: clip kind `{kind_id}` not found: {error:#}");
-            return Ok(());
-        }
-    };
-    let patches = Scheduler::new()
-        .notify_clip_move_observable(loader, &definition, &properties, delta_ticks)?;
+    let patches = clip_move_patches(loader, &kind_id, &properties, delta_ticks)?;
 
     let timeline = project
         .timeline_mut(timeline_id)

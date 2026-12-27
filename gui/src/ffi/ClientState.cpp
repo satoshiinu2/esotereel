@@ -5,6 +5,7 @@
 #include "esotereel_gui_helper.h"
 #include "project/CommandQueue.h"
 #include "project/Project.h"
+#include <algorithm>
 
 namespace esotereel {
 ClientState::ClientState(GuiCallbacks callbacks, QString stdPluginDir, QString workingDir) {
@@ -118,6 +119,33 @@ Result<void> ClientState::takeAsyncError() const {
     }
 
     return Result<void>::ok();
+}
+
+Result<std::optional<KindSelectionPrompt>> ClientState::takeKindSelectionPrompt() const {
+    if (!isValid()) {
+        return Result<std::optional<KindSelectionPrompt>>::err("Invalid network handler");
+    }
+    auto result = esotereel_gui_helper::client_take_kind_selection_prompt(network_ptr);
+    return Result<std::optional<KindSelectionPrompt>>(
+        result, [](const esotereel_gui_helper::CKindSelectionPrompt &ffi) {
+            KindSelectionPrompt prompt;
+            std::copy(std::begin(ffi.asset_id.bytes), std::end(ffi.asset_id.bytes),
+                      prompt.assetId.begin());
+            prompt.path = OwnedString::toQString(ffi.path);
+            OwnedString::free(ffi.path);
+            prompt.timelineId = ffi.timeline_id;
+            prompt.layerId = ffi.layer_id;
+            prompt.position = ffi.position;
+            prompt.duration = ffi.duration;
+            auto candidates = ffi.candidates;
+            const auto *data = Array::data(candidates);
+            for (size_t i = 0; i < Array::size(candidates); ++i) {
+                prompt.candidates.append(OwnedString::toQString(data[i]));
+                OwnedString::free(data[i]);
+            }
+            Array::free(candidates);
+            return prompt;
+        });
 }
 
 Requests ClientState::requests() const {

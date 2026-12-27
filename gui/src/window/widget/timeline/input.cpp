@@ -1,7 +1,11 @@
 #include "window/widget/timeline/input.h"
 #include "TimelineCanvasWidget.h"
 #include "TimelineWidget.h"
+#include "ffi/Actions.h"
 #include "ffi/ClientState.h"
+#include "window/ActionHost.h"
+
+#include <QKeySequence>
 
 namespace esotereel::window {
 void TimelineCanvasWidget::handleCtrlPlayhead(const QPoint &mousePos) {
@@ -91,6 +95,12 @@ void TimelineCanvasWidget::mouseMoveEvent(QMouseEvent *e) {
     if (e->buttons() & Qt::LeftButton && std::holds_alternative<DragNone>(this->dragState) &&
         this->firstClickPos.has_value()) {
         this->dragState = this->onDragStarted(e, this->firstClickPos.value());
+    }
+
+    if (std::holds_alternative<DragClip>(this->dragState) && !rect().contains(e->pos())) {
+        // パネル外へ出たら QDrag（別パネル・別ウィンドウ）へ切り替える。
+        this->startExternalClipDrag(e);
+        return;
     }
 
     if (!std::holds_alternative<DragNone>(this->dragState)) {
@@ -277,8 +287,18 @@ void TimelineCanvasWidget::mouseDoubleClickEvent(QMouseEvent *e) {
 }
 
 void TimelineCanvasWidget::keyPressEvent(QKeyEvent *e) {
-    if (e->key() == Qt::Key_Space) {
-        this->togglePlayback();
+    // 修飾キー単体は対象外。
+    if (e->key() == Qt::Key_Control || e->key() == Qt::Key_Alt || e->key() == Qt::Key_Shift ||
+        e->key() == Qt::Key_Meta) {
+        QWidget::keyPressEvent(e);
+        return;
+    }
+    const QString key = QKeySequence(e->keyCombination()).toString(QKeySequence::PortableText);
+    ActionInvocation invocation;
+    invocation.timelineId = this->timelineId;
+    invocation.tick = this->playhead;
+    invocation.clipIds.assign(this->selectedClipIds.begin(), this->selectedClipIds.end());
+    if (ActionHost::executeKey(windowState, *this, key, invocation)) {
         e->accept();
     } else {
         QWidget::keyPressEvent(e);

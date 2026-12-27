@@ -1,33 +1,28 @@
-use std::collections::HashMap;
-use std::path::Path;
-
 use esotereel_lib::{
-    plugin::{
-        NamespacedID,
-        property::{PropertyKey, PropertyPath, value::FieldValue},
-    },
+    plugin::{NamespacedID, property::PropertyKey},
     project::{
         Clip, Project, TimelineTick,
         asset::AssetRegistry,
-        clip::{ClipBindingValue, get_property_path_from_map, set_property_path_in_map},
+        clip::{ClipBindingValue, ShaderStackEntry},
         command::{ClipMoveHistoryCtx, ClipResizeHistoryCtx},
-        ids::{AssetRef, ClipId, LayerId, TimelineId, parse_asset_ref},
+        ids::{ClipId, LayerId, TimelineId},
     },
     util::result::EsotereelError,
 };
+use std::collections::HashMap;
 
 pub(crate) mod commands;
 pub(crate) mod history;
 
-/// クリップを一括移動し、実際に適用された `(clip_id, 移動デルタティック)` の一覧を返す。
+/// クリップを一括移動する。重なりがある場合は全クリップを元に戻す。
 ///
-/// 重なりにより元に戻されたクリップは一覧に含まれないため、呼び出し側は
-/// 一覧に基づいてだけプラグインへの移動通知を行えばよい。
+/// 移動ではプロパティ（source_offset 等）を追随させない。追随は
+/// 左エッジ変更（トリム・分割）のときだけ行う。
 pub(crate) fn clip_move_mul_core(
     project: &mut Project,
     timeline_id: TimelineId,
     moved_clips: &[ClipMoveHistoryCtx],
-) -> anyhow::Result<Vec<(ClipId, TimelineTick)>> {
+) -> anyhow::Result<()> {
     // 移動先レイヤーの存在を、クリップを取り出す前に確認する。
     // 取り出し後に配置が失敗すると、クリップが行き場を失って消えてしまう。
     {
@@ -105,29 +100,19 @@ pub(crate) fn clip_move_mul_core(
             clip.duration = orig_dur;
             timeline.place_clip(src_layer_id, clip)?;
         }
-        return Ok(Vec::new());
+        return Ok(());
     }
 
     // 2. 移動先に配置
-    let mut applied: Vec<(ClipId, TimelineTick)> = Vec::new();
-    for (
-        _src_layer_id,
-        dest_layer_id,
-        orig_pos,
-        _orig_dur,
-        new_pos,
-        new_dur,
-        mut clip,
-    ) in extracted
+    for (_src_layer_id, dest_layer_id, _orig_pos, _orig_dur, new_pos, new_dur, mut clip) in
+        extracted
     {
         clip.set_position(new_pos);
         clip.duration = new_dur;
-        let clip_id = clip.id;
         timeline.place_clip(dest_layer_id, clip)?;
-        applied.push((clip_id, new_pos - orig_pos));
     }
 
-    Ok(applied)
+    Ok(())
 }
 
 /// クリップを一括リサイズし、実際に適用された `(clip_id, 位置デルタティック)` の
@@ -237,16 +222,14 @@ pub(crate) fn resolve_source_to_asset_ref(
     properties: &mut HashMap<PropertyKey, ClipBindingValue>,
     source_path: &PropertyPath,
 ) -> bool {
-    let Some(FieldValue::String(source)) =
-        get_property_path_from_map(properties, source_path).cloned()
-    else {
+    let Some(FieldValue::String(source)) = source_path.get_from(properties).cloned() else {
         return false;
     };
     let Some(value) = legacy_source_string_to_asset_ref(assets, &source) else {
         return false;
     };
     let value = ClipBindingValue::Static(value);
-    match set_property_path_in_map(properties, source_path, value) {
+    match source_path.set_in(properties, value) {
         Ok(()) => true,
         Err(error) => {
             log::warn!("failed to store asset reference for media source `{source}`: {error:#}");
@@ -262,24 +245,17 @@ pub(crate) fn clip_add_core(
     position: TimelineTick,
     duration: TimelineTick,
     kind_id: NamespacedID,
-    mut properties: HashMap<PropertyKey, ClipBindingValue>,
-    // クリップ種別のスキーマで `asset-ref` 型として宣言された葉へのパス一覧。
-    // 空の場合はアセット登録をスキップする。
-    asset_ref_paths: &[PropertyPath],
+    properties: HashMap<PropertyKey, ClipBindingValue>,
+    shader_stack: Vec<ShaderStackEntry>,
     preferred_clip_id: Option<ClipId>,
 ) -> anyhow::Result<ClipId> {
-    // 文字列で渡されたアセット参照をレジストリへ登録し、`AssetRef` 型の
-    // 値へ確定させる。以後の解決は描画側がレジストリ経由で行う。
-    for path in asset_ref_paths {
-        resolve_source_to_asset_ref(&mut project.assets_mut(), &mut properties, path);
-    }
-
     if let Some(existing) = preferred_clip_id {
         project.id_generator_mut().observe_clip(existing);
         let timeline = project
             .timeline_mut(timeline_id)
             .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
-        let clip = Clip::new(existing, position, duration, kind_id, properties);
+        let mut clip = Clip::new(existing, position, duration, kind_id, properties);
+        clip.set_shader_stack(shader_stack);
         timeline.place_clip(layer_id, clip)?;
         return Ok(existing);
     }
@@ -292,6 +268,17 @@ pub(crate) fn clip_add_core(
         kind_id,
         properties,
     )?;
+    if !shader_stack.is_empty() {
+        let timeline = project
+            .timeline_mut(timeline_id)
+            .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+        timeline.ensure_clip_loaded(clip_id)?;
+        let clip = timeline
+            .get_clip_mut(clip_id)
+            .ok_or(EsotereelError::ClipNotFound(clip_id))?;
+        clip.set_shader_stack(shader_stack);
+        timeline.touch_upsert(clip_id);
+    }
 
     Ok(clip_id)
 }

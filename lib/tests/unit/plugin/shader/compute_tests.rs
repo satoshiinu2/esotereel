@@ -1,10 +1,7 @@
 use std::{collections::HashMap, path::Path};
 
 use super::*;
-use crate::plugin::{
-    PluginLoader,
-    shader::{CoreParamValue, pack_params},
-};
+use crate::plugin::{shader::CoreParamValue, PluginLoader};
 
 /// storage buffer が使える制限でデバイスを作成します。
 /// `WGpuUtil` の `downlevel_webgl2_defaults` は storage buffer を許可しないため、
@@ -95,7 +92,7 @@ fn wave_compute_deforms_vertices() {
     // core:time = 0、固有プロパティは default（amplitude 10, frequency 0.05, speed 2）を使う。
     // y' = y + sin(x * frequency + time * speed) * amplitude = sin(x * 0.05) * 10。
     let core = HashMap::from([("core:time".to_string(), CoreParamValue::Float32(0.0))]);
-    let params = pack_params(&definition, &core, &HashMap::new()).unwrap();
+    let params = definition.pack_params(&core, &HashMap::new()).unwrap();
     let expected_y = |x: f32| (x * 0.05).sin() * 10.0;
 
     let mut runner = ComputeStackRunner::new();
@@ -223,8 +220,6 @@ fn corner_script_imports_call_component_function() {
 #[test]
 #[ignore = "requires a wgpu adapter; run explicitly to verify compute deform dispatch"]
 fn corner_compute_deforms_vertices() {
-    use crate::plugin::shader::pack_bindings;
-
     let loader = load_std_loader();
     let id = NamespacedID::new("std", "corner_deform").unwrap();
     let definition = loader.get_shader(&id).unwrap();
@@ -249,7 +244,7 @@ fn corner_compute_deforms_vertices() {
     let values: rhai::Map = script
         .call(&engine, "build_inputs", (props, imports))
         .unwrap();
-    let packed = pack_bindings(&definition, &values).unwrap();
+    let packed = definition.pack_bindings(&values).unwrap();
 
     let mut runner = ComputeStackRunner::new();
     let out = runner

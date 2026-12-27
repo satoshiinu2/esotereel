@@ -267,7 +267,7 @@ Timeline のレンダリングは別途実装が必要。
 
 **Modified By**: なし
 
-**Used By**: Clip、PropertySchema、ToolbarButton
+**Used By**: Clip、PropertySchema、Action
 
 **Lifecycle**: プラグインロード時固定
 
@@ -343,14 +343,14 @@ Timeline のレンダリングは別途実装が必要。
 **Responsibility**:
 - ClipKindの定義
 - PropertySchemaの提供
-- ToolbarButtonの提供
+- Actionの提供
 - Scriptの提供
 
 **Owned Data**:
 - `manifest: PluginManifest`
 - `setting_schemas: Vec<PropertySchema>`
 - `clip_kinds: HashMap<NamespacedID, ClipKind>`
-- `toolbar_buttons: Vec<ToolbarButtonSpec>`
+- `actions: Vec<ActionSpec>`
 - `script: Option<CompiledScript>`
 - `dir: PathBuf`
 

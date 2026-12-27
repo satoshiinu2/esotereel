@@ -17,7 +17,7 @@ use crate::project::chunk::{CHUNK_TICKS, ChunkId, ChunkStore};
 use crate::project::clip::Clip;
 use crate::project::ids::LayerId;
 use crate::project::save::{ChunkClip, ChunkFile, write_atomic};
-use crate::util::result::EsotereelResult;
+use crate::util::result::{EsotereelError, EsotereelResult};
 
 /// 1タイムライン分のフォルダチャンクストアです。
 #[derive(Debug)]
@@ -44,10 +44,8 @@ impl ChunkStore for FolderChunkStore {
         let text = fs::read_to_string(&path)?;
         let file: ChunkFile = serde_json::from_str(&text)?;
         if file.index != chunk_id || file.start != chunk_id * CHUNK_TICKS {
-            anyhow::bail!(
-                "chunk file {} does not match chunk {chunk_id}",
-                path.display()
-            );
+            anyhow::bail!(EsotereelError::InvalidInput(format!("chunk file {} does not match chunk {chunk_id}",
+                path.display())));
         }
         Ok(file
             .clips

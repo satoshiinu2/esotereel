@@ -4,7 +4,7 @@ use anyhow::{Context, bail};
 use rhai::Dynamic;
 use serde::{Deserialize, Serialize};
 
-use crate::decode::probe::probe_media;
+use crate::decode::probe::MediaInfo;
 use crate::plugin::property::path::PropertyPath;
 pub use crate::plugin::property::{
     CapabilityCall, ComponentCapability, PropertyKey, PropertySchema,
@@ -16,9 +16,7 @@ use crate::plugin::script::props::ComponentProps;
 use crate::plugin::script::render::PluginRenderContext;
 use crate::plugin::{NamespacedID, PluginLoader, PluginPermission};
 use crate::project::clip::ClipBindingValue;
-use crate::project::ids::parse_asset_ref;
 use crate::project::{Resolution, TimelineTick};
-use crate::util::rhai_type::dynamic_to_field_value;
 
 /// コンポーネントが実行する処理のタイミング（フック）。
 ///
@@ -105,36 +103,6 @@ impl RuntimeDefinition {
             components,
             component_index,
         }
-    }
-
-    /// 構成全体で `asset-ref` 型として宣言された葉プロパティのパス一覧。
-    ///
-    /// 文字列で渡されたアセット参照（ドロップハンドラの戻り値・旧形式）を
-    /// 型付き値へ確定させる場所の特定に使う。どの葉がアセット参照かは
-    /// スキーマの型が語るので、capability の目印は要らない。
-    /// array / map の要素はパスで指せないため対象外（値の走査は
-    /// `FieldValue::collect_asset_refs` が担う）。
-    pub fn asset_ref_paths(&self) -> Vec<PropertyPath> {
-        fn visit(schema: &PropertySchema, path: PropertyPath, out: &mut Vec<PropertyPath>) {
-            match &schema.kind {
-                FieldTypeKind::AssetRef => out.push(path),
-                FieldTypeKind::Group { fields } => {
-                    for field in fields {
-                        if let Ok(child) = path.child(field.key.local_name()) {
-                            visit(field, child, out);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        let mut paths = Vec::new();
-        for component in &self.components {
-            for schema in &component.properties {
-                visit(schema, PropertyPath::from(schema.key.clone()), &mut paths);
-            }
-        }
-        paths
     }
 
     /// `[[requires]]` の依存先をコンポーネント ID で解決する単一の規則。
@@ -294,15 +262,6 @@ impl ComponentRegistry {
     }
 }
 
-/// `plugin:local` 形式、またはプラグイン下のローカル ID を NamespacedID に解決する。
-pub(crate) fn resolve_namespaced(value: &str, plugin_id: &str) -> anyhow::Result<NamespacedID> {
-    if value.contains(':') {
-        NamespacedID::parse(value)
-    } else {
-        NamespacedID::new(plugin_id, value)
-    }
-}
-
 /// TOML からパースするための中間表現。
 #[derive(Debug, Clone, serde::Deserialize)]
 pub(crate) struct ComponentDefinitionRaw {
@@ -357,7 +316,7 @@ impl ComponentDefinitionRaw {
             // `name` は依存先コンポーネントの ID（同一プラグイン内ならローカル
             // ID、他プラグインなら名前空間付き ID）。props での参照名はその
             // ローカル ID になる。
-            let component = resolve_namespaced(&raw.name, plugin_id).with_context(|| {
+            let component = NamespacedID::resolve(&raw.name, plugin_id).with_context(|| {
                 format!(
                     "invalid require component `{}` in `{}`",
                     raw.name,
@@ -365,7 +324,7 @@ impl ComponentDefinitionRaw {
                 )
             })?;
             let name = component.local_id().to_string();
-            crate::plugin::property::validate_local_name(&name).with_context(|| {
+            crate::plugin::property::PropertyKey::validate_local_name(&name).with_context(|| {
                 format!("invalid require name `{}` in `{}`", raw.name, id.full())
             })?;
             if properties.iter().any(|p| p.key.name() == name) {
@@ -493,7 +452,7 @@ impl Scheduler {
         }
     }
 
-    /// クリップがタイムライン上で移動・左エッジ変更されたことを、対応能力を
+    /// クリップの左エッジが変更された（トリム・分割）ことを、対応能力を
     /// 持つコンポーネントに通知する。
     ///
     /// 各コンポーネントの関数は `(props, delta_ticks)` を受け取り、プロパティ
@@ -565,7 +524,7 @@ impl Scheduler {
                     );
                     continue;
                 };
-                let Ok(field_value) = dynamic_to_field_value(value) else {
+                let Ok(field_value) = FieldValue::from_dynamic(value) else {
                     log::warn!(
                         "invalid property value for `{address}` returned by `{}`",
                         component.id.full()
@@ -582,8 +541,9 @@ impl Scheduler {
     /// FileDropHandler を実行し、戻り値を初期プロパティとして適用します。
     ///
     /// ハンドラにはパスだけでなく素材の寸法・長さと配置設定を持つ
-    /// `FileDropContext` を渡します。メディア情報のプローブは `media`
-    /// 権限がある場合だけ行い、無い場合は寸法・長さが `()` になります。
+    /// `FileDropContext` を渡します。`media` は呼び出し側が判別用に
+    /// プローブ済みの情報で、`media` 権限が無いプラグインには渡しません
+    /// （寸法・長さが `()` になります）。
     /// `canvas` はドロップ先タイムラインの解像度です。クリップ長は
     /// プロパティではないため、ハンドラが `ctx.set_clip_duration` で
     /// 指定した秒数を結果に含めて返します（tick への変換はタイムラインの
@@ -593,6 +553,8 @@ impl Scheduler {
         loader: &PluginLoader,
         kind_id: &NamespacedID,
         source_path: &str,
+        asset_ref: crate::project::ids::AssetRef,
+        media: Option<MediaInfo>,
         fit_to_screen: bool,
         canvas: Resolution,
     ) -> anyhow::Result<FileDropOutcome> {
@@ -627,7 +589,6 @@ impl Scheduler {
             .plugin_engine(handler.id.plugin_id())
             .ok_or_else(|| anyhow::anyhow!("plugin `{}` not found", handler.id.plugin_id()))?;
         let media = if loader.plugin_allows(handler.id.plugin_id(), PluginPermission::Media) {
-            let media = probe_media(std::path::Path::new(source_path));
             if media.is_none() {
                 log::warn!(
                     "could not probe media info for dropped file `{source_path}`; \
@@ -638,11 +599,11 @@ impl Scheduler {
         } else {
             None
         };
-        let context = FileDropContext::new(source_path.to_owned(), media, fit_to_screen, canvas);
+        let context = FileDropContext::new(source_path.to_owned(), asset_ref, media, fit_to_screen, canvas);
         let result = script
             .call::<Dynamic>(engine, fn_name, (context.clone(),))
             .with_context(|| format!("file-drop-handler `{}` failed", handler.id.full()))?;
-        let FieldValue::Map(returned_properties) = dynamic_to_field_value(result)? else {
+        let FieldValue::Map(returned_properties) = FieldValue::from_dynamic(result)? else {
             anyhow::bail!(
                 "file-drop-handler `{}` must return a map of property IDs to values",
                 handler.id.full()
@@ -718,7 +679,7 @@ impl Scheduler {
         let props = ComponentProps::build_from_properties(definition, properties, component)?;
 
         // Scheduler 呼び出しの性質を持つ能力だけを、フックタイミング順に呼び出す。
-        // FileDrop や Marker の能力は呼び出し規約が異なるため、ここでは対象外。
+        // FileDrop や ClipMoveObservable の能力は呼び出し規約が異なるため、ここでは対象外。
         let mut calls: Vec<(ComponentHook, &str)> = Vec::new();
         for cap in &component.capabilities {
             if let CapabilityCall::Scheduler { fn_name, hook } = cap.call() {
@@ -774,20 +735,6 @@ fn merge_field_value_with_depth(
     if depth > MAX_VALUE_DEPTH {
         anyhow::bail!("handler returned a value nested too deeply at `{property_path}`");
     }
-    // FileDropHandler はアセット参照を文字列（パスまたは UUID）でしか
-    // 返せない。AssetRef スロットへの文字列は、UUID 形式なら参照として
-    // 取り込む。生パスは登録を伴うため、作成経路（core の clip_add_core）が
-    // 登録して AssetRef へ確定させる前提で、文字列のままスロットへ残す。
-    if matches!(default, FieldValue::AssetRef(_)) {
-        if let FieldValue::String(text) = &returned {
-            let parsed = parse_asset_ref(text).ok();
-            *default = match parsed {
-                Some(id) => FieldValue::AssetRef(id),
-                None => returned,
-            };
-            return Ok(());
-        }
-    }
     match (default, returned) {
         (FieldValue::Map(default_values), FieldValue::Map(returned_values)) => {
             for (key, returned_value) in returned_values {
@@ -840,27 +787,13 @@ fn merge_field_value_with_depth(
         }
         (default, returned) => anyhow::bail!(
             "handler returned incompatible value for `{property_path}`: expected {}, got {}",
-            field_value_kind(default),
-            field_value_kind(&returned)
+            default.kind_name(),
+            returned.kind_name()
         ),
     }
     Ok(())
 }
 
-fn field_value_kind(value: &FieldValue) -> &'static str {
-    match value {
-        FieldValue::Bool(_) => "bool",
-        FieldValue::Int(_) => "int",
-        FieldValue::Float(_) => "float",
-        FieldValue::Enum(_) => "enum",
-        FieldValue::String(_) => "string",
-        FieldValue::Path(_) => "path",
-        FieldValue::Color(_) => "color",
-        FieldValue::Array(_) => "array",
-        FieldValue::Map(_) => "map",
-        FieldValue::AssetRef(_) => "asset-ref",
-    }
-}
 
 #[cfg(test)]
 #[path = "../../../tests/unit/plugin/clip/component_tests.rs"]

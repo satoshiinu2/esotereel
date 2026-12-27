@@ -23,6 +23,7 @@
 //! 依存解決・スクリプト・パックのいずれかが失敗した場合は警告を出して
 //! そのバッチを変形なしで描画します（見える失敗）。
 
+use crate::util::result::EsotereelError;
 use std::{collections::HashMap, sync::Arc};
 
 use anyhow::{Context, bail};
@@ -33,13 +34,10 @@ use crate::{
     plugin::{
         NamespacedID,
         script::{
-            CompiledScript, bridge::{binding_value_to_dynamic, field_value_to_dynamic},
+            CompiledScript,
             new_script_engine,
         },
-        shader::{
-            ComputePass, CoreParamValue, ShaderDefinition, ShaderKind, ShaderProperty, pack_bindings,
-            pack_params,
-        },
+        shader::{ComputePass, CoreParamValue, ShaderDefinition, ShaderKind, ShaderProperty, },
     },
     project::clip::ShaderStackEntry,
     render::{RenderBatch, RenderContext, video::builder::ClipDeformation, wgpuutil::WGpuUtil},
@@ -163,7 +161,7 @@ pub fn apply_shader_stacks(
                         &core_values,
                     )
                 } else {
-                    pack_params(definition, &core_values, &entry.properties).map(|params| {
+                    definition.pack_params( &core_values, &entry.properties).map(|params| {
                         ComputePass {
                             definition,
                             params,
@@ -228,7 +226,7 @@ fn build_script_pass<'a>(
                 definition.id.full()
             )
         })?;
-    let packed = pack_bindings(definition, &values)?;
+    let packed = definition.pack_bindings( &values)?;
     Ok(ComputePass {
         definition,
         params: Vec::new(),
@@ -257,7 +255,7 @@ fn build_script_inputs(
         props.insert(key.as_str().into(), core_value_to_dynamic(*value));
     }
     for (key, value) in &entry.properties {
-        props.insert(key.as_str().into(), field_value_to_dynamic(value));
+        props.insert(key.as_str().into(), value.to_dynamic());
     }
     let mut imports = Map::new();
     for req in &definition.requires {
@@ -268,11 +266,9 @@ fn build_script_inputs(
             .find(|c| c.id == req.component)
         else {
             if req.required {
-                bail!(
-                    "shader `{}` requires component `{}` but the clip kind does not include it",
+                bail!(EsotereelError::InvalidInput(format!("shader `{}` requires component `{}` but the clip kind does not include it",
                     definition.id.full(),
-                    req.component.full()
-                );
+                    req.component.full())));
             }
             continue;
         };
@@ -281,8 +277,8 @@ fn build_script_inputs(
         let mut component_map = Map::new();
         for schema in &component.properties {
             let value = match deformation.properties.get(&schema.key) {
-                Some(value) => binding_value_to_dynamic(value),
-                None => field_value_to_dynamic(&schema.default),
+                Some(value) => value.to_dynamic(),
+                None => schema.default.to_dynamic(),
             };
             component_map.insert(schema.key.local_name().into(), value);
         }
@@ -296,13 +292,11 @@ fn build_script_inputs(
         if let Some(component_script) = component_scripts.get(&req.component) {
             for fn_name in &component_script.available_functions {
                 if imports.contains_key(fn_name.as_str()) {
-                    bail!(
-                        "shader `{}`: function `{fn_name}` is provided by more than one depended component",
-                        definition.id.full()
-                    );
+                    bail!(EsotereelError::InvalidInput(format!("shader `{}`: function `{fn_name}` is provided by more than one depended component",
+                        definition.id.full())));
                 }
                 let mut fn_ptr = rhai::FnPtr::new(fn_name.as_str()).map_err(|e| {
-                    anyhow::anyhow!("invalid function name `{fn_name}` in imports: {e}")
+                    anyhow::anyhow!(EsotereelError::InvalidInput(format!("invalid function name `{fn_name}` in imports: {e}")))
                 })?;
                 fn_ptr.add_curry(Dynamic::from_map(component_map.clone()));
                 imports.insert(fn_name.as_str().into(), Dynamic::from(fn_ptr));

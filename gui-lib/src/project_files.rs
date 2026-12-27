@@ -11,7 +11,10 @@ use esotereel_lib::{
     util::result::{EsotereelError, LockExt},
 };
 
-use crate::state::{ClientState, ProjectInspection, ProjectOpenedInfo};
+use crate::{
+    error::TypedResult,
+    state::{ClientState, ProjectInspection, ProjectOpenedInfo},
+};
 
 /// C ABI 側が変換に使う型の再エクスポートです。
 pub use esotereel_lib::{
@@ -19,8 +22,18 @@ pub use esotereel_lib::{
         asset::{AssetAvailability, AssetLocation},
         autosave::AutosaveGeneration,
     },
-    responces::{AssetSearchOutcome, AssetSearchStatus},
+    responses::{AssetSearchOutcome, AssetSearchStatus},
 };
+
+/// 動画アセットの代表フレームサムネイル（RGBA8888）です。
+pub use esotereel_lib::decode::thumbnail::Thumbnail as AssetThumbnail;
+
+/// ローカルファイルとして読める動画の代表フレームを返します。
+/// 読めない・映像が無い場合は `None` です（呼び出し側は種別
+/// アイコンへフォールバックします）。
+pub fn asset_video_thumbnail(path: &str, max_dimension: u32) -> Option<AssetThumbnail> {
+    esotereel_lib::decode::thumbnail::video_thumbnail(std::path::Path::new(path), max_dimension)
+}
 
 /// 同期済みアセット1件と、クリップから使用中かどうかです。
 pub struct SyncedAsset {
@@ -56,8 +69,7 @@ impl ClientState {
     }
 
     pub fn req_rename_asset(&self, asset_id: AssetRef, name: String) {
-        self.network
-            .send(&Request::RenameAsset { asset_id, name });
+        self.network.send(&Request::RenameAsset { asset_id, name });
     }
 
     pub fn req_remove_asset(&self, asset_id: AssetRef) {
@@ -65,8 +77,7 @@ impl ClientState {
     }
 
     pub fn req_relink_asset(&self, asset_id: AssetRef, path: String) {
-        self.network
-            .send(&Request::RelinkAsset { asset_id, path });
+        self.network.send(&Request::RelinkAsset { asset_id, path });
     }
 
     pub fn req_convert_asset_to_managed(&self, asset_id: AssetRef) {
@@ -79,51 +90,129 @@ impl ClientState {
     /// ドロップ経路（`req_cmd_add_clip_with_source`）と同じく、参照は
     /// クライアントが採番してミラーへ登録し、サーバーへは参照登録だけを
     /// 送ります（クリップは作りません）。
-    pub fn req_register_asset_reference(&self, path: String) -> anyhow::Result<AssetRef> {
+    pub fn req_register_asset_reference(&self, path: String) -> Result<AssetRef, EsotereelError> {
+        self.req_register_asset_reference_in_folder(path, String::new())
+    }
+
+    /// ファイルを指定フォルダへ新規アセットとして登録します。
+    ///
+    /// 同じ外部ファイルを複数フォルダへ入れた場合は、参照ファイル
+    /// ごとに別 AssetRef になります（同一パスでも潰しません）。
+    /// ミラーへも同じ ID・所属で登録し、サーバー側の実配置は
+    /// 同期で収束します。
+    pub fn req_register_asset_reference_in_folder(
+        &self,
+        path: String,
+        folder: String,
+    ) -> Result<AssetRef, EsotereelError> {
         let project_arc = self.project_arc();
-        let mut project_guard = project_arc.write_or_err()?;
+        let mut project_guard = project_arc.write_or_err().typed()?;
         let project = project_guard
             .as_mut()
             .ok_or(EsotereelError::ProjectNotFound)?;
-        let asset_ref = project.register_asset(std::path::Path::new(&path))?;
+        let asset_ref = AssetRef::new_v4();
+        project
+            .register_external_asset(asset_ref, std::path::Path::new(&path))
+            .typed()?;
+        let folder_name = if folder.is_empty() {
+            "imported".to_string()
+        } else {
+            folder.clone()
+        };
+        project
+            .assets_mut()
+            .set_entry_placement(asset_ref, folder_name, None)
+            .typed()?;
         drop(project_guard);
         self.network.send(&Request::RegisterAssetReference {
             asset_id: asset_ref,
             path,
+            folder,
             add_clip: None,
         });
         Ok(asset_ref)
     }
 
-    pub fn take_project_inspection(&self) -> anyhow::Result<Option<ProjectInspection>> {
+    pub fn req_create_asset_folder(&self, folder: String) {
+        self.network.send(&Request::CreateAssetFolder { folder });
+    }
+
+    pub fn req_move_asset(&self, asset_id: AssetRef, folder: String) {
+        self.network.send(&Request::MoveAsset { asset_id, folder });
+    }
+
+    pub fn req_set_asset_position(&self, asset_id: AssetRef, x: f64, y: f64) {
+        self.network
+            .send(&Request::SetAssetPosition { asset_id, x, y });
+    }
+
+    pub fn req_rescan_asset_tree(&self) {
+        self.network.send(&Request::RescanAssetTree);
+    }
+
+    pub fn req_rename_asset_folder(&self, folder: String, new_name: String) {
+        self.network
+            .send(&Request::RenameAssetFolder { folder, new_name });
+    }
+
+    pub fn req_move_asset_folder(&self, folder: String, dest_parent: String) {
+        self.network.send(&Request::MoveAssetFolder {
+            folder,
+            dest_parent,
+        });
+    }
+
+    pub fn req_delete_asset_folder(&self, folder: String) {
+        self.network.send(&Request::DeleteAssetFolder { folder });
+    }
+
+    /// 同期されたフォルダツリーを返します。
+    pub fn synced_asset_folders(&self) -> Result<Vec<String>, EsotereelError> {
+        let slot = self
+            .synced_asset_folders
+            .lock()
+            .map_err(|_| EsotereelError::LockPoisoned("synced asset folders".to_string()))?;
+        Ok(slot.clone())
+    }
+
+    /// アセットツリーの通知を取り出します（取り出すと空になります）。
+    pub fn take_asset_tree_notices(&self) -> Result<Vec<String>, EsotereelError> {
+        let mut slot = self
+            .asset_tree_notices
+            .lock()
+            .map_err(|_| EsotereelError::LockPoisoned("asset tree notices".to_string()))?;
+        Ok(std::mem::take(&mut *slot))
+    }
+
+    pub fn take_project_inspection(&self) -> Result<Option<ProjectInspection>, EsotereelError> {
         let mut slot = self
             .project_inspection
             .lock()
-            .map_err(|_| anyhow::anyhow!("project inspection lock poisoned"))?;
+            .map_err(|_| EsotereelError::LockPoisoned("project inspection".to_string()))?;
         Ok(slot.take())
     }
 
-    pub fn take_project_opened(&self) -> anyhow::Result<Option<ProjectOpenedInfo>> {
+    pub fn take_project_opened(&self) -> Result<Option<ProjectOpenedInfo>, EsotereelError> {
         let mut slot = self
             .project_opened
             .lock()
-            .map_err(|_| anyhow::anyhow!("project opened lock poisoned"))?;
+            .map_err(|_| EsotereelError::LockPoisoned("project opened".to_string()))?;
         Ok(slot.take())
     }
 
-    pub fn take_project_saved(&self) -> anyhow::Result<Option<String>> {
+    pub fn take_project_saved(&self) -> Result<Option<String>, EsotereelError> {
         let mut slot = self
             .project_saved
             .lock()
-            .map_err(|_| anyhow::anyhow!("project saved lock poisoned"))?;
+            .map_err(|_| EsotereelError::LockPoisoned("project saved".to_string()))?;
         Ok(slot.take())
     }
 
-    pub fn take_autosave_generations(&self) -> anyhow::Result<Vec<AutosaveGeneration>> {
+    pub fn take_autosave_generations(&self) -> Result<Vec<AutosaveGeneration>, EsotereelError> {
         let mut slot = self
             .autosave_generations
             .lock()
-            .map_err(|_| anyhow::anyhow!("autosave generations lock poisoned"))?;
+            .map_err(|_| EsotereelError::LockPoisoned("autosave generations".to_string()))?;
         Ok(slot.drain(..).collect())
     }
 
@@ -133,25 +222,25 @@ impl ClientState {
     }
 
     /// サーバーが現在開いているプロジェクトフォルダを返します。
-    pub fn current_project_folder_path(&self) -> anyhow::Result<Option<String>> {
+    pub fn current_project_folder_path(&self) -> Result<Option<String>, EsotereelError> {
         let folder = self
             .current_project_folder
             .read()
-            .map_err(|_| anyhow::anyhow!("current project folder lock poisoned"))?;
+            .map_err(|_| EsotereelError::LockPoisoned("current project folder".to_string()))?;
         Ok(folder.clone())
     }
 
     /// サーバーから同期されたアセット表を、同期された表示順のまま返します。
-    pub fn synced_assets(&self) -> anyhow::Result<Vec<SyncedAsset>> {
+    pub fn synced_assets(&self) -> Result<Vec<SyncedAsset>, EsotereelError> {
         let in_use = self
             .synced_assets_in_use
             .lock()
-            .map_err(|_| anyhow::anyhow!("synced assets in use lock poisoned"))?
+            .map_err(|_| EsotereelError::LockPoisoned("synced assets in use".to_string()))?
             .clone();
         let slot = self
             .synced_assets
             .lock()
-            .map_err(|_| anyhow::anyhow!("synced assets lock poisoned"))?;
+            .map_err(|_| EsotereelError::LockPoisoned("synced assets".to_string()))?;
         Ok(slot
             .iter()
             .map(|entry| SyncedAsset {
@@ -175,11 +264,11 @@ impl ClientState {
     /// 結果がまだ無ければ `None` を返します。
     pub fn take_asset_search_result(
         &self,
-    ) -> anyhow::Result<Option<Vec<AssetSearchOutcome>>> {
+    ) -> Result<Option<Vec<AssetSearchOutcome>>, EsotereelError> {
         let outcomes = self
             .asset_search_result
             .lock()
-            .map_err(|_| anyhow::anyhow!("asset search result lock poisoned"))?
+            .map_err(|_| EsotereelError::LockPoisoned("asset search result".to_string()))?
             .take();
         Ok(outcomes)
     }

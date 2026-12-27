@@ -1,17 +1,17 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::MutexGuard;
 
 use uuid::Uuid;
 
 use crate::plugin::{NamespacedID, property::PropertyKey};
-use crate::project::asset::{AssetRegistry, SharedAssetRegistry};
+use crate::project::asset::{AssetEntry, AssetRegistry, SharedAssetRegistry};
 use crate::project::change::ChangeSet;
-use crate::project::chunk::ChunkBodyLoadHook;
 use crate::project::clip::ClipBindingValue;
 use crate::project::ids::{AssetRef, ClipId, IdGenerator, LayerFolderId, LayerId, TimelineId};
 use crate::project::kind_table::{KindTable, SharedKindTable, new_shared_kind_table};
 use crate::project::size::Resolution;
+use crate::project::template::{ClipTemplate, TemplateAsset, TemplateAssetMode, TemplateClip};
 use crate::project::timeline::{Timeline, TimelineMeta};
 use crate::util::result::EsotereelError;
 
@@ -31,11 +31,9 @@ pub struct Project {
     id: Uuid,
     timelines: BTreeMap<TimelineId, Timeline>,
     ids: IdGenerator,
-    /// アセットレジストリ。チャンク読み込み時のレガシー変換フックが
-    /// プロジェクトの借用を介さず登録できるよう共有ハンドルで持つ。
+    /// アセットレジストリ。プロジェクトの借用を介さず登録できるよう
+    /// 共有ハンドルで持つ。
     assets: SharedAssetRegistry,
-    /// チャンク実体読み込み時の変換フック。全タイムラインへ伝播する。
-    chunk_body_load_hook: Option<ChunkBodyLoadHook>,
     /// kind 連番の intern テーブル。全タイムラインで共有し、採番の
     /// 権威はプロジェクト（サーバー側では core）です。保存はしません。
     kind_table: SharedKindTable,
@@ -55,7 +53,6 @@ impl Project {
             timelines: BTreeMap::new(),
             ids: IdGenerator::default(),
             assets: SharedAssetRegistry::default(),
-            chunk_body_load_hook: None,
             kind_table: new_shared_kind_table(),
         }
     }
@@ -71,6 +68,45 @@ impl Project {
     /// プロジェクト共有の intern テーブルへのハンドルを返します。
     pub fn shared_kind_table(&self) -> SharedKindTable {
         self.kind_table.clone()
+    }
+
+    /// 全タイムラインの全クリップのプロパティが参照しているアセットの
+    /// 集合を返します。
+    ///
+    /// プロパティ値を再帰走査して `AssetRef` 型の値を全部拾います
+    /// （map / array の中も）。アセット参照かどうかは型が語るため、
+    /// クリップ種別の定義解決は要りません。未設定（nil UUID）は対象外です。
+    /// 実体が未読みのチャンクのクリップは走査に含まれないため、正確な
+    /// 判定が要る呼び出し側は事前に全チャンクを読み込んでおくこと
+    /// （表示用の近似は `asset_entries_with_in_use`）。
+    pub fn used_asset_refs(&self) -> HashSet<AssetRef> {
+        let mut used = HashSet::new();
+        for (_, timeline) in self.iter_timelines() {
+            for (_, clip) in timeline.iter_clips() {
+                for value in clip.properties.values() {
+                    if let Some(value) = value.in_frame_of() {
+                        value.collect_asset_refs(&mut used);
+                    }
+                }
+            }
+        }
+        used
+    }
+
+    /// アセット表を、エントリと使用中フラグの組で組み立てます。
+    ///
+    /// 使用中フラグは近似です。未読みのチャンクがある間は、その中の
+    /// クリップが何を参照しているか分からないため、全アセットを
+    /// 「使用中」として扱います。アセット削除のチェックは全チャンクを
+    /// 読み込んで正確に行うため、この近似で使用中アセットを消して
+    /// しまうことはありません。
+    pub fn asset_entries_with_in_use(&self) -> Vec<(AssetEntry, bool)> {
+        let used = self.used_asset_refs();
+        let has_unloaded = self.has_unloaded_chunks();
+        self.assets()
+            .iter()
+            .map(|entry| (entry.clone(), has_unloaded || used.contains(&entry.id)))
+            .collect()
     }
 
     /// プロジェクト ID を返します。
@@ -117,7 +153,6 @@ impl Project {
             timelines,
             ids: IdGenerator::default(),
             assets: SharedAssetRegistry::new(assets),
-            chunk_body_load_hook: None,
             kind_table: shared,
         };
         for (&timeline_id, timeline) in &project.timelines {
@@ -146,9 +181,100 @@ impl Project {
         let id = self.ids.next_timeline_id();
         let mut timeline = Timeline::new_with_resolution(id, fps, resolution, &mut self.ids);
         timeline.set_shared_kind_table(self.kind_table.clone());
-        timeline.set_chunk_body_load_hook(self.chunk_body_load_hook.clone());
         self.timelines.insert(id, timeline);
         id
+    }
+
+    /// 選択クリップを相対配置のテンプレートへ直列化します。
+    ///
+    /// ドラッグペイロードの遅延生成用です。アセットは参照形式で記録し、
+    /// 参照先の絶対パスを持ちます（受け側が copy-on-drop するかは
+    /// 受け側の判断）。基準は最も上のレイヤーと最も早い開始位置です。
+    pub fn clip_template(
+        &mut self,
+        timeline_id: TimelineId,
+        clip_ids: &[u64],
+        name: String,
+    ) -> anyhow::Result<ClipTemplate> {
+        if clip_ids.is_empty() {
+            anyhow::bail!(EsotereelError::InvalidInput(
+                "no clips selected for the template".to_string()
+            ));
+        }
+        let (mut clips, referenced) = {
+            let timeline = self
+                .timeline_mut(timeline_id)
+                .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+            let layer_order: HashMap<LayerId, usize> = timeline
+                .iter_execution_order()
+                .enumerate()
+                .map(|(index, layer)| (layer.id, index))
+                .collect();
+            let mut placements = Vec::new();
+            for clip_id in clip_ids {
+                let placement = timeline
+                    .get_placement(*clip_id)
+                    .ok_or(EsotereelError::ClipNotFound(*clip_id))?;
+                timeline.ensure_clip_loaded(*clip_id)?;
+                placements.push((*clip_id, placement));
+            }
+            let base_layer = placements
+                .iter()
+                .map(|(_, placement)| layer_order[&placement.layer_id])
+                .min()
+                .unwrap_or(0);
+            let base_position = placements
+                .iter()
+                .map(|(_, placement)| placement.position)
+                .min()
+                .unwrap_or(0);
+            let mut clips = Vec::new();
+            let mut referenced: HashSet<AssetRef> = HashSet::new();
+            for (clip_id, placement) in placements {
+                let clip = timeline
+                    .get_clip(clip_id)
+                    .ok_or(EsotereelError::ClipNotFound(clip_id))?;
+                for value in clip.properties.values() {
+                    if let Some(value) = value.in_frame_of() {
+                        value.collect_asset_refs(&mut referenced);
+                    }
+                }
+                clips.push(TemplateClip {
+                    layer_offset: (layer_order[&placement.layer_id] - base_layer) as u32,
+                    position: placement.position - base_position,
+                    duration: placement.duration,
+                    kind_id: clip.kind_id.clone(),
+                    properties: clip.properties.clone(),
+                    shader_stack: clip.shader_stack().to_vec(),
+                });
+            }
+            clips.sort_by_key(|clip| (clip.layer_offset, clip.position));
+            (clips, referenced)
+        };
+        let _ = &mut clips;
+        let mut assets = Vec::new();
+        {
+            let registry = self.assets();
+            let mut referenced: Vec<AssetRef> = referenced.into_iter().collect();
+            referenced.sort();
+            for asset_id in referenced {
+                let entry = registry
+                    .get(asset_id)
+                    .cloned()
+                    .ok_or(EsotereelError::AssetNotFound(asset_id))?;
+                assets.push(TemplateAsset {
+                    id: asset_id,
+                    name: entry.name.clone(),
+                    mode: TemplateAssetMode::Reference,
+                    target: Some(entry.path().to_string_lossy().into_owned()),
+                    relative: None,
+                    file: None,
+                    size: entry.fingerprint.as_ref().map(|fingerprint| fingerprint.size),
+                    hash: entry.fingerprint.as_ref().and_then(|f| f.hash_hex()),
+                });
+            }
+        }
+        Ok(ClipTemplate::new(name, clips, assets))
     }
 
     /// 指定 ID のタイムラインへの不変参照を返します。存在しなければ `None`。
@@ -183,20 +309,11 @@ impl Project {
 
     /// アセットレジストリの共有ハンドルを返します。
     ///
-    /// チャンク読み込み時のレガシー変換フックが、プロジェクトの
-    /// 借用を介さずに登録するために使います。
+    /// プロジェクトの借用を介さずに登録するために使います。
     pub fn shared_asset_registry(&self) -> SharedAssetRegistry {
         self.assets.clone()
     }
 
-    /// チャンク実体読み込み時の変換フックを付け替え、全タイムラインへ
-    /// 伝播します（レガシー変換用。core がプロジェクト開始時に付けます）。
-    pub fn set_chunk_body_load_hook(&mut self, hook: Option<ChunkBodyLoadHook>) {
-        for timeline in self.timelines.values_mut() {
-            timeline.set_chunk_body_load_hook(hook.clone());
-        }
-        self.chunk_body_load_hook = hook;
-    }
 
     /// 外部ファイルをプロジェクトのアセットとして登録し、その `AssetRef` を返す。
     ///
@@ -219,7 +336,7 @@ impl Project {
                     return Ok(id);
                 }
             }
-            anyhow::bail!("asset ID `{id}` is already registered to another file");
+            anyhow::bail!(EsotereelError::InvalidInput(format!("asset ID `{id}` is already registered to another file")));
         }
         assets.add_external(id, path)
     }
@@ -238,7 +355,7 @@ impl Project {
                     return Ok(id);
                 }
             }
-            anyhow::bail!("asset ID `{id}` is already registered to another file");
+            anyhow::bail!(EsotereelError::InvalidInput(format!("asset ID `{id}` is already registered to another file")));
         }
         assets.add_managed(id, name, path)
     }
@@ -259,6 +376,22 @@ impl Project {
             .get_mut(&timeline_id)
             .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
         timeline.insert_layer(&mut self.ids, name, parent, index)
+    }
+
+    /// ID を指定して指定タイムラインにレイヤーを新規挿入します。
+    pub fn insert_layer_with_id_in_timeline(
+        &mut self,
+        timeline_id: TimelineId,
+        layer_id: LayerId,
+        parent: Option<LayerFolderId>,
+        index: Option<usize>,
+        name: String,
+    ) -> anyhow::Result<LayerId> {
+        let timeline = self
+            .timelines
+            .get_mut(&timeline_id)
+            .ok_or(EsotereelError::TimelineNotFound(timeline_id))?;
+        Ok(timeline.insert_layer_with_id(&mut self.ids, layer_id, name, parent, index)?)
     }
 
     pub fn insert_folder_in_timeline(
@@ -310,7 +443,6 @@ impl Project {
             .ok_or(EsotereelError::TimelineNotFound(source))?
             .deep_clone(&mut self.ids, new_id)?;
         let mut cloned = cloned;
-        cloned.set_chunk_body_load_hook(self.chunk_body_load_hook.clone());
         self.timelines.insert(new_id, cloned);
         Ok(new_id)
     }

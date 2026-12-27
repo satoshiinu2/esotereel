@@ -220,7 +220,7 @@ fn video_file_preview_matches_decoded_frame() {
             .fetch_stream_data_batch(1, vec![5.0..6.0], 1)
             .unwrap()
         {
-            if let crate::responces::Response::StreamData {
+            if let crate::responses::Response::StreamData {
                 data,
                 pts,
                 dts,

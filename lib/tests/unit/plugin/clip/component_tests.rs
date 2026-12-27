@@ -206,21 +206,27 @@ fn capability_call_mappings() {
             fn_name: "handle_file_drop"
         }
     );
-    // media-source / media-offset-provider のような目印専用 capability は
-    // 廃止済み。未知の capability として読み込み時に弾かれる。
+    // media-source / media-offset-provider / static-frame-provider のような
+    // 目印専用 capability は廃止済み。未知の capability として読み込み時に
+    // 弾かれる。
     assert!(<ComponentCapability as std::str::FromStr>::from_str("media-source").is_err());
     assert!(<ComponentCapability as std::str::FromStr>::from_str("media-offset-provider").is_err());
+    assert!(<ComponentCapability as std::str::FromStr>::from_str("static-frame-provider").is_err());
 }
 
 #[test]
 fn file_drop_values_merge_into_defaults_and_reject_unknown_fields() {
+    let asset_ref = crate::project::ids::AssetRef::new_v4();
     let mut defaults = FieldValue::Map(std::collections::BTreeMap::from([
-        ("source".to_string(), FieldValue::String(String::new())),
+        (
+            "source".to_string(),
+            FieldValue::AssetRef(crate::project::ids::AssetRef::nil()),
+        ),
         ("source_offset".to_string(), FieldValue::Int(0)),
     ]));
     let returned = FieldValue::Map(std::collections::BTreeMap::from([(
         "source".to_string(),
-        FieldValue::String("/media/clip.mp4".to_string()),
+        FieldValue::AssetRef(asset_ref),
     )]));
 
     merge_field_value(&mut defaults, returned, "std:media#media").unwrap();
@@ -228,13 +234,17 @@ fn file_drop_values_merge_into_defaults_and_reject_unknown_fields() {
     assert_eq!(
         defaults,
         FieldValue::Map(std::collections::BTreeMap::from([
-            (
-                "source".to_string(),
-                FieldValue::String("/media/clip.mp4".to_string()),
-            ),
+            ("source".to_string(), FieldValue::AssetRef(asset_ref)),
             ("source_offset".to_string(), FieldValue::Int(0)),
         ]))
     );
+
+    // 文字列 source は AssetRef スロットへ取り込まない。
+    let string_source = FieldValue::Map(std::collections::BTreeMap::from([(
+        "source".to_string(),
+        FieldValue::String("/media/clip.mp4".to_string()),
+    )]));
+    assert!(merge_field_value(&mut defaults, string_source, "std:media#media").is_err());
 
     let unknown_field = FieldValue::Map(std::collections::BTreeMap::from([(
         "missing".to_string(),
@@ -259,7 +269,7 @@ fn file_drop_handler_returns_property_map() {
                         ctx.set_clip_duration(2.5);
                         #{
                             "std:media#media": #{
-                                source: ctx.path,
+                                source: ctx.asset_ref,
                             },
                         }
                     }
@@ -273,10 +283,12 @@ fn file_drop_handler_returns_property_map() {
 
     let context = crate::plugin::script::file_drop::FileDropContext::new(
         "/media/clip.mp4".to_string(),
+        crate::project::ids::AssetRef::new_v4(),
         Some(crate::decode::probe::MediaInfo {
             width: Some(640),
             height: Some(360),
             duration_seconds: Some(2.5),
+            ..Default::default()
         }),
         false,
         crate::project::Resolution::default(),
@@ -285,16 +297,16 @@ fn file_drop_handler_returns_property_map() {
         .call::<Dynamic>(&engine, "handle_file_drop", (context.clone(),))
         .unwrap();
     assert_eq!(context.clip_duration_seconds(), Some(2.5));
-    let FieldValue::Map(properties) = dynamic_to_field_value(result).unwrap() else {
+    let FieldValue::Map(properties) = FieldValue::from_dynamic(result).unwrap() else {
         panic!("handler should return a property map");
     };
     let FieldValue::Map(media) = properties.get("std:media#media").unwrap() else {
         panic!("media property should be a map");
     };
-    assert_eq!(
+    assert!(matches!(
         media.get("source"),
-        Some(&FieldValue::String("/media/clip.mp4".to_string()))
-    );
+        Some(FieldValue::AssetRef(_))
+    ));
 }
 
 #[test]
@@ -614,6 +626,7 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
         width: Some(640),
         height: Some(360),
         duration_seconds: Some(2.5),
+        ..Default::default()
     });
     let scale_of = |properties: &FieldValue| -> Vec<FieldValue> {
         let FieldValue::Map(properties) = properties else {
@@ -631,6 +644,7 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
     // 既定（素材のピクセル数）: scale は素材寸法そのまま、長さは素材に合わせる。
     let context = crate::plugin::script::file_drop::FileDropContext::new(
         "/media/clip.mp4".to_string(),
+        crate::project::ids::AssetRef::new_v4(),
         media,
         false,
         crate::project::Resolution::default(),
@@ -639,7 +653,7 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
         .call::<Dynamic>(&engine, "handle_file_drop", (context.clone(),))
         .unwrap();
     assert_eq!(
-        scale_of(&dynamic_to_field_value(result).unwrap()),
+        scale_of(&FieldValue::from_dynamic(result).unwrap()),
         vec![
             FieldValue::Float(640.0),
             FieldValue::Float(360.0),
@@ -651,6 +665,7 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
     // 画面いっぱい: 縦横比を保ってキャンバス（既定 1920x1080）に収める。
     let context = crate::plugin::script::file_drop::FileDropContext::new(
         "/media/clip.mp4".to_string(),
+        crate::project::ids::AssetRef::new_v4(),
         media,
         true,
         crate::project::Resolution::new(1920, 1080),
@@ -659,7 +674,7 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
         .call::<Dynamic>(&engine, "handle_file_drop", (context.clone(),))
         .unwrap();
     assert_eq!(
-        scale_of(&dynamic_to_field_value(result).unwrap()),
+        scale_of(&FieldValue::from_dynamic(result).unwrap()),
         vec![
             FieldValue::Float(1920.0),
             FieldValue::Float(1080.0),
@@ -670,6 +685,7 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
     // メディア情報が取れない場合はサイズも長さも触らない。
     let context = crate::plugin::script::file_drop::FileDropContext::new(
         "/media/unknown.bin".to_string(),
+        crate::project::ids::AssetRef::new_v4(),
         None,
         false,
         crate::project::Resolution::default(),
@@ -677,7 +693,7 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
     let result = script
         .call::<Dynamic>(&engine, "handle_file_drop", (context.clone(),))
         .unwrap();
-    let FieldValue::Map(properties) = dynamic_to_field_value(result).unwrap() else {
+    let FieldValue::Map(properties) = FieldValue::from_dynamic(result).unwrap() else {
         panic!("handler should return a property map");
     };
     assert!(!properties.contains_key("std:transform#transform"));

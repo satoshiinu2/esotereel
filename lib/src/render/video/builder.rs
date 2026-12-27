@@ -92,7 +92,7 @@ pub fn build_vertices<'a>(ctx: &RenderContext<'a>) -> VertexBuildOutput<'a> {
             continue;
         };
 
-        let clip_time = compute_clip_seconds(clip, ctx.snapshot.tps, ctx.current_frame);
+        let clip_time = clip.seconds_at(ctx.current_frame, ctx.snapshot.tps);
 
         let mut render_ctx = PluginRenderContext::new(
             clip.id,
@@ -141,13 +141,6 @@ pub fn build_vertices<'a>(ctx: &RenderContext<'a>) -> VertexBuildOutput<'a> {
     }
 }
 
-fn compute_clip_seconds(clip: &Clip, global_tps: f64, current_frame: i64) -> f64 {
-    let relative_frame = current_frame - clip.position;
-    if relative_frame < 0 {
-        return 0.0;
-    }
-    relative_frame as f64 / global_tps
-}
 
 #[cfg(test)]
 #[path = "../../../tests/unit/render/video/builder_tests.rs"]

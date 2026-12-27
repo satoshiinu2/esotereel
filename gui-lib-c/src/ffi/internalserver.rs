@@ -24,9 +24,9 @@ pub extern "C" fn internal_server_start(
         on_server_ready: OnServerReadyCFn,
         std_plugin_dir: FfiStringView,
         working_dir: FfiStringView,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         if ptr_state.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_state".to_string()));
+            return Err(EsotereelError::NullPointer("ptr_state".to_string()));
         }
 
         let state = ClientStateHandle::from_ptr(ptr_state);

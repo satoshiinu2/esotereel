@@ -9,7 +9,7 @@
 ### 現状
 - `HistoryStack`（`core/src/project/history.rs`）が undo/redo スタックを管理する。上限は100件で、push時は redo をクリアし、上限超過時は最古の履歴を落とす
 - `command_to_history()`（`core/src/project/commands.rs`）でCommandRequestをCommandHistoryに変換する。実行は `core/src/requests.rs` の Command / Undo / Redo ハンドラが行い、再実行は `execute_command` / `execute_command_undo` が担う
-- GUI側のUIは実装されている。専用メニューではなく、std プラグインのツールバーボタン（`plugins/std/toolbars.toml`、`plugins/std/buttons/undo.rhai` / `redo.rhai`）から `Request::Undo` / `Request::Redo` を送る形である
+- GUI側のUIは実装されている。専用メニューではなく、std プラグインのツールバーボタン（`plugins/std/actions.toml`、`plugins/std/actions/undo.rhai` / `redo.rhai`）から `Request::Undo` / `Request::Redo` を送る形である
 - 履歴は実行が成功した後にだけ積まれる（`execute_command_with_history`）。失敗したコマンドで履歴が汚染されることはない
 - 履歴は `ServerState` のメモリ上（TimelineIdごとの `HistoryStack`）にのみあり、プロジェクト保存の対象ではない
 
@@ -220,10 +220,10 @@
 ## 11. エラーハンドリング
 
 ### 現状
-- `EsotereelError` と `EsotereelResult` が定義されている（`lib/src/util/result.rs`）。エラー種には Asset 系（`AssetNotFound` / `AssetAlreadyExists` / `UploadFailed` / `FileDropFailed`）も含まれる
+- `EsotereelError` と `EsotereelResult` が定義されている（`lib/src/util/result.rs`）。エラー種には Asset 系（`AssetNotFound` / `AssetAlreadyExists` / `AssetImportFailed`）も含まれる。操作失敗は `OperationFailed { operation, reason }` として操作種別と理由を型のまま保持し、扱い分類（`ErrorHandling` 5段階: 下部表示のみ／プロンプトで回復／再同期で回復／セッション終了／クライアント終了）を持つ。分類の割り当ては `EsotereelError::handling()` に集約し、不整合は再同期、プロジェクトやプラグイン定義の食い違いはセッション終了（`Response::SessionEnded` とクライアントのセッション状態で表現し、終了後は送信と操作を止めて理由を表示する）、操作失敗は下部表示、パニック等はクライアント終了とする。文字列しか残らない失敗は `Unclassified` に限る
 - ログ出力が実装されている。ログレベルは設定可能で、起動前設定と設定スキーマ（`core log.level` / `core log.filters`）があり、GUI の設定画面から扱える
 - GUIエラー表示は実装されている。バックグラウンドスレッドの非同期エラーを `ClientState` に溜め、FFI の `client_state_take_error` で取得・クリアする。C++ 側は `ClientState::takeAsyncError()` を MainWindow が QTimer 1秒間隔で回収し、`qWarning()` とステータスバー表示を行う（モーダルは出さない）
-- FFI境界では `FfiResult` / `FfiResultVoid` がエラーの原因チェーン込みで文字列化して返し、各 FFI 関数は `catch_unwind` でパニックもエラー化する。サーバーからの失敗通知は `Response::Failed` で届く
+- FFI境界では `FfiResult` / `FfiResultVoid` がエラー種別コードと扱い分類コードに加えて、表示用文字列（原因チェーン込み）を返し、各 FFI 関数は `catch_unwind` でパニックもエラー化する。サーバーからの失敗通知は `Response::Failed` で届く
 - リカバリーは部分的にある: ロック毒性の回復（`LockExt` / `MutexExt`）、コマンド拒否時の再同期（§9）、プラグイン読み込みの build-then-swap（失敗時に旧インデックス無傷）
 
 ### 不明点
@@ -241,7 +241,7 @@
 
 ### 現状
 - `PluginLoader` が実装されている
-- ClipKind、ToolbarButton、Scriptの定義が可能
+- ClipKind、Action、Scriptの定義が可能
 - コンポーネント宣言（`components/*.toml` の `ComponentDefinition`: 能力、プロパティ、スクリプト、`[[requires]]` 依存宣言）が中核になっている。std プラグインは media / transform / video の3部品構成
 - シェーダ宣言（`shaders/*.toml` ＋ WGSL の `ShaderDefinition`、読み込み時のコンパイル検証、Clip の `shader_stack` への適用、compute の重ねがけ）が lib に入っている
 - ホットリロードの API は実装されている（`load_additional_plugin` / `reload_plugin_by_id` / `unload_plugin_by_id`）。再構築は build-then-swap で、失敗時に旧状態を壊さない

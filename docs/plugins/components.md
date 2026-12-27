@@ -84,10 +84,10 @@ capability は「コンポーネントが何を提供できるか」の宣言で
 | `prefetchable` | データの先読みを提供する | `prefetch` | Prefetch |
 | `keyframeable` | キーフレーム編集を提供する | `get_keyframes` | Process |
 | `file-drop-handler` | ファイルドロップ時に初期プロパティを返す | `handle_file_drop` | Prepare |
-| `clip-move-observable` | クリップの移動・左エッジ変更を通知する | `on_clip_move_observable` | ―（移動・左エッジ変更時） |
+| `clip-move-observable` | クリップの左エッジ変更（トリム・分割）を通知する。クリップ全体の移動では呼ばれない | `on_clip_move_observable` | ―（左エッジ変更時） |
 
 - **標準関数がある capability を宣言した場合、スクリプトに対応する関数を実装する必要があります**。未実装だとスケジューラの呼び出しがエラーになり、そのクリップは描画されません
-- `file-drop-handler` と `clip-move-observable` は Scheduler のフックではなく、それぞれファイルドロップ時・クリップ移動時に専用経路から呼ばれます
+- `file-drop-handler` と `clip-move-observable` は Scheduler のフックではなく、それぞれファイルドロップ時・左エッジ変更時に専用経路から呼ばれます
 - 上記以外の文字列は書けません。未知の capability 文字列を指定すると、コンポーネント定義の読み込み時にエラーになります
 
 ## 3. フックと実行順序
@@ -192,6 +192,7 @@ capability はコンポーネント側で宣言するのが基本で、本体は
 
 - media コンポーネントはコンポーネント側で `frame-provider` 等を宣言し、プロパティ `media`（group）のメンバー `source`（`asset-ref` 型）と `source_offset`（`int` 型、tick 単位）には capability を宣言しません
 - `render_frame` / `prefetch` は `props[":#media"].source` と `source_offset` を読み、`ctx.clip_time() + source_offset / ctx.tps()` で素材時刻を計算して `ctx.get_texture(source, 素材時刻)` を呼びます（[スクリプト API リファレンス](script-api.md) 第 3 節）
+- image コンポーネント（`std:image`）は `source_offset` を持たず、`clip-move-observable` も宣言しません。能力関数は media と同じスクリプトを共有し、`render_frame` は `source_offset` の有無で分けて、静止画では `ctx.get_texture(source, 0.0)` と素材時刻 0 固定で取ります。目印 capability は使いません
 
 アセット参照の検出は capability ではなく `asset-ref` 型のプロパティの走査で行われ、値はアセットレジストリ経由で実パスへ解決されます。`source` が未設定・未解決の場合、`get_texture` は `-1` を返し、そのクリップは描画されません。
 
@@ -213,9 +214,17 @@ capability はコンポーネント側で宣言するのが基本で、本体は
 ```toml
 [[kinds]]
 id = "video"
-components = ["media", "transform", "video"]
 render_script = "render_clip_video"
 tags = ["media"]
+components = ["media", "transform", "video"]
+
+[[kinds.asset_candidate]]
+when = ["video/*", "#has-video-stream"]
+weight = 1
+
+[[kinds.asset_candidate]]
+when = ["#animated"]
+weight = 2
 ```
 
 | フィールド | 型 | 必須 | 説明 |
@@ -224,6 +233,55 @@ tags = ["media"]
 | `components` | 文字列の配列 | ― | この種別を構成するコンポーネントの ID 列（第 4 節）。宣言順に実行され、プロパティは全コンポーネント分が合成されます。省略時は空で、その種別には描画もプロパティも提供されません |
 | `render_script` | 文字列 | ○ | スクリプト名を保持するフィールド（下記の注意を参照） |
 | `tags` | 文字列の配列 | ― | 種別の分類タグ。省略時は空 |
+| `[[kinds.asset_candidate]]` | テーブル配列 | ― | 素材から追加されるときのデフォルト判別ルール（下記）。複数書けます。省略した kind も存在でき、明示指定やユーザー選択では使えます |
+
+`[[kinds.asset_candidate]]` の各ルール:
+
+| フィールド | 型 | 必須 | 説明 |
+|------------|------|------|------|
+| `when` | 文字列の配列 | ― | 素材の事実に対する条件式の列。要素同士は OR です。省略時は空で、そのルールは当たりません |
+| `weight` | 整数 | ― | このルールが当たったときの重み。省略時は 0 |
+
+### 素材判別（`asset_candidate`）
+
+ファイルドロップやアセットパネルからクリップを追加するとき、サーバーが素材を判別して種別を決めます。これは追加しやすくするためのデフォルト判別であって、kind の存在条件ではありません。`asset_candidate` を書いていない kind も普通に存在でき、明示指定やユーザー選択では選べます。
+
+各ルールの `when` の各要素が1つの式で、要素同士は OR です。式の中では `AND` / `OR` / `NOT` / 括弧が書けます。原子は3種類です。
+
+- mime: `video/*`、`image/gif`（判定はマジックバイト優先、次に拡張子表）
+- 拡張子: `.png`
+- probe 由来タグ: `#animated`（複数フレーム）、`#has-video-stream`（表紙画像と静止画を除く映像ストリーム）、`#has-audio-stream`
+
+タグの語彙は本体が決めており、未知のタグは読み込み時にエラーになります。複数の kind のルールが同時に当たった場合は、kind ごとに当たったルールの `weight`（省略時 0）の最大値を比べ、大きい方が勝ちます。重みはファイル定義だけで決まり、原子の種類（mime・タグ・拡張子）による重み付けはありません。同点は設定 `core:media.kind_order` の並び順（kind ID の配列で、前に書いた方が優先。設定に無い kind は後ろ）、さらに同点なら登録順（ファイル名順、ファイル内は宣言順）で決まります。選択理由はサーバーログに出ます。
+
+どのルールにも当たらない素材は、エラーで終わらせず、GUI がプロンプトで kind を選ばせます。候補は登録済みの全 kind で（`asset_candidate` の有無では絞りません）、選んだ kind の明示指定で追加を再送します。キャンセルすれば何も追加されません。黙って別の kind にはなりません。
+
+```toml
+# std:video（アニメ GIF 等は image/* と #animated の両方に当たるため、
+# #animated ルールの weight を高くして video を優先する）
+[[kinds.asset_candidate]]
+when = ["video/*", "#has-video-stream"]
+weight = 1
+
+[[kinds.asset_candidate]]
+when = ["#animated"]
+weight = 2
+
+# std:image（weight 省略 = 0）
+[[kinds.asset_candidate]]
+when = ["image/*", ".png", ".jpg"]
+
+# 音声 kind の例
+[[kinds.asset_candidate]]
+when = ["audio/*", "#has-audio-stream AND (NOT #has-video-stream)"]
+```
+
+ユーザーは設定 `core:media.kind_overrides`（式 → kind ID の表）で判別を上書きできます。上書きは `weight` 競合の前に評価され、当たれば確定します。複数の上書きが当たった場合は `core:media.kind_order` の順、次に上書きの順で決まります。設定ダイアログでは表型は読み取り専用のため、当面は `settings.toml` に手書きします。
+
+```toml
+"core:media.kind_overrides" = { "image/gif AND #animated" = "std:image" }
+"core:media.kind_order" = ["std:image", "std:video"]
+```
 
 > **注意**: 現在の実装では、描画はコンポーネントの capability に基づくスケジューラ経由で行われ、`render_script` は描画には使用されません。ただし TOML のフィールド自体は必須です。
 

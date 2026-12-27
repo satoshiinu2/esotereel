@@ -100,7 +100,7 @@ void GpuRenderWorker::renderFrame(TimelineId timelineId, CameraInfo camera, int6
     } else {
         auto err = result.getError();
         qWarning() << "GpuRenderWorker: render frame failed:" << QString::fromStdString(*err);
-        emit frameFailed("render failed");
+        emit frameFailed(QString::fromStdString(*err));
     }
 }
 

@@ -11,6 +11,7 @@ pub mod save;
 pub mod settings;
 pub mod state;
 pub mod sync;
+pub mod templates;
 
 pub async fn server_network_start<F>(
     addr: &str,

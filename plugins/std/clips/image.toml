@@ -1,0 +1,8 @@
+[[kinds]]
+id = "image"
+render_script = "render_clip_image"
+tags = ["media"]
+components = ["image", "transform"]
+
+[[kinds.asset_candidate]]
+when = ["image/*", ".png", ".jpg"]

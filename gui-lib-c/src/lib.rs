@@ -22,6 +22,8 @@ pub struct GuiCallbacks {
     pub mark_dirty_timeline: extern "C" fn(timeline_type: TimelineId),
     pub on_connected: extern "C" fn(),
     pub on_assets_changed: extern "C" fn(),
+    pub on_actions_changed: extern "C" fn(),
+    pub on_panels_changed: extern "C" fn(),
 }
 
 impl From<GuiCallbacks> for ClientCallbacks {
@@ -30,6 +32,8 @@ impl From<GuiCallbacks> for ClientCallbacks {
         let mark_dirty_timeline = callbacks.mark_dirty_timeline;
         let on_connected = callbacks.on_connected;
         let on_assets_changed = callbacks.on_assets_changed;
+        let on_actions_changed = callbacks.on_actions_changed;
+        let on_panels_changed = callbacks.on_panels_changed;
         Self {
             on_test: Arc::new(move || on_test()),
             mark_dirty_timeline: Arc::new(move |timeline_id| {
@@ -37,6 +41,8 @@ impl From<GuiCallbacks> for ClientCallbacks {
             }),
             on_connected: Arc::new(move || on_connected()),
             on_assets_changed: Arc::new(move || on_assets_changed()),
+            on_actions_changed: Arc::new(move || on_actions_changed()),
+            on_panels_changed: Arc::new(move || on_panels_changed()),
         }
     }
 }
@@ -55,5 +61,5 @@ pub unsafe fn slice_from_ptr_or_empty<'a, T>(ptr: *const T, len: usize) -> &'a [
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/responces_lock_order_stress_tests.rs"]
-mod responces_lock_order_stress_tests;
+#[path = "../tests/unit/responses_lock_order_stress_tests.rs"]
+mod responses_lock_order_stress_tests;

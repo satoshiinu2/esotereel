@@ -27,7 +27,7 @@ use crate::ffi::{
     array::FfiArray,
     field_value::CFieldValue,
     option::FfiOption,
-    result::{FfiResult, FfiResultVoid},
+    result::{FfiResult, FfiResultVoid, TypedResult},
     state::ClientStateHandle,
     stringview::{FfiOwnedString, FfiStringView},
 };
@@ -62,7 +62,9 @@ fn settings_field_type(kind: &FieldTypeKind) -> SettingsFieldType {
         FieldTypeKind::FilePath { .. } => SettingsFieldType::FilePath,
         FieldTypeKind::Color => SettingsFieldType::Color,
         FieldTypeKind::Array { .. } => SettingsFieldType::Array,
-        FieldTypeKind::Map { .. } | FieldTypeKind::Group { .. } => SettingsFieldType::Map,
+        FieldTypeKind::Map { .. } | FieldTypeKind::Group { .. } | FieldTypeKind::Any => {
+            SettingsFieldType::Map
+        }
     }
 }
 
@@ -159,25 +161,6 @@ pub struct CSetting {
     pub max_float: FfiOption<f64>,
 }
 
-fn check_ptr(ptr_state: *const ClientStateHandle) -> anyhow::Result<()> {
-    if ptr_state.is_null() {
-        return Err(EsotereelError::NullPointer("ptr_state".to_string()).into());
-    }
-    Ok(())
-}
-
-fn state_of(ptr_state: *const ClientStateHandle) -> Arc<ClientState> {
-    ClientStateHandle::from_ptr(ptr_state)
-}
-
-fn layer_of(layer: u8) -> anyhow::Result<Layer> {
-    match layer {
-        0 => Ok(Layer::User),
-        1 => Ok(Layer::Project),
-        _ => anyhow::bail!("invalid settings layer {layer}"),
-    }
-}
-
 fn c_field_value_of(value: Option<FieldValue>) -> FfiOption<CFieldValue> {
     match value {
         Some(value) => FfiOption::some(CFieldValue::wrap_ffi(&value)),
@@ -192,9 +175,12 @@ pub extern "C" fn settings_list(
     ptr_state: *const ClientStateHandle,
     layer: u8,
 ) -> CSettingArrayResult {
-    fn inner(ptr_state: *const ClientStateHandle, layer: u8) -> anyhow::Result<FfiArray<CSetting>> {
-        check_ptr(ptr_state)?;
-        let entries = state_of(ptr_state).settings_list(layer_of(layer)?)?;
+    fn inner(
+        ptr_state: *const ClientStateHandle,
+        layer: u8,
+    ) -> Result<FfiArray<CSetting>, EsotereelError> {
+        let entries = ClientStateHandle::checked_from_ptr(ptr_state)?
+            .settings_list(Layer::from_index(layer).typed()?)?;
         let entries: Vec<CSetting> = entries
             .into_iter()
             .map(|entry| {
@@ -237,10 +223,9 @@ pub unsafe extern "C" fn settings_get_value(
     fn inner(
         ptr_state: *const ClientStateHandle,
         key: FfiStringView,
-    ) -> anyhow::Result<Option<CFieldValue>> {
-        check_ptr(ptr_state)?;
+    ) -> Result<Option<CFieldValue>, EsotereelError> {
         let key = NamespacedID::parse(key.as_str()?)?;
-        let value = state_of(ptr_state).settings_get_value(&key)?;
+        let value = ClientStateHandle::checked_from_ptr(ptr_state)?.settings_get_value(&key)?;
         Ok(value.map(|value| CFieldValue::wrap_ffi(&value)))
     }
 
@@ -262,12 +247,11 @@ pub unsafe extern "C" fn settings_set(
         layer: u8,
         key: FfiStringView,
         value: CFieldValue,
-    ) -> anyhow::Result<()> {
-        check_ptr(ptr_state)?;
-        let layer = layer_of(layer)?;
+    ) -> Result<(), EsotereelError> {
+        let layer = Layer::from_index(layer).typed()?;
         let key = NamespacedID::parse(key.as_str()?)?;
         let value = value.unwrap_ffi()?;
-        state_of(ptr_state).settings_set(layer, &key, value)
+        ClientStateHandle::checked_from_ptr(ptr_state)?.settings_set(layer, &key, value)
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, layer, key, value))) {
         Ok(r) => FfiResultVoid::from_result(r),
@@ -285,11 +269,10 @@ pub unsafe extern "C" fn settings_reset(
         ptr_state: *const ClientStateHandle,
         layer: u8,
         key: FfiStringView,
-    ) -> anyhow::Result<()> {
-        check_ptr(ptr_state)?;
-        let layer = layer_of(layer)?;
+    ) -> Result<(), EsotereelError> {
+        let layer = Layer::from_index(layer).typed()?;
         let key = NamespacedID::parse(key.as_str()?)?;
-        state_of(ptr_state).settings_reset(layer, &key)
+        ClientStateHandle::checked_from_ptr(ptr_state)?.settings_reset(layer, &key)
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, layer, key))) {
         Ok(r) => FfiResultVoid::from_result(r),

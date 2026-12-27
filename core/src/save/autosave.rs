@@ -28,14 +28,11 @@ use esotereel_lib::{
         ids::ClientId,
         save::save_project,
     },
-    responces::Response,
-    util::result::LockExt,
+    responses::Response,
+    util::result::{EsotereelError, FailedOperation, LockExt},
 };
 
-use super::{
-    legacy,
-    project::{install_project, make_temp_project_folder},
-};
+use super::project::{install_project, make_temp_project_folder};
 use crate::{
     assets::{spawn_asset_existence_check, spawn_fingerprint_backfill},
     requests::send_failed,
@@ -71,19 +68,22 @@ fn unload_idle_chunks(state: &ServerState, store: &SettingsStore) {
                 .effective_int(&declared::CHUNK_UNLOAD_AFTER_SECS, 600)
                 .max(0) as u64,
         ),
-        frequent_access_threshold: if store.effective_bool(&declared::CHUNK_KEEP_FREQUENTLY_USED, true)
+        frequent_access_threshold: if store
+            .effective_bool(&declared::CHUNK_KEEP_FREQUENTLY_USED, true)
         {
             ChunkResidencyConfig::default().frequent_access_threshold
         } else {
             0
         },
     };
+
     let Ok(mut project_guard) = state.project.write_or_err() else {
         return;
     };
     let Some(project) = project_guard.as_mut() else {
         return;
     };
+
     let timeline_ids: Vec<_> = project.iter_timelines().map(|(id, _)| *id).collect();
     for timeline_id in timeline_ids {
         let Some(timeline) = project.timeline_mut(timeline_id) else {
@@ -100,6 +100,9 @@ fn unload_idle_chunks(state: &ServerState, store: &SettingsStore) {
                 log::error!(
                     "autosave tick: failed to unload idle chunks of timeline {timeline_id}: {error:#}"
                 );
+                state.network.send_all(&Response::Failed {
+                    error: EsotereelError::operation_failed(FailedOperation::Autosave, &error),
+                });
             }
         }
     }
@@ -124,7 +127,9 @@ fn write_generation_if_dirty(state: &ServerState, store: &SettingsStore) {
         let generation = write_autosave_generation(
             &data_dir,
             project,
-            store.effective_int(&declared::AUTOSAVE_GENERATIONS, 5).max(0) as u32,
+            store
+                .effective_int(&declared::AUTOSAVE_GENERATIONS, 5)
+                .max(0) as u32,
             store
                 .effective_int(&declared::AUTOSAVE_MAX_TOTAL_BYTES, 1024 * 1024 * 1024)
                 .max(0) as u64,
@@ -139,6 +144,11 @@ fn write_generation_if_dirty(state: &ServerState, store: &SettingsStore) {
     })();
     if let Err(error) = result {
         log::error!("autosave failed: {error:#}");
+        // 無言で失敗し続けると保存できていないことに気付けないため、
+        // 全クライアントへ出す（同じ失敗の連打はクライアント側で抑制）。
+        state.network.send_all(&Response::Failed {
+            error: EsotereelError::operation_failed(FailedOperation::Autosave, &error),
+        });
         state.project_dirty.store(true, Ordering::SeqCst);
     }
 }
@@ -156,7 +166,12 @@ pub fn handle_list_autosave_generations(state: &ServerState, client_id: ClientId
                 .network
                 .send(client_id, &Response::AutosaveGenerations { generations });
         }
-        Err(error) => send_failed(state, client_id, "list autosave generations", &error),
+        Err(error) => send_failed(
+            state,
+            client_id,
+            FailedOperation::ListAutosaveGenerations,
+            &error,
+        ),
     }
 }
 
@@ -173,21 +188,21 @@ pub fn handle_restore_autosave_generation(
         let data_dir = state.dir.data_dir()?;
         let loaded = restore_autosave_generation(&data_dir, generation_id)?;
         let mut project = loaded.project;
-        // 旧形式の世代には文字列 source が残っていることがあるため、
-        // 書き出し直す前に AssetRef 値へ変換する。
-        {
-            let loader = state.common.plugin_loader.read_or_err()?;
-            legacy::convert_legacy_media_sources(&mut project, &loader);
-        }
         let folder = make_temp_project_folder(state, project.id())?;
         save_project(&project, &folder)?;
         project.attach_folder_chunk_stores(&folder);
         Ok((project, folder))
     })();
+
     match result {
         Ok((project, folder)) => {
             if let Err(error) = install_project(state, client_id, project, Some(folder)) {
-                send_failed(state, client_id, "restore autosave generation", &error);
+                send_failed(
+                    state,
+                    client_id,
+                    FailedOperation::RestoreAutosaveGeneration,
+                    &error,
+                );
                 return;
             }
             state.project_dirty.store(true, Ordering::SeqCst);
@@ -200,6 +215,11 @@ pub fn handle_restore_autosave_generation(
             spawn_asset_existence_check(state);
             spawn_fingerprint_backfill(state);
         }
-        Err(error) => send_failed(state, client_id, "restore autosave generation", &error),
+        Err(error) => send_failed(
+            state,
+            client_id,
+            FailedOperation::RestoreAutosaveGeneration,
+            &error,
+        ),
     }
 }

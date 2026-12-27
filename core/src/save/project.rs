@@ -20,13 +20,15 @@ use esotereel_lib::{
         ids::ClientId,
         save::{backup_project_folder, inspect_project, load_project, save_project},
     },
-    responces::Response,
-    util::result::{EsotereelError, LockExt, MutexExt},
+    responses::Response,
+    util::result::{EsotereelError, FailedOperation, LockExt, MutexExt},
 };
 
-use super::legacy::{self, legacy_conversion_hook};
 use crate::{
-    assets::{send_asset_table_sync, spawn_asset_existence_check, spawn_fingerprint_backfill},
+    assets::{
+        broadcast_asset_tree_notices, materialize_and_scan, send_asset_table_sync,
+        spawn_asset_existence_check, spawn_fingerprint_backfill,
+    },
     requests::send_failed,
     state::ServerState,
 };
@@ -43,10 +45,11 @@ pub fn install_project(
     folder: Option<PathBuf>,
 ) -> anyhow::Result<()> {
     let mut project = project;
-    // 遅延読み込みしたチャンクの旧形式 source は、読み込んだ時点で
-    // その分だけ変換する（未読みチャンクは旧形式のまま残る）。
-    let hook = legacy_conversion_hook(state.common.plugin_loader.clone(), &project);
-    project.set_chunk_body_load_hook(Some(hook));
+    // 開くとき（新規・復元含む）に assets/ を実体化＋スキャンし、
+    // ファイルマネージャー側の整理を取り込む。実行中の監視はしない。
+    let tree_report = folder
+        .as_ref()
+        .map(|folder| materialize_and_scan(folder, &mut project));
     let timelines = project.timelines_meta();
     let kind_entries: Vec<String> = project
         .kind_table()
@@ -78,6 +81,12 @@ pub fn install_project(
         },
     );
     send_asset_table_sync(state, client_id)?;
+    if let Some(report) = tree_report {
+        if report.changed {
+            state.project_dirty.store(true, Ordering::SeqCst);
+        }
+        broadcast_asset_tree_notices(state, &report.notices);
+    }
     Ok(())
 }
 
@@ -118,7 +127,7 @@ pub fn handle_inspect_project(state: &ServerState, client_id: ClientId, path: &s
                 },
             );
         }
-        Err(error) => send_failed(state, client_id, "inspect project", &error.into()),
+        Err(error) => send_failed(state, client_id, FailedOperation::InspectProject, &error.into()),
     }
 }
 
@@ -134,26 +143,14 @@ pub fn handle_open_project(state: &Arc<ServerState>, client_id: ClientId, path: 
         let version = loaded.version;
         let status = loaded.status;
         let mut project = loaded.project;
-        // 旧形式の文字列 source は、開くときに AssetRef 値へ変換する。
-        let converted = {
-            let loader = state.common.plugin_loader.read_or_err()?;
-            legacy::convert_legacy_media_sources(&mut project, &loader)
-        };
-        if converted > 0 {
-            log::info!("converted {converted} legacy media source(s) to asset references");
-        }
         project.attach_folder_chunk_stores(&dir);
-        anyhow::Ok((project, dir.clone(), version, status, converted))
+        anyhow::Ok((project, dir.clone(), version, status))
     })();
     match result {
-        Ok((project, dir, version, status, converted)) => {
+        Ok((project, dir, version, status)) => {
             if let Err(error) = install_project(state, client_id, project, Some(dir.clone())) {
-                send_failed(state, client_id, "open project", &error);
+                send_failed(state, client_id, FailedOperation::OpenProject, &error);
                 return;
-            }
-            if converted > 0 {
-                // 変換結果をオートセーブで永続化できるよう、変更ありにする。
-                state.project_dirty.store(true, Ordering::SeqCst);
             }
             state.network.send(
                 client_id,
@@ -166,7 +163,7 @@ pub fn handle_open_project(state: &Arc<ServerState>, client_id: ClientId, path: 
             spawn_asset_existence_check(state);
             spawn_fingerprint_backfill(state);
         }
-        Err(error) => send_failed(state, client_id, "open project", &error),
+        Err(error) => send_failed(state, client_id, FailedOperation::OpenProject, &error),
     }
 }
 
@@ -177,7 +174,7 @@ pub fn handle_save_project(state: &ServerState, client_id: ClientId, overwrite: 
             .project_folder
             .read_or_err()?
             .clone()
-            .ok_or_else(|| anyhow::anyhow!("project has no folder yet; use save-as"))?;
+            .ok_or_else(|| anyhow::anyhow!(EsotereelError::ProjectFolderNotSet))?;
         let mut project_guard = state.project.write_or_err()?;
         let project = project_guard
             .as_mut()
@@ -205,6 +202,42 @@ pub fn handle_save_project_as(state: &ServerState, client_id: ClientId, path: &s
         prepare_save_target(&target, project.id(), overwrite)?;
         // 未読みチャンクは実体化せず、現在のフォルダからファイル複製で
         // 引き継ぐ（save 側がストア経由で行う）。
+        // assets/ ツリーも一緒に移す。実体・参照ファイルが付いて
+        // こないと、保存先で素材が欠落してしまう。
+        let mut notices = Vec::new();
+        if let Some(current_folder) = &current {
+            notices.extend(esotereel_lib::project::asset_tree::copy_asset_tree(
+                current_folder,
+                &target,
+            )?);
+        }
+        let report = materialize_and_scan(&target, project);
+        notices.extend(report.notices);
+        // 参照ファイルの相対パスは保存先基準で書き直す。
+        let external_entries: Vec<_> = project
+            .assets()
+            .iter()
+            .filter(|entry| {
+                matches!(
+                    entry.source,
+                    esotereel_lib::project::asset::AssetAvailability::Available(
+                        esotereel_lib::project::asset::AssetLocation::External { .. }
+                    )
+                )
+            })
+            .cloned()
+            .collect();
+        for entry in external_entries {
+            esotereel_lib::project::asset_tree::update_reference_target(
+                &target,
+                &entry,
+                entry.path(),
+                entry.fingerprint.as_ref(),
+            )?;
+        }
+        for notice in &notices {
+            log::info!("asset tree: {notice}");
+        }
         save_project(project, &target)?;
         project.attach_folder_chunk_stores(&target);
         let old_folder = {
@@ -238,7 +271,7 @@ fn finish_save(state: &ServerState, client_id: ClientId, result: anyhow::Result<
                 },
             );
         }
-        Err(error) => send_failed(state, client_id, "save project", &error),
+        Err(error) => send_failed(state, client_id, FailedOperation::SaveProject, &error),
     }
 }
 
@@ -254,10 +287,8 @@ fn guard_foreign_project(
     }
     let (_, _, existing_id) = inspect_project(folder)?;
     if existing_id != project_id {
-        anyhow::bail!(
-            "folder {} contains a different project ({existing_id}); refusing to overwrite without confirmation",
-            folder.display()
-        );
+        anyhow::bail!(EsotereelError::InvalidInput(format!("folder {} contains a different project ({existing_id}); refusing to overwrite without confirmation",
+            folder.display())));
     }
     Ok(())
 }
@@ -278,10 +309,8 @@ fn prepare_save_target(
         return Ok(());
     }
     if !overwrite {
-        anyhow::bail!(
-            "folder {} is not empty; refusing to save without overwrite confirmation",
-            target.display()
-        );
+        anyhow::bail!(EsotereelError::InvalidInput(format!("folder {} is not empty; refusing to save without overwrite confirmation",
+            target.display())));
     }
     if target.join("project.json").exists() {
         let (_, _, existing_id) = inspect_project(target)?;

@@ -34,7 +34,7 @@ pub fn layer_clip_at_frame<'a>(
     layer: &Layer,
     timeline: &'a Timeline,
     frame: TimelineTick,
-) -> anyhow::Result<&'a Clip> {
+) -> Result<&'a Clip, EsotereelError> {
     let clip_id = layer
         .get_clip_id_at(frame)
         .ok_or(EsotereelError::ClipNotFoundAt(frame))?;
@@ -59,7 +59,7 @@ pub fn layer_clip_at_index<'a>(
     layer: &Layer,
     timeline: &'a Timeline,
     index: usize,
-) -> anyhow::Result<&'a Clip> {
+) -> Result<&'a Clip, EsotereelError> {
     let clip_id = layer
         .clips
         .iter()
@@ -75,14 +75,11 @@ pub fn layer_clip_at_position<'a>(
     layer: &Layer,
     timeline: &'a Timeline,
     position: TimelineTick,
-) -> anyhow::Result<&'a Clip> {
+) -> Result<&'a Clip, EsotereelError> {
     layer_clip_at_frame(layer, timeline, position)
 }
 
-pub fn timeline_clip_and_layer(
-    timeline: &Timeline,
-    clip_id: ClipId,
-) -> Option<(&Clip, LayerId)> {
+pub fn timeline_clip_and_layer(timeline: &Timeline, clip_id: ClipId) -> Option<(&Clip, LayerId)> {
     timeline.get_clip_and_layer(clip_id)
 }
 

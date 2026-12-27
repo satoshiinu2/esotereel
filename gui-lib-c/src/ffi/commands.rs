@@ -1,4 +1,4 @@
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use esotereel_gui_lib::{
     AssetRef, EsotereelError, LayerFolderId, LayerId, TimelineId, TimelineTick,
@@ -23,14 +23,14 @@ pub unsafe extern "C" fn command_queue_new() -> *mut CommandQueue {
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn command_queue_drop(ptr: *mut CommandQueue) -> FfiResultVoid {
-    fn inner(ptr: *mut CommandQueue) -> anyhow::Result<()> {
+    fn inner(ptr: *mut CommandQueue) -> Result<(), EsotereelError> {
         if ptr.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_queue".to_owned()))
+            return Err(EsotereelError::NullPointer("ptr_queue".to_owned()));
         }
         catch_unwind(AssertUnwindSafe(|| {
             unsafe { drop(Box::from_raw(ptr)) };
         }))
-        .map_err(|_| anyhow::anyhow!("panic while dropping command queue"))
+        .map_err(|_| EsotereelError::Panic("panic while dropping command queue".to_string()))
     }
     FfiResultVoid::from_result(inner(ptr))
 }
@@ -42,12 +42,12 @@ pub unsafe extern "C" fn command_queue_send_all(
     fn inner(
         ptr_queue: *mut CommandQueue,
         ptr_state: *const ClientStateHandle,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         if ptr_queue.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_queue".to_owned()))
+            return Err(EsotereelError::NullPointer("ptr_queue".to_owned()));
         }
         if ptr_state.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_state".to_owned()))
+            return Err(EsotereelError::NullPointer("ptr_state".to_owned()));
         }
 
         let state = ClientStateHandle::from_ptr(ptr_state);
@@ -56,7 +56,7 @@ pub unsafe extern "C" fn command_queue_send_all(
             let queue = unsafe { &mut *ptr_queue };
             queue.send_all_to(&state);
         }))
-        .map_err(|_| anyhow::anyhow!("panic while sending command queue"))
+        .map_err(|_| EsotereelError::Panic("panic while sending command queue".to_string()))
     }
     FfiResultVoid::from_result(inner(ptr_queue, ptr_state))
 }
@@ -81,12 +81,12 @@ pub unsafe extern "C" fn req_cmd_clip_move_mul(
         position_moved: TimelineTick,
         duration_added: TimelineTick,
         layer_moved: isize,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         if ptr_queue.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_queue".to_owned()));
+            return Err(EsotereelError::NullPointer("ptr_queue".to_owned()));
         }
         if ptr_opt_project.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_opt_project".to_owned()));
+            return Err(EsotereelError::NullPointer("ptr_opt_project".to_owned()));
         }
 
         let project = unsafe { &*ptr_opt_project }.as_ref();
@@ -138,12 +138,12 @@ pub unsafe extern "C" fn req_cmd_clip_resize_mul(
         len: usize,
         left_edge: bool,
         frame_delta: TimelineTick,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         if ptr_queue.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_queue".to_owned()));
+            return Err(EsotereelError::NullPointer("ptr_queue".to_owned()));
         }
         if ptr_opt_project.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_opt_project".to_owned()));
+            return Err(EsotereelError::NullPointer("ptr_opt_project".to_owned()));
         }
 
         let project = unsafe { &*ptr_opt_project }.as_ref();
@@ -169,42 +169,6 @@ pub unsafe extern "C" fn req_cmd_clip_resize_mul(
     })))
 }
 
-/// be careful of deadlock
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn req_cmd_add_clip_dummy(
-    ptr_queue: *mut CommandQueue,
-    ptr_state: *const ClientStateHandle,
-    timeline_id: TimelineId,
-    position: TimelineTick,
-    layer_id: LayerId,
-) -> FfiResultVoid {
-    fn inner(
-        ptr_queue: *mut CommandQueue,
-        ptr_state: *const ClientStateHandle,
-        timeline_id: TimelineId,
-        position: TimelineTick,
-        layer_id: LayerId,
-    ) -> anyhow::Result<()> {
-        if ptr_queue.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_queue".to_string()));
-        }
-        if ptr_state.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_state".to_string()));
-        }
-
-        let state = ClientStateHandle::from_ptr(ptr_state);
-
-        let queue = unsafe { &mut *ptr_queue };
-        queue.req_cmd_add_clip_dummy(&state, timeline_id, position, layer_id)?;
-
-        Ok(())
-    }
-
-    FfiResultVoid::from_panic_result_result(catch_unwind(AssertUnwindSafe(|| {
-        inner(ptr_queue, ptr_state, timeline_id, position, layer_id)
-    })))
-}
-
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn req_cmd_add_clip_with_source(
     ptr_queue: *mut CommandQueue,
@@ -221,12 +185,12 @@ pub unsafe extern "C" fn req_cmd_add_clip_with_source(
         position: TimelineTick,
         layer_id: LayerId,
         source_path: FfiStringView,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         if ptr_queue.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_queue".to_string()));
+            return Err(EsotereelError::NullPointer("ptr_queue".to_string()));
         }
         if ptr_state.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_state".to_string()));
+            return Err(EsotereelError::NullPointer("ptr_state".to_string()));
         }
 
         let state = ClientStateHandle::from_ptr(ptr_state);
@@ -272,12 +236,12 @@ pub unsafe extern "C" fn req_cmd_add_clip_from_asset(
         position: TimelineTick,
         layer_id: LayerId,
         asset_id: CAssetRef,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         if ptr_queue.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_queue".to_string()));
+            return Err(EsotereelError::NullPointer("ptr_queue".to_string()));
         }
         if ptr_state.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_state".to_string()));
+            return Err(EsotereelError::NullPointer("ptr_state".to_string()));
         }
 
         let state = ClientStateHandle::from_ptr(ptr_state);
@@ -306,6 +270,58 @@ pub unsafe extern "C" fn req_cmd_add_clip_from_asset(
     })))
 }
 
+/// kind を明示指定して登録済みアセットからクリップを追加します。
+/// 判別に当たらずプロンプトで選んだ場合の再送経路です。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn req_cmd_add_clip_from_asset_with_kind(
+    ptr_queue: *mut CommandQueue,
+    ptr_state: *const ClientStateHandle,
+    timeline_id: TimelineId,
+    position: TimelineTick,
+    layer_id: LayerId,
+    asset_id: CAssetRef,
+    kind_id: FfiStringView,
+) -> FfiResultVoid {
+    fn inner(
+        ptr_queue: *mut CommandQueue,
+        ptr_state: *const ClientStateHandle,
+        timeline_id: TimelineId,
+        position: TimelineTick,
+        layer_id: LayerId,
+        asset_id: CAssetRef,
+        kind_id: FfiStringView,
+    ) -> Result<(), EsotereelError> {
+        if ptr_queue.is_null() {
+            return Err(EsotereelError::NullPointer("ptr_queue".to_string()));
+        }
+        if ptr_state.is_null() {
+            return Err(EsotereelError::NullPointer("ptr_state".to_string()));
+        }
+        let state = ClientStateHandle::from_ptr(ptr_state);
+        let queue = unsafe { &mut *ptr_queue };
+        queue.req_cmd_add_clip_from_asset_with_kind(
+            &state,
+            timeline_id,
+            position,
+            layer_id,
+            AssetRef::from_bytes(asset_id.bytes),
+            kind_id.as_str()?,
+        )?;
+        Ok(())
+    }
+    FfiResultVoid::from_panic_result_result(catch_unwind(AssertUnwindSafe(|| {
+        inner(
+            ptr_queue,
+            ptr_state,
+            timeline_id,
+            position,
+            layer_id,
+            asset_id,
+            kind_id,
+        )
+    })))
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn req_cmd_set_timeline_resolution(
     ptr_queue: *mut CommandQueue,
@@ -318,9 +334,9 @@ pub unsafe extern "C" fn req_cmd_set_timeline_resolution(
         timeline_id: TimelineId,
         width: u32,
         height: u32,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         if ptr_queue.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_queue".to_string()));
+            return Err(EsotereelError::NullPointer("ptr_queue".to_string()));
         }
 
         let queue = unsafe { &mut *ptr_queue };
@@ -351,9 +367,9 @@ pub unsafe extern "C" fn req_cmd_add_layer(
         has_insert_index: bool,
         insert_index: usize,
         name: FfiStringView,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         if ptr_queue.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_queue".to_string()));
+            return Err(EsotereelError::NullPointer("ptr_queue".to_string()));
         }
 
         let queue = unsafe { &mut *ptr_queue };
@@ -399,9 +415,9 @@ pub unsafe extern "C" fn req_cmd_add_folder(
         has_insert_index: bool,
         insert_index: usize,
         name: FfiStringView,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         if ptr_queue.is_null() {
-            anyhow::bail!(EsotereelError::NullPointer("ptr_queue".to_string()));
+            return Err(EsotereelError::NullPointer("ptr_queue".to_string()));
         }
 
         let queue = unsafe { &mut *ptr_queue };

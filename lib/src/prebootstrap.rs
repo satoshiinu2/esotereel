@@ -6,7 +6,7 @@ use anyhow::Context;
 ///
 /// 設定ファイル（TOML）から小文字でデシリアライズされます。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum LogLevel {
     /// ログ出力なし
     Off,

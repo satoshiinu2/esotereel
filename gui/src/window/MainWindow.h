@@ -1,10 +1,14 @@
 #pragma once
 #include "ffi/Requests.h"
+#include "ffi/Actions.h"
 #include "ffi/project/CommandQueue.h"
 #include <DockManager.h>
 #include <QAction>
 #include <QMainWindow>
+#include <QMap>
+#include <QMenu>
 #include <QTimer>
+#include <functional>
 #include <cstddef>
 
 namespace esotereel_gui_helper {
@@ -41,6 +45,12 @@ struct WindowGState {
     ClientState *const state;
     TimelineWidget *focusedTimeline = nullptr;
     CameraInfo *camera{};
+    // open_panel アクションの表示先（MainWindow が設定します）。
+    std::function<void(const QString &)> openPanel;
+    // ctx.host_command の適用先（MainWindow が設定します）。
+    std::function<void(HostEffect::HostCommand)> hostCommand;
+    // 型付きパネル操作要求の適用先（MainWindow が設定します）。
+    std::function<void(const QString &, HostEffect::PanelOperation)> panelRequest;
 };
 
 class MainWindow : public QMainWindow {
@@ -58,6 +68,11 @@ class MainWindow : public QMainWindow {
     // 異常終了検知時に復旧一覧ダイアログを出す（main.cpp の接続時処理から）。
     void showRecoveryDialog();
 
+    // actions レジストリからツールバーとアセットナビバーを作り直す。
+    // プラグイン読み込み完了通知（bootstrap スレッド）からも呼ばれるため、
+    // 実処理はメインスレッドへキューする。
+    void reloadActionToolbars();
+
   protected:
     WindowGState windowState;
 
@@ -67,6 +82,7 @@ class MainWindow : public QMainWindow {
     void saveProject();
     void saveProjectAs();
     void checkAsyncError();
+    void checkKindSelectionPrompt();
 
   private:
     void pollForInspection(const QString &path, int attempts);
@@ -77,9 +93,22 @@ class MainWindow : public QMainWindow {
     void setupDockManager();
     void setupWidgets(WidgetManager &widgetManager);
     void setupConnections();
-    void setupMenus(WidgetManager &widgetManager);
+    void setupMenus();
+    void rebuildMenus();
+    void populateMenu(const QString &menuId, QMenu *menu);
+    void runHostCommand(HostEffect::HostCommand command);
+    void applyPanelRequest(const QString &panelId, HostEffect::PanelOperation operation);
+  public:
+    // パネルレジストリ変更通知（メインスレッドへキューしてメニューを作り直す）。
+    void reloadPanels();
+
+  private:
+    void setupActions();
+    void openPanel(const QString &panelId);
 
     ads::CDockManager *dockManager;
+    QMap<QString, ads::CDockWidget *> docks;
+    QByteArray initialLayoutState;
     QTimer *asyncErrorTimer;
     GpuPreviewWidget *previewWidget = nullptr;
     TimelineWidget *timelineWidget;
@@ -87,6 +116,10 @@ class MainWindow : public QMainWindow {
     ClipPropertiesPanel *clipPropertiesPanel;
     AssetsPanel *assetsPanel;
     esotereel::CommandQueue *commandQueue;
+    // 開いている QML パネル（単一インスタンス、panel id -> widget）。
+    QMap<QString, QWidget *> openPanels;
+    bool kindPromptOpen = false;
+    bool sessionEnded = false;
 };
 
 } // namespace esotereel::window

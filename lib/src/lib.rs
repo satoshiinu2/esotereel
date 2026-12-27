@@ -18,7 +18,7 @@
 //! - [`prebootstrap`] - 起動前初期化。
 //! - [`project`] - プロジェクト・タイムライン・レイヤー・クリップのデータモデル。
 //! - [`render`] - wgpu を用いたオフスクリーンレンダー。
-//! - [`requests`] / [`responces`] - クライアント⇔サーバー間のリクエスト／レスポンス列挙体。
+//! - [`requests`] / [`responses`] - クライアント⇔サーバー間のリクエスト／レスポンス列挙体。
 //! - [`state`] - `CommonState` および `HostState` トレイト（共有ステート）。
 //! - [`util`] - 汎用ユーティリティ（エラー型 `EsotereelError`、`LockExt` など）。
 //!
@@ -32,14 +32,16 @@ use crate::decode::{streamplayer::StreamPlayer, videostreamer::VideoStreamer};
 pub mod decode;
 pub mod dirs;
 pub mod network;
+pub mod panel;
 pub mod plugin;
 pub mod prebootstrap;
 pub mod project;
 pub mod render;
 pub mod requests;
-pub mod responces;
+pub mod responses;
 pub mod state;
 pub mod util;
+pub mod vocab;
 
 /// ストリームの読み込み状態を表します。
 ///

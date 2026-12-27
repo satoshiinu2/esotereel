@@ -10,11 +10,11 @@
 //! 値の型が合わない・必須の値が無いなどの失敗はすべて `Err` で返します
 //! （データ経路で panic しない）。
 
-use anyhow::{Context, bail};
+use anyhow::{bail, Context};
 use naga::{AddressSpace, ArraySize, Handle, Module, ScalarKind, Type, TypeInner};
 use rhai::{Dynamic, Map};
 
-use crate::plugin::shader::ShaderDefinition;
+use crate::plugin::shader::{align_up, ShaderDefinition};
 
 /// ランナーが ping-pong で管理する予約グローバル名です。
 pub const RESERVED_VERTEX_GLOBALS: [&str; 2] = ["vertices_in", "vertices_out"];
@@ -46,110 +46,107 @@ pub struct BoundGlobal {
     pub reserved: bool,
 }
 
-fn align_up(value: usize, align: usize) -> usize {
-    (value + align - 1) / align * align
-}
-
-/// コンパイル済み WGSL を naga でパースします。
-fn parse_module(definition: &ShaderDefinition) -> anyhow::Result<Module> {
-    naga::front::wgsl::parse_str(&definition.compiled_wgsl).map_err(|e| {
-        anyhow::anyhow!(
-            "naga parse failed for `{}`:\n{}",
-            definition.id.full(),
-            e.emit_to_string(&definition.compiled_wgsl)
-        )
-    })
-}
-
-fn kind_of(space: &AddressSpace) -> Option<PackedBindingKind> {
-    match space {
-        AddressSpace::Uniform => Some(PackedBindingKind::Uniform),
-        AddressSpace::Storage { access } => Some(PackedBindingKind::Storage {
-            read_only: !access.contains(naga::StorageAccess::STORE),
-        }),
-        _ => None,
-    }
-}
-
-/// シェーダのバインド対象グローバル変数を列挙します。
-///
-/// バインディングを持たない変数と、バッファでないアドレス空間
-/// （テクスチャ等）は対象外です。戻り値は (group, binding) 順に整列します。
-pub fn bound_globals(definition: &ShaderDefinition) -> anyhow::Result<Vec<BoundGlobal>> {
-    let module = parse_module(definition)?;
-    let mut globals = Vec::new();
-    for (_, gv) in module.global_variables.iter() {
-        let (Some(binding), Some(name)) = (&gv.binding, &gv.name) else {
-            continue;
-        };
-        let Some(kind) = kind_of(&gv.space) else {
-            continue;
-        };
-        globals.push(BoundGlobal {
-            reserved: RESERVED_VERTEX_GLOBALS.contains(&name.as_str()),
-            name: name.clone(),
-            group: binding.group,
-            binding: binding.binding,
-            kind,
-        });
-    }
-    globals.sort_by_key(|g| (g.group, g.binding));
-    Ok(globals)
-}
-
-/// 値マップ（キー = グローバル変数名）を全バインディング分のバイト列へ詰めます。
-///
-/// 予約グローバルは対象外です。それ以外の対象グローバルはすべて値が
-/// 必要で、欠けていればエラーになります。runtime-sized array は
-/// データの要素数 × stride でサイズを決めます。
-pub fn pack_bindings(
-    definition: &ShaderDefinition,
-    values: &Map,
-) -> anyhow::Result<Vec<PackedBinding>> {
-    let module = parse_module(definition)?;
-    let mut layouter = naga::proc::Layouter::default();
-    layouter
-        .update(module.to_ctx())
-        .with_context(|| format!("failed to compute layouts for `{}`", definition.id.full()))?;
-    let packer = Packer {
-        module: &module,
-        layouter: &layouter,
-    };
-
-    let mut bindings = Vec::new();
-    for (_, gv) in module.global_variables.iter() {
-        let (Some(binding), Some(name)) = (&gv.binding, &gv.name) else {
-            continue;
-        };
-        if RESERVED_VERTEX_GLOBALS.contains(&name.as_str()) {
-            continue;
+impl PackedBindingKind {
+    fn from_address_space(space: &AddressSpace) -> Option<Self> {
+        match space {
+            AddressSpace::Uniform => Some(Self::Uniform),
+            AddressSpace::Storage { access } => Some(Self::Storage {
+                read_only: !access.contains(naga::StorageAccess::STORE),
+            }),
+            _ => None,
         }
-        let Some(kind) = kind_of(&gv.space) else {
-            continue;
-        };
-        let value = values.get(name.as_str()).with_context(|| {
-            format!(
-                "no value supplied for global `{name}` of shader `{}`",
-                definition.id.full()
-            )
-        })?;
-        let uniform = matches!(gv.space, AddressSpace::Uniform);
-        let size = packer
-            .value_size(gv.ty, value)
-            .with_context(|| format!("invalid value for global `{name}`"))?;
-        let mut bytes = vec![0u8; size];
-        packer
-            .write_value(gv.ty, value, &mut bytes, 0, uniform)
-            .with_context(|| format!("invalid value for global `{name}`"))?;
-        bindings.push(PackedBinding {
-            group: binding.group,
-            binding: binding.binding,
-            kind,
-            bytes,
-        });
     }
-    bindings.sort_by_key(|b| (b.group, b.binding));
-    Ok(bindings)
+}
+
+impl ShaderDefinition {
+    /// コンパイル済み WGSL を naga でパースします。
+    fn parse_module(&self) -> anyhow::Result<Module> {
+        naga::front::wgsl::parse_str(&self.compiled_wgsl).map_err(|e| {
+            anyhow::anyhow!(
+                "naga parse failed for `{}`:\n{}",
+                self.id.full(),
+                e.emit_to_string(&self.compiled_wgsl)
+            )
+        })
+    }
+
+    /// シェーダのバインド対象グローバル変数を列挙します。
+    ///
+    /// バインディングを持たない変数と、バッファでないアドレス空間
+    /// （テクスチャ等）は対象外です。戻り値は (group, binding) 順に整列します。
+    pub fn bound_globals(&self) -> anyhow::Result<Vec<BoundGlobal>> {
+        let module = self.parse_module()?;
+        let mut globals = Vec::new();
+        for (_, gv) in module.global_variables.iter() {
+            let (Some(binding), Some(name)) = (&gv.binding, &gv.name) else {
+                continue;
+            };
+            let Some(kind) = PackedBindingKind::from_address_space(&gv.space) else {
+                continue;
+            };
+            globals.push(BoundGlobal {
+                reserved: RESERVED_VERTEX_GLOBALS.contains(&name.as_str()),
+                name: name.clone(),
+                group: binding.group,
+                binding: binding.binding,
+                kind,
+            });
+        }
+        globals.sort_by_key(|g| (g.group, g.binding));
+        Ok(globals)
+    }
+
+    /// 値マップ（キー = グローバル変数名）を全バインディング分のバイト列へ詰めます。
+    ///
+    /// 予約グローバルは対象外です。それ以外の対象グローバルはすべて値が
+    /// 必要で、欠けていればエラーになります。runtime-sized array は
+    /// データの要素数 × stride でサイズを決めます。
+    pub fn pack_bindings(&self, values: &Map) -> anyhow::Result<Vec<PackedBinding>> {
+        let module = self.parse_module()?;
+        let mut layouter = naga::proc::Layouter::default();
+        layouter
+            .update(module.to_ctx())
+            .with_context(|| format!("failed to compute layouts for `{}`", self.id.full()))?;
+        let packer = Packer {
+            module: &module,
+            layouter: &layouter,
+        };
+
+        let mut bindings = Vec::new();
+        for (_, gv) in module.global_variables.iter() {
+            let (Some(binding), Some(name)) = (&gv.binding, &gv.name) else {
+                continue;
+            };
+            if RESERVED_VERTEX_GLOBALS.contains(&name.as_str()) {
+                continue;
+            }
+            let Some(kind) = PackedBindingKind::from_address_space(&gv.space) else {
+                continue;
+            };
+            let value = values.get(name.as_str()).with_context(|| {
+                format!(
+                    "no value supplied for global `{name}` of shader `{}`",
+                    self.id.full()
+                )
+            })?;
+            let uniform = matches!(gv.space, AddressSpace::Uniform);
+            let size = packer
+                .value_size(gv.ty, value)
+                .with_context(|| format!("invalid value for global `{name}`"))?;
+            let mut bytes = vec![0u8; size];
+            packer
+                .write_value(gv.ty, value, &mut bytes, 0, uniform)
+                .with_context(|| format!("invalid value for global `{name}`"))?;
+            bindings.push(PackedBinding {
+                group: binding.group,
+                binding: binding.binding,
+                kind,
+                bytes,
+            });
+        }
+        bindings.sort_by_key(|b| (b.group, b.binding));
+        Ok(bindings)
+    }
 }
 
 struct Packer<'a> {
@@ -285,11 +282,7 @@ impl Packer<'_> {
                 }
                 Ok(())
             }
-            TypeInner::Array {
-                base,
-                size,
-                stride,
-            } => {
+            TypeInner::Array { base, size, stride } => {
                 let items = as_array(value)?;
                 if let ArraySize::Constant(count) = size {
                     if items.len() != count.get() as usize {

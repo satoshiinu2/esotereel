@@ -10,7 +10,7 @@ use anyhow::{bail, Context};
 
 use crate::plugin::{
     property::value::{FieldTypeKind, FieldValue},
-    shader::{CoreParamType, ShaderDefinition, ShaderProperty},
+    shader::{align_up, CoreParamType, ShaderDefinition, ShaderProperty},
 };
 
 /// lib が供給する `core:` パラメータの値です。バリアントは `CoreParamType` と対応します。
@@ -19,10 +19,6 @@ pub enum CoreParamValue {
     Float32(f32),
     Vec2F32([f32; 2]),
     Mat4x4F32([f32; 16]),
-}
-
-fn align_up(offset: usize, align: usize) -> usize {
-    (offset + align - 1) / align * align
 }
 
 /// バイト列へアライメントを揃えて値を書き込むための内部バッファです。
@@ -65,110 +61,112 @@ impl Packer {
 /// `own_values` は固有プロパティの値で、キーは TOML で宣言したローカルキーです。
 /// 値が無い固有プロパティは TOML の `default` を使います。
 /// 未知キー・型不一致・`core:` 値の不足はエラーになります。
-pub fn pack_params(
-    definition: &ShaderDefinition,
-    core_values: &HashMap<String, CoreParamValue>,
-    own_values: &HashMap<String, FieldValue>,
-) -> anyhow::Result<Vec<u8>> {
-    for key in core_values.keys() {
-        let declared = definition
-            .properties
-            .iter()
-            .any(|p| matches!(p, ShaderProperty::Core { key: k, .. } if k == key));
-        if !declared {
-            bail!(
-                "unknown core parameter `{key}` for shader `{}`",
-                definition.id.full()
-            );
-        }
-    }
-    for key in own_values.keys() {
-        let declared = definition
-            .properties
-            .iter()
-            .any(|p| matches!(p, ShaderProperty::Own(schema) if schema.key.local_name() == key));
-        if !declared {
-            bail!(
-                "unknown property `{key}` for shader `{}`",
-                definition.id.full()
-            );
-        }
-    }
-
-    let mut packer = Packer::default();
-    for property in &definition.properties {
-        match property {
-            ShaderProperty::Core { key, value_type } => {
-                let value = core_values.get(key).with_context(|| {
-                    format!(
-                        "missing value for core parameter `{key}` of shader `{}`",
-                        definition.id.full()
-                    )
-                })?;
-                write_core(&mut packer, *value_type, *value).with_context(|| {
-                    format!(
-                        "invalid value for core parameter `{key}` of shader `{}`",
-                        definition.id.full()
-                    )
-                })?;
-            }
-            ShaderProperty::Own(schema) => {
-                let value = own_values
-                    .get(schema.key.local_name())
-                    .unwrap_or(&schema.default);
-                write_own(&mut packer, &schema.kind, value).with_context(|| {
-                    format!(
-                        "invalid value for property `{}` of shader `{}`",
-                        schema.key.local_name(),
-                        definition.id.full()
-                    )
-                })?;
+impl ShaderDefinition {
+    pub fn pack_params(
+        &self,
+        core_values: &HashMap<String, CoreParamValue>,
+        own_values: &HashMap<String, FieldValue>,
+    ) -> anyhow::Result<Vec<u8>> {
+        for key in core_values.keys() {
+            let declared = self
+                .properties
+                .iter()
+                .any(|p| matches!(p, ShaderProperty::Core { key: k, .. } if k == key));
+            if !declared {
+                bail!(
+                    "unknown core parameter `{key}` for shader `{}`",
+                    self.id.full()
+                );
             }
         }
+        for key in own_values.keys() {
+            let declared = self.properties.iter().any(
+                |p| matches!(p, ShaderProperty::Own(schema) if schema.key.local_name() == key),
+            );
+            if !declared {
+                bail!("unknown property `{key}` for shader `{}`", self.id.full());
+            }
+        }
+
+        let mut packer = Packer::default();
+        for property in &self.properties {
+            match property {
+                ShaderProperty::Core { key, value_type } => {
+                    let value = core_values.get(key).with_context(|| {
+                        format!(
+                            "missing value for core parameter `{key}` of shader `{}`",
+                            self.id.full()
+                        )
+                    })?;
+                    packer.write_core(*value_type, *value).with_context(|| {
+                        format!(
+                            "invalid value for core parameter `{key}` of shader `{}`",
+                            self.id.full()
+                        )
+                    })?;
+                }
+                ShaderProperty::Own(schema) => {
+                    let value = own_values
+                        .get(schema.key.local_name())
+                        .unwrap_or(&schema.default);
+                    packer.write_own(&schema.kind, value).with_context(|| {
+                        format!(
+                            "invalid value for property `{}` of shader `{}`",
+                            schema.key.local_name(),
+                            self.id.full()
+                        )
+                    })?;
+                }
+            }
+        }
+        Ok(packer.finish())
     }
-    Ok(packer.finish())
 }
 
-fn write_core(
-    packer: &mut Packer,
-    value_type: CoreParamType,
-    value: CoreParamValue,
-) -> anyhow::Result<()> {
-    match (value_type, value) {
-        (CoreParamType::Float32, CoreParamValue::Float32(v)) => packer.write_f32(v),
-        (CoreParamType::Vec2F32, CoreParamValue::Vec2F32(v)) => packer.write_f32_array(8, &v),
-        (CoreParamType::Mat4x4F32, CoreParamValue::Mat4x4F32(v)) => packer.write_f32_array(16, &v),
-        _ => bail!("core parameter value type does not match the declared type"),
+impl Packer {
+    fn write_core(
+        &mut self,
+        value_type: CoreParamType,
+        value: CoreParamValue,
+    ) -> anyhow::Result<()> {
+        match (value_type, value) {
+            (CoreParamType::Float32, CoreParamValue::Float32(v)) => self.write_f32(v),
+            (CoreParamType::Vec2F32, CoreParamValue::Vec2F32(v)) => self.write_f32_array(8, &v),
+            (CoreParamType::Mat4x4F32, CoreParamValue::Mat4x4F32(v)) => {
+                self.write_f32_array(16, &v)
+            }
+            _ => bail!("core parameter value type does not match the declared type"),
+        }
+        Ok(())
     }
-    Ok(())
-}
 
-fn write_own(packer: &mut Packer, kind: &FieldTypeKind, value: &FieldValue) -> anyhow::Result<()> {
-    match (kind, value) {
-        (FieldTypeKind::Float { .. }, FieldValue::Float(v)) => packer.write_f32(*v as f32),
-        // TOML の整数リテラル救済（parse_toml_to）と同様に、Float には Int も許容する。
-        (FieldTypeKind::Float { .. }, FieldValue::Int(v)) => packer.write_f32(*v as f32),
-        (FieldTypeKind::Int { .. }, FieldValue::Int(v)) => {
-            let v = i32::try_from(*v)
-                .map_err(|_| anyhow::anyhow!("integer value {v} is out of i32 range"))?;
-            packer.write(4, &v.to_le_bytes());
+    fn write_own(&mut self, kind: &FieldTypeKind, value: &FieldValue) -> anyhow::Result<()> {
+        match (kind, value) {
+            (FieldTypeKind::Float { .. }, FieldValue::Float(v)) => self.write_f32(*v as f32),
+            // TOML の整数リテラル救済（parse_toml_to）と同様に、Float には Int も許容する。
+            (FieldTypeKind::Float { .. }, FieldValue::Int(v)) => self.write_f32(*v as f32),
+            (FieldTypeKind::Int { .. }, FieldValue::Int(v)) => {
+                let v = i32::try_from(*v)
+                    .map_err(|_| anyhow::anyhow!("integer value {v} is out of i32 range"))?;
+                self.write(4, &v.to_le_bytes());
+            }
+            (FieldTypeKind::Bool, FieldValue::Bool(v)) => self.write(4, &(*v as u32).to_le_bytes()),
+            (FieldTypeKind::Color, FieldValue::Color(c)) => {
+                self.write_f32_array(16, &[c.r, c.g, c.b, c.a])
+            }
+            (
+                FieldTypeKind::Float { .. }
+                | FieldTypeKind::Int { .. }
+                | FieldTypeKind::Bool
+                | FieldTypeKind::Color,
+                _,
+            ) => {
+                bail!("property value type does not match the declared kind");
+            }
+            _ => bail!("property kind cannot be packed into shader params"),
         }
-        (FieldTypeKind::Bool, FieldValue::Bool(v)) => packer.write(4, &(*v as u32).to_le_bytes()),
-        (FieldTypeKind::Color, FieldValue::Color(c)) => {
-            packer.write_f32_array(16, &[c.r, c.g, c.b, c.a])
-        }
-        (
-            FieldTypeKind::Float { .. }
-            | FieldTypeKind::Int { .. }
-            | FieldTypeKind::Bool
-            | FieldTypeKind::Color,
-            _,
-        ) => {
-            bail!("property value type does not match the declared kind");
-        }
-        _ => bail!("property kind cannot be packed into shader params"),
+        Ok(())
     }
-    Ok(())
 }
 
 #[cfg(test)]

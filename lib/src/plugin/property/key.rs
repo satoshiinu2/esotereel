@@ -1,7 +1,7 @@
 use std::fmt;
 
 use anyhow::Context;
-use rkyv::{Archive, CheckBytes, bytecheck};
+use rkyv::{bytecheck, Archive, CheckBytes};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::plugin::NamespacedID;
@@ -15,9 +15,7 @@ use crate::plugin::NamespacedID;
 /// ローカル名が空のキーは、プラグイン名前空間直下の識別子（設定スキーマ等）を
 /// 表し、文字列表現は所有者の `NamespacedID` そのものになります
 /// （例: `core:log.level`）。
-#[derive(
-    Debug, Clone, PartialEq, Eq, Hash, Archive, rkyv::Serialize, rkyv::Deserialize,
-)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Archive, rkyv::Serialize, rkyv::Deserialize)]
 #[archive_attr(derive(CheckBytes))]
 pub struct PropertyKey {
     owner: NamespacedID,
@@ -30,7 +28,7 @@ impl PropertyKey {
     /// `name` は所有者内でのローカル名で、アドレス文法の区切り（`:` `#` `/`）を
     /// 含められません。
     pub fn new(owner: NamespacedID, name: &str) -> anyhow::Result<Self> {
-        validate_local_name(name)?;
+        Self::validate_local_name(name)?;
         Ok(Self {
             owner,
             name: name.to_owned(),
@@ -112,20 +110,22 @@ impl PropertyKey {
     }
 }
 
-/// プロパティや依存のローカル名を検証します。
-///
-/// アドレス文法の区切り（`:` `#` `/`）と衝突しない文字種のみを許可します。
-pub fn validate_local_name(name: &str) -> anyhow::Result<()> {
-    if name.is_empty()
-        || !name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-    {
-        anyhow::bail!(
-            "invalid local name `{name}`: use ASCII letters, digits, '.', '_' or '-'"
-        );
+impl PropertyKey {
+    /// プロパティや依存のローカル名を検証します。
+    ///
+    /// アドレス文法の区切り（`:` `#` `/`）と衝突しない文字種のみを許可します。
+    pub fn validate_local_name(name: &str) -> anyhow::Result<()> {
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        {
+            anyhow::bail!(
+                "invalid local name `{name}`: use ASCII letters, digits, '.', '_' or '-'"
+            );
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 impl fmt::Display for PropertyKey {

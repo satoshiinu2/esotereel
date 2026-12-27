@@ -3,6 +3,7 @@
 /// パディング構造体、カラー型、ロガー、順序マップ、rkyv 用カスタムシリアライザ、
 /// スロットマップなど、共通して利用される補助型を定義します。
 pub mod color;
+pub mod hash;
 pub mod logger;
 pub mod order_map;
 pub mod result;

@@ -1,10 +1,9 @@
 use std::collections::VecDeque;
 
 use esotereel_lib::{
-    plugin::{NamespacedID, PluginLoader, clip::component::ComponentCapability},
+    plugin::NamespacedID,
     project::{
         Project,
-        clip::ClipBindingValue,
         command::{ClipMoveCtx, ClipResizeCtx, CommandRequest},
         ids::{AssetRef, LayerFolderId, LayerId, TimelineId},
     },
@@ -12,8 +11,8 @@ use esotereel_lib::{
     util::result::{EsotereelError, LockExt},
 };
 
-use crate::network::ClientNetworkHandler;
 use crate::state::ClientState;
+use crate::{error::TypedResult, network::ClientNetworkHandler};
 
 #[derive(Debug)]
 enum PendingRequest {
@@ -71,7 +70,7 @@ impl CommandQueue {
         position_moved: i64,
         duration_added: i64,
         layer_moved: isize,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         let project = project.ok_or(EsotereelError::ProjectNotFound)?;
         let timeline = project
             .timeline_ref(timeline_id)
@@ -112,7 +111,7 @@ impl CommandQueue {
         clip_ids: &[u64],
         left_edge: bool,
         frame_delta: i64,
-    ) -> anyhow::Result<()> {
+    ) -> Result<(), EsotereelError> {
         let project = project.ok_or(EsotereelError::ProjectNotFound)?;
         let timeline = project
             .timeline_ref(timeline_id)
@@ -144,38 +143,6 @@ impl CommandQueue {
         Ok(())
     }
 
-    pub fn req_cmd_add_clip_dummy(
-        &mut self,
-        state: &ClientState,
-        timeline_id: TimelineId,
-        position: i64,
-        layer_id: LayerId,
-    ) -> anyhow::Result<()> {
-        let loader = state.plugin_loader.read_or_err()?;
-
-        let kind_id = media_clip_kind_id(&loader)?;
-
-        let property_schema = loader
-            .get_clip_properties(&kind_id)
-            .ok_or(EsotereelError::ClipKindNotFound(kind_id.clone()))?;
-
-        let properties = ClipBindingValue::default_properties(&property_schema);
-        drop(loader);
-
-        let command = CommandRequest::AddClip {
-            layer_id,
-            position,
-            duration: 50,
-            kind_id,
-            properties,
-            drop_source_path: None,
-        };
-
-        self.enqueue(timeline_id, command);
-
-        Ok(())
-    }
-
     pub fn req_cmd_add_clip_with_source(
         &mut self,
         state: &ClientState,
@@ -183,33 +150,34 @@ impl CommandQueue {
         position: i64,
         layer_id: LayerId,
         source_path: &str,
-    ) -> anyhow::Result<()> {
-        let loader = state.plugin_loader.read_or_err()?;
-        let kind_id = media_clip_kind_id(&loader)?;
-        drop(loader);
-
+    ) -> Result<(), EsotereelError> {
+        // kind はサーバーが素材を判別して決める（kind_id: None）。
         // アセット参照（UUID）はクライアントが採番し、サーバーへの参照登録と
         // クライアント側レジストリへの登録を対にする。こうするとサーバーが
         // クリップに持たせる参照とクライアントがプレビュー描画で解決する参照が
         // 一致する。プロジェクトが無い場合はサーバー側でも失敗するので、
         // ここで同じエラーにする。
         let project_arc = state.project_arc();
-        let mut project_guard = project_arc.write_or_err()?;
+        let mut project_guard = project_arc.write_or_err().typed()?;
         let project = project_guard
             .as_mut()
             .ok_or(EsotereelError::ProjectNotFound)?;
-        let asset_ref = project.register_asset(std::path::Path::new(source_path))?;
+        let asset_ref = project
+            .register_asset(std::path::Path::new(source_path))
+            .typed()?;
         drop(project_guard);
 
         self.enqueue_request(Request::RegisterAssetReference {
             asset_id: asset_ref,
             path: source_path.to_string(),
+            // タイムラインへ直接入れた素材は imported フォルダへ。
+            folder: String::new(),
             add_clip: Some(AddClipFromAsset {
                 timeline_id,
                 layer_id,
                 position,
                 duration: 50,
-                kind_id,
+                kind_id: None,
             }),
         });
 
@@ -221,8 +189,8 @@ impl CommandQueue {
     /// パスはクライアント側ミラーのレジストリから ID で解決します。
     /// ミラーのパスはサーバーから同期された表のものと一致するため、
     /// サーバー側の `register_external_asset` は冪等に成功し、クリップ
-    /// 追加では `clip_add_core` が同じ ID を `AssetRef` 値として確定させ
-    /// ます。二重登録や ID の取り違えは起きません。Missing のアセットは
+    /// 追加では FileDropContext 経由で同じ ID が `AssetRef` 値として
+    /// 渡ります。二重登録や ID の取り違えは起きません。Missing のアセットは
     /// 解決が失敗してここで見える失敗になります。
     pub fn req_cmd_add_clip_from_asset(
         &mut self,
@@ -231,22 +199,55 @@ impl CommandQueue {
         position: i64,
         layer_id: LayerId,
         asset_id: AssetRef,
-    ) -> anyhow::Result<()> {
-        let loader = state.plugin_loader.read_or_err()?;
-        let kind_id = media_clip_kind_id(&loader)?;
-        drop(loader);
+    ) -> Result<(), EsotereelError> {
+        self.add_clip_from_asset(state, timeline_id, position, layer_id, asset_id, None)
+    }
 
+    /// kind を明示指定して登録済みアセットからクリップを追加します。
+    /// 判別に当たらずプロンプトで選んだ場合の再送経路で、サーバー側の
+    /// 判別（`asset_candidate`）は経由しません。
+    pub fn req_cmd_add_clip_from_asset_with_kind(
+        &mut self,
+        state: &ClientState,
+        timeline_id: TimelineId,
+        position: i64,
+        layer_id: LayerId,
+        asset_id: AssetRef,
+        kind_id: &str,
+    ) -> Result<(), EsotereelError> {
+        let kind_id = NamespacedID::parse(kind_id)?;
+        self.add_clip_from_asset(
+            state,
+            timeline_id,
+            position,
+            layer_id,
+            asset_id,
+            Some(kind_id),
+        )
+    }
+
+    fn add_clip_from_asset(
+        &mut self,
+        state: &ClientState,
+        timeline_id: TimelineId,
+        position: i64,
+        layer_id: LayerId,
+        asset_id: AssetRef,
+        kind_id: Option<NamespacedID>,
+    ) -> Result<(), EsotereelError> {
+        // kind_id が None ならサーバーが素材を判別して決める。
         let project_arc = state.project_arc();
-        let project_guard = project_arc.read_or_err()?;
+        let project_guard = project_arc.read_or_err().typed()?;
         let project = project_guard
             .as_ref()
             .ok_or(EsotereelError::ProjectNotFound)?;
-        let path = project.assets().resolve(asset_id)?.to_path_buf();
+        let path = project.assets().resolve(asset_id).typed()?.to_path_buf();
         drop(project_guard);
 
         self.enqueue_request(Request::RegisterAssetReference {
             asset_id,
             path: path.to_string_lossy().into_owned(),
+            folder: String::new(),
             add_clip: Some(AddClipFromAsset {
                 timeline_id,
                 layer_id,
@@ -305,14 +306,4 @@ impl CommandQueue {
 
         self.enqueue(timeline_id, command);
     }
-}
-
-/// メディアクリップの種別 ID を、`FrameProvider` 能力を持つコンポーネントを
-/// 含む種別として PluginLoader から解決します（AGENTS.md 第9条）。
-fn media_clip_kind_id(loader: &PluginLoader) -> anyhow::Result<NamespacedID> {
-    loader
-        .find_clip_kind_by_capability(&ComponentCapability::FrameProvider)
-        .ok_or_else(|| {
-            anyhow::anyhow!("no clip kind has a component with the frame-provider capability")
-        })
 }

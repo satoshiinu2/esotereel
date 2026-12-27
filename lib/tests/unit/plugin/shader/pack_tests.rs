@@ -1,5 +1,5 @@
 use super::*;
-use crate::plugin::{NamespacedID, shader::ShaderKind};
+use crate::plugin::{shader::ShaderKind, NamespacedID};
 
 fn definition(wgsl: &str) -> ShaderDefinition {
     ShaderDefinition {
@@ -44,7 +44,7 @@ struct Params { a: f32, v: vec3<f32>, b: f32 }
     let mut values = rhai::Map::new();
     values.insert("params".into(), rhai::Dynamic::from_map(params));
 
-    let bindings = pack_bindings(&def, &values).unwrap();
+    let bindings = def.pack_bindings(&values).unwrap();
     assert_eq!(bindings.len(), 1);
     let binding = &bindings[0];
     assert_eq!((binding.group, binding.binding), (0, 0));
@@ -76,14 +76,11 @@ fn runtime_sized_array_size_comes_from_data_length() {
         ]),
     );
 
-    let bindings = pack_bindings(&def, &values).unwrap();
+    let bindings = def.pack_bindings(&values).unwrap();
     assert_eq!(bindings.len(), 1);
     let binding = &bindings[0];
     assert_eq!((binding.group, binding.binding), (2, 0));
-    assert_eq!(
-        binding.kind,
-        PackedBindingKind::Storage { read_only: true }
-    );
+    assert_eq!(binding.kind, PackedBindingKind::Storage { read_only: true });
     assert_eq!(binding.bytes.len(), 12);
     assert_eq!(f32_at(&binding.bytes, 0), 1.5);
     assert_eq!(f32_at(&binding.bytes, 4), -2.5);
@@ -99,5 +96,5 @@ fn missing_value_for_a_global_is_an_error() {
 "#,
     );
     let values = rhai::Map::new();
-    assert!(pack_bindings(&def, &values).is_err());
+    assert!(def.pack_bindings(&values).is_err());
 }

@@ -128,6 +128,13 @@ call the interface change out in the description.
 - Never let a panic cross the FFI boundary. Production Rust code avoids
   `panic!`, `unwrap()`, and `expect()` outside genuinely unrecoverable
   states; propagate errors with `Result` instead.
+- Error types split by layer boundary. `EsotereelError` exists to avoid
+  anyhow's ambiguity: returns that cross a layer boundary (lib → gui-lib,
+  gui-lib → FFI, server → client) use `Result<T, EsotereelError>` so the
+  detail travels as a type, not a string. `anyhow` stays for flexibility
+  inside a layer, where the failure ends in display or logging. Convert
+  anyhow → `EsotereelError` at the boundary only
+  (`EsotereelError::from_anyhow`); never convert back.
 
 ## Code style
 
@@ -151,6 +158,38 @@ call the interface change out in the description.
   utilities, and entry points.
 - The full rulebook for AI agents, including these rules, is in
   [AGENTS.md](AGENTS.md).
+
+### Naming case: kebab on the surface, snake inside
+
+Names are split by layer, not unified into one case everywhere:
+
+- **Surface names use kebab-case**: names people write and read as
+  vocabulary — tags in expressions (`#has-video-stream`) and
+  documentation file names (`data-flow.md`).
+- **Internal and configuration names use snake_case**: TOML keys
+  (`[[kinds.asset_candidate]]`), setting keys
+  (`core:clip.canvas_width`), and enum values in config/manifest files
+  (`timeline_toolbar`, `user_only`, `run_script`). Manifest enum values
+  such as action placements (`timeline_toolbar`, `assets_nav`) and
+  action types (`run_script`, `open_panel`) belong to this
+  configuration/declaration layer, not the surface layer, even though
+  plugin authors write them; they also appear inside setting keys
+  (`core:actions.layout.timeline_toolbar`), so kebab-casing them would
+  mix cases within one name.
+- **`NamespacedID` follows Rust crate naming**: the `plugin_id` part is
+  a package name, so kebab-case (`std`, `action-test`); the `local_id`
+  part is a module path, so snake_case with `.`/`:` hierarchy
+  (`std:clip_split`, `core:clip.canvas_width`, `std:video:media`).
+  Uppercase is not allowed in either part. This is enforced by
+  `NamespacedID` validation, not just convention.
+
+The reason is that the two layers are read differently: surface names
+appear inside expressions and prose, where hyphens read as part of the
+word, while config keys follow TOML and Rust field conventions, where
+underscores are the norm. When adding a name, decide which layer it
+belongs to first; do not mix cases within one layer. In code this means
+`#[strum(serialize_all = "kebab_case")]` for surface vocabularies and
+`#[serde(rename_all = "snake_case")]` for config/manifest enums.
 
 ## Issues
 

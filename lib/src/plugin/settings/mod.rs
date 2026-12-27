@@ -17,10 +17,7 @@ mod layer_file;
 mod registry;
 
 pub use declared::declared_keys;
-pub use layer_file::{
-    LayerValues, check_value_against_kind, field_value_to_toml, read_layer_file, resolve_effective,
-    write_layer_value,
-};
+pub use layer_file::{LayerValues, read_layer_file, resolve_effective, write_layer_value};
 pub use registry::{Layer, SettingKeyInfo, SettingScope};
 
 use std::{collections::HashMap, path::Path};
@@ -185,6 +182,34 @@ impl SettingsStore {
     }
 
     /// 解決済みの実効値をすべて返します。
+    /// ユーザー上書き設定（`core:media.kind_overrides`）を式→kind ID の列にします。
+    pub fn kind_overrides(&self) -> Vec<(String, String)> {
+        match self.effective_value(&declared::MEDIA_KIND_OVERRIDES) {
+            Some(FieldValue::Map(entries)) => entries
+                .into_iter()
+                .filter_map(|(expression, value)| match value {
+                    FieldValue::String(kind_id) => Some((expression, kind_id)),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// 判別同点時の並び順設定（`core:media.kind_order`）を kind ID の列にします。
+    pub fn kind_order(&self) -> Vec<String> {
+        match self.effective_value(&declared::MEDIA_KIND_ORDER) {
+            Some(FieldValue::Array(items)) => items
+                .into_iter()
+                .filter_map(|item| match item {
+                    FieldValue::String(kind_id) => Some(kind_id),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     pub fn effective_values(&self) -> HashMap<NamespacedID, FieldValue> {
         resolve_effective(
             &self.registry,
@@ -293,7 +318,7 @@ impl SettingsStore {
         if !info.scope.allows(layer) {
             anyhow::bail!("setting `{key}` cannot be set in this layer (scope)");
         }
-        check_value_against_kind(&info.kind, &value)?;
+        info.kind.check_value(&value)?;
         write_layer_value(file, key, &info.kind, Some(&value))?;
         match layer {
             Layer::User => {
@@ -349,7 +374,7 @@ impl SettingsStore {
         let info = self
             .info(key)
             .ok_or_else(|| anyhow::anyhow!("unknown setting key `{key}`"))?;
-        check_value_against_kind(&info.kind, &value)?;
+        info.kind.check_value(&value)?;
         self.user.values.insert(info.key.clone(), value);
         Ok(())
     }

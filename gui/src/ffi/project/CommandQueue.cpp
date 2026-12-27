@@ -30,11 +30,6 @@ void CommandQueue::resizeClips(const Project &project, TimelineId timelineId, co
                                                   leftEdge, frameDelta);
 }
 
-Result<void> CommandQueue::addClipAt(TimelineId timelineId, TimelineTick position, LayerId layerId) noexcept {
-    return Result<void>(
-        esotereel_gui_helper::req_cmd_add_clip_dummy(ptr_queue, ptr_state, timelineId, position, layerId));
-}
-
 Result<void> CommandQueue::addVideoClipAt(TimelineId timelineId, TimelineTick position, LayerId layerId,
                                           const std::string &sourcePath) noexcept {
     return Result<void>(esotereel_gui_helper::req_cmd_add_clip_with_source(
@@ -48,6 +43,16 @@ Result<void> CommandQueue::addClipFromAssetAt(TimelineId timelineId, TimelineTic
     std::copy(assetId.begin(), assetId.end(), std::begin(ref.bytes));
     return Result<void>(esotereel_gui_helper::req_cmd_add_clip_from_asset(ptr_queue, ptr_state, timelineId,
                                                                           position, layerId, ref));
+}
+
+Result<void> CommandQueue::addClipFromAssetWithKindAt(TimelineId timelineId, TimelineTick position,
+                                                      LayerId layerId,
+                                                      const std::array<uint8_t, 16> &assetId,
+                                                      const std::string &kindId) noexcept {
+    esotereel_gui_helper::CAssetRef ref{};
+    std::copy(assetId.begin(), assetId.end(), std::begin(ref.bytes));
+    return Result<void>(esotereel_gui_helper::req_cmd_add_clip_from_asset_with_kind(
+        ptr_queue, ptr_state, timelineId, position, layerId, ref, StringView::fromStdString(kindId)));
 }
 
 void CommandQueue::addLayer(TimelineId timelineId, std::optional<uint64_t> parentLayerId,

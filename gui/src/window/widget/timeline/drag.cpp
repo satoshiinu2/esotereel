@@ -1,6 +1,9 @@
 #include "TimelineCanvasWidget.h"
 #include "Utils.h"
+#include "ffi/ClipDrag.h"
 #include "ffi/SettingsFiles.h"
+#include <QDrag>
+#include <QPainter>
 #include "ffi/project/Clip.h"
 #include "ffi/project/CommandQueue.h"
 #include "ffi/project/Timeline.h"
@@ -158,6 +161,27 @@ void TimelineCanvasWidget::handleClipDraggingDrop(const Project &project, const 
 
     std::vector<ClipId> exclude_vec(this->selectedClipIds.begin(), this->selectedClipIds.end());
 
+    // 別タイムラインの行へのドロップは参照経路の転送になる。
+    if (this->cachedRows) {
+        const int rowIdx = this->YToRow(mousePos.y());
+        const auto &rows = this->cachedRows->rows();
+        if (rowIdx >= 0 && static_cast<size_t>(rowIdx) < rows.size() &&
+            rows[rowIdx].timeline_id != this->timelineId &&
+            rows[rowIdx].node_kind == FfiLayerRowKind::Layer) {
+            const bool moveClips = !(QGuiApplication::keyboardModifiers() & Qt::ControlModifier);
+            auto result = ClipDrag::transferClips(
+                this->windowState.state, this->timelineId, rows[rowIdx].timeline_id, exclude_vec,
+                rows[rowIdx].node_id, this->XToFrame(mousePos.x()), moveClips);
+            if (result.isError()) {
+                qWarning() << "TimelineCanvasWidget: transferClips failed:"
+                           << QString::fromStdString(result.getError().value_or("unknown error"));
+            }
+            this->markRowsDirty();
+            update();
+            return;
+        }
+    }
+
     this->commandQueue.moveClips(project, this->timelineId, exclude_vec, frameMoved, 0, layerMoved);
 
     this->markRowsDirty();
@@ -261,4 +285,67 @@ TimelineTick TimelineCanvasWidget::snapFrameMoved(const Timeline &timeline, Time
     // 補正しても置けない(別のクリップにぶつかる等)なら元の位置のまま
     return this->canDropSelectedClipsAt(timeline, snapped, layerMoved) ? snapped : frameMoved;
 }
+
+void TimelineCanvasWidget::startExternalClipDrag(QMouseEvent *e) {
+    if (this->selectedClipIds.empty()) {
+        return;
+    }
+    std::vector<uint64_t> clipIds(this->selectedClipIds.begin(), this->selectedClipIds.end());
+    const QString projectId = ClipDrag::projectId(windowState.state).unwrapOr(QString());
+    if (projectId.isEmpty()) {
+        return;
+    }
+    ClipDragPayload payload;
+    payload.projectId = projectId;
+    payload.timelineId = this->timelineId;
+    payload.clipIds = clipIds;
+    payload.name = clipIds.size() > 1
+                       ? QStringLiteral("Clips (%1)").arg(clipIds.size())
+                       : QStringLiteral("Clip");
+    ClientState *state = windowState.state;
+    const uint64_t timelineId = this->timelineId;
+    const QString name = payload.name;
+    auto *mime = new ClipDragMimeData(payload, [state, timelineId, clipIds, name]() {
+        auto result = ClipDrag::templateJson(state, timelineId, clipIds, name);
+        if (result.isError()) {
+            qWarning() << "TimelineCanvasWidget: templateJson failed:"
+                       << QString::fromStdString(result.getError().value_or("unknown error"));
+            return QString();
+        }
+        return result.unwrap();
+    });
+    auto *drag = new QDrag(this);
+    drag->setMimeData(mime);
+    // バッジ付きドラッグ画像。境界反転は受け側バッジでも示す。
+    QPixmap pixmap(180, 36);
+    pixmap.fill(Qt::transparent);
+    {
+        QPainter painter(&pixmap);
+        painter.setBrush(QColor(30, 30, 30, 220));
+        painter.setPen(Qt::NoPen);
+        painter.drawRoundedRect(pixmap.rect(), 6, 6);
+        painter.setPen(Qt::white);
+        painter.drawText(pixmap.rect(), Qt::AlignCenter,
+                         QStringLiteral("Move %1").arg(payload.name));
+    }
+    drag->setPixmap(pixmap);
+    drag->setHotSpot(QPoint(12, 18));
+    const Qt::DropAction action =
+        drag->exec(Qt::CopyAction | Qt::MoveAction, Qt::CopyAction);
+    // Move が返るのは別プロジェクトへの移動強制だけ（受け側規約）。
+    // 受け側コピーが受理された後に送り側を消す。
+    if (action == Qt::MoveAction) {
+        auto result = ClipDrag::removeClips(state, timelineId, clipIds);
+        if (result.isError()) {
+            qWarning() << "TimelineCanvasWidget: removeClips after move failed:"
+                       << QString::fromStdString(result.getError().value_or("unknown error"));
+        }
+    }
+    this->dragState = DragNone{};
+    this->firstClickPos = std::nullopt;
+    this->markRowsDirty();
+    update();
+    (void)e;
+}
+
 } // namespace esotereel::window

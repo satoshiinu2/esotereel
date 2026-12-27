@@ -5,22 +5,26 @@
 
 #![forbid(unsafe_code)]
 
+pub mod actions;
+pub mod clip_drag;
 pub mod clip_property;
 pub mod commands;
 pub mod debug_streams;
+mod error;
 #[cfg(feature = "internal-server")]
 pub mod internal_server;
 pub mod logger;
 pub mod network;
+pub mod panels;
 pub mod project_files;
 pub mod project_query;
 pub mod render;
 pub mod render_rows;
 pub mod requests;
-pub mod responces;
+pub mod responses;
 pub mod settings;
 pub mod state;
-pub mod toolbar;
+pub mod vocab;
 
 /// C ABI 側が変換に使う `esotereel_lib` の型の再エクスポートです。
 ///
@@ -46,7 +50,7 @@ pub use esotereel_lib::{
         layer::LayerMeta,
         save::VersionStatus,
     },
-    responces::Response,
+    responses::Response,
     util::{
         color::RgbaColor,
         result::{EsotereelError, LockExt, MutexExt, format_any_error},

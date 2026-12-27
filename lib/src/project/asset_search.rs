@@ -11,9 +11,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::project::{
-    asset::{AssetEntry, hash_file_blake3},
-    ids::AssetRef,
+use crate::{
+    project::{asset::AssetEntry, ids::AssetRef},
+    util::hash::hash_file_blake3,
 };
 
 /// 検索の上限です。巨大なツリーで無限に走査・ハッシュしないための
