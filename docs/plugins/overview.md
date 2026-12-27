@@ -36,8 +36,10 @@ Esotereel の機能拡張はプラグインで行います。このドキュメ�
 ├── actions/            # アクション定義とスクリプト（任意、グループ単位）
 │   ├── *.toml          # [[actions]] 定義（ファイル名順に読む）
 │   └── *.rhai          # 同名 TOML のアクション関数群
+├── menus/              # メニュー階層の定義（任意）
+│   └── *.toml          # [[menus]] 定義（ファイル名順に読む）
 ├── panels/             # QML パネルの置き場（慣例）
-│   └── *.rhai
+│   └── *.qml
 └── script.rhai         # プラグイン共通スクリプト（任意）
 ```
 
@@ -76,8 +78,10 @@ permissions = ["media", "history"]
 | `edit` | `ctx.project.request_clips_move` / `request_clips_resize` / `request_clips_split` / `request_add_clip` / `request_add_layer` / `request_add_folder` / `request_set_timeline_resolution`（プロジェクトの構造変更） |
 | `property_write` | `ctx.project.request_set_clip_property_value` / `request_set_shader_stack_property_value` / `request_set_clip_shader_stack`（対象は自プラグインのコンポーネントが所有するプロパティのみ） |
 | `history` | `ctx.project.request_undo` / `ctx.project.request_redo` |
+| `property_read` | 他プラグインのプロパティの読み取り（`ctx.get_property`）。自プラグインの読み取りには不要です |
 | `cross_plugin` | `property_write` の対象を他プラグインのプロパティまで広げます |
-| `*` | 全ての権限（将来追加される権限も含みます） |
+| `wasm` | Wasm ジョブの実行（`wasm_submit` 等）。CPU／メモリ消費を伴うため専用の権限です |
+| `render` | 描画 API の登録（`ctx.get_texture` 等の描画コンテキスト） |
 
 構造変更系の `request_*` は `edit` 権限でゲートします。GUI の同じ操作と等価でサーバー側のコマンド実行と履歴記録を通るとはいえ、プロジェクトの形を変える操作なので無宣言では使えません。
 

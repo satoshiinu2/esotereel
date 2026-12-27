@@ -130,6 +130,11 @@ fn undo(ctx) {
 | `ctx.name()` | GUI が入力した名前 |
 | `ctx.asset_folder()` / `ctx.path()` / `ctx.dest_folder()` / `ctx.include_assets()` | アセットパネル操作の対象フォルダー、GUI が選択したパス・移動先、テンプレート保存の素材込み選択 |
 | `ctx.host_asset_nav(kind)` | アセットパネルの表示移動（`"back"` / `"forward"` / `"up"` / `"toggle_view"`）を GUI へ依頼します |
+| `ctx.host_zoom_by(factor)` / `ctx.host_toggle_playback()` | タイムラインのズーム倍率変更／再生・停止の切り替えを GUI へ依頼します |
+| `ctx.host_add_clip_from_file(layer_id, position)` | ファイル選択ダイアログ経由のクリップ追加を GUI へ依頼します |
+| `ctx.host_command(name)` | GUI ローカル操作を依頼します（名前の一覧は第 5.3 節） |
+| `ctx.host_panel(panel_id, operation)` | パネル操作を依頼します（第 5.3 節） |
+| `ctx.host_open_panel(panel_id)` | QML パネルを開きます |
 | `ctx.actions(id)` | 他アクション（組み込み含む）を ID で実行し、戻り値を返します。再帰には深さ上限があります。権限チェックは直接実行と同じです |
 
 ### 4.1 ctx.project
@@ -184,7 +189,7 @@ ctx.project.request_set_clip_property_value(clip_id, "std:media#media/source_off
 - 文字列は bool → 整数 → 小数の順に解釈を試み、すべて失敗した場合は文字列として扱われます
 - 配列とマップは要素ごとに再帰的に変換されます
 
-### 4.3 権限とゲート（まとめ）
+### 4.4 権限とゲート（まとめ）
 
 書き込みはすべて `ctx.project.request_*` 経由で、読み取り・描画・`wasm_submit` は直接の API のままです。ゲートの表は次のとおりです。
 
@@ -351,6 +356,21 @@ label = "Export"
 組み込みパネルはパネルレジストリで管理します。層分けは gui（Qt ウィジェットの実体と対応表）→ gui-lib（レジストリ本体、登録・解決）→ lib（`PanelDefinition` 等の定義型だけ）で、アクションと同じくクライアントだけの概念です（サーバー側には持ちません）。GUI が起動時に使えるパネル定義（安定 ID、label、icon、既定ドック位置、closable、既定表示）を gui-lib へ一方向に申告し、変化通知は `on_panels_changed` コールバック1本（`on_actions_changed` と同じ形）です。dock 作成、Window メニューのパネル項目（チェック状態付き）、レイアウト保存・復元はすべてレジストリと安定 ID（`core:preview` / `core:timeline` / `core:assets` / `core:clip_properties` / `core:debug_streams`）基準で、表示名や label 上書きに影響されません。Window メニューのパネル項目は std アクションの手書き列挙ではなくレジストリから自動生成されます。
 
 スクリプトからパネルを操作するときは、`host_command` ではなく型付き要求 `ctx.host_panel("core:assets", "toggle")`（操作は `open` / `close` / `toggle`）を使います。
+
+`ctx.host_command(name)` で依頼できる GUI ローカル操作は次の8種です。未知の名前はスクリプト実行時のエラーになります。
+
+| 名前 | 操作 |
+|------|------|
+| `open_project` | プロジェクトを開く |
+| `save_project` | プロジェクトを保存 |
+| `save_project_as` | 名前を付けて保存 |
+| `autosave_recovery` | オートセーブ復旧ダイアログ |
+| `open_settings` | 設定ダイアログ |
+| `reset_window_layout` | ウィンドウレイアウトのリセット |
+| `new_window` | 新規ウィンドウ |
+| `about` | About ダイアログ |
+
+`ctx.host_panel(panel_id, operation)` の `panel_id` は安定 ID（`core:preview` / `core:timeline` / `core:assets` / `core:clip_properties` / `core:debug_streams`）で、`operation` は `open` / `close` / `toggle` です。不正な ID 形式や操作名はスクリプト実行時のエラーになります。
 
 ### 5.4 診断表示
 
