@@ -2,6 +2,9 @@ use std::collections::HashMap;
 
 use wgpu::ExperimentalFeatures;
 
+/// submit 完了待ちの対象指定用（呼び出し側が wgpu へ直接依存しないため再公開）
+pub use wgpu::SubmissionIndex;
+
 use crate::{
     plugin::shader::ComputeStackRunner,
     project::ids::ResourceId,
@@ -72,6 +75,8 @@ pub struct OffscreenTarget {
     pub height: u32,
     pub padded_bytes_per_row: u32,
     pub unpadded_bytes_per_row: u32,
+    /// 非同期読み戻し中（start_readback 済み、finish_readback 前）
+    pending_readback: Option<std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>>,
 }
 
 const BYTES_PER_PIXEL: u32 = 4; // RGBA8
@@ -120,32 +125,80 @@ impl OffscreenTarget {
             height,
             padded_bytes_per_row,
             unpadded_bytes_per_row,
+            pending_readback: None,
         }
     }
 
     /// 読み戻し＋パディング除去した密な RGBA バイト列
     /// （行は 256 バイト境界に整列されているため）
+    /// 同期版。非同期版は start_readback / finish_readback
     pub fn readback(&self, device: &wgpu::Device) -> Result<Vec<u8>, String> {
-        let slice = self.buffer.slice(..);
+        let rx = self.map_buffer();
+        Self::wait_submission(device, None)?;
+        Self::recv_map(rx)?;
+        Ok(self.copy_out())
+    }
 
+    /// 非同期読み戻し開始（map_async のみ、待たない）
+    /// submit 済みである前提。完了取得は finish_readback
+    pub fn start_readback(&mut self) {
+        if self.pending_readback.is_none() {
+            self.pending_readback = Some(self.map_buffer());
+        }
+    }
+
+    /// 非同期読み戻し完了。対象 submission の完了まで待って取り出す
+    /// start_readback 前に呼ぶとエラー
+    pub fn finish_readback(
+        &mut self,
+        device: &wgpu::Device,
+        submission: wgpu::SubmissionIndex,
+    ) -> Result<Vec<u8>, String> {
+        let rx = self
+            .pending_readback
+            .take()
+            .ok_or_else(|| "finish_readback without start_readback".to_string())?;
+        Self::wait_submission(device, Some(submission))?;
+        Self::recv_map(rx)?;
+        Ok(self.copy_out())
+    }
+
+    fn map_buffer(
+        &self,
+    ) -> std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>> {
         let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |res| {
-            let _ = tx.send(res);
-        });
+        self.buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |res| {
+                let _ = tx.send(res);
+            });
+        rx
+    }
 
-        // GPU側の完了を待つ(copy_texture_to_bufferのコマンドがsubmit済みである前提)
+    fn wait_submission(
+        device: &wgpu::Device,
+        submission_index: Option<wgpu::SubmissionIndex>,
+    ) -> Result<(), String> {
         device
             .poll(wgpu::PollType::Wait {
-                submission_index: None, // 直近のsubmissionを待つ
-                timeout: None,          // 無期限に待つ(エラー検知するまで)
+                submission_index,
+                timeout: None, // 無期限に待つ(エラー検知するまで)
             })
             .map_err(|e| format!("device poll failed: {e:?}"))?;
+        Ok(())
+    }
 
+    fn recv_map(
+        rx: std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
+    ) -> Result<(), String> {
         rx.recv()
             .map_err(|e| format!("map_async channel recv failed: {e}"))?
-            .map_err(|e| format!("buffer map failed: {e:?}"))?;
+            .map_err(|e| format!("buffer map failed: {e:?}"))
+    }
 
-        let data = slice.get_mapped_range();
+    /// マップ済みバッファから密な RGBA へコピーして unmap
+    fn copy_out(&self) -> Vec<u8> {
+        let data = self.buffer.slice(..).get_mapped_range();
 
         // 各行がpadded_bytes_per_rowでアラインされているので、
         // unpadded_bytes_per_row分だけ取り出して詰め直す
@@ -163,7 +216,6 @@ impl OffscreenTarget {
 
         drop(data);
         self.buffer.unmap();
-
-        Ok(out)
+        out
     }
 }

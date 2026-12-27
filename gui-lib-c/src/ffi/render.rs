@@ -2,14 +2,17 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use esotereel_gui_lib::{
     EsotereelError, TimelineId,
-    render::{CameraInfo, OffscreenTarget, WGpuUtil, render_frame_to_bytes},
+    render::{CameraInfo, PreviewTarget, WGpuUtil, render_frame_to_bytes},
 };
 
 use crate::ffi::{array::FfiArray, result::FfiResult, state::ClientStateHandle};
 
+/// 描画結果。非同期読み戻しのため返るのは1つ前のフレーム
+/// has_frame=false は初回（前フレーム無し）。data は空
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct FrameRenderResult {
+    pub has_frame: bool,
     pub width: u32,
     pub height: u32,
     pub data: FfiArray<u8>,
@@ -18,7 +21,7 @@ pub struct FrameRenderResult {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn wgpuutil_render_frame_offscreen(
     ptr_wgpu: *mut WGpuUtil,
-    ptr_offscreen: *mut OffscreenTarget,
+    ptr_offscreen: *mut PreviewTarget,
     ptr_state: *const ClientStateHandle,
     ptr_camera_info: *const CameraInfo,
     timeline_id: TimelineId,
@@ -35,7 +38,7 @@ pub unsafe extern "C" fn wgpuutil_render_frame_offscreen(
 
         let state = ClientStateHandle::from_ptr(ptr_state);
         let wgpuutil = unsafe { &mut *ptr_wgpu };
-        let offscreen = unsafe { &*ptr_offscreen };
+        let offscreen = unsafe { &mut *ptr_offscreen };
         let camera_info = unsafe { &*ptr_camera_info };
 
         let frame = render_frame_to_bytes(
@@ -47,10 +50,19 @@ pub unsafe extern "C" fn wgpuutil_render_frame_offscreen(
             current_frame,
         )?;
 
-        Ok(FrameRenderResult {
-            data: FfiArray::from_vec(frame.data),
-            width: frame.width,
-            height: frame.height,
+        Ok(match frame {
+            Some(frame) => FrameRenderResult {
+                has_frame: true,
+                data: FfiArray::from_vec(frame.data),
+                width: frame.width,
+                height: frame.height,
+            },
+            None => FrameRenderResult {
+                has_frame: false,
+                data: FfiArray::from_vec(Vec::new()),
+                width: 0,
+                height: 0,
+            },
         })
     })))
 }

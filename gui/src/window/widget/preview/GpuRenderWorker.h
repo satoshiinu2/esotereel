@@ -8,7 +8,7 @@
 
 namespace esotereel::window {
 using WGpuUtil = esotereel_gui_helper::WGpuUtil;
-using OffscreenTarget = esotereel_gui_helper::OffscreenTarget;
+using PreviewTarget = esotereel_gui_helper::PreviewTarget;
 
 class GpuRenderWorker : public QObject {
     Q_OBJECT
@@ -32,11 +32,11 @@ class GpuRenderWorker : public QObject {
     void frameFailed(QString reason);
 
   private:
-    void releaseOffscreen();
+    void releasePreviewTarget();
     void releaseWgpu();
 
     WindowGState *windowState;
     WGpuUtil *wgpuutil_ptr = nullptr;
-    OffscreenTarget *offscreen_ptr = nullptr;
+    PreviewTarget *preview_target_ptr = nullptr;
 };
 } // namespace esotereel::window

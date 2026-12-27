@@ -2,7 +2,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use esotereel_gui_lib::{
     EsotereelError,
-    render::{OffscreenTarget, WGpuUtil, new_offscreen_target, new_wgpu_util},
+    render::{PreviewTarget, WGpuUtil, new_preview_target, new_wgpu_util},
 };
 
 use crate::ffi::result::{FfiResult, FfiResultVoid};
@@ -40,24 +40,24 @@ pub unsafe extern "C" fn wgpuutil_drop(ptr: *mut WGpuUtil) -> FfiResultVoid {
 }
 
 /// out 出力パラメータを廃止し、生成したポインタ自体を戻り値として返す形に変更。
-pub type OffscreenTargetNewResult = FfiResult<*mut OffscreenTarget>;
+pub type PreviewTargetNewResult = FfiResult<*mut PreviewTarget>;
 
 #[unsafe(no_mangle)]
-pub extern "C" fn offscreen_target_new(
+pub extern "C" fn preview_target_new(
     ptr_wgpu: *mut WGpuUtil,
     width: u32,
     height: u32,
-) -> OffscreenTargetNewResult {
+) -> PreviewTargetNewResult {
     fn inner(
         ptr_wgpu: *mut WGpuUtil,
         width: u32,
         height: u32,
-    ) -> Result<*mut OffscreenTarget, EsotereelError> {
+    ) -> Result<*mut PreviewTarget, EsotereelError> {
         if ptr_wgpu.is_null() {
             return Err(EsotereelError::NullPointer("ptr_wgpu".to_string()).into());
         }
         let util = unsafe { &*ptr_wgpu };
-        Ok(Box::into_raw(Box::new(new_offscreen_target(
+        Ok(Box::into_raw(Box::new(new_preview_target(
             util, width, height,
         ))))
     }
@@ -70,8 +70,8 @@ pub extern "C" fn offscreen_target_new(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn offscreen_target_drop(ptr: *mut OffscreenTarget) -> FfiResultVoid {
-    fn inner(ptr: *mut OffscreenTarget) -> Result<(), EsotereelError> {
+pub unsafe extern "C" fn preview_target_drop(ptr: *mut PreviewTarget) -> FfiResultVoid {
+    fn inner(ptr: *mut PreviewTarget) -> Result<(), EsotereelError> {
         if ptr.is_null() {
             return Err(EsotereelError::NullPointer("ptr".to_string()).into());
         }
