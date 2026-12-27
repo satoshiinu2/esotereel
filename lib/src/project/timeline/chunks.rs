@@ -170,7 +170,7 @@ impl Timeline {
     /// 配置が無ければ `ClipNotFound`、チャンク読み込みに失敗すればその
     /// エラーをそのまま返します（未読みクリップを「存在しない」と
     /// 誤報しないため）。
-    pub fn ensure_clip_body_loaded(&self, clip_id: ClipId) -> anyhow::Result<()> {
+    pub fn ensure_clip_body_loaded(&mut self, clip_id: ClipId) -> anyhow::Result<()> {
         if self.get_placement(clip_id).is_none() {
             return Err(EsotereelError::ClipNotFound(clip_id).into());
         }

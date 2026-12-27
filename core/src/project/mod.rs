@@ -2,7 +2,6 @@ use esotereel_lib::{
     plugin::{NamespacedID, property::PropertyKey},
     project::{
         Clip, Project, TimelineTick,
-        asset::AssetRegistry,
         clip::{ClipBindingValue, ShaderStackEntry},
         command::{ClipMoveHistoryCtx, ClipResizeHistoryCtx},
         ids::{ClipId, LayerId, TimelineId},
@@ -177,65 +176,6 @@ pub(crate) fn clip_resize_core(
     }
 
     Ok(applied)
-}
-
-/// 文字列で書かれたメディアソースを、レジストリを参照して `AssetRef` 値へ
-/// 変換します。
-///
-/// - 空文字列は未設定（nil UUID）になります。
-/// - UUID 形式ならその参照になります。未登録の UUID は存在しないパスとして
-///   登録し直したりせず、警告を出して参照のままにします（描画側でも未登録
-///   として警告・スキップされます）。
-/// - 生パスならレジストリへ登録し、返ってきた参照になります。登録に失敗した
-///   場合は警告を出して `None` を返します（呼び出し側は文字列を残します）。
-fn legacy_source_string_to_asset_ref(
-    assets: &mut AssetRegistry,
-    source: &str,
-) -> Option<FieldValue> {
-    if source.is_empty() {
-        return Some(FieldValue::AssetRef(AssetRef::nil()));
-    }
-    if let Ok(id) = parse_asset_ref(source) {
-        if assets.get(id).is_none() {
-            log::warn!("media source `{source}` is not registered in the project asset registry");
-        }
-        return Some(FieldValue::AssetRef(id));
-    }
-    match assets.get_or_add_external(Path::new(source)) {
-        Ok(id) => Some(FieldValue::AssetRef(id)),
-        Err(error) => {
-            log::warn!("failed to register asset `{source}`: {error:#}");
-            None
-        }
-    }
-}
-
-/// プロパティマップ内のメディアソースを `AssetRef` 値へ確定させます。
-///
-/// 既に `AssetRef` 値なら何もしません。文字列なら変換を試み、変換できたら
-/// 書き換えて `true` を返します。登録に失敗した場合は文字列のままにして
-/// `false` を返します（次にプロジェクトを開いたときの変換で再試行されます）。
-/// クリップ作成経路（`clip_add_core`）と、旧形式プロジェクトを開くときの
-/// 変換（`crate::save::legacy::convert_legacy_media_sources`）の共通処理です。
-pub(crate) fn resolve_source_to_asset_ref(
-    assets: &mut AssetRegistry,
-    properties: &mut HashMap<PropertyKey, ClipBindingValue>,
-    source_path: &PropertyPath,
-) -> bool {
-    let Some(FieldValue::String(source)) = source_path.get_from(properties).cloned() else {
-        return false;
-    };
-    let Some(value) = legacy_source_string_to_asset_ref(assets, &source) else {
-        return false;
-    };
-    let value = ClipBindingValue::Static(value);
-    match source_path.set_in(properties, value) {
-        Ok(()) => true,
-        Err(error) => {
-            log::warn!("failed to store asset reference for media source `{source}`: {error:#}");
-            false
-        }
-    }
 }
 
 pub(crate) fn clip_add_core(
