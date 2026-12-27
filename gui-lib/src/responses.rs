@@ -54,6 +54,10 @@ pub fn on_responce_recveve(
     responce: &ArchivedResponse,
     state: &ClientState,
 ) -> EsotereelResult<()> {
+    // プレビュー再描画判定用。関係ない応答でも余分に1回描くだけ
+    if !matches!(responce, ArchivedResponse::Test) {
+        state.bump_preview_generation();
+    }
     match responce {
         ArchivedResponse::Test => {}
         ArchivedResponse::ProjectMeta { timelines } => {

@@ -57,6 +57,7 @@ GpuPreviewWidget::GpuPreviewWidget(WindowGState *windowState, QWidget *parent)
     connect(this, &GpuPreviewWidget::requestInit, m_worker, &GpuRenderWorker::initialize, Qt::QueuedConnection);
     connect(this, &GpuPreviewWidget::requestResize, m_worker, &GpuRenderWorker::resize, Qt::QueuedConnection);
     connect(this, &GpuPreviewWidget::requestRender, m_worker, &GpuRenderWorker::renderFrame, Qt::QueuedConnection);
+    connect(this, &GpuPreviewWidget::requestFlush, m_worker, &GpuRenderWorker::flushFrame, Qt::QueuedConnection);
     connect(m_worker, &GpuRenderWorker::frameReady, this, &GpuPreviewWidget::onFrameReady, Qt::QueuedConnection);
     connect(m_worker, &GpuRenderWorker::renderFinished, this, &GpuPreviewWidget::onRenderFinished,
             Qt::QueuedConnection);
@@ -67,9 +68,8 @@ GpuPreviewWidget::GpuPreviewWidget(WindowGState *windowState, QWidget *parent)
     connect(renderTimer, &QTimer::timeout, this, &GpuPreviewWidget::triggerRenderFrame);
     renderTimer->start(kRenderIntervalMs);
 
-    // 初期化時の描画サイズに保存済みの画質設定を反映する。
-    // 以後の変更は refreshPreviewQuality() で読み直す。
-    reloadPreviewQuality();
+    // 保存済みプレビュー設定を反映。以後の変更は refreshPreviewSettings()
+    reloadPreviewSettings();
 }
 
 GpuPreviewWidget::~GpuPreviewWidget() {
@@ -321,8 +321,9 @@ void GpuPreviewWidget::contextMenuEvent(QContextMenuEvent *event) {
     menu.exec(event->globalPos());
 }
 
-void GpuPreviewWidget::refreshPreviewQuality() {
-    reloadPreviewQuality();
+void GpuPreviewWidget::refreshPreviewSettings() {
+    reloadPreviewSettings();
+    m_dirty = true;
     if (!m_initialized) {
         return;
     }
@@ -336,19 +337,19 @@ void GpuPreviewWidget::refreshPreviewQuality() {
     emit requestResize(target.width(), target.height());
 }
 
-void GpuPreviewWidget::reloadPreviewQuality() {
+void GpuPreviewWidget::reloadPreviewSettings() {
     auto result = SettingsFiles::list(windowState->state, 0);
     if (result.isError()) {
-        qWarning() << "GpuPreviewWidget: failed to read preview quality:" << QString::fromStdString(*result.getError());
+        qWarning() << "GpuPreviewWidget: failed to read preview settings:" << QString::fromStdString(*result.getError());
         return;
     }
     for (const SettingEntry &entry : result.unwrap()) {
-        if (entry.key != QStringLiteral("core:preview.quality")) {
-            continue;
-        }
         const std::optional<FieldValue> value =
             entry.effectiveValue.has_value() ? entry.effectiveValue : entry.defaultValue;
-        if (value.has_value()) {
+        if (!value.has_value()) {
+            continue;
+        }
+        if (entry.key == QStringLiteral("core:preview.quality")) {
             if (const auto quality = value->asEnum()) {
                 if (const auto percent = previewQualityPercent(*quality)) {
                     m_previewQualityPercent = *percent;
@@ -357,10 +358,12 @@ void GpuPreviewWidget::reloadPreviewQuality() {
                                << QString::fromStdString(*quality);
                 }
             }
+        } else if (entry.key == QStringLiteral("core:preview.skip_unchanged_frames")) {
+            if (const auto skip = value->asBool()) {
+                m_skipUnchanged = *skip;
+            }
         }
-        return;
     }
-    qWarning() << "GpuPreviewWidget: core:preview.quality is not declared";
 }
 
 void GpuPreviewWidget::triggerRenderFrame() {
@@ -387,6 +390,8 @@ void GpuPreviewWidget::triggerRenderFrame() {
         }
         m_renderWidth = desired.width();
         m_renderHeight = desired.height();
+        m_dirty = true;
+        m_hasPendingFrame = false; // ターゲット再生成で保留は破棄
         emit requestResize(desired.width(), desired.height());
         return;
     }
@@ -412,7 +417,31 @@ void GpuPreviewWidget::triggerRenderFrame() {
     // 指す先が無効/書き換え中になっている可能性がある。
     const CameraInfo camera = *windowState->camera;
     const int64_t currentFrame = canvas->playhead;
+    const uint64_t generation = windowState->state->previewGeneration();
+    const QByteArray cameraBytes(reinterpret_cast<const char *>(&camera),
+                                 static_cast<qsizetype>(sizeof(camera)));
 
+    // 変化なしスキップ（設定で無効化可。デバッグ・計測用）
+    // キー: タイムライン・フレーム・変化世代・カメラ
+    const bool unchanged = m_lastTimelineId.has_value() && *m_lastTimelineId == canvas->timelineId &&
+                           m_lastFrame == currentFrame && m_lastGeneration == generation &&
+                           m_lastCameraBytes == cameraBytes;
+    if (m_skipUnchanged && !m_dirty && unchanged) {
+        // 保留中の最後の1枚だけ取り出す
+        if (m_hasPendingFrame) {
+            m_hasPendingFrame = false;
+            m_renderInFlight = true;
+            emit requestFlush();
+        }
+        return;
+    }
+
+    m_dirty = false;
+    m_lastTimelineId = canvas->timelineId;
+    m_lastFrame = currentFrame;
+    m_lastGeneration = generation;
+    m_lastCameraBytes = cameraBytes;
+    m_hasPendingFrame = true;
     m_renderInFlight = true;
     emit requestRender(canvas->timelineId, camera, currentFrame);
 }
@@ -426,7 +455,7 @@ void GpuPreviewWidget::paintEvent(QPaintEvent *event) {
     }
 
     // 枠外はペーストボード、枠内だけプロジェクト解像度の映像
-    // 描画ターゲットは解像度×画質倍率、ここは表示拡縮だけ
+    // 描画ターゲット寸法は previewTargetSize、ここは表示拡縮だけ
     // ペーストボード色は palette の Window（テーマ追随）
     painter.fillRect(rect(), palette().color(QPalette::Window));
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
@@ -467,6 +496,7 @@ void GpuPreviewWidget::onInitFailed(QString reason) {
 }
 
 void GpuPreviewWidget::onFrameFailed(QString reason) {
+    m_dirty = true; // 次周期で再試行
     qWarning() << "GpuPreviewWidget: frame failed:" << reason;
     // m_initializedはいじらない。単発失敗は次フレームで自然にリトライ。
     // ただし無言にはせず、同じ失敗は5秒に1回だけステータスバーへ出す。

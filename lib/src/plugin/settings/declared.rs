@@ -34,6 +34,9 @@ pub const CLIP_CANVAS_HEIGHT: NamespacedID = namespaced_id!(CORE_NAMESPACE, "cli
 
 pub const PREVIEW_QUALITY: NamespacedID = namespaced_id!(CORE_NAMESPACE, "preview.quality");
 
+pub const PREVIEW_SKIP_UNCHANGED: NamespacedID =
+    namespaced_id!(CORE_NAMESPACE, "preview.skip_unchanged_frames");
+
 pub const LOG_LEVEL: NamespacedID = namespaced_id!(CORE_NAMESPACE, "log.level");
 
 pub const LOG_FILTERS: NamespacedID = namespaced_id!(CORE_NAMESPACE, "log.filters");
@@ -185,6 +188,17 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             default_value: Some(FieldValue::Enum("Full".to_string())),
             category: vec!["Preview".to_string()],
             label: "Preview quality".to_string(),
+            prebootstraped: false,
+        },
+        SettingKeyInfo {
+            key: PREVIEW_SKIP_UNCHANGED,
+            // 変化の無いフレームの再描画を省く（アイドルCPU対策）。
+            // デバッグ・フレーム時間計測では切って常時描画に戻す
+            scope: SettingScope::UserOnly,
+            kind: FieldTypeKind::Bool,
+            default_value: Some(FieldValue::Bool(true)),
+            category: vec!["Preview".to_string()],
+            label: "Skip unchanged preview frames".to_string(),
             prebootstraped: false,
         },
         SettingKeyInfo {

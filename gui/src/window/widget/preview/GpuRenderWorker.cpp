@@ -87,36 +87,56 @@ void GpuRenderWorker::renderFrame(TimelineId timelineId, CameraInfo camera, int6
                                                                                &camera, timelineId, currentFrame));
 
     if (result.isOk()) {
-        auto unwrap = result.unwrap();
-        // 非同期読み戻し: 初回は前フレーム無し
-        if (!unwrap.has_frame) {
-            Array::free(unwrap.data);
-            return;
-        }
-        // Defensive check: ensure the buffer size matches expected size
-        const size_t expected_size = static_cast<size_t>(unwrap.width) * unwrap.height * 4;
-        if (unwrap.data.ptr == nullptr || Array::size(unwrap.data) != expected_size) {
-            Array::free(unwrap.data);
-            emit frameFailed("invalid frame buffer dimensions");
-            return;
-        }
-        // Rust バッファの所有権を QImage へ移転（全画素コピー回避）
-        // 解放は QImage の cleanup で FfiArray の free_fn 経由
-        auto *owned = new FfiArray<uint8_t>(unwrap.data);
-        QImage img(owned->ptr, static_cast<int>(unwrap.width), static_cast<int>(unwrap.height),
-                   static_cast<int>(unwrap.width * 4), QImage::Format_RGBA8888,
-                   [](void *info) {
-                       auto *array = static_cast<FfiArray<uint8_t> *>(info);
-                       Array::free(*array);
-                       delete array;
-                   },
-                   owned);
-        emit frameReady(img);
+        emitFrameResult(result.unwrap());
     } else {
         auto err = result.getError();
         qWarning() << "GpuRenderWorker: render frame failed:" << QString::fromStdString(*err);
         emit frameFailed(QString::fromStdString(*err));
     }
+}
+
+void GpuRenderWorker::flushFrame() {
+    const auto finish = qScopeGuard([this] { emit renderFinished(); });
+
+    if (!wgpuutil_ptr || !preview_target_ptr) {
+        return;
+    }
+
+    auto result = Result(esotereel_gui_helper::preview_target_flush(wgpuutil_ptr, preview_target_ptr));
+    if (result.isOk()) {
+        emitFrameResult(result.unwrap());
+    } else {
+        auto err = result.getError();
+        qWarning() << "GpuRenderWorker: flush failed:" << QString::fromStdString(*err);
+        emit frameFailed(QString::fromStdString(*err));
+    }
+}
+
+void GpuRenderWorker::emitFrameResult(FrameRenderResult unwrap) {
+    // 非同期読み戻し: 前フレーム無し（初回・flush 済み）
+    if (!unwrap.has_frame) {
+        Array::free(unwrap.data);
+        return;
+    }
+    // Defensive check: ensure the buffer size matches expected size
+    const size_t expected_size = static_cast<size_t>(unwrap.width) * unwrap.height * 4;
+    if (unwrap.data.ptr == nullptr || Array::size(unwrap.data) != expected_size) {
+        Array::free(unwrap.data);
+        emit frameFailed("invalid frame buffer dimensions");
+        return;
+    }
+    // Rust バッファの所有権を QImage へ移転（全画素コピー回避）
+    // 解放は QImage の cleanup で FfiArray の free_fn 経由
+    auto *owned = new FfiArray<uint8_t>(unwrap.data);
+    QImage img(owned->ptr, static_cast<int>(unwrap.width), static_cast<int>(unwrap.height),
+               static_cast<int>(unwrap.width * 4), QImage::Format_RGBA8888,
+               [](void *info) {
+                   auto *array = static_cast<FfiArray<uint8_t> *>(info);
+                   Array::free(*array);
+                   delete array;
+               },
+               owned);
+    emit frameReady(img);
 }
 
 void GpuRenderWorker::shutdown() {

@@ -58,6 +58,9 @@ void MainWindow::markDirtyTimeline(TimelineId timelineId) {
         timelineWidget->canvas->markRowsDirty();
         timelineWidget->canvas->update();
         clipPropertiesPanel->refreshChangedFields();
+        if (previewWidget) {
+            previewWidget->markDirty();
+        }
     });
 }
 
@@ -76,9 +79,9 @@ void MainWindow::openSettingsDialog() {
     if (assetsPanel) {
         assetsPanel->reload();
     }
-    // 画質設定が変わっていたらプレビューの描画サイズを作り直す。
+    // プレビュー設定（画質・スキップ）を読み直す
     if (previewWidget) {
-        previewWidget->refreshPreviewQuality();
+        previewWidget->refreshPreviewSettings();
     }
 }
 

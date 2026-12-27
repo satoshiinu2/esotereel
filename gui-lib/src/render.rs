@@ -86,15 +86,34 @@ pub fn render_frame_to_bytes(
     let Some(previous) = previous else {
         return Ok(None);
     };
-    let bytes = target.slots[previous.slot]
-        .finish_readback(&wgpuutil.device, previous.submission)
-        .map_err(EsotereelError::RenderError)?;
+    finish_pending(wgpuutil, target, previous).map(Some)
+}
 
-    Ok(Some(RenderedFrame {
+/// 保留中フレームの読み戻し完了だけ行う（新規描画なし）
+/// dirty スキップ時に最後の1枚を取り出す用。保留なしは None
+pub fn flush_preview_target(
+    wgpuutil: &mut WGpuUtil,
+    target: &mut PreviewTarget,
+) -> Result<Option<RenderedFrame>, EsotereelError> {
+    let Some(pending) = target.pending.take() else {
+        return Ok(None);
+    };
+    finish_pending(wgpuutil, target, pending).map(Some)
+}
+
+fn finish_pending(
+    wgpuutil: &WGpuUtil,
+    target: &mut PreviewTarget,
+    pending: PendingFrame,
+) -> Result<RenderedFrame, EsotereelError> {
+    let bytes = target.slots[pending.slot]
+        .finish_readback(&wgpuutil.device, pending.submission)
+        .map_err(EsotereelError::RenderError)?;
+    Ok(RenderedFrame {
         data: bytes,
         width: target.width,
         height: target.height,
-    }))
+    })
 }
 
 /// GPUレンダリング（コマンド記録+submit+ネットワーク送信）を実行。

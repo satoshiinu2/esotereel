@@ -2,6 +2,7 @@
 
 #include "GpuRenderWorker.h"
 #include "window/MainWindow.h"
+#include <QByteArray>
 #include <QContextMenuEvent>
 #include <QElapsedTimer>
 #include <QImage>
@@ -24,9 +25,11 @@ class GpuPreviewWidget : public QWidget {
     explicit GpuPreviewWidget(WindowGState *windowState, QWidget *parent = nullptr);
     ~GpuPreviewWidget() override;
 
-    // App Settings でプレビュー画質が変わった後に呼ぶ。設定を読み直し、
-    // 倍率が変わっていればオフスクリーンターゲットを作り直す。
-    void refreshPreviewQuality();
+    // App Settings 変更後に呼ぶ。プレビュー設定を読み直し、
+    // 倍率が変わっていればターゲットを作り直す
+    void refreshPreviewSettings();
+    // 次の周期で必ず再描画（編集・設定変更等の明示通知用）
+    void markDirty() { m_dirty = true; }
 
   protected:
     void paintEvent(QPaintEvent *event) override;
@@ -43,6 +46,7 @@ class GpuPreviewWidget : public QWidget {
     void requestInit(int w, int h);
     void requestResize(int w, int h);
     void requestRender(TimelineId timelineId, CameraInfo camera, int64_t currentFrame);
+    void requestFlush();
 
   private slots:
     void onFrameReady(QImage img);
@@ -56,8 +60,8 @@ class GpuPreviewWidget : public QWidget {
     /// 基準サイズ（論理サイズ）。フォーカス中タイムライン解像度、
     /// プロジェクト無しはウィジェットサイズへフォールバック
     QSize desiredRenderSize();
-    // SettingsStore から core:preview.quality の実効値を読み直す。
-    void reloadPreviewQuality();
+    // core:preview.* の実効値を読み直す
+    void reloadPreviewSettings();
     // プレビュー描画サイズ: 基準 × min(画質倍率, 表示必要倍率)
     QSize previewTargetSize();
     /// m_currentFrame の描画矩形。アスペクト比維持、
@@ -87,9 +91,17 @@ class GpuPreviewWidget : public QWidget {
     QElapsedTimer m_initFailTimer;          // 初期化失敗後のリトライ間隔制御
     uint32_t m_renderWidth = 0;             // ワーカーへ最後に要求したターゲット幅
     uint32_t m_renderHeight = 0;            // ワーカーへ最後に要求したターゲット高さ
-    // core:preview.quality のキャッシュ（既定 100）。設定変更は
-    // refreshPreviewQuality() で読み直す（毎フレームの読み込みはしない）。
+    // core:preview.* のキャッシュ。設定変更は refreshPreviewSettings()
+    // で読み直す（毎フレームの読み込みはしない）
     int m_previewQualityPercent = 100;
+    bool m_skipUnchanged = true; // core:preview.skip_unchanged_frames
+    bool m_dirty = true;         // 次周期で必ず描画
+    bool m_hasPendingFrame = false; // 非同期読み戻しの保留あり（flush 要否）
+    // 前回描画要求時のキー。全部同じなら再描画を省く
+    std::optional<TimelineId> m_lastTimelineId;
+    int64_t m_lastFrame = 0;
+    uint64_t m_lastGeneration = 0;
+    QByteArray m_lastCameraBytes;
     // 描画失敗の表示抑制用（同じ失敗を毎フレーム出さない）。
     QElapsedTimer m_frameFailTimer;
     QString m_lastFrameFailure;
