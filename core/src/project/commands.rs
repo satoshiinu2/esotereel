@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use esotereel_lib::{
     plugin::{
         NamespacedID, PluginLoader,
-        clip::component::{ComponentCapability, Scheduler},
+        clip::component::Scheduler,
         property::{PropertyKey, PropertyPath, value::FieldValue},
     },
     project::{
@@ -19,10 +19,7 @@ use esotereel_lib::{
     util::result::EsotereelError,
 };
 
-use crate::{
-    assets::resolve_asset_ref_paths,
-    project::{clip_add_core, clip_move_mul_core, clip_resize_core},
-};
+use crate::project::{clip_add_core, clip_move_mul_core, clip_resize_core};
 
 pub fn command_to_history(
     project: &mut Project,
@@ -406,10 +403,6 @@ pub fn execute_command(
             shader_stack,
             drop_source_path: _,
         } => {
-            // 文字列で渡されたアセット参照を確定させる葉は、スキーマの
-            // `asset-ref` 型宣言から解決する。定義が解決できなくても
-            // クリップ追加自体は進める。
-            let asset_ref_paths = resolve_asset_ref_paths(loader, kind_id);
             let actual_clip_id = clip_add_core(
                 project,
                 timeline_id,
@@ -419,7 +412,6 @@ pub fn execute_command(
                 kind_id.clone(),
                 properties.clone(),
                 shader_stack.clone(),
-                &asset_ref_paths,
                 *clip_id,
             )?;
             // 履歴のIDを実際のIDで更新
@@ -631,7 +623,6 @@ pub fn execute_command_undo(
             properties,
             shader_stack,
         } => {
-            let asset_ref_paths = resolve_asset_ref_paths(loader, &kind_id);
             clip_add_core(
                 project,
                 timeline_id,
@@ -641,7 +632,6 @@ pub fn execute_command_undo(
                 kind_id,
                 properties,
                 shader_stack,
-                &asset_ref_paths,
                 Some(clip_id),
             )?;
         }
@@ -925,11 +915,7 @@ pub fn history_entry_applicable(
             if clip.kind_id != *kind_id || clip.shader_stack() != shader_stack.as_slice() {
                 return false;
             }
-            // 追加時にアセット参照の葉が文字列から AssetRef へ書き換わる
-            // ため、その葉だけ比較から外す（execute_command と同じ
-            // スキーマ型ベースの解決を使う）。
-            let asset_ref_paths = resolve_asset_ref_paths(loader, kind_id);
-            properties_unchanged(&clip.properties, properties, &asset_ref_paths)
+            clip.properties == *properties
         }
         CommandHistory::RemoveClip {
             clip_id,
@@ -1109,52 +1095,6 @@ fn load_clip_body<'a>(
         return None;
     }
     timeline.get_clip(clip_id)
-}
-
-/// クリップ追加時のプロパティと現在値が同じかどうかを返します。
-/// アセット参照の葉だけは追加時の書き換え（文字列 → AssetRef）を
-/// 吸収するため、両側から取り除いて比べます。
-fn properties_unchanged(
-    current: &HashMap<PropertyKey, ClipBindingValue>,
-    entry: &HashMap<PropertyKey, ClipBindingValue>,
-    asset_ref_paths: &[PropertyPath],
-) -> bool {
-    if asset_ref_paths.is_empty() {
-        return current == entry;
-    }
-    let mut current = current.clone();
-    let mut entry = entry.clone();
-    for path in asset_ref_paths {
-        remove_property_leaf(&mut current, path);
-        remove_property_leaf(&mut entry, path);
-    }
-    current == entry
-}
-
-fn remove_property_leaf(
-    properties: &mut HashMap<PropertyKey, ClipBindingValue>,
-    path: &PropertyPath,
-) {
-    let Some((last, parents)) = path.members().split_last() else {
-        properties.remove(path.root());
-        return;
-    };
-    let Some(ClipBindingValue::Static(value)) = properties.get_mut(path.root()) else {
-        return;
-    };
-    let mut current = value;
-    for member in parents {
-        let FieldValue::Map(values) = current else {
-            return;
-        };
-        let Some(next) = values.get_mut(member) else {
-            return;
-        };
-        current = next;
-    }
-    if let FieldValue::Map(values) = current {
-        values.remove(last);
-    }
 }
 
 /// クリップ分割を実行します。左半分は元の ID のまま縮み、右半分は

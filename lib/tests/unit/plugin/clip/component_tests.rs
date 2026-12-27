@@ -216,13 +216,17 @@ fn capability_call_mappings() {
 
 #[test]
 fn file_drop_values_merge_into_defaults_and_reject_unknown_fields() {
+    let asset_ref = crate::project::ids::AssetRef::new_v4();
     let mut defaults = FieldValue::Map(std::collections::BTreeMap::from([
-        ("source".to_string(), FieldValue::String(String::new())),
+        (
+            "source".to_string(),
+            FieldValue::AssetRef(crate::project::ids::AssetRef::nil()),
+        ),
         ("source_offset".to_string(), FieldValue::Int(0)),
     ]));
     let returned = FieldValue::Map(std::collections::BTreeMap::from([(
         "source".to_string(),
-        FieldValue::String("/media/clip.mp4".to_string()),
+        FieldValue::AssetRef(asset_ref),
     )]));
 
     merge_field_value(&mut defaults, returned, "std:media#media").unwrap();
@@ -230,13 +234,17 @@ fn file_drop_values_merge_into_defaults_and_reject_unknown_fields() {
     assert_eq!(
         defaults,
         FieldValue::Map(std::collections::BTreeMap::from([
-            (
-                "source".to_string(),
-                FieldValue::String("/media/clip.mp4".to_string()),
-            ),
+            ("source".to_string(), FieldValue::AssetRef(asset_ref)),
             ("source_offset".to_string(), FieldValue::Int(0)),
         ]))
     );
+
+    // 文字列 source は AssetRef スロットへ取り込まない。
+    let string_source = FieldValue::Map(std::collections::BTreeMap::from([(
+        "source".to_string(),
+        FieldValue::String("/media/clip.mp4".to_string()),
+    )]));
+    assert!(merge_field_value(&mut defaults, string_source, "std:media#media").is_err());
 
     let unknown_field = FieldValue::Map(std::collections::BTreeMap::from([(
         "missing".to_string(),
@@ -261,7 +269,7 @@ fn file_drop_handler_returns_property_map() {
                         ctx.set_clip_duration(2.5);
                         #{
                             "std:media#media": #{
-                                source: ctx.path,
+                                source: ctx.asset_ref,
                             },
                         }
                     }
@@ -275,6 +283,7 @@ fn file_drop_handler_returns_property_map() {
 
     let context = crate::plugin::script::file_drop::FileDropContext::new(
         "/media/clip.mp4".to_string(),
+        crate::project::ids::AssetRef::new_v4(),
         Some(crate::decode::probe::MediaInfo {
             width: Some(640),
             height: Some(360),
@@ -294,10 +303,10 @@ fn file_drop_handler_returns_property_map() {
     let FieldValue::Map(media) = properties.get("std:media#media").unwrap() else {
         panic!("media property should be a map");
     };
-    assert_eq!(
+    assert!(matches!(
         media.get("source"),
-        Some(&FieldValue::String("/media/clip.mp4".to_string()))
-    );
+        Some(FieldValue::AssetRef(_))
+    ));
 }
 
 #[test]
@@ -635,6 +644,7 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
     // 既定（素材のピクセル数）: scale は素材寸法そのまま、長さは素材に合わせる。
     let context = crate::plugin::script::file_drop::FileDropContext::new(
         "/media/clip.mp4".to_string(),
+        crate::project::ids::AssetRef::new_v4(),
         media,
         false,
         crate::project::Resolution::default(),
@@ -655,6 +665,7 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
     // 画面いっぱい: 縦横比を保ってキャンバス（既定 1920x1080）に収める。
     let context = crate::plugin::script::file_drop::FileDropContext::new(
         "/media/clip.mp4".to_string(),
+        crate::project::ids::AssetRef::new_v4(),
         media,
         true,
         crate::project::Resolution::new(1920, 1080),
@@ -674,6 +685,7 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
     // メディア情報が取れない場合はサイズも長さも触らない。
     let context = crate::plugin::script::file_drop::FileDropContext::new(
         "/media/unknown.bin".to_string(),
+        crate::project::ids::AssetRef::new_v4(),
         None,
         false,
         crate::project::Resolution::default(),

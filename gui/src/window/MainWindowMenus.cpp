@@ -66,10 +66,6 @@ void MainWindow::rebuildMenus() {
     }
     if (menus.isEmpty()) {
         // プラグイン読み込み前。読み込み完了通知で作り直します。
-        for (const QString &label :
-             {tr("File"), tr("Edit"), tr("View"), tr("Window"), tr("Help")}) {
-            menuBar()->addMenu(label);
-        }
         return;
     }
     for (const MenuInfo &menu : menus) {

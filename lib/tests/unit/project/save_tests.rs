@@ -470,38 +470,24 @@ fn save_load_round_trip_preserves_asset_ref_values() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
-/// 旧形式（1.0.0、メディア source が文字列）のプロジェクトフォルダが
-/// そのまま開けること。文字列から `AssetRef` 値への変換は、プラグイン
-/// 定義を必要とするため lib の `load_project` ではなく core の開く処理が
-/// 行います。ここでは「旧ファイルが壊れずに読み込める」ことまでを契約と
-/// します。
+/// 旧形式（1.0.0、メディア source が文字列）のプロジェクトフォルダは
+/// 互換対象外で、無言で壊れず明示的に拒否されること。
 #[test]
-fn load_accepts_legacy_1_0_0_project_with_string_sources() {
+fn load_rejects_legacy_1_0_0_project_with_string_sources() {
     let dir = test_dir();
-    let (project, timeline_id) = sample_project();
+    let (project, _timeline_id) = sample_project();
     save_project(&project, &dir).unwrap();
 
-    // 保存された project.json のバージョンを旧形式の 1.0.0 へ書き戻し、
-    // 旧バージョンが書いたフォルダを再現する（チャンク内の文字列 source は
-    // 現行の保存でも同じ表現になるため、この再現で十分です）。
     let project_path = dir.join("project.json");
     let text = fs::read_to_string(&project_path).unwrap();
     let mut json: serde_json::Value = serde_json::from_str(&text).unwrap();
     json["version"] = serde_json::json!({"major": 1, "minor": 0, "revision": 0});
     fs::write(&project_path, json.to_string()).unwrap();
 
-    let loaded = load_project(&dir).unwrap();
-    assert_eq!(
-        loaded.version,
-        ProjectVersion {
-            major: 1,
-            minor: 0,
-            revision: 0
-        }
-    );
-    assert_eq!(loaded.status, VersionStatus::Compatible);
-    let timeline = loaded.project.timeline_ref(timeline_id).unwrap();
-    assert_eq!(timeline.iter_placements().count(), 3);
+    assert!(matches!(
+        load_project(&dir),
+        Err(SaveError::UnsupportedVersion { .. })
+    ));
 
     fs::remove_dir_all(&dir).unwrap();
 }

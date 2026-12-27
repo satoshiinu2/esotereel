@@ -106,7 +106,6 @@ impl Timeline {
             locator: HashMap::new(),
             kind_table: new_shared_kind_table(),
             chunk_store: None,
-            chunk_body_load_hook: None,
             chunk_activity: Mutex::new(HashMap::new()),
             changes: ChangeSet::default(),
         }

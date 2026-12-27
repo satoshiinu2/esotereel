@@ -49,7 +49,7 @@ fn render_frame(ctx, props) {
 }
 ```
 
-素材側の標準関数（`prefetch`、`handle_file_drop`）も、media コンポーネントの `components/media.rhai` に定義されています。`handle_file_drop` だけは呼び出し規約が異なり、引数はファイルドロップ用コンテキスト（FileDropContext）1 つで、戻り値は初期プロパティのマップです。コンテキストからは `ctx.path`（パス）、`ctx.dropped`（素材の寸法・`Size`、取れなければ `()`）、`ctx.canvas`（ドロップ先タイムラインの解像度・`Size`）、`ctx.duration`（素材の長さ・秒、取れなければ `()`）、配置設定 `ctx.fit_to_screen` が参照でき、`ctx.set_clip_duration(seconds)` でクリップ長を指定できます。`Size` は `width` / `height`（整数ピクセル）を持つ構造体です。詳細は [プロパティのファイルドロップ設計](../architecture/property-drop-target.md) を参照してください。
+素材側の標準関数（`prefetch`、`handle_file_drop`）も、media コンポーネントの `components/media.rhai` に定義されています。`handle_file_drop` だけは呼び出し規約が異なり、引数はファイルドロップ用コンテキスト（FileDropContext）1 つで、戻り値は初期プロパティのマップです。コンテキストからは `ctx.path`（パス）、`ctx.asset_ref`（登録済みアセットへの参照）、`ctx.dropped`（素材の寸法・`Size`、取れなければ `()`）、`ctx.canvas`（ドロップ先タイムラインの解像度・`Size`）、`ctx.duration`（素材の長さ・秒、取れなければ `()`）、配置設定 `ctx.fit_to_screen` が参照でき、`ctx.set_clip_duration(seconds)` でクリップ長を指定できます。`Size` は `width` / `height`（整数ピクセル）を持つ構造体です。詳細は [プロパティのファイルドロップ設計](../architecture/property-drop-target.md) を参照してください。
 
 ### 2.1 引数
 
@@ -328,16 +328,23 @@ placements = ["timeline_context"]
 
 ### 5.3 menus/ とメニューバー
 
-メニューバー階層は `menus/` 配下の TOML に `[[menus]]` として宣言します（actions と同じ方式、ファイル名順）。トップレベルメニュー（`file` / `edit` / `view` / `window` / `help`）は固定で std が定義します。プラグインはトップレベルを作れず、既存メニューへの項目追加とサブメニュー作成だけができます。サブメニュー id はスラッシュパスで、プラグインが作るものは `file/<plugin-id>/...` の形で自分のプラグイン id を第2セグメントに含めます（衝突防止。std は任意のサブメニューを作れます）。
+メニューバー階層は `menus/` 配下の TOML に `[[menus]]` として宣言します（actions と同じ方式、ファイル名順）。メニューは階層ツリーで、トップレベルもサブメニューも同じノードです。トップレベルはルート直下の子というだけで、std が定義する `file` / `edit` / `view` / `window` / `help` にも特別扱いはありません。プラグインもトップレベルメニューを作れます。id はスラッシュパスで自由な名前が使えますが、プラグイン横断で共有される名前空間のため、同じ id が衝突したら後から登録された方だけが無効化されてエラーとして通知されます。
+
+同じ親を持つメニュー同士の並びは `weight` で決まります。省略時は 0 で、`asset_candidate` の weight と同じく大きい方が先に並び、同値の場合は定義順です。std のトップレベルは File=500、Edit=400、View=300、Window=200、Help=100 なので、その間に割り込む weight を指定できます。
 
 ```toml
 # menus/menus.toml
 [[menus]]
-id = "file/my-plugin/export"
+id = "tools"
+label = "Tools"
+weight = 450
+
+[[menus]]
+id = "tools/export"
 label = "Export"
 ```
 
-アクションは placements の `{ where = "menu", menu = "file/my-plugin/export", group = "io" }` で入るメニューを指します。`group` は区切りグループで、グループが変わる境界に区切り線が引かれます。存在しないメニューを指すアクション、親メニューが無いサブメニューは、そのものだけ無効化されてエラーとして通知されます（全プラグイン読み込み後に解決されます）。`when` 条件と `args` 宣言の表示フィルタは文脈メニューと同じ規則で、メニューバーでは対象なし（`#empty`）として評価されます。placements 上書き（完全置換・パッチ）もメニュー項目に効きます。
+アクションは placements の `{ where = "menu", menu = "tools/export", group = "io" }` で入るメニューを指します。`group` は区切りグループで、グループが変わる境界に区切り線が引かれます。存在しないメニューを指すアクション、親メニューが無いサブメニューは、そのものだけ無効化されてエラーとして通知されます（全プラグイン読み込み後に解決されます）。`when` 条件と `args` 宣言の表示フィルタは文脈メニューと同じ規則で、メニューバーでは対象なし（`#empty`）として評価されます。placements 上書き（完全置換・パッチ）もメニュー項目に効きます。
 
 ウィンドウ管理（レイアウト リセット、新規ウィンドウ）やプロジェクトを開く／保存、設定を開くといった GUI ローカル操作は、特別扱いせず std アクションとして定義され、`ctx.host_command("open_project")` のようなホスト効果で GUI へ依頼します。コマンド名は境界で型付き enum（`HostCommand`、8種）へ変換され、未知の名前はスクリプト実行時のエラーになります。macOS のネイティブメニューバーでの振る舞いは Qt 標準の `QMenuBar` に任せており、実機未確認です。
 

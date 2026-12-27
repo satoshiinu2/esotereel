@@ -24,7 +24,8 @@ use crate::project::timeline::Timeline;
 ///
 /// 1.1.0: メディア source の値が文字列から `AssetRef` 型の値になった。
 /// 旧リーダー（1.0.x）は新しい値表現を読めないため minor を上げています。
-/// 旧形式の文字列 source は、開く側（core）が読み込み時に変換します。
+/// 旧形式（1.0.x、文字列 source）は互換対象外で、読み込み時に
+/// `UnsupportedVersion` で拒否します。
 /// 1.1.1: タイムラインごとに解像度を持った（`timeline.json` に
 /// `resolution` を追加）。旧ファイルは既定解像度で補完し、旧リーダーは
 /// 未知フィールドを無視して読めるため revision の上げに留めています。
@@ -40,11 +41,10 @@ use crate::project::timeline::Timeline;
 /// バージョンを上げるかの判断基準:
 /// 1. 旧リーダーが変更を無視しても安全か。安全なら revision、
 ///    壊れるなら minor を上げる。フィールド追加は原則ここで終わる。
-/// 2. 既に書かれたデータの表現・意味が変わるか。変わるときだけ
-///    レガシー変換が要る（1.1.0 の文字列 source が該当）。変換は
-///    バージョン番号ではなくデータの形で判定し、チャンク読み込み時に
-///    その分だけ行う。バージョン番号は警告表示（`VersionStatus`）の
-///    判定にのみ使う。
+/// 2. 既に書かれたデータの表現・意味が変わるか。変わる場合は
+///    リリース前は旧形式を互換対象外として明示的に拒否する
+///    （1.0.x の文字列 source が該当）。バージョン番号は警告表示
+///    （`VersionStatus`）の判定にも使う。
 /// 詳細は `docs/architecture/lazy-chunk-loading.md` を参照。
 pub const CURRENT_PROJECT_VERSION: ProjectVersion = ProjectVersion {
     major: 1,

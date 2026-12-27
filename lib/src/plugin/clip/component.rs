@@ -16,7 +16,6 @@ use crate::plugin::script::props::ComponentProps;
 use crate::plugin::script::render::PluginRenderContext;
 use crate::plugin::{NamespacedID, PluginLoader, PluginPermission};
 use crate::project::clip::ClipBindingValue;
-use crate::project::ids::parse_asset_ref;
 use crate::project::{Resolution, TimelineTick};
 
 /// コンポーネントが実行する処理のタイミング（フック）。
@@ -104,36 +103,6 @@ impl RuntimeDefinition {
             components,
             component_index,
         }
-    }
-
-    /// 構成全体で `asset-ref` 型として宣言された葉プロパティのパス一覧。
-    ///
-    /// 文字列で渡されたアセット参照（ドロップハンドラの戻り値・旧形式）を
-    /// 型付き値へ確定させる場所の特定に使う。どの葉がアセット参照かは
-    /// スキーマの型が語るので、capability の目印は要らない。
-    /// array / map の要素はパスで指せないため対象外（値の走査は
-    /// `FieldValue::collect_asset_refs` が担う）。
-    pub fn asset_ref_paths(&self) -> Vec<PropertyPath> {
-        fn visit(schema: &PropertySchema, path: PropertyPath, out: &mut Vec<PropertyPath>) {
-            match &schema.kind {
-                FieldTypeKind::AssetRef => out.push(path),
-                FieldTypeKind::Group { fields } => {
-                    for field in fields {
-                        if let Ok(child) = path.child(field.key.local_name()) {
-                            visit(field, child, out);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        let mut paths = Vec::new();
-        for component in &self.components {
-            for schema in &component.properties {
-                visit(schema, PropertyPath::from(schema.key.clone()), &mut paths);
-            }
-        }
-        paths
     }
 
     /// `[[requires]]` の依存先をコンポーネント ID で解決する単一の規則。
@@ -584,6 +553,7 @@ impl Scheduler {
         loader: &PluginLoader,
         kind_id: &NamespacedID,
         source_path: &str,
+        asset_ref: crate::project::ids::AssetRef,
         media: Option<MediaInfo>,
         fit_to_screen: bool,
         canvas: Resolution,
@@ -629,7 +599,7 @@ impl Scheduler {
         } else {
             None
         };
-        let context = FileDropContext::new(source_path.to_owned(), media, fit_to_screen, canvas);
+        let context = FileDropContext::new(source_path.to_owned(), asset_ref, media, fit_to_screen, canvas);
         let result = script
             .call::<Dynamic>(engine, fn_name, (context.clone(),))
             .with_context(|| format!("file-drop-handler `{}` failed", handler.id.full()))?;
@@ -764,20 +734,6 @@ fn merge_field_value_with_depth(
 ) -> anyhow::Result<()> {
     if depth > MAX_VALUE_DEPTH {
         anyhow::bail!("handler returned a value nested too deeply at `{property_path}`");
-    }
-    // FileDropHandler はアセット参照を文字列（パスまたは UUID）でしか
-    // 返せない。AssetRef スロットへの文字列は、UUID 形式なら参照として
-    // 取り込む。生パスは登録を伴うため、作成経路（core の clip_add_core）が
-    // 登録して AssetRef へ確定させる前提で、文字列のままスロットへ残す。
-    if matches!(default, FieldValue::AssetRef(_)) {
-        if let FieldValue::String(text) = &returned {
-            let parsed = parse_asset_ref(text).ok();
-            *default = match parsed {
-                Some(id) => FieldValue::AssetRef(id),
-                None => returned,
-            };
-            return Ok(());
-        }
     }
     match (default, returned) {
         (FieldValue::Map(default_values), FieldValue::Map(returned_values)) => {

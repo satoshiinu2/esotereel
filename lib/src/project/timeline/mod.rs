@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use crate::project::change::ChangeSet;
 use crate::project::chunk::{
-    Chunk, ChunkBodyLoadHook, ChunkId, ChunkState,
+    Chunk, ChunkId, ChunkState,
     ChunkStore,
 };
 use crate::project::ids::{ClipId, IdGenerator, LayerFolderId, LayerId};
@@ -102,11 +102,6 @@ pub struct Timeline {
     #[serde(skip)]
     chunk_store: Option<Box<dyn ChunkStore>>,
 
-    /// チャンク実体を読み込んだ直後の変換フック（レガシー変換用）。
-    /// 実行時状態なので保存・転送の対象外です。
-    #[with(rkyv::with::Skip)]
-    #[serde(skip)]
-    chunk_body_load_hook: Option<ChunkBodyLoadHook>,
 
     /// チャンクごとのアクセス記録。アンロード判定用で、保存対象外です。
     #[with(rkyv::with::Skip)]
@@ -136,7 +131,6 @@ impl Clone for Timeline {
             kind_table: std::sync::Arc::new(Mutex::new(self.kind_table_snapshot())),
             // 実行時状態は持ち越さない。ストアは複製先で付け直す前提。
             chunk_store: None,
-            chunk_body_load_hook: None,
             chunk_activity: Mutex::new(HashMap::new()),
             changes: ChangeSet::default(),
         }
@@ -173,7 +167,6 @@ impl Timeline {
             locator: HashMap::new(),
             kind_table: new_shared_kind_table(),
             chunk_store: None,
-            chunk_body_load_hook: None,
             chunk_activity: Mutex::new(HashMap::new()),
             changes: ChangeSet::default(),
             outline: LayerOutline::default(),
@@ -198,7 +191,6 @@ impl Timeline {
             locator: HashMap::new(),
             kind_table: new_shared_kind_table(),
             chunk_store: None,
-            chunk_body_load_hook: None,
             chunk_activity: Mutex::new(HashMap::new()),
             changes: ChangeSet::default(),
         }

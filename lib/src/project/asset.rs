@@ -185,7 +185,6 @@ impl AssetEntry {
 
 /// プロジェクト全体で共有するアセットレジストリです。
 ///
-/// チャンク実体の遅延読み込み時に、レガシー変換フック（core 側）が
 /// プロジェクトの借用を介さずに登録できるよう、kind 表と同じく
 /// 共有ハンドルで持ちます。ロック順序は Project → PluginLoader →
 /// AssetRegistry です（docs/architecture/lock-order.md）。

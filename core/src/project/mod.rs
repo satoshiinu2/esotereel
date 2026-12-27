@@ -1,20 +1,15 @@
-use std::collections::HashMap;
-use std::path::Path;
-
 use esotereel_lib::{
-    plugin::{
-        NamespacedID,
-        property::{PropertyKey, PropertyPath, value::FieldValue},
-    },
+    plugin::{NamespacedID, property::PropertyKey},
     project::{
         Clip, Project, TimelineTick,
         asset::AssetRegistry,
         clip::{ClipBindingValue, ShaderStackEntry},
         command::{ClipMoveHistoryCtx, ClipResizeHistoryCtx},
-        ids::{AssetRef, ClipId, LayerId, TimelineId, parse_asset_ref},
+        ids::{ClipId, LayerId, TimelineId},
     },
     util::result::EsotereelError,
 };
+use std::collections::HashMap;
 
 pub(crate) mod commands;
 pub(crate) mod history;
@@ -250,19 +245,10 @@ pub(crate) fn clip_add_core(
     position: TimelineTick,
     duration: TimelineTick,
     kind_id: NamespacedID,
-    mut properties: HashMap<PropertyKey, ClipBindingValue>,
+    properties: HashMap<PropertyKey, ClipBindingValue>,
     shader_stack: Vec<ShaderStackEntry>,
-    // クリップ種別のスキーマで `asset-ref` 型として宣言された葉へのパス一覧。
-    // 空の場合はアセット登録をスキップする。
-    asset_ref_paths: &[PropertyPath],
     preferred_clip_id: Option<ClipId>,
 ) -> anyhow::Result<ClipId> {
-    // 文字列で渡されたアセット参照をレジストリへ登録し、`AssetRef` 型の
-    // 値へ確定させる。以後の解決は描画側がレジストリ経由で行う。
-    for path in asset_ref_paths {
-        resolve_source_to_asset_ref(&mut project.assets_mut(), &mut properties, path);
-    }
-
     if let Some(existing) = preferred_clip_id {
         project.id_generator_mut().observe_clip(existing);
         let timeline = project

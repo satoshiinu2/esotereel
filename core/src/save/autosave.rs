@@ -32,10 +32,7 @@ use esotereel_lib::{
     util::result::{EsotereelError, FailedOperation, LockExt},
 };
 
-use super::{
-    legacy,
-    project::{install_project, make_temp_project_folder},
-};
+use super::project::{install_project, make_temp_project_folder};
 use crate::{
     assets::{spawn_asset_existence_check, spawn_fingerprint_backfill},
     requests::send_failed,
@@ -191,12 +188,6 @@ pub fn handle_restore_autosave_generation(
         let data_dir = state.dir.data_dir()?;
         let loaded = restore_autosave_generation(&data_dir, generation_id)?;
         let mut project = loaded.project;
-        // 旧形式の世代には文字列 source が残っていることがあるため、
-        // 書き出し直す前に AssetRef 値へ変換する。
-        {
-            let loader = state.common.plugin_loader.read_or_err()?;
-            legacy::convert_legacy_media_sources(&mut project, &loader);
-        }
         let folder = make_temp_project_folder(state, project.id())?;
         save_project(&project, &folder)?;
         project.attach_folder_chunk_stores(&folder);

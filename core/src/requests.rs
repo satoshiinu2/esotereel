@@ -885,14 +885,11 @@ fn add_clip_from_asset(
         &loader_guard,
         &kind_id,
         source_path,
+        asset_id,
         media,
         store.effective_bool(&declared::CLIP_DROP_FIT_TO_SCREEN, false),
         canvas,
     )?;
-    // 文字列で渡されたアセット参照を確定させる葉は、スキーマの
-    // `asset-ref` 型宣言から解決する。
-    let asset_ref_paths = assets::resolve_asset_ref_paths(&loader_guard, &kind_id);
-
     let duration = {
         let timeline = project
             .timeline_ref(add_clip.timeline_id)
@@ -913,7 +910,6 @@ fn add_clip_from_asset(
         kind_id,
         outcome.properties,
         Vec::new(),
-        &asset_ref_paths,
         None,
     )?;
     Ok(())

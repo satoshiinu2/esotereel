@@ -16,7 +16,6 @@ use std::{
 use esotereel_lib::{
     decode::growing::UploadProgress,
     dirs::Directories,
-    plugin::{NamespacedID, PluginLoader, property::PropertyPath},
     project::{
         Project,
         asset::{
@@ -365,18 +364,6 @@ fn validate_file_name(file_name: &str) -> anyhow::Result<String> {
     }
 
     Ok(name.to_string())
-}
-
-/// クリップ種別のスキーマで `asset-ref` 型として宣言された葉への
-/// パス一覧を解決します。定義が解決できない種別は空です。
-pub(crate) fn resolve_asset_ref_paths(
-    loader: &PluginLoader,
-    kind_id: &NamespacedID,
-) -> Vec<PropertyPath> {
-    loader
-        .resolve_component_definition(kind_id)
-        .map(|definition| definition.asset_ref_paths())
-        .unwrap_or_default()
 }
 
 /// 現在のアセット表を、エントリと使用中フラグの組で組み立てます。
