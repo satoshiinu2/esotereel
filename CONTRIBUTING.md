@@ -139,7 +139,23 @@ call the interface change out in the description.
 ## Code style
 
 - C++ code is formatted with `.clang-format` in the repository root.
-- Match the style of the surrounding code, and keep comments minimal.
+- Match the style of the surrounding code.
+- Comments are short fragments, not sentences (e.g. `// 再衝突チェック`,
+  `// 挟まれ → キャンセル確定`). Write them in Japanese; keep type names
+  as they are.
+  - "What" only at code boundaries, briefly. "Why" only the reason,
+    briefly.
+  - Public API (`pub` types and functions) gets a doc comment: short,
+    only the guarantee and the failure case. Use a list only when there
+    are many conditions.
+  - A TODO must carry a reason or an issue number. Bare TODOs are not
+    allowed.
+  - If a comment disagrees with the code, fix the code or delete the
+    comment. Do not leave it.
+- Design decisions go in `docs/` (what was decided, what was rejected,
+  and why). Plugin-author documentation is updated together with the
+  implementation. The README covers only what the software can do, not
+  internal design.
 - C++: always use braces for `if` / `else` / `for` / `while`, even for a
   single statement (including a bare `return`). Do not write
   `if (cond)` followed by a lone `return;` — write it with braces,
