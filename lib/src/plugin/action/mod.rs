@@ -14,8 +14,8 @@ use std::{
     str::FromStr,
 };
 
-use enumset::EnumSetType;
 pub use enumset::EnumSet;
+use enumset::EnumSetType;
 
 use crate::plugin::{
     NamespacedID,
@@ -26,10 +26,10 @@ use crate::plugin::{
 mod parse;
 
 pub use parse::PanelRaw;
-use strum::{AsRefStr, EnumString};
 pub use strum::VariantArray;
+use strum::{AsRefStr, EnumString};
 
-/// アクションの表示場所です。名前はこの4つに固定します。
+/// アクションの表示場所
 #[derive(
     Debug,
     Clone,
@@ -46,11 +46,13 @@ pub use strum::VariantArray;
 #[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
 pub enum ActionPlacement {
+    /// タイムラインの上部のツールバー
     TimelineToolbar,
+    /// タイムライン右クリックメニュー
     TimelineContext,
-    /// アセットパネルの右クリックメニュー。
+    /// アセットパネルの右クリックメニュー
     AssetsContext,
-    /// アセットパネルのナビゲーションバー。
+    /// アセットパネルのナビゲーションバー
     AssetsNav,
 }
 
@@ -364,16 +366,12 @@ impl ActionSpec {
         }
         let (entry, script, panel) = match action_type {
             ActionType::RunScript => {
-                let entry = raw
-                    .entry
-                    .unwrap_or_else(|| id.local_id().to_string());
+                let entry = raw.entry.unwrap_or_else(|| id.local_id().to_string());
                 let script = raw
                     .script
                     .or_else(|| default_script.map(str::to_string))
                     .ok_or_else(|| {
-                        anyhow::anyhow!(
-                            "action `{id}` disabled: script is required for run_script"
-                        )
+                        anyhow::anyhow!("action `{id}` disabled: script is required for run_script")
                     })?;
                 (entry, Some(script), None)
             }
