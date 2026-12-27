@@ -53,17 +53,16 @@ class GpuPreviewWidget : public QWidget {
   private:
     void ensureInitialized();
     void triggerRenderFrame();
-    /// 描画ターゲットサイズ。基準はフォーカス中タイムライン解像度、
+    /// 基準サイズ（論理サイズ）。フォーカス中タイムライン解像度、
     /// プロジェクト無しはウィジェットサイズへフォールバック
-    /// 表示拡縮は paintEvent 側、ウィジェット寸法は無関係
     QSize desiredRenderSize();
     // SettingsStore から core:preview.quality の実効値を読み直す。
     void reloadPreviewQuality();
-    // プレビュー描画サイズ: desiredRenderSize() にプレビュー倍率を掛けたもの。
+    // プレビュー描画サイズ: 基準 × min(画質倍率, 表示必要倍率)
     QSize previewTargetSize();
     /// m_currentFrame の描画矩形。アスペクト比維持、
     /// Fit は収まる最大、固定倍率はプロジェクト解像度のその割合
-    /// 枠外はペーストボード、ターゲットは解像度×画質倍率
+    /// 枠外はペーストボード、ターゲット寸法は previewTargetSize
     QRect frameRect() const;
     /// 枠の論理サイズ（プロジェクト解像度）。ズーム%基準は
     /// 画質で描画が小さくなってもこちら。不明時は描画フレーム寸法

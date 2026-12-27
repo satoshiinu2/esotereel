@@ -44,11 +44,6 @@ std::optional<int> previewQualityPercent(const std::string &quality) {
     return std::nullopt;
 }
 
-// 描画サイズ = 基準サイズ × プレビュー倍率（100/50/25）
-// 切り捨て回避のため割る数の半分を足してから割る
-int scaledPreviewDimension(int base, int percent) {
-    return qMax(1, (base * percent + 100 / 2) / 100);
-}
 } // namespace
 
 GpuPreviewWidget::GpuPreviewWidget(WindowGState *windowState, QWidget *parent)
@@ -131,15 +126,30 @@ QSize GpuPreviewWidget::desiredRenderSize() {
     return QSize(qRound(width() * dpr), qRound(height() * dpr));
 }
 
-// プレビュー描画サイズ: 基準サイズ（desiredRenderSize）にプレビュー倍率を
-// 掛けたもの。エクスポートや最終出力には影響しない。
+// プレビュー描画サイズ: 基準サイズ × min(画質倍率, 表示必要倍率)
+// 表示より大きい画素は描いても捨てるだけ（読み戻し・コピー・paint の無駄）
+// エクスポートや最終出力には影響しない
 QSize GpuPreviewWidget::previewTargetSize() {
     const QSize base = desiredRenderSize();
-    if (base.width() == 0 || base.height() == 0) {
+    if (base.width() == 0 || base.height() == 0 || width() == 0 || height() == 0) {
         return QSize(0, 0);
     }
-    return QSize(scaledPreviewDimension(base.width(), m_previewQualityPercent),
-                 scaledPreviewDimension(base.height(), m_previewQualityPercent));
+
+    // 表示必要倍率: Fit は収まる倍率、固定ズームはその倍率。DPR 込み
+    const qreal displayScale = m_zoomScale.has_value()
+                                   ? *m_zoomScale
+                                   : std::min(static_cast<qreal>(width()) / base.width(),
+                                              static_cast<qreal>(height()) / base.height());
+    const qreal qualityScale = m_previewQualityPercent / 100.0;
+    qreal scale = std::min(qualityScale, displayScale * devicePixelRatioF());
+
+    // リサイズのたびにターゲットを作り直さないよう倍率を段階化
+    // 段階化で画質倍率を超えた分は戻す
+    constexpr qreal kScaleStep = 1.0 / 32.0;
+    scale = std::min(qualityScale, qCeil(scale / kScaleStep) * kScaleStep);
+
+    auto scaled = [scale](int v) { return qMax(2, qRound(v * scale) / 2 * 2); };
+    return QSize(scaled(base.width()), scaled(base.height()));
 }
 
 qreal GpuPreviewWidget::zoomScale() const {
@@ -227,8 +237,8 @@ void GpuPreviewWidget::showEvent(QShowEvent *event) {
 
 void GpuPreviewWidget::resizeEvent(QResizeEvent *event) {
     QWidget::resizeEvent(event);
-    // 描画ターゲットはタイムライン解像度基準、ウィジェット拡縮で
-    // 作り直さない（表示拡縮は paintEvent）。未初期化なら初期化だけ試行
+    // ターゲット寸法の追随は triggerRenderFrame の周期チェック側
+    // ここでは未初期化なら初期化だけ試行
     clampPan();
     if (!m_initialized) {
         ensureInitialized();
