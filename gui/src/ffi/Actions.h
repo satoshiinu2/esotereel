@@ -115,9 +115,8 @@ struct ActionInvocation {
 
 class Actions {
   public:
-    // placement が空なら全アクション、そうでなければその配置のレイアウト順。
-    // tags はメニュー対象のタグ名（"clip" / "layer" / "folder" / "asset" /
-    // "empty"）で、placements の when 条件が偽のアクションは除かれる。
+    // placement 空なら全アクション、指定時はその配置のレイアウト順
+    // tags は対象タグ名、placements の when が偽のものは除外
     static Result<QVector<ActionInfo>> list(ClientState *state, const QString &placement,
                                             const QStringList &tags = {});
     static Result<QVector<PanelInfo>> panels(ClientState *state);
@@ -139,9 +138,9 @@ class Actions {
     static Result<QVector<MenuInfo>> menus(ClientState *state);
     static Result<QVector<ActionInfo>> listMenu(ClientState *state, const QString &menuId,
                                                 const QStringList &tags = {});
-    // field: key / placements / category / label / icon。
-    // placements の値はカンマ区切り配置名（menu:file 形式含む）で完全置換。
-    // 残っている配置の when / group は既存ルールから引き継がれる。
+    // field: key / placements / category / label / icon
+    // placements はカンマ区切り配置名（menu:file 形式含む）で完全置換
+    // 残る配置の when / group は既存ルールから引き継ぎ
     static Result<void> setOverride(ClientState *state, uint8_t layer, const QString &actionId,
                                     const QString &field, const QString &value);
     // field が空なら全フィールドを既定に戻す。

@@ -7,8 +7,8 @@
 namespace esotereel {
 class ClientState;
 
-/// パネルレジストリへ申告する組み込みパネル定義です。
-/// 中身（Qt ウィジェット）の対応表は GUI 側に残ります。
+/// パネルレジストリへ申告する組み込みパネル定義
+/// Qt ウィジェットとの対応表は GUI 側
 struct PanelDefinition {
     /// 安定 ID（例: "core:clip_properties"）。レイアウト保存のキー。
     QString id;
@@ -22,10 +22,10 @@ struct PanelDefinition {
 
 class Panels {
   public:
-    // GUI が使えるパネル一覧を gui-lib のレジストリへ申告します。
+    // 使えるパネル一覧を gui-lib のレジストリへ申告
     static Result<void> registerPanels(ClientState *state,
                                        const QVector<PanelDefinition> &definitions);
-    // 登録済みパネル定義を登録順で返します。
+    // 登録済みパネル定義、登録順
     static Result<QVector<PanelDefinition>> list(ClientState *state);
 };
 

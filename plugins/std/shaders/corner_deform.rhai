@@ -1,9 +1,7 @@
-// Corner Deform の変換スクリプト。
-//
-// [[requires]] 先の corner_deform コンポーネントの関数 get_offsets を
-// imports 経由で呼び、四隅オフセット（[x, y] の配列 ×4）を WGSL の
-// Params 構造体のメンバー名に合わせてスカラーへ展開し、
-// グローバル変数名 `params` の値として返す。
+// Corner Deform 変換スクリプト
+// [[requires]] 先の get_offsets を imports 経由で呼び、四隅オフセット
+// （[x, y] ×4）を Params メンバー名に合わせてスカラー展開
+// 結果はグローバル変数 `params` の値
 fn build_inputs(props, imports) {
     let corners = imports.get_offsets();
     let tl = corners[0];

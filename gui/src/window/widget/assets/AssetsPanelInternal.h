@@ -1,6 +1,6 @@
 #pragma once
 
-// AssetsPanel の分割 cpp 間で共有する内部定義です。
+// AssetsPanel の分割 cpp 間で共有する内部定義
 
 #include "ActionVocab.h"
 #include "AssetsPanel.h"
@@ -60,9 +60,9 @@ constexpr int kRoleAssetIndex = Qt::UserRole + 2;
 constexpr int kKindFolder = 0;
 constexpr int kKindAsset = 1;
 
-// ドラッグ専用のツリー。アセット行のドラッグでカスタム MIME 型に
-// CAssetRef の16バイトを載せる（タイムラインへの追加と、フォルダへの
-// 移動の両方に使う）。Missing の行はドラッグが始まらない。
+// ドラッグ専用ツリー。アセット行ドラッグでカスタム MIME 型に
+// CAssetRef 16バイト（タイムライン追加・フォルダ移動共用）
+// Missing 行はドラッグ不可
 class AssetTreeWidget : public QTreeWidget {
   public:
     using QTreeWidget::QTreeWidget;
@@ -193,11 +193,10 @@ inline QString folderLeafName(const QString &folder) {
 }
 
 
-// アセットのアイコン表示（ファイルマネージャ風グリッド）。
-// フォルダとアセットをアイコン／サムネイル＋名前（最大2行）で並べる。
-// 選択、フォルダのダブルクリック移動、右クリックメニュー、アセットの
-// ドラッグ（タイムラインへの追加とフォルダへの移動）に対応する。
-// スクロールは外側の QScrollArea が担い、幅に合わせて列数が変わる。
+// アセットのアイコン表示（ファイルマネージャ風グリッド）
+// フォルダ・アセットをアイコン／サムネイル＋名前（最大2行）で配置
+// 選択、ダブルクリック移動、右クリック、アセットドラッグ対応
+// スクロールは外側 QScrollArea、列数は幅連動
 class AssetIconGridWidget : public QWidget {
   public:
     struct Item {

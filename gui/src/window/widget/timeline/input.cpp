@@ -129,9 +129,9 @@ void TimelineCanvasWidget::mouseReleaseEvent(QMouseEvent *e) {
     }
 
     if (e->button() & Qt::LeftButton && !std::holds_alternative<DragNone>(this->dragState)) {
-        // ここでは既に Project ガードを保持しているので、再取得する
-        // onDragEnd(e) ではなく、保持済みの project を渡す overload を使う。
-        // 入れ子の read 取得は、間に write がキューされるとデッドロックする。
+        // ガード保持済みのため再取得する onDragEnd(e) でなく
+        // project を渡す overload 使用（入れ子 read は
+        // write キュー時にデッドロック）
         this->onDragEnd(e, project);
         this->dragState = DragNone{};
         update();
@@ -263,10 +263,10 @@ bool TimelineCanvasWidget::event(QEvent *e) {
     if (e->type() == QEvent::NativeGesture) {
         auto *ge = static_cast<QNativeGestureEvent *>(e);
         if (ge->gestureType() == Qt::ZoomNativeGesture) {
-            // ノートパソコンのピンチ操作（ズームジェスチャー）
-            // プラットフォームによって ge->value() の意味が異なります：
-            // - macOS: 1.0 を基準とした倍率（1.1 なら 110%）
-            // - Windows: 0.0 を基準とした変化量（0.00390625 なら +0.39%）
+            // ピンチ操作（ズームジェスチャー）。ge->value() の意味は
+            // プラットフォーム依存:
+            // - macOS: 1.0 基準の倍率（1.1 なら 110%）
+            // - Windows: 0.0 基準の変化量（0.00390625 なら +0.39%）
             qreal value = ge->value();
 
             // 0付近の値（変化量）が送られてきた場合は 1.0 を足して倍率に変換する

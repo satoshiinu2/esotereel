@@ -1,5 +1,3 @@
 #pragma once
 
-// Context menu functions
-// Implementation in context.cpp
-// Member functions declared in TimelineCanvasWidget.h
+// コンテキストメニュー（実体 context.cpp、宣言 TimelineCanvasWidget.h）

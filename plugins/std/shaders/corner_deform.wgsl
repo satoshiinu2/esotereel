@@ -1,10 +1,8 @@
-// Corner Deform (Compute): クワッドの四隅だけをずらす変形を compute パスで
-// 頂点に適用するシェーダ。
+// Corner Deform (Compute): 四隅オフセット変形を compute パスで適用
 //
-// 各頂点のテクスチャ座標をクワッド内の正規化座標 (u, v) とみなし、四隅
-// オフセットの双線形補間を position の x/y に加える。隅の頂点は対応する
-// オフセットそのものだけ移動し、内側は滑らかに補間される。頂点レイアウトと
-// ping-pong の決まりは wave_compute.wgsl の冒頭コメントを参照。
+// テクスチャ座標をクワッド内正規化座標 (u, v) とみなし、
+// 双線形補間を position の x/y へ加算。隅はオフセットそのまま、
+// 内側は滑らかに補間。レイアウト・ping-pong は wave_compute.wgsl 参照
 
 import core::common::CLIP_VERTEX_FLOATS;
 

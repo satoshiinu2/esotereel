@@ -1,5 +1,3 @@
 #pragma once
 
-// Selection helpers
-// Implementation in select.cpp
-// Member functions declared in TimelineCanvasWidget.h
+// 選択ヘルパー（実体 select.cpp、宣言 TimelineCanvasWidget.h）

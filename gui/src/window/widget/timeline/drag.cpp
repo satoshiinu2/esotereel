@@ -224,10 +224,9 @@ void TimelineCanvasWidget::drawDragGhost(const Project &project, QPainter &p, co
     }
 }
 
-/// スナップ閾値を設定から読み直してキャッシュする。
-/// Project の read ガードを取得する前（mousePressEvent / paintEvent の
-/// 先頭）でだけ呼ぶこと。ガード保持中に呼ぶと State ロックとの逆順取得に
-/// なりデッドロックする。
+/// スナップ閾値を設定から読み直してキャッシュ
+/// 呼び出しはガード取得前（mousePressEvent / paintEvent 先頭）だけ
+/// ガード保持中は State ロック逆順でデッドロック
 void TimelineCanvasWidget::refreshSnapThreshold() {
     this->snapThresholdPx = SettingsFiles::getValue(windowState.state, "std:snap_threshold_px")
                                 .map([](auto v) { return v.asInt(); })
@@ -242,9 +241,8 @@ TimelineTick TimelineCanvasWidget::snapFrameMoved(const Timeline &timeline, Time
         return frameMoved;
     }
     const auto &rows = *this->cachedRows;
-    // ここは呼び出し元が Project の read ガードを保持しているため、
-    // SettingsFiles::getValue（State ロック取得）を直接呼んではいけない。
-    // refreshSnapThreshold() で事前にキャッシュした値を使う。
+    // ガード保持中につき SettingsFiles::getValue 直接呼び出し禁止
+    // （State ロック取得）。refreshSnapThreshold() のキャッシュ使用
     const TimelineTick threshold = XToFrame(this->snapThresholdPx);
 
     std::optional<TimelineTick> best;

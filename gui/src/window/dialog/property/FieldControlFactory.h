@@ -16,16 +16,14 @@ class QLabel;
 
 namespace esotereel::window::widget {
 
-// 値の読み書きを抽象化するバインディング。
-// Settingsは SettingsFiles::getValue/setValue に、Clipプロパティは
-// ClipProperty::getValue/setValue (+ ClipPropertyValue <-> FieldValue の変換) に
-// それぞれ束縛して同じFactoryへ渡す。Factory自体はどこに値が保存されているか知らない。
+// 値の読み書きの抽象化。Settings は SettingsFiles::getValue/setValue、
+// Clip プロパティは ClipProperty::getValue/setValue（変換込み）へ束縛
+// Factory は保存先を知らない
 struct FieldBinding {
     std::function<esotereel::FieldValue()> getValue;
     std::function<void(const esotereel::FieldValue &)> setValue;
-    // AssetRef 型フィールド用（任意）。同期済みアセット一覧の取得と、
-    // ファイルからの新規登録。未設定のバインディング（設定ダイアログ等）では
-    // ピッカーは空の一覧になり、登録ボタンは出ない。
+    // AssetRef 型用（任意）。同期済み一覧の取得とファイルからの新規登録
+    // 未設定時（設定ダイアログ等）は空一覧、登録ボタンなし
     std::function<QVector<esotereel::AssetEntry>()> listAssets;
     std::function<std::optional<std::array<uint8_t, 16>>(const QString &path)> registerAssetFile;
 };
@@ -54,8 +52,7 @@ class FieldControlFactory {
     static QWidget *createControl(const ClipPropertySchema &field, const FieldBinding &binding);
 
   private:
-    // Enumの選択肢はまだschemaに含まれていないため、暫定的にキー名から推測する。
-    // schema側にoptionsが追加され次第、この関数は不要になる。
+    // TODO(schema): options 追加後はキー名推測を廃止（現状 schema に選択肢なし）
     static QStringList guessEnumOptions(const QString &key, const QString &currentValue);
 };
 

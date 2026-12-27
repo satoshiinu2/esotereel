@@ -5,9 +5,8 @@
 
 namespace esotereel::window {
 
-/// パネルレジストリの定義から dock を作る側です。識別は表示名では
-/// なく安定 ID で行い、レイアウト保存（ADS の objectName）も ID
-/// 基準にします。
+/// パネルレジストリ定義から dock を作る側
+/// 識別・レイアウト保存（ADS の objectName）は表示名でなく安定 ID 基準
 class WidgetManager {
   public:
     explicit WidgetManager(ads::CDockManager *dockManager);

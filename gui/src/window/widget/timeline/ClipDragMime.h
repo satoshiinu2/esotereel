@@ -12,10 +12,9 @@
 namespace esotereel::window {
 
 // クリップドラッグの MIME 形式。参照ペイロード（送り側プロジェクト
-// ID＋クリップ参照）とテンプレート形式 JSON の2形式を持つハイブリッド
-// で、受け側が同一プロジェクトかどうかで経路を決める。テンプレート
-// JSON は遅延生成（retrieveData）で、同一プロジェクト内ドラッグでは
-// 生成されない。
+// ID＋クリップ参照）とテンプレート JSON の2形式ハイブリッド
+// 経路は受け側が同一プロジェクトかで決定
+// テンプレート JSON は遅延生成、同一プロジェクト内では生成なし
 inline constexpr const char *kClipRefMimeType = "application/x-esotereel-clip-ref";
 inline constexpr const char *kClipTemplateMimeType = "application/x-esotereel-clip-template";
 

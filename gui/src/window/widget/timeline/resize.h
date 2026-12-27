@@ -14,7 +14,7 @@ enum class ResizeMultiMode {
     AllSelected, // 選択中の全クリップに同じ delta
 };
 
-// TODO: 設定から読むようにする
+// TODO(設定): RESIZE_MULTI_MODE を設定から読む（現状 constexpr 固定）
 constexpr ResizeMultiMode RESIZE_MULTI_MODE = ResizeMultiMode::AllSelected;
 
 constexpr double RESIZE_HANDLE_WIDTH = 6.0; // クリップ端のつかみ判定(px)

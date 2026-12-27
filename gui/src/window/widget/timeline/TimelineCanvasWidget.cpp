@@ -37,7 +37,7 @@ TimelineCanvasWidget::TimelineCanvasWidget(WindowGState &windowState, size_t tim
 }
 
 void TimelineCanvasWidget::advancePlaybackFrame() {
-    // プロジェクトのFPS（とりあえず60固定と想定）
+    // TODO(FPS): プロジェクト設定から取得（現状 60 固定）
     const double fps = 60.0;
 
     // 再生開始時からの経過時間を取得 (ms)

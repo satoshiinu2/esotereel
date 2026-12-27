@@ -301,9 +301,9 @@ void AssetsPanel::reloadNavBar() {
 }
 
 void AssetsPanel::buildNavBar() {
-    // ボタンは actions レジストリ（assets_nav 配置）のレイアウト順。
-    // std アクションはアイコン、未知のものはラベルで出す。
-    // フォルダラベルの前に並べるため、既存ボタンを消してから先頭へ挿す。
+    // ボタンは actions レジストリ（assets_nav 配置）のレイアウト順
+    // std はアイコン、未知はラベル表示
+    // フォルダラベル前に並べるため既存を消して先頭へ挿入
     for (QPushButton *button : navButtons) {
         navLayout->removeWidget(button);
         button->deleteLater();

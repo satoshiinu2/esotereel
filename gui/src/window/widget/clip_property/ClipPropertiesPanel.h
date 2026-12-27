@@ -12,9 +12,9 @@
 
 namespace esotereel::window {
 
-// クリップ選択時に出す、画像のようなタブ+折りたたみセクションのプロパティパネル。
-// SettingsDialogと同じFieldControlFactoryでコントロールを生成するが、
-// Rust側のグループ階層を、トップのタブと再帰的な折りたたみセクションとして表示する。
+// クリップ選択時のプロパティパネル（タブ+折りたたみセクション）
+// コントロールは SettingsDialog と同じ FieldControlFactory
+// Rust 側グループ階層をトップのタブと再帰セクションで表示
 class ClipPropertiesPanel : public QWidget {
     Q_OBJECT
 
@@ -48,9 +48,8 @@ class ClipPropertiesPanel : public QWidget {
     std::map<QString, QWidget*> fieldControls; // key -> control widget
     std::set<QString> pendingUpdates; // 更新待ちのフィールドキー
     std::map<QString, ShaderStackField> shaderFields; // schema key -> シェーダスタック項目
-    // スナップショットで取得した現在値（表示用キャッシュ）。setValue と
-    // refreshChangedFields で更新し、コントロールの getValue はここから返す。
-    // Project の read ガードをパネル側で保持しないための置き場。
+    // 現在値の表示用キャッシュ。setValue / refreshChangedFields で更新、
+    // getValue はここから返す。Project ガードを保持しないための置き場
     std::map<QString, FieldValue> fieldValues;
 };
 

@@ -1,5 +1,3 @@
 #pragma once
 
-// Drawing functions
-// Implementation in draw.cpp
-// Member functions declared in TimelineCanvasWidget.h
+// 描画（実体 draw.cpp、宣言 TimelineCanvasWidget.h）

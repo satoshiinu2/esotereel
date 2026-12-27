@@ -41,16 +41,12 @@ inline constexpr char kAssetRefMimeType[] = "application/x-esotereel-asset-ref";
 // ペイロードは assets/ からの相対パス（UTF-8）。
 inline constexpr char kAssetFolderMimeType[] = "application/x-esotereel-asset-folder";
 
-// サーバーから同期されたアセットフォルダツリーを表示するドックパネル。
-// 実ディレクトリはサーバー機のプロジェクトフォルダ直下 assets/ にあり、
-// このパネルは同期されたツリー（フォルダ所属）を見るだけ。
-// 変更（フォルダ作成・改名・移動・削除、アセット移動・再スキャン）は
-// 要求として送り、結果は次の同期で反映される。
-//
-// 表示はツリーと、ファイルマネージャ風のアイコン表示（グリッド＋
-// スクロール）の切り替え。旧2D自由配置の座標データは保存側に残るが
-// 表示には使わない。アセット／フォルダへの操作は右クリックメニューに
-// 集約し、ボタンは新規フォルダと表示切り替えだけ残す。
+// 同期済みアセットフォルダツリーのドックパネル
+// 実ディレクトリはサーバー機のプロジェクト直下 assets/、表示は
+// 同期ツリー（フォルダ所属）だけ。変更は要求として送り次回同期で反映
+// 表示はツリー / アイコン（グリッド＋スクロール）切替
+// 旧2D自由配置の座標は保存側に残るが未使用
+// 操作は右クリックメニュー集約、ボタンは新規フォルダと表示切替だけ
 class AssetsPanel : public QWidget {
     Q_OBJECT
 
@@ -94,9 +90,8 @@ class AssetsPanel : public QWidget {
     void onNewFolderClicked();
     void onNewFolderIn(const QString &parent);
     void onViewToggled(bool gridView);
-    // 右クリックメニュー。対象に応じて項目を出し分ける。
-    // assetIndex >= 0 ならアセット、folder が空でなければフォルダ、
-    // どちらでもなければ空き領域のメニュー。
+    // 右クリックメニュー。assetIndex >= 0 はアセット、
+    // folder 非空はフォルダ、どちらでもなければ空き領域
     void showContextMenu(int assetIndex, const QString &folder, const QPoint &globalPos);
     // メニュー項目の実行前に入力（名前・パス・確認等）を受け付け、
     // invocation を組み立ててアクションを実行する。
@@ -106,11 +101,9 @@ class AssetsPanel : public QWidget {
     // ツリーのスキャン通知（UUID重複の振り直し等）を表示する。
     void consumeTreeNotices();
 
-    // ドロップ処理の共通実装。パネル自身のアセット参照ドラッグは
-    // フォルダへの移動として、フォルダドラッグはフォルダ移動として、
-    // ローカルファイルの URL は対象フォルダへの登録として扱う。
-    // allowFolderDrag はツリー上だけ真（パネル全体へのフォルダ
-    // ドロップは移動先が曖昧なため受けない）。
+    // ドロップ共通実装。アセット参照はフォルダ移動、フォルダは
+    // フォルダ移動、ローカル URL は対象フォルダへ登録
+    // allowFolderDrag はツリー上だけ真（全体では移動先が曖昧）
     bool canRegisterDrop(const QMimeData *mimeData, bool allowFolderDrag) const;
     void handleDragEnter(QDragEnterEvent *event, bool allowFolderDrag);
     void handleDragMove(QDragMoveEvent *event, bool allowFolderDrag);

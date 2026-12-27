@@ -7,8 +7,8 @@ class ClientState;
 
 class Vocab {
   public:
-    // GUI が出せるタグと渡せる arg（ActionVocab.h の定数）を
-    // gui-lib の語彙レジストリへ申告します。
+    // 出せるタグ・渡せる arg（ActionVocab.h の定数）を
+    // gui-lib の語彙レジストリへ申告
     static Result<void> registerVocab(ClientState *state);
 };
 

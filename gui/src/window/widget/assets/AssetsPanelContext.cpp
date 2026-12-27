@@ -23,10 +23,9 @@ void AssetsPanel::onViewToggled(bool gridView) {
 
 void AssetsPanel::showContextMenu(int assetIndex, const QString &folder,
                                   const QPoint &globalPos) {
-    // 項目は actions レジストリ（assets_context 配置）から作る。
-    // 対象（アセット／フォルダ／空き領域）での出し分けは placements の
-    // when 条件が担い、ここでは対象タグを渡すだけ。有効・無効の判定は
-    // 従来どおり std アクションの id で行う。
+    // 項目は actions レジストリ（assets_context 配置）から生成
+    // 出し分けは placements の when 条件、ここは対象タグを渡すだけ
+    // 有効・無効は std アクション id で判定
     const bool hasAsset = assetIndex >= 0 && assetIndex < entries.size();
     const bool hasFolder = !hasAsset && !folder.isEmpty();
     const QStringList targetTags = {hasAsset ? QString::fromLatin1(vocab::kTagAsset)

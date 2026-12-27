@@ -92,8 +92,8 @@ void ActionHost::applyTimelineEffect(WindowGState &windowState, TimelineCanvasWi
             canvas.togglePlaybackPublic();
             break;
         case HostEffect::Kind::AddClipFromFile: {
-            // 判別の正はサーバー側 accepts 式なので、フィルタは目安に
-            // 留め、全ファイルも選べるようにします。
+            // 判別の正はサーバー側 accepts 式、フィルタは目安
+            // 全ファイルも選択可
             const QString path = QFileDialog::getOpenFileName(
                 &canvas, QStringLiteral("Add Clip from File"), QString(),
                 QStringLiteral(
@@ -183,9 +183,8 @@ bool ActionHost::execute(WindowGState &windowState, TimelineCanvasWidget &canvas
 bool ActionHost::executeKey(WindowGState &windowState, TimelineCanvasWidget &canvas,
                             const QString &key, ActionInvocation invocation) {
     invocation.trigger = QStringLiteral("keybinding");
-    // 名前入力が要るアクションはキー経由でも同じ扱いにします。
-    // 割り当て先が分からない段階では入力できないため、まず割り当てを
-    // 引いてから実行する経路に寄せます。
+    // 名前入力が要るアクションはキー経由でも同じ
+    // 割り当て先が分かる前に実行できないため、割り当てを引いてから実行
     auto listed = Actions::list(windowState.state, QString());
     if (listed.isOk()) {
         for (const ActionInfo &info : listed.unwrap()) {

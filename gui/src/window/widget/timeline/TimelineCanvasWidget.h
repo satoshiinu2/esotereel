@@ -158,10 +158,9 @@ class TimelineCanvasWidget : public QWidget {
     mutable std::unique_ptr<RenderRows> cachedRows;
     mutable bool rowsDirty = true;
     mutable bool fetchPending = false;
-    // スナップ閾値(px)のキャッシュ。Project の read ガードを保持した状態で
-    // SettingsFiles::getValue（State ロックを取る FFI）を呼ぶと、ネットワーク
-    // スレッドの State -> Project と逆順になりデッドロックするため、
-    // ガード取得前に refreshSnapThreshold() で読み直してここに保持する。
+    // スナップ閾値(px)キャッシュ。ガード保持中の
+    // SettingsFiles::getValue は State ロック逆順でデッドロック
+    // ガード取得前に refreshSnapThreshold() で読み直して保持
     int snapThresholdPx = 12;
     CommandQueue commandQueue;
     // 境界反転バッジ（ドラッグ中だけ表示）。
@@ -215,18 +214,14 @@ class TimelineCanvasWidget : public QWidget {
     void refreshSnapThreshold();
     TimelineTick snapFrameMoved(const Timeline &timeline, TimelineTick frameMoved, LayerDelta layerMoved,
                                 std::set<ClipId> checkClips) const;
-    // 選択中の全クリップを、指定した移動量(frameMoved/layerMoved)の位置へ
-    // 配置できるかを判定する。handleClipDragContinue(仮置きの可否判定)と
-    // drawDragGhost(ゴースト描画の色分け)で共有するロジック。
+    // 全選択クリップを指定移動量(frameMoved/layerMoved)へ置けるか判定
+    // handleClipDragContinue と drawDragGhost で共有
     bool canDropSelectedClipsAt(const Timeline &timeline, int64_t frameMoved, LayerDelta layerMoved) const;
 
     // selection (select.cpp)
-    // clipSelectionChanged の接続先 (ClipPropertiesPanel::setClips -> rebuild)
-    // はスナップショット FFI 内で Project の read ロックを取るため、
-    // Project ガード保持中に直接 emit すると、
-    // 同一スレッド・同一 RwLock の read を入れ子に取得してしまう
-    // (Qt の同一スレッド接続は同期実行)。イベントループへ遅延させ、
-    // ガード解放後にスロットが走るようにするためのヘルパー。
+    // 接続先 setClips -> rebuild は FFI 内で Project の read ロック取得
+    // ガード保持中の直接 emit は同一 RwLock の入れ子 read になる
+    // （Qt 同一スレッド接続は同期実行）ためイベントループへ遅延
     void emitClipSelectionChangedDeferred();
     bool handleSelectClip(const Project &project, const QPoint &mousePos, bool ctrl);
     std::optional<DragAreaSel> handleAreaSelStart(const QPoint &mousePos, bool ctrl);
@@ -237,11 +232,9 @@ class TimelineCanvasWidget : public QWidget {
     DragState onDragStarted(QMouseEvent *e, QPoint firstClickPos);
     void onDragContinue(QMouseEvent *e);
     void onDragEnd(QMouseEvent *e);
-    // 呼び出し側が既に Project ガードを保持している場合の overload。
-    // Project は同じ RwLock の read を同一スレッドで入れ子に取得できない
-    // （間に write がキューされるとデッドロックする）ため、保持済みの
-    // Project を渡して再取得を避ける。handle*Drop 系が const Project& を
-    // 受ける既存のパターンに合わせたもの。
+    // ガード保持済み呼び出し側用 overload
+    // 同一 RwLock の入れ子 read 不可（write キュー時にデッドロック）
+    // のため保持済み Project を渡す。handle*Drop 系と同じ形
     void onDragEnd(QMouseEvent *e, const Project &project);
     void handleCtrlPlayhead(const QPoint &mousePos);
     void checkEdgeScroll(const QPoint &mousePos, const QRect &r);

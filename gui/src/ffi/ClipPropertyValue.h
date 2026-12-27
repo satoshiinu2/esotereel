@@ -59,8 +59,7 @@ class ClipPropertyValue {
         return staticValue;
     }
 
-    // TODO(Keyframes): isKeyframes() / keyframes() をここに追加し、
-    // ClipPropertiesPanel側で「今どの表現かによって見せ方を変える」判断に使う。
+    // TODO(Keyframes): isKeyframes() / keyframes() 追加、パネルの見せ方判定用
 
     static ClipPropertyValue fromC(const CClipBindingValue &raw) {
         switch (raw.tag) {

@@ -112,9 +112,8 @@ void MainWindow::setupDockManager() {
 
 void MainWindow::setupWidgets(WidgetManager &widgetManager) {
     // 配置: 左 Assets / 中央 Preview（大きめ）/ 右 Clip Properties、
-    // Timeline は下段全幅。定義は gui-lib のパネルレジストリへ申告し、
-    // dock 作成と Window メニューはレジストリを見て行います。
-    // 中身（Qt ウィジェット）の対応表だけが GUI 側に残ります。
+    // Timeline は下段全幅。定義はパネルレジストリへ申告し、
+    // dock 作成・Window メニューはレジストリ参照。対応表だけ GUI 側
     const QVector<PanelDefinition> definitions = {
         {QStringLiteral("core:preview"), tr("Preview"), QString(),
          QStringLiteral("top"), true, true},
@@ -189,7 +188,7 @@ void MainWindow::setupWidgets(WidgetManager &widgetManager) {
             continue;
         }
         const ads::DockWidgetArea area = panelArea(definition.defaultArea);
-        // 左右パネルは Preview のエリアを基準に割ります。
+        // 左右パネルは Preview のエリア基準で割る
         ads::CDockWidget *reference = nullptr;
         if (area == ads::LeftDockWidgetArea || area == ads::RightDockWidgetArea) {
             reference = widgetManager.getDock(QStringLiteral("core:preview"));
@@ -200,9 +199,8 @@ void MainWindow::setupWidgets(WidgetManager &widgetManager) {
     }
     docks = widgetManager.docks();
 
-    // 初期サイズ: Preview を大きく取り、左右パネルは控えめにする。
-    // スプリッタの実サイズはウィンドウ表示後に確定するため、
-    // イベントループ開始後に適用する。
+    // 初期サイズ: Preview 大きめ、左右は控えめ
+    // スプリッタ実サイズは表示後に確定するためイベントループ開始後に適用
     auto *previewDock = docks.value(QStringLiteral("core:preview"));
     auto *timelineDock = docks.value(QStringLiteral("core:timeline"));
     auto *propertiesDock = docks.value(QStringLiteral("core:clip_properties"));

@@ -32,11 +32,9 @@ TimelineCanvasWidget::resolveDropTarget(const QPoint &localPos) {
     const int64_t frame = this->XToFrame(localPos.x());
     const int rowIdx = this->YToRow(localPos.y());
 
-    // updateSnapshot() は内部で getProject() して自身のガードを取得・解放
-    // する自己完結した関数なので、Project ガードを取得する前に呼ぶ。
-    // ガード保持中に呼ぶと同一 RwLock の read を入れ子に取得することに
-    // なり、間に write がキューされるとデッドロックする。
-    // 行データは読み取りの前に最新化しておく必要があるため、この順序を保つ。
+    // updateSnapshot() は内部で getProject() する自己完結関数
+    // ガード取得前に呼ぶこと。保持中だと入れ子 read になり
+    // write キュー時にデッドロック。行データ最新化もこの順序が前提
     this->updateSnapshot();
 
     auto projectResult = this->windowState.state->getProject();

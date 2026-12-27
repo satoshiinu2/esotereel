@@ -1,9 +1,6 @@
-//! Sample Wasm job for Esotereel (Job ABI v1): analyzes f32 little-endian
-//! audio samples and returns 16 bytes — peak (f32), RMS (f32),
-//! zero-crossing count (u32), sample count (u32), all little-endian.
-//!
-//! Instances are created per job and discarded afterwards, so buffers
-//! are leaked intentionally instead of being freed.
+//! Wasm ジョブ例（Job ABI v1）: f32 LE 音声サンプルを解析し
+//! 16 バイト返却 — peak / RMS (f32)、ゼロ交差数 / サンプル数 (u32)、
+//! 全て LE。インスタンスはジョブごとに破棄のためバッファは意図的に leak
 
 #[no_mangle]
 pub extern "C" fn esotereel_alloc(size: u32) -> u32 {

@@ -98,12 +98,9 @@ int main(int argc, char **argv) {
 }
 
 void startInternalServer() {
-    // The internal server listens on ESOTEREEL_SERVER_ADDR when set.
-    // Otherwise it binds an ephemeral port (127.0.0.1:0) so the port is
-    // rotated on every launch instead of being fixed; the server reports
-    // the port the OS actually assigned, and that address is passed back
-    // to the client on startup. When setting ESOTEREEL_SERVER_ADDR, use a
-    // connectable address (for example 127.0.0.1:23456).
+    // ESOTEREEL_SERVER_ADDR 指定時はそのアドレス、無指定は
+    // 127.0.0.1:0（起動ごとに変わる）。実ポートはサーバーが報告し
+    // クライアントへ渡す。指定時は接続可能なアドレスにすること
     const QString envAddr = qEnvironmentVariable("ESOTEREEL_SERVER_ADDR").trimmed();
     addr = envAddr.isEmpty() ? QStringLiteral("127.0.0.1:0") : envAddr;
     QString stdPluginDir = qEnvironmentVariable("ESOTEREEL_PLUGIN_DIR");
@@ -130,9 +127,9 @@ void onServerStart(bool ok, esotereel_gui_helper::FfiStringView addr_ffi) {
 }
 
 void onConnectedCallBack() {
-    // 前回セッションが異常終了していたら、復旧一覧を先に出す。
-    // このコールバックはネットワークスレッドから呼ばれるため、ダイアログの
-    // 表示はメインスレッドへキューする（GUI の生成はメインスレッドのみ）。
+    // 異常終了時は復旧一覧を先に出す
+    // ネットワークスレッドから呼ばれるためメインスレッドへキュー
+    // （GUI 生成はメインスレッドのみ）
     auto abnormal = ProjectFiles::previousSessionAbnormal(state);
     if (abnormal.isOk() && abnormal.unwrap()) {
         QMetaObject::invokeMethod(mainWindow, &window::MainWindow::showRecoveryDialog,

@@ -13,12 +13,10 @@
 namespace esotereel {
 class ClientState;
 
-// サーバーから同期されたアセット1件。id は UUID の16バイトを
-// 文字列化せずそのまま保持する。availability は
-// 0=External、1=Managed、2=Missing（存在チェックで導出した欠落も
-// 含む）。path は種別に応じたパス（Missing では以前のパス）。
-// fingerprintSize は未計測なら空。sizeMismatch は実ファイルの
-// サイズが fingerprint と食い違う警告状態。
+// 同期済みアセット1件。id は UUID 16バイトそのまま
+// availability: 0=External、1=Managed、2=Missing（導出欠落含む）
+// path は種別に応じたパス（Missing は以前のパス）
+// fingerprintSize 未計測なら空、sizeMismatch はサイズ不一致の警告
 struct AssetEntry {
     std::array<uint8_t, 16> id{};
     QString name;
@@ -38,10 +36,8 @@ struct AssetEntry {
     explicit AssetEntry(esotereel_gui_helper::CAssetEntry ffi);
 };
 
-// 欠落アセット再発見検索の1件分の結果。status は
-// 0=自動付け替え済み（path が新しい所在、alsoFound は同じ内容の
-// 他のコピー）、1=候補あり（candidates からユーザーが選ぶ）、
-// 2=見つからなかった。
+// 再発見検索の結果1件。status: 0=自動付け替え済み（path が新所在、
+// alsoFound は同一内容の他コピー）、1=候補あり、2=見つからず
 struct AssetSearchOutcome {
     std::array<uint8_t, 16> id{};
     uint8_t status = 2;

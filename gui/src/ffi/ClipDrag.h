@@ -8,8 +8,8 @@
 
 namespace esotereel {
 
-// クリップのパネル間ドラッグ用 FFI ラッパー。判定ロジックの正は
-// gui-lib 側（clip_drag::resolve_drop_mode）にあります。
+// クリップのパネル間ドラッグ用 FFI ラッパー
+// 判定の正は gui-lib 側 clip_drag::resolve_drop_mode
 enum class ClipDropMode { Move = 0, Copy = 1, Link = 2 };
 
 class ClipDrag {

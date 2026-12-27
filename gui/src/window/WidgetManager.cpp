@@ -10,7 +10,7 @@ ads::CDockWidget *WidgetManager::createDock(QWidget *widget, const QString &pane
                                             ads::CDockWidget *reference, bool visible,
                                             bool closable) {
     auto *dock = new ads::CDockWidget(dockManager_, label);
-    // レイアウト保存・復元は表示名ではなく安定 ID 基準にします。
+    // レイアウト保存・復元は表示名でなく安定 ID 基準
     dock->setObjectName(panelId);
     dock->setFeature(ads::CDockWidget::DockWidgetClosable, closable);
     dock->setWidget(widget);

@@ -45,11 +45,11 @@ struct WindowGState {
     ClientState *const state;
     TimelineWidget *focusedTimeline = nullptr;
     CameraInfo *camera{};
-    // open_panel アクションの表示先（MainWindow が設定します）。
+    // open_panel アクションの表示先（MainWindow が設定）
     std::function<void(const QString &)> openPanel;
-    // ctx.host_command の適用先（MainWindow が設定します）。
+    // ctx.host_command の適用先（MainWindow が設定）
     std::function<void(HostEffect::HostCommand)> hostCommand;
-    // 型付きパネル操作要求の適用先（MainWindow が設定します）。
+    // 型付きパネル操作要求の適用先（MainWindow が設定）
     std::function<void(const QString &, HostEffect::PanelOperation)> panelRequest;
 };
 
@@ -68,9 +68,8 @@ class MainWindow : public QMainWindow {
     // 異常終了検知時に復旧一覧ダイアログを出す（main.cpp の接続時処理から）。
     void showRecoveryDialog();
 
-    // actions レジストリからツールバーとアセットナビバーを作り直す。
-    // プラグイン読み込み完了通知（bootstrap スレッド）からも呼ばれるため、
-    // 実処理はメインスレッドへキューする。
+    // ツールバー・アセットナビバーをレジストリから作り直す
+    // bootstrap スレッドからも呼ばれるためメインスレッドへキュー
     void reloadActionToolbars();
 
   protected:

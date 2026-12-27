@@ -4,13 +4,10 @@
 using ClipId = esotereel_gui_helper::ClipId;
 
 namespace esotereel::window {
-// clipSelectionChanged を次のイベントループ周回へ遅延して emit する。
-// 呼び出し元 (handleSelectClip / handleAreaSelEnd) は Project の read
-// ガードを保持したまま呼ばれる。接続先の ClipPropertiesPanel::setClips
-// -> rebuild() はスナップショット FFI 内で Project の read ロックを取るため、
-// ここで直接 emit すると
-// ガード保持中のまま同一 RwLock の read を入れ子に取得してしまう。
-// 選択内容は値でキャプチャするので、遅延実行時点の状態には依存しない。
+// clipSelectionChanged はイベントループ次周回へ遅延 emit
+// 呼び出し元は Project の read ガード保持中、接続先
+// setClips -> rebuild は FFI 内で read ロック取得のため
+// 直接 emit は入れ子 read になる。選択内容は値キャプチャ
 void TimelineCanvasWidget::emitClipSelectionChangedDeferred() {
     std::vector<ClipId> clipIds(this->selectedClipIds.begin(), this->selectedClipIds.end());
     TimelineId tid = this->timelineId;
@@ -82,7 +79,7 @@ void TimelineCanvasWidget::handleAreaSelEnd(const Project &project) {
         return;
     }
 
-    // TODO: optimize
+    // TODO(範囲選択): 全行・全クリップの走査を絞る
     size_t layerIdx = 0;
     for (auto const &row : rr->rows()) {
         for (auto const &info : rr->clipsFor(row)) {

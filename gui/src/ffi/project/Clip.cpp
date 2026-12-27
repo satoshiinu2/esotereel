@@ -32,40 +32,6 @@ TimelineTick Clip::duration() const noexcept {
     return esotereel_gui_helper::clip_get_duration(ptr_clip);
 }
 
-// ClipPropertyValue ClipPropertyValue::fromC(const CClipBindingValue &value) {
-//     switch (value.tag) {
-//     case CClipBindingValueTag::Static:
-//         return ClipPropertyValue::fromStatic(FieldValue::fromC(value.data.static_value));
-//     }
-
-//     throw std::runtime_error("Invalid CClipBindingValueTag");
-// }
-
-// CClipBindingValue ClipPropertyValue::toC() const {
-//     CClipBindingValue result{};
-
-//     std::visit(
-//         [&](auto &&arg) {
-//             using T = std::decay_t<decltype(arg)>;
-
-//             if (std::is_same_v<T, FieldValue>) {
-//                 result.tag = CClipBindingValueTag::Static;
-//                 result.data.static_value = arg.toC();
-//             }
-//         },
-//         value);
-
-//     return result;
-// }
-
-// void ClipPropertyValue::freeC(CClipBindingValue &value) {
-//     switch (value.tag) {
-//     case CClipBindingValueTag::Static:
-//         FieldValue::freeC(value.data.static_value);
-//         break;
-//     }
-// }
-
 Result<ClipPropertyValue> Clip::getPropertyValue(const QString &key) const {
     QByteArray keyUtf8 = key.toUtf8();
     RawStringView keyView = StringView::fromQUtf8String(keyUtf8);

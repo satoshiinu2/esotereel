@@ -59,9 +59,9 @@ void ClipPropertiesPanel::setClips(const TimelineId timelineId, const std::vecto
     rebuild();
 }
 
-// フィールド1件分の行: ラベル(左) + コントロール(右)。
-// 画像の「位置 X / 位置 Y」のようにフィールドが分かれている場合は、
-// 今はそれぞれ独立した行として並ぶ(ペアで1行にまとめるのは将来の改善点)。
+// フィールド1件分の行: ラベル(左) + コントロール(右)
+// 「位置 X / 位置 Y」のような分割フィールドも今は独立行
+// （ペアで1行化は将来）
 QWidget *ClipPropertiesPanel::buildRow(const ClipPropertySchema &field) {
     auto *row = new QWidget();
     // 配列（vec3 等）は成分を1行に並べる幅が要るので、ラベルを上段に置いて
@@ -152,9 +152,9 @@ void ClipPropertiesPanel::rebuild() {
         return;
     }
 
-    // 定義＋現在値は所有値スナップショットで一度に受け取る。Project の
-    // read ガードは Rust 側の関数内でのみ取るため、パネル構築中に
-    // ガードを保持したまま FFI を呼ぶロック連鎖は起きない。
+    // 定義＋現在値は所有値スナップショットで一括取得
+    // Project の read ガードは Rust 側関数内だけ、構築中の
+    // ガード保持＋FFI のロック連鎖なし
     auto snapshotResult = getPropertiesSnapshot(state, timelineId, clipIds);
     if (!snapshotResult.isOk()) {
         auto err = snapshotResult.getError();
@@ -170,7 +170,7 @@ void ClipPropertiesPanel::rebuild() {
         if (field.value.has_value() && field.value->isStatic()) {
             fieldValues[field.schema.key] = field.value->asStatic();
         }
-        // TODO(Keyframes): isKeyframes() の場合は現在のプレイヘッド位置の値を評価して入れる
+        // TODO(Keyframes): isKeyframes() 時はプレイヘッド位置の評価値を入れる
     }
 
     // シェーダスタックの固有プロパティも同じスキーマ経路へ合流させる

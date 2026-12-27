@@ -18,9 +18,9 @@ struct WindowGState;
 
 namespace esotereel::window::dialog {
 
-// アクションの表示・並び替え、上書き編集（key / placements /
-// category / label / icon）、診断表示を行うタブです。
-// 層（User / Project）ごとに保存し、Project が User を上書きします。
+// アクション表示・並び替え、上書き編集
+// （key / placements / category / label / icon）、診断表示のタブ
+// 層（User / Project）ごとに保存、Project が User を上書き
 class ActionsSettingsWidget : public QWidget {
     Q_OBJECT
 

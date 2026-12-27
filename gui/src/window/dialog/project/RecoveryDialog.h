@@ -11,9 +11,8 @@ struct WindowGState;
 
 namespace esotereel::window::dialog {
 
-// オートセーブ世代の一覧から復元するダイアログです。
-// 起動時に異常終了を検知した場合と、メニューから任意に開く場合の
-// 両方で使います。
+// オートセーブ世代から復元するダイアログ
+// 異常終了検知時とメニューからの任意表示、両方で使用
 class RecoveryDialog : public QDialog {
     Q_OBJECT
 

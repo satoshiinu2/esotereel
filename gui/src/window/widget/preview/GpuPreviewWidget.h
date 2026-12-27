@@ -53,33 +53,29 @@ class GpuPreviewWidget : public QWidget {
   private:
     void ensureInitialized();
     void triggerRenderFrame();
-    /// 描画ターゲットのサイズを返します。フォーカス中のタイムラインの
-    /// 解像度が基準で、プロジェクトが無ければウィジェットサイズに
-    /// フォールバックします。表示側の拡縮は paintEvent が行うため、
-    /// ウィジェットの大きさ自体はターゲットサイズに影響しません。
+    /// 描画ターゲットサイズ。基準はフォーカス中タイムライン解像度、
+    /// プロジェクト無しはウィジェットサイズへフォールバック
+    /// 表示拡縮は paintEvent 側、ウィジェット寸法は無関係
     QSize desiredRenderSize();
     // SettingsStore から core:preview.quality の実効値を読み直す。
     void reloadPreviewQuality();
     // プレビュー描画サイズ: desiredRenderSize() にプレビュー倍率を掛けたもの。
     QSize previewTargetSize();
-    /// 現在のフレーム（m_currentFrame）をウィジェット内に描く矩形を返します。
-    /// アスペクト比は維持し、ズームが Fit ならウィジェットに収まる最大、
-    /// 固定倍率ならプロジェクト解像度のその割合の大きさになります。
-    /// 枠外はペーストボードで、描画ターゲットは解像度×画質倍率です。
+    /// m_currentFrame の描画矩形。アスペクト比維持、
+    /// Fit は収まる最大、固定倍率はプロジェクト解像度のその割合
+    /// 枠外はペーストボード、ターゲットは解像度×画質倍率
     QRect frameRect() const;
-    /// 枠の論理サイズ（プロジェクト解像度）を返します。画質設定で描画
-    /// サイズが小さくなっても、ズーム%の基準はプロジェクト解像度のままに
-    /// するため、描画フレームのサイズではなくこちらを使います。まだ不明な
-    /// ときは描画フレームのサイズにフォールバックします。
+    /// 枠の論理サイズ（プロジェクト解像度）。ズーム%基準は
+    /// 画質で描画が小さくなってもこちら。不明時は描画フレーム寸法
     QSize displayFrameSize() const;
-    /// 現在のズーム倍率を返します。Fit ならウィジェットに収まる倍率です。
+    /// 現在のズーム倍率。Fit 時は収まる倍率
     qreal zoomScale() const;
-    /// ズームを設定します。std::nullopt なら Fit で、パンを中央へ戻します。
+    /// ズーム設定。std::nullopt は Fit、パンは中央へ
     void setZoomScale(std::optional<qreal> scale);
-    /// ホイールの回転量に応じてズーム倍率を連続的に変えます。
-    /// factor > 1 が拡大、< 1 が縮小です。
+    /// ホイール量でズーム倍率を連続変更
+    /// factor > 1 は拡大、< 1 は縮小
     void zoomByFactor(qreal factor);
-    /// パンが枠をウィジェット外へ逃がさないよう範囲を制限します。
+    /// パン範囲制限（枠がウィジェット外へ逃げない範囲）
     void clampPan();
 
     WindowGState *windowState;

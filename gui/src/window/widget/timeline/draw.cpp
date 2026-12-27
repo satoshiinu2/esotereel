@@ -174,8 +174,7 @@ void TimelineCanvasWidget::paintEvent(QPaintEvent *e) {
 
     auto projectResult = this->windowState.state->getProject();
     if (projectResult.isError()) {
-        // Lock is busy - skip project rendering and continue with basic UI elements
-        // This prevents UI deadlock when network thread holds write lock
+        // ロック取得失敗時はプロジェクト描画を省略（デッドロック回避）
         // 選択エリア
         this->drawSelectionRect(p, r);
 

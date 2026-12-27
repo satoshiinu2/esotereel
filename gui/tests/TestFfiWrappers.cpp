@@ -1,12 +1,11 @@
-// FFI 境界の小さなラッパ群 (StringView / OwnedString / Option / Result) と、
-// C 構造体から C++ 表現への変換 (ClipPropertySchema / AssetEntry) の契約を検証する。
+// FFI ラッパ群 (StringView / OwnedString / Option / Result) と
+// C 構造体 -> C++ 変換 (ClipPropertySchema / AssetEntry) の契約
 //
-// 契約の根拠:
-// - 空文字列・nullptr は「ゼロビュー」として扱われ、空として読める。
-// - OwnedString は Rust 側ヒープの所有文字列で、into* は読み取りと解放を同時に行う。
-// - Option の None は nullopt / fallback / 例外のいずれかで表され、黙って既定値に化けない。
-// - Result のエラーは文字列として保持され、unwrap はその文言で例外を投げる。
-// - スキーマとアセットの変換は、所有文字列をすべて消費し、値だけが C++ 側に残る。
+// - 空文字列・nullptr はゼロビュー（空として読める）
+// - OwnedString は Rust 側ヒープ所有、into* は読み取り＋解放を同時実行
+// - Option の None は nullopt / fallback / 例外、既定値へ黙って化けない
+// - Result のエラーは文字列保持、unwrap はその文言で例外
+// - スキーマ・アセット変換は所有文字列を全消費、値だけ C++ 側に残る
 
 #include <QtTest/QtTest>
 

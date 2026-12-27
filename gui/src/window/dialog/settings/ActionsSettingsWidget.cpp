@@ -23,7 +23,7 @@
 namespace esotereel::window::dialog {
 namespace {
 
-// 編集フォームの1行（入力 + 上書きマーク + 項目リセット）を作ります。
+// 編集フォームの1行（入力 + 上書きマーク + 項目リセット）
 QHBoxLayout *fieldRow(QWidget *input, QLabel *mark, QPushButton *reset) {
     auto *row = new QHBoxLayout();
     row->addWidget(input, 1);
@@ -164,7 +164,7 @@ ActionsSettingsWidget::ActionsSettingsWidget(WindowGState &windowState, QWidget 
                 entries.append(item->data(Qt::UserRole).toString());
             }
         }
-        // 完全置換で保存します（when 式は引き継ぎません）。
+        // 完全置換で保存（when 式は引き継がない）
         saveField(QStringLiteral("placements"), entries.join(QStringLiteral(",")));
     });
     editorLayout->addWidget(savePlacementsButton);

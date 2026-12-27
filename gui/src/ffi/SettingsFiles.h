@@ -14,8 +14,8 @@ class ClientState;
 using CSettingScope = esotereel_gui_helper::CSettingScope;
 using SettingsFieldType = esotereel_gui_helper::SettingsFieldType;
 
-// 1フィールド分の編集用ビュー。FieldControlFactory が SettingsDialog と
-// ClipProperty の両方から共通で使います（旧 gui/src/ffi/Settings.h から移動）。
+// 1フィールド分の編集用ビュー
+// FieldControlFactory が SettingsDialog / ClipProperty 共通で使用
 struct SettingsField {
     QString key;
     QString category;
@@ -30,8 +30,8 @@ struct SettingsField {
     std::optional<double> maxFloat;
 };
 
-// 統一された設定の宣言済みキー1件分、ある層から見た状態。
-// 値はクリッププロパティと同じ FieldValue で保持します（未設定は nullopt）。
+// 宣言済みキー1件分、ある層から見た状態
+// 値は FieldValue（未設定は nullopt）
 struct SettingEntry {
     QString key;
     QString category;
@@ -61,9 +61,9 @@ class SettingsFiles {
     static Result<void> setValue(ClientState *state, uint8_t layer, const QString &key,
                                  const FieldValue &value);
     static Result<void> reset(ClientState *state, uint8_t layer, const QString &key);
-    // 実効値を1件だけ読みます。未宣言・未設定のキーはエラーです。
+    // 実効値1件。未宣言・未設定キーはエラー
     static Result<FieldValue> getValue(ClientState *state, const QString &key);
-    // Qt 側のログ設定へ core:log.* の実効値を反映します。
+    // core:log.* の実効値を Qt 側ログ設定へ反映
     static void applyQtLogSettings(ClientState *state);
 };
 

@@ -10,9 +10,9 @@
 
 namespace esotereel::window {
 
-// 同梱 SVG（currentColor）をテーマ色で tint してアイコンにする。
-// Light / Dark のどちらでも palette の文字色で見える形。
-// SVG でない・読めないパスは QIcon にそのまま渡す。
+// 同梱 SVG（currentColor）をテーマ色で tint
+// Light / Dark とも palette の文字色で視認可
+// SVG でない・読めないパスは QIcon へそのまま
 inline QIcon tintedIcon(const QString &path, const QPalette &palette) {
     if (!path.endsWith(QStringLiteral(".svg"), Qt::CaseInsensitive)) {
         return QIcon(path);

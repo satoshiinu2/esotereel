@@ -206,9 +206,9 @@ QWidget *FieldControlFactory::createControl(const SettingsField &field, const Fi
         auto *spinBox = new QSpinBox();
         // 範囲の桁数で最小幅が膨らまないよう上限を決める（狭いパネル対応）。
         spinBox->setMinimumWidth(72);
-        // スキーマの min/max があればそれを使い、無ければ表現できる全範囲。
-        // スキーマは i64 なので QSpinBox の int 範囲へ丸める。
-        // min > max の不正な宣言は無視して全範囲にする。
+        // min/max はスキーマ優先、無ければ表現できる全範囲
+        // スキーマは i64、QSpinBox の int 範囲へ丸める
+        // min > max の不正宣言は無視して全範囲
         const int fullMin = std::numeric_limits<int>::min();
         const int fullMax = std::numeric_limits<int>::max();
         int minimum = fullMin;
@@ -325,9 +325,9 @@ QWidget *FieldControlFactory::createControl(const SettingsField &field, const Fi
             return unsupported;
         }
         auto *container = new QWidget();
-        // 成分は折り返さず1行に横並びにする（縦積みだと X/Y/Z の対応が
-        // 分かりづらい）。狭いパネルでも収まるよう、成分名ラベルを付けた上で
-        // スピンボックス側の最小幅を絞り、余った幅は均等に分ける。
+        // 成分は折り返さず1行横並び（縦積みだと X/Y/Z 対応が不明瞭）
+        // 狭いパネル向けに成分名ラベル付き、スピンボックス最小幅を絞り
+        // 余った幅は均等配分
         auto *layout = new QHBoxLayout(container);
         layout->setContentsMargins(0, 0, 0, 0);
         layout->setSpacing(2);
@@ -369,7 +369,7 @@ QWidget *FieldControlFactory::createControl(const SettingsField &field, const Fi
     }
 
     if (field.kindType == SettingsFieldType::Map) {
-        // Map型は簡易表示のみ。編集UIは将来の実装に残す。
+        // TODO(Map): 編集 UI（現状は簡易表示のみ）
         auto *lineEdit = new QLineEdit();
         lineEdit->setEnabled(false);
         if (auto mapValue = currentValue.asMap()) {

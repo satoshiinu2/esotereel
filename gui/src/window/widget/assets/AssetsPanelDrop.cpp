@@ -81,9 +81,8 @@ void AssetsPanel::handleDrop(QDropEvent *event, QTreeWidgetItem *targetItem) {
         return;
     }
     if (mimeData->hasFormat(QString::fromLatin1(kAssetFolderMimeType))) {
-        // フォルダドラッグはツリー上だけ受ける。落とした先の
-        // フォルダ（アセット行ならその所属、空き領域ならルート）が
-        // 新しい親になる。
+        // フォルダドラッグはツリー上だけ受付
+        // 落下先フォルダ（アセット行は所属、空き領域はルート）が新親
         if (!targetItem && viewStack->currentWidget() != tree) {
             event->ignore();
             return;

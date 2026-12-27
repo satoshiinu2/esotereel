@@ -1,24 +1,19 @@
-// Wave (Compute): 正弦波変形を、頂点シェーダではなく compute パスで
-// storage buffer 上の頂点に適用するシェーダ。
+// Wave (Compute): 正弦波変形を compute パスで storage buffer 上の
+// 頂点へ適用（頂点シェーダではない）
 //
-// 使い方:
-// - 頂点データは storage buffer に置く。シェーダ1つ = compute パス1回。
-// - 入力は常に「元のバッファ」。lib がパスごとに in / out のバインドを
-//   入れ替えて ping-pong し、最後の出力バッファを普通のパイプラインで描く。
-//   毎フレーム変形を累積させないための決まりで、入力に出力バッファを
-//   そのまま渡してはいけない。
-// - 描画側は変形なしの頂点シェーダ（今の shape.wgsl 相当）を使う。
-//   頂点シェーダ側でも変形するシェーダと組み合わせると二重にかかるので注意。
-// - 頂点シェーダと違い、隣の頂点を読める。例えば
-//   `vertices_in[base - 9u]` / `vertices_in[base + 9u]` で前後の頂点を
-//   参照でき、平滑化や揺れの伝播のような変形が書ける。
+// - シェーダ1つ = compute パス1回、入力は常に元のバッファ
+// - lib が in / out を入れ替えて ping-pong、最後の出力を描画
+//   入力へ出力バッファを渡すと毎フレーム累積するため禁止
+// - 描画側は変形なし頂点シェーダ（shape.wgsl 相当）
+//   変形ありと組み合わせると二重がけ
+// - 隣の頂点も読める（vertices_in[base - 9u] 等）
+//   平滑化・揺れ伝播のような変形が可能
 //
-// 頂点レイアウトの注意:
-// lib の Vertex は #[repr(C)] で position[3] + color[4] + tex_coords[2]
-// = 36 バイト（lib/src/render/vertex.rs）。WGSL の vec3<f32> は
-// 16 バイトアラインのため struct にすると 48 バイトになって合わない。
-// そのためここでは array<f32> を CLIP_VERTEX_FLOATS 個ずつで扱う。
-// 頂点定義そのものは core::common（lib 提供モジュール）から import する。
+// レイアウト注意: lib の Vertex は #[repr(C)] 36 バイト
+// （lib/src/render/vertex.rs）。WGSL の vec3<f32> は 16 バイト
+// アラインで struct 化すると 48 バイトになり不一致
+// ここは array<f32> を CLIP_VERTEX_FLOATS 個ずつで扱う
+// 頂点定義は core::common（lib 提供）から import
 
 import core::common::CLIP_VERTEX_FLOATS;
 

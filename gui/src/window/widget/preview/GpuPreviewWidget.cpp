@@ -28,9 +28,9 @@ constexpr qreal kZoomLevels[] = {0.10, 0.25, 0.50, 0.75, 1.00, 1.50, 2.00, 3.00,
 // ホイールズームの拡縮の限界。連続ズームではこの範囲でクランプする。
 constexpr qreal kMinZoomScale = 0.05;
 constexpr qreal kMaxZoomScale = 8.00;
-// core:preview.quality の選択肢 (Full/Half/Quarter) に対応する描画倍率 (%)。
-// 設定の検証で選択肢外は弾かれるので、ここに来るのはこの3つのはず。
-// 未知の値は nullopt を返し、呼び出し元が警告して既定のままにする。
+// core:preview.quality（Full/Half/Quarter）対応の描画倍率 (%)
+// 選択肢外は設定検証で弾かれる前提、未知値は nullopt
+// 呼び出し元が警告して既定維持
 std::optional<int> previewQualityPercent(const std::string &quality) {
     if (quality == "Full") {
         return 100;
@@ -44,9 +44,8 @@ std::optional<int> previewQualityPercent(const std::string &quality) {
     return std::nullopt;
 }
 
-// 描画サイズ: 基準サイズにプレビュー倍率を掛けたもの。倍率は
-// core:preview.quality から決まる 100/50/25 のいずれか。
-// 整数割り算の切り捨てを四捨五入にするため、割る数の半分を足してから割る。
+// 描画サイズ = 基準サイズ × プレビュー倍率（100/50/25）
+// 切り捨て回避のため割る数の半分を足してから割る
 int scaledPreviewDimension(int base, int percent) {
     return qMax(1, (base * percent + 100 / 2) / 100);
 }
@@ -228,9 +227,8 @@ void GpuPreviewWidget::showEvent(QShowEvent *event) {
 
 void GpuPreviewWidget::resizeEvent(QResizeEvent *event) {
     QWidget::resizeEvent(event);
-    // 描画ターゲットのサイズはタイムライン解像度で決まるため、
-    // ウィジェットの大きさが変わっても作り直さない。表示側の拡縮は
-    // paintEvent が行う。未初期化なら初期化だけ試みる。
+    // 描画ターゲットはタイムライン解像度基準、ウィジェット拡縮で
+    // 作り直さない（表示拡縮は paintEvent）。未初期化なら初期化だけ試行
     clampPan();
     if (!m_initialized) {
         ensureInitialized();
@@ -417,10 +415,9 @@ void GpuPreviewWidget::paintEvent(QPaintEvent *event) {
         return;
     }
 
-    // 枠の外はペーストボード、枠の中だけがプロジェクト解像度の映像。
-    // 描画ターゲットは解像度×画質倍率で、ここでは表示だけを拡縮する。
-    // ペーストボードは固定の灰色ではなくウィジェットの背景色（palette の
-    // Window）にして、周りの UI と馴染ませる。テーマが変わっても追従する。
+    // 枠外はペーストボード、枠内だけプロジェクト解像度の映像
+    // 描画ターゲットは解像度×画質倍率、ここは表示拡縮だけ
+    // ペーストボード色は palette の Window（テーマ追随）
     painter.fillRect(rect(), palette().color(QPalette::Window));
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
     const QRect frame = frameRect();

@@ -49,10 +49,8 @@ class FieldValue {
 
     static FieldValue fromC(const CFieldValue &value);
 
-    // C++ -> Rust方向の変換。
-    // 戻り値のCFieldValueは、String/Enum/Path/Mapの場合Path/Array/Mapの
-    // バッファをこの関数内でnew[]する。使い終わったら必ずFieldValue::freeC()
-    // で解放すること(Rust側のwrap_ffiが作るCFieldValueとは解放方法が異なる)。
+    // C++ -> Rust 変換。String/Enum/Path/Map のバッファは new[] 確保
+    // 解放は FieldValue::freeC() 必須（Rust 側 wrap_ffi の解放とは別）
     CFieldValue toC() const;
 
     // toC()で作ったCFieldValueを解放する。Rustが作ったCFieldValue

@@ -21,10 +21,9 @@ using LayerId = esotereel_gui_helper::LayerId;
 #include <stdexcept>
 
 namespace esotereel::window {
-// rowIdx の行の「親レイヤー」を RenderRows の depth だけから逆算する。
-// フォルダーが開いているときだけ子行がdepth+1で並ぶ構造を利用し、
-// 自分より1つ浅いdepthの直近の行(=それを開いた親フォルダー)を辿る。
-// ルート直下(depth == 0)なら親なし(nullopt)。
+// 親レイヤーを RenderRows の depth だけで逆算
+// 開いたフォルダーの子が depth+1 に並ぶ構造を利用し、
+// 1つ浅い depth の直近行（親フォルダー）を辿る。depth 0 は親なし
 static std::optional<uint64_t> findParentLayerId(std::span<const FfiLayerRow> rows, int rowIdx) {
     if (rowIdx < 0 || static_cast<size_t>(rowIdx) >= rows.size()) {
         return std::nullopt;
@@ -41,12 +40,9 @@ static std::optional<uint64_t> findParentLayerId(std::span<const FfiLayerRow> ro
     return std::nullopt;
 }
 
-// rowIdx の行が、同じ親の子リスト(root_layersまたはLayer.children)の中で
-// 何番目か(0-indexed)を、depthだけを見て逆算する。
-// 自分と同じdepthの行を数え、depthが浅い行(=親)に当たったら打ち切り。
-// depthが深い行(=子孫のFolder展開/Composite展開ブロック)はカウントせず読み飛ばす。
-// これにより「兄弟」だけを正しく数えられる(build_layer_row_recursiveが
-// 兄弟同士を必ず連続して並べる実装になっているため成立する)。
+// 兄弟内での順番(0-indexed)を depth だけで逆算
+// 同 depth を数え、浅い行（親）で打ち切り、深い行（子孫）は読み飛ばし
+// 前提: build_layer_row_recursive が兄弟を連続配置
 static uint32_t siblingIndexOf(std::span<const FfiLayerRow> rows, int rowIdx) {
     uint32_t depth = rows[rowIdx].depth;
     uint32_t count = 0;

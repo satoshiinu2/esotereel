@@ -1,11 +1,10 @@
-// FieldControlFactory の契約を検証する。
+// FieldControlFactory の契約
 //
-// 契約の根拠:
-// - Factory は値の保存先を知らず、FieldBinding (getValue/setValue) だけに依存する。
-//   ここではインメモリのバインディングに差し替えて、実 FFI を介さず検証する。
-// - kind ごとに生成されるコントロールの型と初期状態は、バインディングの現在値を反映する。
-// - ユーザー操作は setValue 経由で FieldValue として書き戻され、型が保持される。
-// - 型が合わない値や未対応の値は、クラッシュではなく無効化された表示に落ちる。
+// - Factory は保存先を知らず FieldBinding (getValue/setValue) だけ依存
+//   インメモリのバインディングで実 FFI なしに検証
+// - kind ごとのコントロール型・初期状態は現在値を反映
+// - ユーザー操作は setValue 経由で FieldValue として書き戻し、型保持
+// - 型不一致・未対応値はクラッシュでなく無効化表示
 
 #include <QtTest/QtTest>
 

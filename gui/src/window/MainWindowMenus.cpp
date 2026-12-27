@@ -65,7 +65,7 @@ void MainWindow::rebuildMenus() {
         menus = menusResult.unwrap();
     }
     if (menus.isEmpty()) {
-        // プラグイン読み込み前。読み込み完了通知で作り直します。
+        // プラグイン読み込み前。完了通知で作り直す
         return;
     }
     for (const MenuInfo &menu : menus) {
@@ -96,8 +96,8 @@ void MainWindow::populateMenu(const QString &menuId, QMenu *menu) {
             });
         }
     }
-    // メニュー項目（placements 経由）。文脈タグは対象なしとして
-    // when / args フィルタを通します。
+    // メニュー項目（placements 経由）
+    // 文脈タグは対象なしとして when / args フィルタへ
     auto actionsResult =
         Actions::listMenu(windowState.state, menuId, {QString::fromLatin1(vocab::kTagEmpty)});
     if (actionsResult.isError()) {
@@ -105,7 +105,7 @@ void MainWindow::populateMenu(const QString &menuId, QMenu *menu) {
                    << QString::fromStdString(*actionsResult.getError());
         return;
     }
-    // Window メニューのパネル項目はレジストリから自動生成します。
+    // Window メニューのパネル項目はレジストリから自動生成
     bool hasPanelItems = false;
     if (menuId == QStringLiteral("window")) {
         auto panelsResult = Panels::list(windowState.state);

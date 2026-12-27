@@ -1,5 +1,3 @@
 #pragma once
 
-// Input handling (mouse events, keyboard events)
-// Implementation in input.cpp
-// Member functions declared in TimelineCanvasWidget.h
+// 入力処理（実体 input.cpp、宣言 TimelineCanvasWidget.h）

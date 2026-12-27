@@ -11,9 +11,9 @@ namespace esotereel::window {
 class TimelineCanvasWidget;
 struct WindowGState;
 
-// アクション配置（timeline_toolbar）を並べるツールバーです。
-// ボタンの種類・並び順・キー割り当ては Rust 側のアクションレジストリと
-// 設定から取得し、押されたら ActionHost の実行経路へ流します。
+// アクション配置（timeline_toolbar）のツールバー
+// 種類・並び・キーは Rust 側レジストリと設定から取得
+// 押下時は ActionHost の実行経路へ
 class ActionToolbarWidget : public QWidget {
     Q_OBJECT
 
