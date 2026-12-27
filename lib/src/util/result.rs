@@ -418,14 +418,14 @@ impl EsotereelError {
 }
 
 impl ErrorHandling {
-    /// FFI 境界で分類を伝えるための安定コードです。
+    /// FFI 安定コード。0 は成功（分類なし）用に空ける
     pub fn code(&self) -> u32 {
         match self {
-            ErrorHandling::StatusBar => 0,
-            ErrorHandling::Prompt => 1,
-            ErrorHandling::Resync => 2,
-            ErrorHandling::EndSession => 3,
-            ErrorHandling::EndClient => 4,
+            ErrorHandling::StatusBar => 1,
+            ErrorHandling::Prompt => 2,
+            ErrorHandling::Resync => 3,
+            ErrorHandling::EndSession => 4,
+            ErrorHandling::EndClient => 5,
         }
     }
 }

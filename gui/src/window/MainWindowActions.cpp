@@ -150,10 +150,10 @@ void MainWindow::checkAsyncError() {
         auto err = result.getError();
         const QString message = QString::fromStdString(*err);
         qWarning() << "MainWindow: async error:" << message;
-        // 分類コード: 3 = セッション終了、4 = クライアント終了
+        // 分類コード: 4 = セッション終了、5 = クライアント終了（0 = 成功）
         // （ErrorHandling の安定コード。文字列パースはしない）。
         const auto handling = result.getErrorHandling();
-        if (handling == 3 && !sessionEnded) {
+        if (handling == 4 && !sessionEnded) {
             sessionEnded = true;
             statusBar()->showMessage(message);
             // セッション終了後は操作を受け付けない。再接続は
@@ -167,7 +167,7 @@ void MainWindow::checkAsyncError() {
                 tr("The session has ended and editing is disabled.\n%1\n"
                    "Restart the application to start a new session.")
                     .arg(message));
-        } else if (handling == 4) {
+        } else if (handling == 5) {
             QMessageBox::critical(this, tr("Fatal Error"), message);
             close();
         } else {
