@@ -22,7 +22,8 @@ use crate::project::timeline::Timeline;
 
 
 use super::format::{
-    CURRENT_PROJECT_VERSION, ChunkManifestEntry, LoadedProject, OverviewFile, Placement,
+    CURRENT_PROJECT_VERSION, ChunkManifestEntry, LoadedProject, MIN_SUPPORTED_PROJECT_VERSION,
+    OverviewFile, Placement,
     ProjectFile, PROJECT_FILE, SaveError, TIMELINES_DIR, TIMELINE_CHUNKS_DIR, TIMELINE_FILE,
     TIMELINE_OVERVIEW_FILE, TimelineFile, format_chunk_save_file, overview_fingerprint,
 };
@@ -40,20 +41,16 @@ pub fn load_project(dir: &Path) -> Result<LoadedProject, SaveError> {
     let text = fs::read_to_string(dir.join(PROJECT_FILE))?;
     let file: ProjectFile = serde_json::from_str(&text)?;
 
-    // 1.1.0 より古い形式はメディア source が文字列で、現行の
-    // AssetRef 表現とは互換が無いため明示的に拒否する。major が
-    // 新しいファイルは拒否せず `NewerMajor` として読み込み、強い
-    // 警告は呼び出し側（開く前の確認・バックアップ）に任せる。
-    if file.version.major < CURRENT_PROJECT_VERSION.major
-        || (file.version.major == 1 && file.version.minor < 1)
+    // 0.1.0 より古い形式はメディア source が文字列で、現行の
+    // AssetRef 表現とは互換が無いため明示的に拒否する。旧 1.x 系
+    // として書かれたファイルも、リリース前の付け替え前の形式
+    // として同じく拒否する。
+    if file.version.major != CURRENT_PROJECT_VERSION.major
+        || file.version < MIN_SUPPORTED_PROJECT_VERSION
     {
         return Err(SaveError::UnsupportedVersion {
             found: file.version,
-            supported: super::format::ProjectVersion {
-                major: 1,
-                minor: 1,
-                revision: 0,
-            },
+            supported: MIN_SUPPORTED_PROJECT_VERSION,
         });
     }
     let status = file.version.status_against(CURRENT_PROJECT_VERSION);

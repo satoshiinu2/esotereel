@@ -324,8 +324,8 @@ fn save_load_round_trip_preserves_timeline_resolution() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
-/// ファイルのバージョンに対する判定が、段階（revision / minor / major）に
-/// 応じた `VersionStatus` を返すこと。対応外の major 0 は見える失敗になる。
+/// ファイルのバージョンに対する判定が、段階（revision / minor）に
+/// 応じた `VersionStatus` を返すこと。旧 1.x 系と下限未満は見える失敗になる。
 #[test]
 fn load_reports_version_status_for_newer_files() {
     let dir = test_dir();
@@ -339,31 +339,34 @@ fn load_reports_version_status_for_newer_files() {
         .unwrap();
     };
 
-    write_project(r#"{"major": 1, "minor": 2, "revision": 2}"#);
+    write_project(r#"{"major": 0, "minor": 2, "revision": 2}"#);
     assert_eq!(
         load_project(&dir).unwrap().status,
         VersionStatus::NewerRevision
     );
 
-    write_project(r#"{"major": 1, "minor": 3, "revision": 0}"#);
+    write_project(r#"{"major": 0, "minor": 3, "revision": 0}"#);
     assert_eq!(
         load_project(&dir).unwrap().status,
         VersionStatus::NewerMinor
     );
 
-    write_project(r#"{"major": 2, "minor": 0, "revision": 0}"#);
-    assert_eq!(
-        load_project(&dir).unwrap().status,
-        VersionStatus::NewerMajor
-    );
-
-    write_project(r#"{"major": 0, "minor": 9, "revision": 0}"#);
+    write_project(r#"{"major": 1, "minor": 2, "revision": 1}"#);
     assert!(
         matches!(
             load_project(&dir).unwrap_err(),
             SaveError::UnsupportedVersion { .. }
         ),
-        "major 0 は対応外として拒否されるべき"
+        "付け替え前の旧 1.x 系は対応外として拒否されるべき"
+    );
+
+    write_project(r#"{"major": 0, "minor": 0, "revision": 9}"#);
+    assert!(
+        matches!(
+            load_project(&dir).unwrap_err(),
+            SaveError::UnsupportedVersion { .. }
+        ),
+        "下限 0.1.0 未満は対応外として拒否されるべき"
     );
 
     fs::write(dir.join("project.json"), "this is not json").unwrap();
@@ -388,7 +391,7 @@ fn load_reports_version_status_for_newer_files() {
 /// メディア source が `AssetRef` 型の値でも save/load で保持されること。
 ///
 /// チャンク JSON では `{"AssetRef": "<UUID>"}` と、文字列値とはタグで
-/// 区別される表現になることも併せて確認します（形式 1.1.0 の契約）。
+/// 区別される表現になることも併せて確認します（形式 0.1.0 の契約）。
 #[test]
 fn save_load_round_trip_preserves_asset_ref_values() {
     let dir = test_dir();
@@ -448,7 +451,7 @@ fn save_load_round_trip_preserves_asset_ref_values() {
     );
     let project_text = fs::read_to_string(dir.join("project.json")).unwrap();
     let project_json: serde_json::Value = serde_json::from_str(&project_text).unwrap();
-    assert_eq!(project_json["version"]["major"], 1);
+    assert_eq!(project_json["version"]["major"], 0);
     assert_eq!(project_json["version"]["minor"], 2);
 
     let mut loaded = load_project(&dir).unwrap();
@@ -470,7 +473,7 @@ fn save_load_round_trip_preserves_asset_ref_values() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
-/// 旧形式（1.0.0、メディア source が文字列）のプロジェクトフォルダは
+/// 旧形式（1.0.0、付け替え前の 1.x 系）のプロジェクトフォルダは
 /// 互換対象外で、無言で壊れず明示的に拒否されること。
 #[test]
 fn load_rejects_legacy_1_0_0_project_with_string_sources() {
@@ -486,7 +489,8 @@ fn load_rejects_legacy_1_0_0_project_with_string_sources() {
 
     assert!(matches!(
         load_project(&dir),
-        Err(SaveError::UnsupportedVersion { .. })
+        Err(SaveError::UnsupportedVersion { supported, .. })
+            if supported == MIN_SUPPORTED_PROJECT_VERSION
     ));
 
     fs::remove_dir_all(&dir).unwrap();
@@ -1041,7 +1045,7 @@ fn load_without_lazy_metadata_falls_back_and_next_save_enables_lazy() {
     let (project, timeline_id) = sample_project();
     save_project(&project, &dir).unwrap();
 
-    // 1.2.0 以前のファイル相当に、メタデータを剥がす。
+    // 0.2.0 以前のファイル相当に、メタデータを剥がす。
     let timeline_path = dir
         .join("timelines")
         .join(timeline_id.to_string())

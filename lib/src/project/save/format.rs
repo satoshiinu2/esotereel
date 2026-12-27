@@ -22,18 +22,21 @@ use crate::project::timeline::Timeline;
 
 
 ///
-/// 1.1.0: メディア source の値が文字列から `AssetRef` 型の値になった。
-/// 旧リーダー（1.0.x）は新しい値表現を読めないため minor を上げています。
-/// 旧形式（1.0.x、文字列 source）は互換対象外で、読み込み時に
+/// リリース前のため形式バージョンは 0 系です。旧 1.x 系として
+/// 書かれたファイルは互換対象外で、読み込み時に拒否します。
+///
+/// 0.1.0: メディア source の値が文字列から `AssetRef` 型の値になった。
+/// 旧リーダー（0.0.x）は新しい値表現を読めないため minor を上げています。
+/// 旧形式（0.0.x、文字列 source）は互換対象外で、読み込み時に
 /// `UnsupportedVersion` で拒否します。
-/// 1.1.1: タイムラインごとに解像度を持った（`timeline.json` に
+/// 0.1.1: タイムラインごとに解像度を持った（`timeline.json` に
 /// `resolution` を追加）。旧ファイルは既定解像度で補完し、旧リーダーは
 /// 未知フィールドを無視して読めるため revision の上げに留めています。
-/// 1.2.0: チャンクマニフェストに `deleted_clips`（引き継ぐチャンク
+/// 0.2.0: チャンクマニフェストに `deleted_clips`（引き継ぐチャンク
 /// ファイルに残る削除済みクリップの ID 一覧）を追加。旧リーダーは
 /// このフィールドを無視すると削除済み実体を孤立として拒否してしまう
 /// ため minor を上げています。
-/// 1.2.1: 遅延読み込みの古い overview 検出用に、`timeline.json` へ
+/// 0.2.1: 遅延読み込みの古い overview 検出用に、`timeline.json` へ
 /// overview の指紋（`overview_fingerprint`）とチャンクごとのファイル
 /// サイズ（`file_size`）を追加。旧リーダーは無視して全実体を読むため
 /// 誤動作せず、revision の上げに留めています。
@@ -43,13 +46,22 @@ use crate::project::timeline::Timeline;
 ///    壊れるなら minor を上げる。フィールド追加は原則ここで終わる。
 /// 2. 既に書かれたデータの表現・意味が変わるか。変わる場合は
 ///    リリース前は旧形式を互換対象外として明示的に拒否する
-///    （1.0.x の文字列 source が該当）。バージョン番号は警告表示
+///    （0.0.x の文字列 source が該当）。バージョン番号は警告表示
 ///    （`VersionStatus`）の判定にも使う。
 /// 詳細は `docs/architecture/lazy-chunk-loading.md` を参照。
 pub const CURRENT_PROJECT_VERSION: ProjectVersion = ProjectVersion {
-    major: 1,
+    major: 0,
     minor: 2,
     revision: 1,
+};
+
+/// 読み込みを受け付ける最古の形式バージョンです。これより古い形式と、
+/// 旧 1.x 系（major が現行と異なる形式）は `UnsupportedVersion` で
+/// 拒否します。
+pub const MIN_SUPPORTED_PROJECT_VERSION: ProjectVersion = ProjectVersion {
+    major: 0,
+    minor: 1,
+    revision: 0,
 };
 
 pub(super) const PROJECT_FILE: &str = "project.json";
@@ -173,7 +185,7 @@ pub(super) struct ProjectFile {
 pub(super) struct TimelineFile {
     pub(super) id: TimelineId,
     pub(super) tps: f64,
-    /// タイムラインの解像度。1.1.1 で追加。旧ファイルには無いため
+    /// タイムラインの解像度。0.1.1 で追加。旧ファイルには無いため
     /// 既定解像度で補完します。
     #[serde(default)]
     pub(super) resolution: Resolution,
@@ -183,7 +195,7 @@ pub(super) struct TimelineFile {
     pub(super) chunks: Vec<ChunkManifestEntry>,
     /// overview の配置の指紋（BLAKE3 hex）。遅延読み込みで、overview が
     /// この timeline.json と同じ保存世代のものか照合するために使います。
-    /// 1.2.1 で追加。旧ファイルには無いため、無い場合は全実体を読む
+    /// 0.2.1 で追加。旧ファイルには無いため、無い場合は全実体を読む
     /// フォールバックになります。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) overview_fingerprint: Option<String>,
@@ -198,12 +210,12 @@ pub(super) struct ChunkManifestEntry {
     pub(super) max_end: i64,
     /// チャンクファイルに実体が残っている削除済みクリップの ID 一覧。
     /// ファイルを引き継ぐチャンクでのみ現れ、読み込み側はこれらの実体を
-    /// スキップします。1.2.0 で追加。旧ファイルには無いため空で補完します。
+    /// スキップします。0.2.0 で追加。旧ファイルには無いため空で補完します。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) deleted_clips: Vec<ClipId>,
     /// チャンクファイルのバイト数。遅延読み込みで、チャンクファイルが
     /// このマニフェストと同じ保存世代のものか照合するために使います
-    /// （mtime はフォルダコピーで変わるため使いません）。1.2.1 で追加。
+    /// （mtime はフォルダコピーで変わるため使いません）。0.2.1 で追加。
     /// 旧ファイルには無いため、無い場合は全実体を読むフォールバックに
     /// なります。
     #[serde(default, skip_serializing_if = "Option::is_none")]

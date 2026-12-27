@@ -30,7 +30,8 @@ mod read;
 mod write;
 
 pub use format::{
-    CURRENT_PROJECT_VERSION, LoadedProject, ProjectVersion, SaveError, VersionStatus,
+    CURRENT_PROJECT_VERSION, LoadedProject, MIN_SUPPORTED_PROJECT_VERSION, ProjectVersion,
+    SaveError, VersionStatus,
 };
 pub use fsutil::{backup_project_folder, copy_dir_recursive, inspect_project};
 pub use read::load_project;
