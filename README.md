@@ -46,6 +46,5 @@ The contents of `plugins/` are licensed under the BSD 3-Clause License (see [plu
 
 
 See [Clip Properties](docs/architecture/clip-properties.md) for shared property definitions and video transforms.
-See [Open Questions](docs/open-questions.md) for detailed specifications.
 See [Documentation Style Guide](docs/style-guide.md) for documentation standards.
 See [AGENTS.md](AGENTS.md) for AI agent behavior guidelines.

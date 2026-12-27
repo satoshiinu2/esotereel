@@ -72,11 +72,6 @@
 - Timeline操作
 - Layer操作
 
-## Open Questions
-- 以前のプロジェクトの保存確認はあるか？
-- プロジェクト設定（fps等）のユーザー指定は可能か？
-- 複数プロジェクトの同時オープンは可能か？
-
 ## Error Handling
 - **Network Error**: 接続失敗時のGUI処理は不明
 - **State Error**: Project作成失敗時の処理は不明

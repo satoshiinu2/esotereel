@@ -185,12 +185,3 @@ FetchClipsInRange → Timeline.query_range → ChunkIndex → Response → GUI
 - **Unknown**: エクスポート設定
 - **Unknown**: フォーマット選択
 
-## Open Questions
-
-1. **アンドゥ/リドゥ**: CommandHistory構造はあるが、GUI側の実装と履歴スタック管理が不明
-2. **プロジェクト保存**: ファイルフォーマットと保存/読み込み処理が未実装
-3. **エクスポート**: レンダリング結果のエンコードとファイル出力が未実装
-4. **メディア管理**: メディアファイルのパス管理とリロケーションが不明
-5. **Script連携**: Scriptの評価タイミングとTimeline生成の詳細が不明
-6. **Nested Timeline**: Composite/Area2D/Area3Dのレンダリング実装が不明
-7. **Audio**: オーディオ処理の実装有無が不明

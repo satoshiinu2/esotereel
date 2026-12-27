@@ -109,10 +109,6 @@
 - `EsotereelError::ClipNotFound` を返す
 - **Unknown**: GUI側でのエラー表示
 
-## Open Questions
-- ドラッグ中のリアルタイムプレビューはどうなるか？
-- リサイズ中の他のクライアントの編集との競合はどう処理されるか？
-
 ## Error Handling
 - **ClipNotFound**: リサイズ対象クリップが存在しない場合
 - **ClipOverlap**: リサイズ先で重複が発生する場合

@@ -604,12 +604,3 @@ ChunkIndex Rebuilt
 - Client View: サーバー側で記録、増分更新の最適化に使用
 - VideoStreamer: サーバー側でキャッシュ、ResourceIdで再利用
 
-## Open Questions
-
-1. **Media Import**: InitStreamとAddClipのタイミング関係は？
-2. **Clip Duration**: durationの自動計算ロジックは？
-3. **Undo/Redo**: CommandHistoryの実際の活用方法は？
-4. **Resource Cleanup**: VideoStreamerの解放タイミングと条件は？
-5. **Cache Invalidation**: ChunkIndexの無効化条件の網羅性は？
-6. **Error Recovery**: データ転送失敗時のリカバリーは？
-7. **Consistency**: GUIとCoreの状態不一致の検出と修正は？

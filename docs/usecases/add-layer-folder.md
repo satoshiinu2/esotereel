@@ -129,11 +129,6 @@
 - `EsotereelError::InvalidLayerMove` を返す
 - **Unknown**: GUI側でのエラー表示
 
-## Open Questions
-- レイヤー/フォルダーのデフォルト名はどうなるか？
-- 挿入位置が範囲外の場合の処理は？
-- フォルダーのブレンドモードや不透明度の初期値は？
-
 ## Error Handling
 - **TimelineNotFound**: タイムラインが存在しない場合
 - **InvalidLayerMove**: 循環参照になる場合

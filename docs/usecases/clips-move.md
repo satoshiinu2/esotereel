@@ -118,11 +118,6 @@
 - `EsotereelError::LayerNotFound` を返す
 - **Unknown**: GUI側でのエラー表示
 
-## Open Questions
-- 複数クリップの移動で一部が失敗した場合、他の移動はロールバックされるか？
-- ドラッグ中のリアルタイムプレビューはどうなるか？
-- 移動中の他のクライアントの編集との競合はどう処理されるか？
-
 ## Error Handling
 - **ClipNotFound**: 移動対象クリップが存在しない場合
 - **LayerNotFound**: 移動先レイヤーが存在しない場合

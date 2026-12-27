@@ -43,10 +43,6 @@
 ## Alternative Flow
 代替フローがある場合の説明
 
-## Open Questions
-- 未解決の質問1
-- 未解決の質問2
-
 ## Error Handling
 - エラータイプ1: 処理方法
 - エラータイプ2: 処理方法

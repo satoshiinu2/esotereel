@@ -96,11 +96,6 @@
 - `Response::UpdateClip { timeline_id, clips: [] }` を送信
 - GUIはクリップを表示しない
 
-## Open Questions
-- スクロール中の頻繁なリクエストに対する最適化は？
-- クライアント側のキャッシュ戦略は？
-- 大量のクリップがある場合のパフォーマンスは？
-
 ## Error Handling
 - **TimelineNotFound**: タイムラインが存在しない場合
 - **Network Error**: 通信失敗時の処理は不明

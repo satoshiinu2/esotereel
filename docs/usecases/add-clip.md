@@ -113,12 +113,6 @@
 - プラグインにClipKindが存在しない
 - **Unknown**: エラー処理
 
-## Open Questions
-- メディアファイルのパスはどのように管理されるか？
-- Videoクリップの場合、InitStreamはいつ呼ばれるか？
-- durationの自動計算はあるか？
-- プロパティのデフォルト値はどうなるか？
-
 ## Error Handling
 - **ClipOverlap**: 位置が重複している場合
 - **TimelineNotFound**: タイムラインが存在しない場合
