@@ -19,6 +19,7 @@ enum class Direction;
 namespace esotereel {
 class ClientState;
 struct ProjectInspection;
+struct ProjectOpened;
 } // namespace esotereel
 
 namespace esotereel::window {
@@ -86,6 +87,9 @@ class MainWindow : public QMainWindow {
   private:
     void pollForInspection(const QString &path, int attempts);
     void confirmAndOpenProject(const ProjectInspection &inspection);
+    void openProjectAndPoll(const QString &path, bool backup);
+    void pollForOpened(int attempts);
+    void confirmDesiredDefaultLevel(const ProjectOpened &opened);
 
   private:
     void setupWindowState();

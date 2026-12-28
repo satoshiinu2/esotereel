@@ -7,6 +7,7 @@ use colored::Colorize;
 use esotereel_lib::{
     StreamState,
     decode::streamplayer::{FetchState, StreamPlayer},
+    permissions::{ClientInfo, PermissionLevel},
     plugin::{NamespacedID, property::PropertyKey},
     project::{
         Project, Resolution,
@@ -546,6 +547,7 @@ pub fn on_responce_recveve(
             path,
             version,
             status,
+            desired_default_level,
         } => {
             let opened = crate::state::ProjectOpenedInfo {
                 path: path.to_string(),
@@ -553,6 +555,7 @@ pub fn on_responce_recveve(
                 version_minor: version.minor,
                 version_revision: version.revision,
                 status: deserialize_validated(status),
+                desired_default_level: deserialize_validated(desired_default_level),
             };
             info!("project opened: {}", opened.path);
             if let Ok(mut folder) = state.current_project_folder.write_or_err() {
@@ -709,6 +712,32 @@ pub fn on_responce_recveve(
             }
             // 結果の取り出しはアセット一覧の再表示に相乗りする。
             (state.gui_callbacks.on_assets_changed)();
+        }
+        ArchivedResponse::HelloAck {
+            client_id,
+            level,
+            is_local,
+        } => {
+            let level: PermissionLevel = deserialize_validated(level);
+            if let Ok(mut info) = state.connection.lock() {
+                info.client_id = Some(*client_id);
+                info.level = level;
+                info.is_local = *is_local;
+            }
+            log::info!("connected as client {client_id}: level={level} local={is_local}");
+        }
+        ArchivedResponse::ClientList { clients } => {
+            let clients: Vec<ClientInfo> = deserialize_validated(clients);
+            if let Ok(mut slot) = state.client_list.lock() {
+                *slot = clients;
+            }
+        }
+        ArchivedResponse::LevelChanged { level } => {
+            let level: PermissionLevel = deserialize_validated(level);
+            if let Ok(mut info) = state.connection.lock() {
+                info.level = level;
+            }
+            log::info!("own level changed to {level}");
         }
     }
     Ok(())

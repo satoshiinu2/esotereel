@@ -35,6 +35,8 @@ void onConnectedCallBack();
 window::MainWindow *mainWindow;
 ClientState *state;
 QString addr;
+// Remote 接続先。空なら内蔵サーバー（Local）
+QString connectAddr;
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
@@ -87,7 +89,22 @@ int main(int argc, char **argv) {
             }
         });
 
-        startInternalServer();
+        // 起動時の接続先選択（最小形）: --connect <addr> か
+        // ESOTEREEL_CONNECT_ADDR があれば Remote 参加、無ければ
+        // 内蔵サーバーを起動して Local 接続する
+        const QStringList args = app.arguments();
+        const int connectIndex = args.indexOf(QStringLiteral("--connect"));
+        if (connectIndex >= 0 && connectIndex + 1 < args.size()) {
+            connectAddr = args.at(connectIndex + 1).trimmed();
+        }
+        if (connectAddr.isEmpty()) {
+            connectAddr = qEnvironmentVariable("ESOTEREEL_CONNECT_ADDR").trimmed();
+        }
+        if (connectAddr.isEmpty()) {
+            startInternalServer();
+        } else {
+            state->run(connectAddr);
+        }
 
         return app.exec();
     } catch (const std::runtime_error &e) {
@@ -127,6 +144,12 @@ void onServerStart(bool ok, esotereel_gui_helper::FfiStringView addr_ffi) {
 }
 
 void onConnectedCallBack() {
+    if (!connectAddr.isEmpty()) {
+        // Remote 参加。新規プロジェクトは作らず、既存の状態を取りに行く
+        // （参加時デフォルトはビジター。昇格はホスト側が行う）
+        state->requests().projectAll();
+        return;
+    }
     // 異常終了時は復旧一覧を先に出す
     // ネットワークスレッドから呼ばれるためメインスレッドへキュー
     // （GUI 生成はメインスレッドのみ）

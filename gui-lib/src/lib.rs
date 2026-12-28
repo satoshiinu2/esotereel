@@ -32,6 +32,7 @@ pub mod vocab;
 pub use esotereel_lib::{
     decode::streamplayer::StreamPlayer,
     dirs::Directories,
+    permissions::PermissionLevel,
     plugin::{
         NamespacedID,
         property::{
@@ -43,7 +44,8 @@ pub use esotereel_lib::{
         Clip, Layer, LayerFolder, Project, Resolution, Timeline, TimelineTick,
         clip::{ClipBindingValue, ShaderStackEntry},
         ids::{
-            AssetRef, ClipId, LayerDelta, LayerFolderId, LayerId, ResourceId, ScriptId, TimelineId,
+            AssetRef, ClientId, ClipId, LayerDelta, LayerFolderId, LayerId, ResourceId, ScriptId,
+            TimelineId,
         },
         layer::LayerMeta,
         save::VersionStatus,

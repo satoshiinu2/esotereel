@@ -1,5 +1,7 @@
 //! サーバーへの単発リクエスト送信の型付き API です。
 
+use esotereel_lib::permissions::PermissionLevel;
+use esotereel_lib::project::ids::ClientId;
 use esotereel_lib::util::result::EsotereelError;
 use esotereel_lib::{
     decode::streamplayer::FetchState,
@@ -18,6 +20,22 @@ impl ClientState {
 
     pub fn req_new_project(&self) {
         self.network.send(&Request::NewProject);
+    }
+
+    /// プロジェクト全体のメタ情報取得。Remote 参加時の初期同期用。
+    pub fn req_project_all(&self) {
+        self.network.send(&Request::ProjectAll);
+    }
+
+    /// 接続のレベル変更（昇格・降格）。ADMIN のみ通る。
+    pub fn req_set_client_level(&self, client_id: ClientId, level: PermissionLevel) {
+        self.network
+            .send(&Request::SetClientLevel { client_id, level });
+    }
+
+    /// 参加時デフォルトレベルの変更。ADMIN のみ通る。
+    pub fn req_set_default_level(&self, level: PermissionLevel) {
+        self.network.send(&Request::SetDefaultLevel { level });
     }
 
     pub fn req_project_log(&self) {

@@ -15,6 +15,7 @@ using LayerFolderId = esotereel_gui_helper::LayerFolderId;
 using ClipId = esotereel_gui_helper::ClipId;
 using TimelineTick = esotereel_gui_helper::TimelineTick;
 using OptionProject = esotereel_gui_helper::OptionProject;
+using CPermissionLevel = esotereel_gui_helper::CPermissionLevel;
 
 class Requests {
     const esotereel_gui_helper::ClientStateHandle *ptr_network;
@@ -22,6 +23,12 @@ class Requests {
   public:
     explicit Requests(const ClientState *network);
     void newProject();
+    // プロジェクト全体のメタ情報取得。Remote 参加時の初期同期用。
+    void projectAll();
+    // 接続のレベル変更（昇格・降格）。ADMIN のみ通る。
+    void setClientLevel(uint32_t clientId, CPermissionLevel level);
+    // 参加時デフォルトレベルの変更。ADMIN のみ通る。
+    void setDefaultLevel(CPermissionLevel level);
     void inspectProject(const QString &path);
     void openProject(const QString &path, bool backup);
     void saveProject(bool overwrite);

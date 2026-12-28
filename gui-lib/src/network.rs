@@ -1,13 +1,13 @@
 use std::sync::{Arc, RwLock};
 
-use esotereel_lib::network::{NetworkHandler, MAX_FRAME_SIZE};
+use esotereel_lib::network::{MAX_FRAME_SIZE, NetworkHandler};
 use esotereel_lib::requests::Request;
 use esotereel_lib::responses::Response;
 use esotereel_lib::util::result::{EsotereelError, LockExt};
-use rkyv::ser::serializers::AllocSerializer;
 use rkyv::ser::Serializer;
-use rkyv::{check_archived_root, AlignedVec};
-use tokio::io::{split, AsyncReadExt, AsyncWriteExt};
+use rkyv::ser::serializers::AllocSerializer;
+use rkyv::{AlignedVec, check_archived_root};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, split};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 
@@ -55,6 +55,13 @@ impl ClientNetworkHandler {
         if let Ok(mut guard) = self.tx.write_or_err() {
             *guard = Some(tx);
         }
+
+        // 最初のフレームは Hello。内蔵サーバー接続ならトークン付きで
+        // Local 軸を取り、Remote 接続はトークン無しで参加する。
+        // on_connected が送るリクエストより前にキューへ入れる
+        self.send(&Request::Hello {
+            local_token: state.local_token(),
+        });
 
         self.on_connected(&state);
 
@@ -145,9 +152,12 @@ impl ClientNetworkHandler {
     /// Response をシリアライズして AlignedVec に変換するヘルパー
     fn serialize_response(request: &Request) -> anyhow::Result<AlignedVec> {
         let mut serializer = AllocSerializer::<1024>::default();
-        serializer
-            .serialize_value(request)
-            .map_err(|e| anyhow::anyhow!(EsotereelError::SerializationFailed(format!("Serialization error: {:?}", e))))?;
+        serializer.serialize_value(request).map_err(|e| {
+            anyhow::anyhow!(EsotereelError::SerializationFailed(format!(
+                "Serialization error: {:?}",
+                e
+            )))
+        })?;
         Ok(serializer.into_serializer().into_inner())
     }
 

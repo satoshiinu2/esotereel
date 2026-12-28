@@ -10,6 +10,7 @@ use esotereel_lib::{
     HostRole,
     decode::streamplayer::StreamPlayer,
     dirs::Directories,
+    permissions::{ClientInfo, PermissionLevel},
     plugin::{
         PluginLoader,
         action::ActionStore,
@@ -21,7 +22,7 @@ use esotereel_lib::{
         MediaSec, Project, TimelineTick,
         asset::AssetEntry,
         autosave::AutosaveGeneration,
-        ids::{AssetRef, ResourceId, TimelineId},
+        ids::{AssetRef, ClientId, ResourceId, TimelineId},
         save::VersionStatus,
     },
     render::video::MediaFetchCache,
@@ -143,11 +144,39 @@ pub struct ClientState {
     /// 応答で更新される）。プロジェクト設定タブの編集先に使う。
     pub current_project_folder: Arc<RwLock<Option<String>>>,
 
+    /// 内蔵サーバー接続の証明トークン。内蔵サーバー起動時に生成して
+    /// ここへ置き、接続時の `Hello` で送る。Remote 接続では `None`。
+    pub local_token: Arc<Mutex<Option<String>>>,
+
+    /// サーバーが確定した自分の接続情報（`HelloAck` / `LevelChanged`）。
+    pub connection: Arc<Mutex<ConnectionInfo>>,
+
+    /// 接続一覧。ADMIN 持ちにだけ届く。昇格 UI 用。
+    pub client_list: Arc<Mutex<Vec<ClientInfo>>>,
+
     /// 前回セッションが異常終了したかどうか（正常終了マーカー不在）。
     pub previous_session_abnormal: bool,
 
     /// 正常終了マーカーのパス。正常終了時に消す。
     session_marker: Option<std::path::PathBuf>,
+}
+
+/// サーバーが確定した自分の接続情報。
+#[derive(Debug, Clone, Copy)]
+pub struct ConnectionInfo {
+    pub client_id: Option<ClientId>,
+    pub level: PermissionLevel,
+    pub is_local: bool,
+}
+
+impl Default for ConnectionInfo {
+    fn default() -> Self {
+        Self {
+            client_id: None,
+            level: PermissionLevel::Visitor,
+            is_local: false,
+        }
+    }
 }
 
 /// クライアントのセッション状態です。
@@ -190,6 +219,8 @@ pub struct ProjectOpenedInfo {
     pub version_minor: u32,
     pub version_revision: u32,
     pub status: VersionStatus,
+    /// セッション設定と違う「希望」参加時デフォルト。ホスト確認用。
+    pub desired_default_level: Option<PermissionLevel>,
 }
 
 impl ClientState {
@@ -273,6 +304,9 @@ impl ClientState {
             asset_tree_notices: Arc::new(Mutex::new(Vec::new())),
             asset_search_result: Arc::new(Mutex::new(None)),
             current_project_folder: Arc::new(RwLock::new(None)),
+            local_token: Arc::new(Mutex::new(None)),
+            connection: Arc::new(Mutex::new(ConnectionInfo::default())),
+            client_list: Arc::new(Mutex::new(Vec::new())),
             previous_session_abnormal,
             session_marker,
         };
@@ -604,6 +638,21 @@ impl ClientState {
 
     // メンバー取得アクセサ群。FFI やレスポンス処理は ClientState 全体を
     // ロックせず、必要なメンバーを `Arc` で取り出してから処理する。
+
+    /// 内蔵サーバー用トークンの設定。接続前に呼ぶ。
+    pub fn set_local_token(&self, token: Option<String>) {
+        if let Ok(mut slot) = self.local_token.lock() {
+            *slot = token;
+        }
+    }
+
+    pub fn local_token(&self) -> Option<String> {
+        self.local_token.lock().ok().and_then(|slot| slot.clone())
+    }
+
+    pub fn connection_info(&self) -> ConnectionInfo {
+        self.connection.lock().map(|info| *info).unwrap_or_default()
+    }
 
     pub fn project_arc(&self) -> Arc<RwLock<Option<Project>>> {
         Arc::clone(&self.common.project)
