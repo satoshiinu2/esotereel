@@ -68,10 +68,7 @@ Result<void> Vocab::registerVocab(ClientState *state) {
     auto result = esotereel_gui_helper::vocab_register(
         *state, tagViews.data(), static_cast<size_t>(tagViews.size()),
         argViews.data(), static_cast<size_t>(argViews.size()));
-    if (!result.is_ok) {
-        return Result<void>::err(OwnedString::intoStdString(result.err));
-    }
-    return Result<void>::ok();
+    return Result<void>(result);
 }
 
 } // namespace esotereel

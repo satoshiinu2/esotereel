@@ -86,11 +86,7 @@ Result<void> ClientState::bootstrap() const {
 
     auto result = esotereel_gui_helper::client_state_bootstrap(network_ptr);
 
-    if (!result.is_ok) {
-        return Result<void>::err(OwnedString::intoStdString(result.err));
-    }
-
-    return Result<void>::ok();
+    return Result<void>(result);
 }
 
 Result<void> ClientState::logDirectoriesInfo() const {
@@ -100,11 +96,7 @@ Result<void> ClientState::logDirectoriesInfo() const {
 
     auto result = esotereel_gui_helper::client_state_log_directories_info(network_ptr);
 
-    if (!result.is_ok) {
-        return Result<void>::err(OwnedString::intoStdString(result.err));
-    }
-
-    return Result<void>::ok();
+    return Result<void>(result);
 }
 
 Result<void> ClientState::takeAsyncError() const {
@@ -114,11 +106,7 @@ Result<void> ClientState::takeAsyncError() const {
 
     auto result = esotereel_gui_helper::client_state_take_error(network_ptr);
 
-    if (!result.is_ok) {
-        return Result<void>::err(OwnedString::intoStdString(result.err));
-    }
-
-    return Result<void>::ok();
+    return Result<void>(result);
 }
 
 Result<std::optional<KindSelectionPrompt>> ClientState::takeKindSelectionPrompt() const {
