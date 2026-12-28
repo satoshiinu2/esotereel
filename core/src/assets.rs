@@ -72,7 +72,8 @@ pub struct UploadManager {
     sessions: HashMap<AssetRef, UploadSession>,
     /// 接続単位クォータ（累計バイト）。宣言サイズで課金する。
     quota_bytes: u64,
-    /// 接続ごとの課金済み累計。切断で消える。
+    /// 接続ごとの課金済み累計。接続単位で、切断・再接続でリセット。
+    /// 認証が無い現状では集計先が無いため、この形を明示する
     charged: HashMap<ClientId, u64>,
 }
 

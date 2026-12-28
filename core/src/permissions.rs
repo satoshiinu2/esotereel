@@ -108,10 +108,14 @@ impl ClientSession {
 ///
 /// 読み取り専用（閲覧）は `NONE`。サーバー側任意パスを取るものは
 /// 全部 `LOCAL_FS` を含む。
+/// 不変条件: payload 内にパスを持たせるリクエスト（テンプレート JSON 等）は
+/// 表では捕まえられない。handler で Local 軸を検査し、非 Local では
+/// パスを落とすこと。名前フィールドも単一ファイル名に限る。
 pub fn required_capabilities(request: &ArchivedRequest) -> Capability {
     use Capability as C;
     match request {
-        // 挨拶・接続テスト・閲覧
+        // 挨拶・接続テスト・閲覧。ビジターでも ProjectAll と
+        // FetchStreamData まで読める（閲覧専用の意図。design.md 参照）
         ArchivedRequest::Hello { .. } => C::NONE,
         ArchivedRequest::Test => C::NONE,
         ArchivedRequest::ProjectAll => C::NONE,
