@@ -34,6 +34,10 @@ void bootcore(QString corePath);
 void startInternalServer();
 void onServerStart(bool ok, esotereel_gui_helper::FfiStringView addr_ffi);
 void onConnectedCallBack();
+// 起動時選択を表示して接続する。Quit なら false
+bool runStartupSelection(bool sessionEnded, bool initial);
+// 選択内容で接続する
+void connectStartupChoice(bool sessionEnded);
 
 window::MainWindow *mainWindow;
 ClientState *state;
@@ -47,6 +51,15 @@ QString startupProjectPath;
 // --plugin-dir／--working-dir。空なら既定パス
 QString stdPluginDir;
 QString workingDir;
+// 内蔵サーバーの実アドレスと再利用可否（閉じて Local へ戻るとき再接続）
+QString internalServerAddr;
+bool internalServerReusable = false;
+// 現在 Remote 接続かどうか
+bool currentIsRemote = false;
+// 接続済みか（復旧ダイアログは初回だけ）
+bool connectedOnce = false;
+// 起動時選択の再入防止
+bool startupSelectionOpen = false;
 
 struct StartupArgs {
     QString connectAddr;
@@ -172,31 +185,23 @@ int main(int argc, char **argv) {
         // （最近のプロジェクト／接続先履歴）
         // メインウィンドウを先に出し、起動ダイアログはその上に重ねる
         w.show();
+        // セッション終了・プロジェクトを閉じたときも同じ選択へ戻る
+        w.returnToStartup = [](bool sessionEnded) {
+            QMetaObject::invokeMethod(
+                qApp, [sessionEnded]() { runStartupSelection(sessionEnded, false); },
+                Qt::QueuedConnection);
+        };
         if (connectAddr.isEmpty() && !startLocal) {
-            window::dialog::StartupDialog startupDialog(&w);
-            if (startupDialog.exec() != QDialog::Accepted) {
-                // exec 前の Quit。aboutToQuit が発火しないため
-                // ここでマーカーを消す（次回の誤復旧防止）
-                ProjectFiles::markCleanExit(state);
+            if (!runStartupSelection(false, true)) {
                 return 0;
             }
-            const window::dialog::StartupChoice choice = startupDialog.choice();
-            switch (choice.kind) {
-            case window::dialog::StartupChoiceKind::LocalNewProject:
-                break;
-            case window::dialog::StartupChoiceKind::LocalOpenProject:
-                startupProjectPath = choice.projectPath;
-                break;
-            case window::dialog::StartupChoiceKind::RemoteConnect:
-                connectAddr = choice.address;
-                connectLabel = choice.label;
-                break;
-            }
-        }
-        if (connectAddr.isEmpty()) {
-            startInternalServer();
         } else {
-            state->run(connectAddr);
+            currentIsRemote = !connectAddr.isEmpty();
+            if (currentIsRemote) {
+                state->run(connectAddr);
+            } else {
+                startInternalServer();
+            }
         }
 
         return app.exec();
@@ -218,8 +223,11 @@ void startInternalServer() {
 
 void onServerStart(bool ok, esotereel_gui_helper::FfiStringView addr_ffi) {
     if (ok) {
-        state->run(StringView::toQString(addr_ffi));
+        internalServerAddr = StringView::toQString(addr_ffi);
+        internalServerReusable = true;
+        state->run(internalServerAddr);
     } else {
+        internalServerReusable = false;
         qCWarning(logRust) << "Internal server failed to start";
         // このコールバックはサーバースレッドから呼ばれるため、ダイアログの
         // 表示はメインスレッドへキューする。
@@ -240,11 +248,24 @@ void onConnectedCallBack() {
             qApp,
             []() { window::StartupHistory::recordConnection(connectAddr, connectLabel); },
             Qt::QueuedConnection);
+        connectedOnce = true;
         // Remote 参加。新規プロジェクトは作らず、既存の状態を取りに行く
         // （参加時デフォルトはビジター。昇格はホスト側が行う）
         state->requests().projectAll();
         return;
     }
+    // 復旧ダイアログは初回接続だけ（再接続で出し直さない）
+    if (connectedOnce) {
+        if (!startupProjectPath.isEmpty()) {
+            QMetaObject::invokeMethod(
+                mainWindow, []() { mainWindow->openProjectPath(startupProjectPath); },
+                Qt::QueuedConnection);
+            return;
+        }
+        state->requests().newProject();
+        return;
+    }
+    connectedOnce = true;
     // 異常終了時は復旧ダイアログが起動時選択より先
     // 復元／新規を選んだら起動時選択は捨てる（要求済みのため）。
     // 選ばず閉じた場合だけ起動時選択を実行する
@@ -273,4 +294,61 @@ void onConnectedCallBack() {
         return;
     }
     state->requests().newProject();
+}
+
+bool runStartupSelection(bool sessionEnded, bool initial) {
+    if (startupSelectionOpen) {
+        return true;
+    }
+    startupSelectionOpen = true;
+    window::dialog::StartupDialog startupDialog(mainWindow);
+    const bool accepted = startupDialog.exec() == QDialog::Accepted;
+    startupSelectionOpen = false;
+    if (!accepted) {
+        // Quit。exec 前（初回）は aboutToQuit が発火しないため
+        // ここでマーカーを消す（次回の誤復旧防止）
+        ProjectFiles::markCleanExit(state);
+        if (!initial) {
+            qApp->quit();
+        }
+        return false;
+    }
+    const window::dialog::StartupChoice choice = startupDialog.choice();
+    connectAddr.clear();
+    connectLabel.clear();
+    startupProjectPath.clear();
+    switch (choice.kind) {
+    case window::dialog::StartupChoiceKind::LocalNewProject:
+        break;
+    case window::dialog::StartupChoiceKind::LocalOpenProject:
+        startupProjectPath = choice.projectPath;
+        break;
+    case window::dialog::StartupChoiceKind::RemoteConnect:
+        connectAddr = choice.address;
+        connectLabel = choice.label;
+        break;
+    }
+    connectStartupChoice(sessionEnded);
+    return true;
+}
+
+void connectStartupChoice(bool sessionEnded) {
+    currentIsRemote = !connectAddr.isEmpty();
+    // 意図的切断（セッション終了として報告されない）。
+    // Remote へ繋ぐときは Local トークンを消す（提示は内蔵接続だけ）
+    state->disconnect(currentIsRemote);
+    mainWindow->resetForNewSession();
+    if (currentIsRemote) {
+        internalServerReusable = false;
+        state->run(connectAddr);
+        return;
+    }
+    // 閉じて Local へ戻る場合は内蔵サーバーへ再接続（旧サーバーを
+    // 孤児化しない）。セッション終了経由はサーバー死亡の可能性が
+    // あるため起動し直す
+    if (!sessionEnded && internalServerReusable && !internalServerAddr.isEmpty()) {
+        state->run(internalServerAddr);
+        return;
+    }
+    startInternalServer();
 }

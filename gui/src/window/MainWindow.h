@@ -73,6 +73,13 @@ class MainWindow : public QMainWindow {
     // 指定フォルダのプロジェクトを開く（起動時選択・メニュー共通）
     void openProjectPath(const QString &path);
 
+    // 起動時選択へ戻る要求（main.cpp が設定）。
+    // 引数はセッション終了経由かどうか（閉じる操作は false）
+    std::function<void(bool)> returnToStartup;
+
+    // 新しいセッション用に編集無効化を解除する
+    void resetForNewSession();
+
     // ツールバー・アセットナビバーをレジストリから作り直す
     // bootstrap スレッドからも呼ばれるためメインスレッドへキュー
     void reloadActionToolbars();
