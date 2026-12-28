@@ -137,15 +137,15 @@ impl AssetNavKind {
         }
     }
 
-    pub fn parse(text: &str) -> anyhow::Result<Self> {
+    pub fn parse(text: &str) -> Result<Self, EsotereelError> {
         match text {
             "back" => Ok(AssetNavKind::Back),
             "forward" => Ok(AssetNavKind::Forward),
             "up" => Ok(AssetNavKind::Up),
             "toggle_view" => Ok(AssetNavKind::ToggleView),
-            other => anyhow::bail!(
+            other => Err(EsotereelError::InvalidInput(format!(
                 "unknown asset navigation `{other}`: expected back, forward, up or toggle_view"
-            ),
+            ))),
         }
     }
 }
