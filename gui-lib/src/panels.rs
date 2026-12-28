@@ -23,7 +23,10 @@ pub struct PanelRegistry {
 }
 
 impl PanelRegistry {
-    pub fn register(&mut self, definitions: Vec<PanelDefinition>) {
+    /// 登録し、順序・内容の変化有無を返す
+    pub fn register(&mut self, definitions: Vec<PanelDefinition>) -> bool {
+        // 変化判定は登録後の全体比較（同一再登録・空登録は無変化）
+        let before = self.definitions.clone();
         for definition in definitions {
             match self.index.get(&definition.id) {
                 Some(&position) => self.definitions[position] = definition,
@@ -34,6 +37,7 @@ impl PanelRegistry {
                 }
             }
         }
+        self.definitions != before
     }
 
     pub fn resolve(&self, id: &NamespacedID) -> Option<&PanelDefinition> {
@@ -49,13 +53,15 @@ impl PanelRegistry {
 
 impl ClientState {
     /// GUI が使えるパネル一覧を申告します（一方向の申告）。
-    /// 登録後に `on_panels_changed` で通知します。
+    /// 変化時のみ `on_panels_changed` で通知します。
     pub fn panels_register(&self, definitions: Vec<PanelDefinition>) -> Result<(), EsotereelError> {
-        {
+        let changed = {
             let mut registry = self.panels.write_or_err().typed()?;
-            registry.register(definitions);
+            registry.register(definitions)
+        };
+        if changed {
+            (self.gui_callbacks.on_panels_changed)();
         }
-        (self.gui_callbacks.on_panels_changed)();
         Ok(())
     }
 
@@ -113,5 +119,34 @@ mod tests {
         assert_eq!(registry.resolve(&preview).unwrap().label, "Preview 2");
         let missing = NamespacedID::parse("core:missing").unwrap();
         assert!(registry.resolve(&missing).is_none());
+    }
+
+    #[test]
+    fn registry_register_reports_change_only_when_definitions_change() {
+        let mut registry = PanelRegistry::default();
+        assert!(registry.register(vec![
+            definition("core:preview", "Preview"),
+            definition("core:assets", "Assets"),
+        ]));
+        // 同一再登録・空登録は無変化
+        assert!(!registry.register(vec![
+            definition("core:preview", "Preview"),
+            definition("core:assets", "Assets"),
+        ]));
+        assert!(!registry.register(vec![]));
+        // 既存 ID の入力順違いは登録順不変で無変化
+        assert!(!registry.register(vec![
+            definition("core:assets", "Assets"),
+            definition("core:preview", "Preview"),
+        ]));
+        // 内容変化・追加（末尾の順序変化）は変化
+        assert!(registry.register(vec![definition("core:preview", "Preview 2")]));
+        assert!(registry.register(vec![definition("core:timeline", "Timeline")]));
+        let ids: Vec<String> = registry
+            .list()
+            .iter()
+            .map(|definition| definition.id.full().to_string())
+            .collect();
+        assert_eq!(ids, ["core:preview", "core:assets", "core:timeline"]);
     }
 }
