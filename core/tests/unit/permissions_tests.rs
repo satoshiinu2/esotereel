@@ -99,7 +99,7 @@ fn remote_default_level_is_clamped_below_host() {
 }
 
 /// 両軸検査の契約: パス系は Operator でも Local でなければ拒否され、
-/// 閲覧は Visitor でも通る。
+/// 現在のプロジェクトを捨てる操作は ADMIN のみ、閲覧は Visitor でも通る。
 #[test]
 fn authorize_checks_both_axes() {
     let state = state_with_config("axes", SessionConfig::default());
@@ -123,7 +123,23 @@ fn authorize_checks_both_axes() {
     let save = Request::SaveProject { overwrite: false };
     assert!(authorize_request(&state, 2, &save).is_err());
     assert!(authorize_request(&state, 3, &save).is_ok());
-    // パス系はオペレーターでも Local でなければ拒否
+    // 現在のプロジェクトを捨てる操作は ADMIN（Host）のみ。
+    // オペレーターでも拒否される
+    for discard in [
+        Request::NewProject,
+        Request::RestoreAutosaveGeneration {
+            generation_id: "generation".to_string(),
+        },
+    ] {
+        assert!(matches!(
+            authorize_request(&state, 3, &discard),
+            Err(EsotereelError::PermissionDenied { missing })
+                if missing.contains(Capability::ADMIN)
+        ));
+        assert!(authorize_request(&state, 4, &discard).is_ok());
+    }
+    // パス系はオペレーターでも Local でなければ拒否。
+    // 開く操作は捨てる操作でもあるので ADMIN も不足する
     let open = Request::OpenProject {
         path: "/tmp/project".to_string(),
         backup: false,
@@ -132,6 +148,7 @@ fn authorize_checks_both_axes() {
         authorize_request(&state, 3, &open),
         Err(EsotereelError::PermissionDenied { missing })
             if missing.contains(Capability::LOCAL_FS)
+                && missing.contains(Capability::ADMIN)
     ));
     assert!(authorize_request(&state, 4, &open).is_ok());
     // 昇格は ADMIN（Host）のみ

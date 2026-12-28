@@ -20,7 +20,8 @@ impl Capability {
     pub const NONE: Capability = Capability(0);
     /// サーバー側任意パスを取る操作。Local 接続だけに与える。
     pub const LOCAL_FS: Capability = Capability(1 << 0);
-    /// プロジェクトの新規・開く・保存・復元。
+    /// プロジェクトの保存・一覧・検査。現在のプロジェクトを
+    /// 捨てる操作（新規・開く・復元）は `ADMIN` 側。
     pub const PROJECT_LIFECYCLE: Capability = Capability(1 << 1);
     /// タイムライン編集と自分の undo / redo。
     pub const EDIT: Capability = Capability(1 << 2);
@@ -30,7 +31,8 @@ impl Capability {
     pub const ASSET_MANAGE: Capability = Capability(1 << 4);
     /// アセットフォルダの作成・改名・移動・削除。
     pub const FOLDER_MANAGE: Capability = Capability(1 << 5);
-    /// 権限・認証設定の変更（昇格、参加時デフォルト）。
+    /// 権限・認証設定の変更（昇格、参加時デフォルト）と、
+    /// 現在のプロジェクトを捨てる操作（新規・開く・復元）。
     pub const ADMIN: Capability = Capability(1 << 6);
     pub const ALL: Capability = Capability(0b111_1111);
 
@@ -122,7 +124,8 @@ pub enum PermissionLevel {
     Visitor,
     /// 編集＋アップロード＋自分の undo。
     Member,
-    /// メンバー＋アセット／フォルダ管理＋プロジェクト操作。
+    /// メンバー＋アセット／フォルダ管理＋プロジェクト保存・一覧。
+    /// 現在のプロジェクトを捨てる操作はできない。
     Operator,
     /// 全部。Local 接続（ホスト）だけ。
     Host,

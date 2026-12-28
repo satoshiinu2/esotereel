@@ -94,14 +94,17 @@ pub fn required_capabilities(request: &ArchivedRequest) -> Capability {
         ArchivedRequest::ProjectAll => C::NONE,
         ArchivedRequest::FetchClipsInRange { .. } => C::NONE,
         ArchivedRequest::FetchStreamData { .. } => C::NONE,
-        // プロジェクト操作
-        ArchivedRequest::NewProject => C::PROJECT_LIFECYCLE,
+        // 現在のプロジェクトを捨てる操作は ADMIN のみ
+        // （未保存作業が消えるため。オペレーターでも不可）
+        ArchivedRequest::NewProject => C::ADMIN,
+        ArchivedRequest::RestoreAutosaveGeneration { .. } => C::ADMIN,
+        // プロジェクト操作（捨てない分）
         ArchivedRequest::SaveProject { .. } => C::PROJECT_LIFECYCLE,
         ArchivedRequest::ListAutosaveGenerations => C::PROJECT_LIFECYCLE,
-        ArchivedRequest::RestoreAutosaveGeneration { .. } => C::PROJECT_LIFECYCLE,
-        // パスを取るプロジェクト操作は Local 限定
+        // パスを取るプロジェクト操作は Local 限定。
+        // 開く操作は現在のプロジェクトを捨てるので ADMIN も必須
         ArchivedRequest::InspectProject { .. } => C::LOCAL_FS | C::PROJECT_LIFECYCLE,
-        ArchivedRequest::OpenProject { .. } => C::LOCAL_FS | C::PROJECT_LIFECYCLE,
+        ArchivedRequest::OpenProject { .. } => C::LOCAL_FS | C::ADMIN,
         ArchivedRequest::SaveProjectAs { .. } => C::LOCAL_FS | C::PROJECT_LIFECYCLE,
         // 編集（undo / redo は自分の履歴だけ。所有権は履歴キーで担保）
         ArchivedRequest::Command { .. } => C::EDIT,
