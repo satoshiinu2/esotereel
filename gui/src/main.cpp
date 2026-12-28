@@ -245,7 +245,9 @@ void onConnectedCallBack() {
         state->requests().projectAll();
         return;
     }
-    // 異常終了時は復旧一覧を先に出す
+    // 異常終了時は復旧ダイアログが起動時選択より先
+    // 復元／新規を選んだら起動時選択は捨てる（要求済みのため）。
+    // 選ばず閉じた場合だけ起動時選択を実行する
     // ネットワークスレッドから呼ばれるためメインスレッドへキュー
     // （GUI 生成はメインスレッドのみ）
     auto abnormal = ProjectFiles::previousSessionAbnormal(state);
@@ -256,6 +258,9 @@ void onConnectedCallBack() {
                 const bool handled = mainWindow->showRecoveryDialog();
                 if (!handled && !startupProjectPath.isEmpty()) {
                     mainWindow->openProjectPath(startupProjectPath);
+                } else if (!handled) {
+                    // 起動時選択が新規（--local／ダイアログ）の場合
+                    state->requests().newProject();
                 }
             },
             Qt::QueuedConnection);
