@@ -8,6 +8,8 @@
 #include "ffi/StringView.h"
 #include "network/boot.h"
 #include "window/MainWindow.h"
+#include "window/StartupHistory.h"
+#include "window/dialog/project/StartupDialog.h"
 #include <QApplication>
 #include <QDebug>
 #include <QLoggingCategory>
@@ -37,9 +39,16 @@ ClientState *state;
 QString addr;
 // Remote 接続先。空なら内蔵サーバー（Local）
 QString connectAddr;
+// Remote 接続先ラベル（履歴用、空可）
+QString connectLabel;
+// 起動時に開くプロジェクト。空なら新規／復旧の従来フロー
+QString startupProjectPath;
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
+    // QSettings の保存先（起動時履歴は GUI 側のみ）
+    QCoreApplication::setOrganizationName(QStringLiteral("Esotereel"));
+    QCoreApplication::setApplicationName(QStringLiteral("Esotereel"));
 
     installQtMessageHandler();
     esotereel_gui_helper::init_rust_logger(qtLogCallback);
@@ -80,7 +89,6 @@ int main(int argc, char **argv) {
         mainWindow = &w;
         // bootstrap が先に終わっていた場合の取りこぼし防止。
         w.reloadActionToolbars();
-        w.show();
 
         // 正常終了時にセッションマーカーを消す（異常終了検知用）。
         QObject::connect(&app, &QApplication::aboutToQuit, []() {
@@ -89,9 +97,9 @@ int main(int argc, char **argv) {
             }
         });
 
-        // 起動時の接続先選択（最小形）: --connect <addr> か
-        // ESOTEREEL_CONNECT_ADDR があれば Remote 参加、無ければ
-        // 内蔵サーバーを起動して Local 接続する
+        // 起動時選択: --connect <addr>／ESOTEREEL_CONNECT_ADDR は
+        // Remote 参加、--local は新規プロジェクトで Local 開始。
+        // どちらも無ければ起動ダイアログ（最近のプロジェクト／接続先履歴）
         const QStringList args = app.arguments();
         const int connectIndex = args.indexOf(QStringLiteral("--connect"));
         if (connectIndex >= 0 && connectIndex + 1 < args.size()) {
@@ -100,6 +108,26 @@ int main(int argc, char **argv) {
         if (connectAddr.isEmpty()) {
             connectAddr = qEnvironmentVariable("ESOTEREEL_CONNECT_ADDR").trimmed();
         }
+        const bool startLocal = args.contains(QStringLiteral("--local"));
+        if (connectAddr.isEmpty() && !startLocal) {
+            window::dialog::StartupDialog startupDialog(&w);
+            if (startupDialog.exec() != QDialog::Accepted) {
+                return 0;
+            }
+            const window::dialog::StartupChoice choice = startupDialog.choice();
+            switch (choice.kind) {
+            case window::dialog::StartupChoiceKind::LocalNewProject:
+                break;
+            case window::dialog::StartupChoiceKind::LocalOpenProject:
+                startupProjectPath = choice.projectPath;
+                break;
+            case window::dialog::StartupChoiceKind::RemoteConnect:
+                connectAddr = choice.address;
+                connectLabel = choice.label;
+                break;
+            }
+        }
+        w.show();
         if (connectAddr.isEmpty()) {
             startInternalServer();
         } else {
@@ -145,6 +173,11 @@ void onServerStart(bool ok, esotereel_gui_helper::FfiStringView addr_ffi) {
 
 void onConnectedCallBack() {
     if (!connectAddr.isEmpty()) {
+        // 繋がった分だけ接続先履歴へ（GUI 側履歴、メインスレッドで書く）
+        QMetaObject::invokeMethod(
+            qApp,
+            []() { window::StartupHistory::recordConnection(connectAddr, connectLabel); },
+            Qt::QueuedConnection);
         // Remote 参加。新規プロジェクトは作らず、既存の状態を取りに行く
         // （参加時デフォルトはビジター。昇格はホスト側が行う）
         state->requests().projectAll();
@@ -155,8 +188,21 @@ void onConnectedCallBack() {
     // （GUI 生成はメインスレッドのみ）
     auto abnormal = ProjectFiles::previousSessionAbnormal(state);
     if (abnormal.isOk() && abnormal.unwrap()) {
-        QMetaObject::invokeMethod(mainWindow, &window::MainWindow::showRecoveryDialog,
-                                  Qt::QueuedConnection);
+        QMetaObject::invokeMethod(
+            mainWindow,
+            []() {
+                const bool handled = mainWindow->showRecoveryDialog();
+                if (!handled && !startupProjectPath.isEmpty()) {
+                    mainWindow->openProjectPath(startupProjectPath);
+                }
+            },
+            Qt::QueuedConnection);
+        return;
+    }
+    if (!startupProjectPath.isEmpty()) {
+        QMetaObject::invokeMethod(
+            mainWindow, []() { mainWindow->openProjectPath(startupProjectPath); },
+            Qt::QueuedConnection);
         return;
     }
     state->requests().newProject();
