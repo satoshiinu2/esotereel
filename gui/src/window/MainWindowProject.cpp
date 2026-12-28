@@ -3,6 +3,7 @@
 #include "MainWindow.h"
 #include "WidgetManager.h"
 #include "ads_globals.h"
+#include "StartupHistory.h"
 #include "dialog/project/RecoveryDialog.h"
 #include "dialog/settings/SettingsDialog.h"
 #include "esotereel_gui_helper.h"
@@ -82,9 +83,9 @@ void MainWindow::openSettingsDialog() {
     }
 }
 
-void MainWindow::showRecoveryDialog() {
+bool MainWindow::showRecoveryDialog() {
     dialog::RecoveryDialog recoveryDialog(windowState, this);
-    recoveryDialog.exec();
+    return recoveryDialog.exec() == QDialog::Accepted;
 }
 
 void MainWindow::openProject() {
@@ -92,9 +93,13 @@ void MainWindow::openProject() {
     if (dir.isEmpty()) {
         return;
     }
+    openProjectPath(dir);
+}
+
+void MainWindow::openProjectPath(const QString &path) {
     // まずバージョンだけ確認し、判定に応じて段階表示してから開く。
-    windowState.state->requests().inspectProject(dir);
-    pollForInspection(dir, 0);
+    windowState.state->requests().inspectProject(path);
+    pollForInspection(path, 0);
 }
 
 void MainWindow::pollForInspection(const QString &path, int attempts) {
@@ -196,6 +201,8 @@ void MainWindow::pollForOpened(int attempts) {
     if (result.isOk()) {
         auto opened = result.unwrap();
         if (opened.has_value()) {
+            // 開けた分だけ最近開いたプロジェクトへ（GUI 側履歴）
+            StartupHistory::recordRecentProject(opened->path);
             confirmDesiredDefaultLevel(*opened);
             return;
         }
@@ -204,6 +211,22 @@ void MainWindow::pollForOpened(int attempts) {
         return;
     }
     QTimer::singleShot(100, this, [this, attempts]() { pollForOpened(attempts + 1); });
+}
+
+void MainWindow::pollForSaved(int attempts) {
+    auto result = ProjectFiles::takeSaved(windowState.state);
+    if (result.isOk()) {
+        auto saved = result.unwrap();
+        if (saved.has_value()) {
+            // 保存できた分だけ最近開いたプロジェクトへ（GUI 側履歴）
+            StartupHistory::recordRecentProject(*saved);
+            return;
+        }
+    }
+    if (attempts >= 50) {
+        return;
+    }
+    QTimer::singleShot(100, this, [this, attempts]() { pollForSaved(attempts + 1); });
 }
 
 // プロジェクトの「希望」参加時デフォルトは自動採用しない。
@@ -261,6 +284,7 @@ void MainWindow::saveProjectAs() {
         overwrite = true;
     }
     windowState.state->requests().saveProjectAs(dir, overwrite);
+    pollForSaved(0);
 }
 
 

@@ -67,7 +67,11 @@ class MainWindow : public QMainWindow {
     void refreshAssets();
 
     // 異常終了検知時に復旧一覧ダイアログを出す（main.cpp の接続時処理から）。
-    void showRecoveryDialog();
+    // 復元／新規を選んだら true、閉じたら false
+    bool showRecoveryDialog();
+
+    // 指定フォルダのプロジェクトを開く（起動時選択・メニュー共通）
+    void openProjectPath(const QString &path);
 
     // ツールバー・アセットナビバーをレジストリから作り直す
     // bootstrap スレッドからも呼ばれるためメインスレッドへキュー
@@ -89,6 +93,7 @@ class MainWindow : public QMainWindow {
     void confirmAndOpenProject(const ProjectInspection &inspection);
     void openProjectAndPoll(const QString &path, bool backup);
     void pollForOpened(int attempts);
+    void pollForSaved(int attempts);
     void confirmDesiredDefaultLevel(const ProjectOpened &opened);
 
   private:
