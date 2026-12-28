@@ -36,20 +36,27 @@ Build:
 cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build
 ```
 
-### Environment variables
+### Command-line options
 
-The built binaries read these variables at runtime:
+The binaries take no environment variables. The standalone core server
+accepts:
 
-| Variable | Meaning |
+| Option | Meaning |
 | --- | --- |
-| `ESOTEREEL_SERVER_ADDR` | Listen address of the core server. The standalone server defaults to `127.0.0.1:12345`; the GUI's internal server binds an ephemeral loopback port (`127.0.0.1:0`) when unset. Non-loopback binds are refused unless `ESOTEREEL_ALLOW_REMOTE_BIND=1`. |
-| `ESOTEREEL_ALLOW_REMOTE_BIND` | Set to `1` to explicitly allow a non-loopback listen address. There is no TLS yet; only enable this on a trusted LAN. |
-| `ESOTEREEL_CONNECT_ADDR` | GUI only: connect to this server as a remote participant instead of starting the internal server. Same as `--connect <addr>`. Both skip the startup dialog; `--local` skips it and starts locally with a new project. |
-| `ESOTEREEL_LOCAL_TOKEN` | Standalone server only: token a client presents in `Hello` to prove it is the local (host) connection. The GUI's internal server generates its own per launch. |
-| `ESOTEREEL_DEFAULT_LEVEL` | Level remote participants join with: `visitor` (default), `member`, or `operator`. `member` assumes a trusted LAN with no authentication. |
-| `ESOTEREEL_UPLOAD_QUOTA_BYTES` | Per-connection cumulative upload quota in bytes (default 4 GiB). |
-| `ESOTEREEL_PLUGIN_DIR` | Path of the standard plugin directory. |
-| `ESOTEREEL_WORKING_DIR` | Working directory for the server and GUI. |
+| `--addr <addr>` | Listen address (default `127.0.0.1:12345`). Non-loopback binds are refused unless `--allow-remote-bind` is given. |
+| `--allow-remote-bind` | Explicitly allow a non-loopback listen address. There is no TLS yet; only enable this on a trusted LAN. |
+| `--default-level <level>` | Level remote participants join with: `visitor` (default), `member`, or `operator`. `member` assumes a trusted LAN with no authentication. |
+| `--upload-quota-bytes <n>` | Per-connection cumulative upload quota in bytes (default 4 GiB). |
+| `--local-token <token>` | Token a client presents in `Hello` to prove it is the local (host) connection. Without it, no local connection exists. |
+| `--plugin-dir <path>` | Path of the standard plugin directory. |
+| `--working-dir <path>` | Working directory for the server. |
+
+The GUI accepts `--connect <addr>` (join a server as a remote participant,
+skipping the startup dialog), `--local` (start locally with a new project,
+skipping the dialog), and `--plugin-dir` / `--working-dir` as above. Its
+internal server always binds an ephemeral loopback port (`127.0.0.1:0`)
+with default session settings; exposing a server to the LAN is done with
+the standalone core server and its options.
 
 ## Workflow
 
@@ -102,7 +109,7 @@ type(scope): description
 Examples from the history:
 
 ```
-feat(core): make server address configurable via ESOTEREEL_SERVER_ADDR
+feat(core): make server address configurable via --addr
 fix: rotate the GUI internal server port
 build: add Zed build and debug configurations
 docs: remove ISSUES.md and REFACTORING_AUDIT.md

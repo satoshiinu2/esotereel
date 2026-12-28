@@ -15,9 +15,7 @@ cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build
 ## Run Gui (Test only)
 
 ```bash
-ESOTEREEL_PLUGIN_DIR="$PWD/plugins" \
-ESOTEREEL_WORKING_DIR="$PWD/build/working" \
-./build/cmake/esotereel_gui
+./build/cmake/esotereel_gui --plugin-dir "$PWD/plugins" --working-dir "$PWD/build/working"
 ```
 
 ## License
