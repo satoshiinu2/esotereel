@@ -154,7 +154,7 @@ impl PluginLoader {
         if plugin_dirs.is_empty() {
             log::warn!(
                 "No plugin directories were discovered; no plugins will be loaded. \
-                 Check the plugin directory configuration (e.g. ESOTEREEL_PLUGIN_DIR)"
+                 Check the plugin directory configuration (e.g. --plugin-dir)"
             );
         }
 

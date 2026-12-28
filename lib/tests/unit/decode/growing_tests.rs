@@ -146,13 +146,15 @@ fn seek_end_reports_the_total_size_before_any_bytes_arrive() {
 
 /// アップロード完了前にデコードを開始し、完了ファイルと同じフレーム数まで
 /// 完走できることを確認します。faststart 形式のサンプルを前提とするため、
-/// `ESOTEREEL_TEST_VIDEO` に faststart MP4 を指定して明示的に実行します。
+/// 一時ディレクトリの `esotereel-test-video.mp4` に faststart MP4 を
+/// 置いて明示的に実行します。
 #[test]
-#[ignore = "requires ESOTEREEL_TEST_VIDEO pointing to a faststart MP4"]
+#[ignore = "requires esotereel-test-video.mp4 (faststart) in the temp dir"]
 fn decode_starts_before_upload_completes_and_finishes() {
     let _ = ffmpeg_next::init();
-    let src =
-        std::env::var("ESOTEREEL_TEST_VIDEO").expect("set ESOTEREEL_TEST_VIDEO to a faststart MP4");
+    let src = std::env::temp_dir().join("esotereel-test-video.mp4");
+    assert!(src.exists(), "place a faststart MP4 at {}", src.display());
+    let src = src.to_string_lossy().into_owned();
     let data = std::fs::read(&src).unwrap();
     let total = data.len() as u64;
 
