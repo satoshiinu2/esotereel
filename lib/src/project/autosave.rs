@@ -219,7 +219,12 @@ pub fn restore_autosave_generation(
         .ok_or_else(|| {
             SaveError::Invalid(format!("autosave generation `{generation_id}` not found"))
         })?;
-    let staging = std::env::temp_dir().join(format!("esotereel-autosave-restore-{generation_id}"));
+    // staging は復旧ごとに一意にする。世代 ID だけだと同時復旧
+    // （別クライアント・別プロジェクトの同世代）で衝突して消し合う
+    let staging = std::env::temp_dir().join(format!(
+        "esotereel-autosave-restore-{generation_id}-{}",
+        uuid::Uuid::new_v4()
+    ));
     let _ = fs::remove_dir_all(&staging);
     fs::create_dir_all(&staging)?;
     let result = (|| -> Result<LoadedProject, SaveError> {
