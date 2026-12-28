@@ -327,11 +327,12 @@ pub fn authorize(
 /// 長さと内容の早期終了を避けた比較。トークン照合用。
 fn token_matches(expected: &str, given: &str) -> bool {
     let (expected, given) = (expected.as_bytes(), given.as_bytes());
-    let mut diff = (expected.len() ^ given.len()) as u8;
+    // 長さ差は usize のまま畳む（u8 切り捨てで 256 差が消えるため）
+    let mut diff = expected.len() ^ given.len();
     for i in 0..expected.len().max(given.len()) {
         let a = expected.get(i).copied().unwrap_or(0);
         let b = given.get(i).copied().unwrap_or(0);
-        diff |= a ^ b;
+        diff |= (a ^ b) as usize;
     }
     diff == 0
 }
