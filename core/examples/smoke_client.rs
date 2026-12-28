@@ -95,9 +95,9 @@ async fn main() {
         }
     });
 
-    // 0. Hello（Local トークンは環境変数。スモーク用サーバー側と共有）
-    let local_token = std::env::var("ESOTEREEL_LOCAL_TOKEN")
-        .ok()
+    // 0. Hello（Local トークンは第1引数。スモーク用サーバー側と共有）
+    let local_token = std::env::args()
+        .nth(1)
         .filter(|token| !token.trim().is_empty());
     send(&mut writer, &Request::Hello { local_token }).await;
     wait_for(&mut rx, "HelloAck", |resp| {

@@ -56,7 +56,7 @@ impl ServerNetworkHandler {
             .map(|config| config.allow_remote_bind)
             .unwrap_or(false);
         if !allow_remote && !is_loopback_addr(addr) {
-            log::error!("refusing non-loopback bind {addr} without ESOTEREEL_ALLOW_REMOTE_BIND=1");
+            log::error!("refusing non-loopback bind {addr} without explicit allow flag");
             if let Some(f) = on_server_ready {
                 f(false, addr);
             }

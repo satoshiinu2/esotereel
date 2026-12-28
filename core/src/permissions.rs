@@ -47,33 +47,6 @@ impl Default for SessionConfig {
 }
 
 impl SessionConfig {
-    /// 環境変数から読む。単体サーバーと内蔵サーバー共通の入口。
-    /// トークンだけは内蔵サーバー側で生成値に差し替える。
-    pub fn from_env() -> Self {
-        let mut config = SessionConfig::default();
-        if let Ok(token) = std::env::var("ESOTEREEL_LOCAL_TOKEN") {
-            if !token.trim().is_empty() {
-                config.local_token = Some(token.trim().to_string());
-            }
-        }
-        if let Ok(level) = std::env::var("ESOTEREEL_DEFAULT_LEVEL") {
-            match PermissionLevel::parse(&level) {
-                Some(level) => config.default_level = level,
-                None => log::warn!("ignoring unknown ESOTEREEL_DEFAULT_LEVEL: {level}"),
-            }
-        }
-        if let Ok(flag) = std::env::var("ESOTEREEL_ALLOW_REMOTE_BIND") {
-            config.allow_remote_bind = matches!(flag.trim(), "1" | "true" | "yes");
-        }
-        if let Ok(quota) = std::env::var("ESOTEREEL_UPLOAD_QUOTA_BYTES") {
-            match quota.trim().parse::<u64>() {
-                Ok(quota) => config.upload_quota_bytes = quota,
-                Err(_) => log::warn!("ignoring invalid ESOTEREEL_UPLOAD_QUOTA_BYTES: {quota}"),
-            }
-        }
-        config
-    }
-
     /// Remote に与えてよいデフォルト。Host は Local 専用なので頭打ち。
     pub fn remote_default_level(&self) -> PermissionLevel {
         self.default_level.min(PermissionLevel::Operator)
