@@ -28,7 +28,8 @@ impl ClientState {
         // クライアントだけが知る。外部接続はこれを持てない
         let local_token = AssetRef::new_v4().to_string();
         self.set_local_token(Some(local_token.clone()));
-        let mut session_config = SessionConfig::from_env();
+        // セッション設定は既定値固定（ビジター参加、loopback のみ）
+        let mut session_config = SessionConfig::default();
         session_config.local_token = Some(local_token);
 
         let plugin_loader = self.plugin_loader_arc();

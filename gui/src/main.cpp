@@ -43,6 +43,18 @@ QString connectAddr;
 QString connectLabel;
 // 起動時に開くプロジェクト。空なら新規／復旧の従来フロー
 QString startupProjectPath;
+// --plugin-dir／--working-dir。空なら既定パス
+QString stdPluginDir;
+QString workingDir;
+
+// `--name <value>` 形式の起動引数。無ければ空
+QString argValue(const QStringList &args, const QString &name) {
+    const int index = args.indexOf(name);
+    if (index >= 0 && index + 1 < args.size()) {
+        return args.at(index + 1).trimmed();
+    }
+    return QString();
+}
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
@@ -53,8 +65,9 @@ int main(int argc, char **argv) {
     installQtMessageHandler();
     esotereel_gui_helper::init_rust_logger(qtLogCallback);
 
-    QString stdPluginDir = qEnvironmentVariable("ESOTEREEL_PLUGIN_DIR");
-    QString workingDir = qEnvironmentVariable("ESOTEREEL_WORKING_DIR");
+    const QStringList earlyArgs = app.arguments();
+    stdPluginDir = argValue(earlyArgs, QStringLiteral("--plugin-dir"));
+    workingDir = argValue(earlyArgs, QStringLiteral("--working-dir"));
 
     esotereel_gui_helper::GuiCallbacks callbacks;
 
@@ -97,17 +110,11 @@ int main(int argc, char **argv) {
             }
         });
 
-        // 起動時選択: --connect <addr>／ESOTEREEL_CONNECT_ADDR は
-        // Remote 参加、--local は新規プロジェクトで Local 開始。
-        // どちらも無ければ起動ダイアログ（最近のプロジェクト／接続先履歴）
+        // 起動時選択: --connect <addr> は Remote 参加、--local は
+        // 新規プロジェクトで Local 開始。どちらも無ければ起動ダイアログ
+        // （最近のプロジェクト／接続先履歴）
         const QStringList args = app.arguments();
-        const int connectIndex = args.indexOf(QStringLiteral("--connect"));
-        if (connectIndex >= 0 && connectIndex + 1 < args.size()) {
-            connectAddr = args.at(connectIndex + 1).trimmed();
-        }
-        if (connectAddr.isEmpty()) {
-            connectAddr = qEnvironmentVariable("ESOTEREEL_CONNECT_ADDR").trimmed();
-        }
+        connectAddr = argValue(args, QStringLiteral("--connect"));
         const bool startLocal = args.contains(QStringLiteral("--local"));
         // メインウィンドウを先に出し、起動ダイアログはその上に重ねる
         w.show();
@@ -144,13 +151,10 @@ int main(int argc, char **argv) {
 }
 
 void startInternalServer() {
-    // ESOTEREEL_SERVER_ADDR 指定時はそのアドレス、無指定は
-    // 127.0.0.1:0（起動ごとに変わる）。実ポートはサーバーが報告し
-    // クライアントへ渡す。指定時は接続可能なアドレスにすること
-    const QString envAddr = qEnvironmentVariable("ESOTEREEL_SERVER_ADDR").trimmed();
-    addr = envAddr.isEmpty() ? QStringLiteral("127.0.0.1:0") : envAddr;
-    QString stdPluginDir = qEnvironmentVariable("ESOTEREEL_PLUGIN_DIR");
-    QString workingDir = qEnvironmentVariable("ESOTEREEL_WORKING_DIR");
+    // 内蔵サーバーは loopback の空きポート固定（起動ごとに変わる）。
+    // 実ポートはサーバーが報告しクライアントへ渡す。外部公開は
+    // 単体サーバー側の起動引数で明示する
+    addr = QStringLiteral("127.0.0.1:0");
 
     InternalServer::start(*state, addr, onServerStart, stdPluginDir, workingDir);
 }
