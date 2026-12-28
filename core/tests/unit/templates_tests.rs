@@ -109,3 +109,47 @@ fn remote_template_drop_cannot_read_server_path() {
     }
     let _ = fs::remove_dir_all(&root);
 }
+
+/// 契約: 区切り入りの素材名は登録されない。保存すると素材込み
+/// テンプレート保存のコピー先が付属ディレクトリ外になるため。
+#[test]
+fn template_asset_with_separator_name_is_not_registered() {
+    let root = std::env::temp_dir().join(format!(
+        "esotereel-template-name-test-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&root);
+    let companion_dir = root.join("companion");
+    fs::create_dir_all(&companion_dir).unwrap();
+    fs::write(companion_dir.join("evil.txt"), "x").unwrap();
+
+    for name in ["../evil.txt", "..\\evil.txt"] {
+        let mut project = Project::new();
+        let asset_id = AssetRef::new_v4();
+        let template = ClipTemplate::new(
+            "t".to_string(),
+            Vec::new(),
+            vec![TemplateAsset {
+                id: asset_id,
+                name: name.to_string(),
+                mode: TemplateAssetMode::Embedded,
+                target: None,
+                relative: None,
+                file: Some("evil.txt".to_string()),
+                size: None,
+                hash: None,
+            }],
+        );
+        let result = register_template_assets(
+            &mut project,
+            &root,
+            &template,
+            "",
+            &companion_dir,
+            true,
+        );
+        assert!(result.is_err(), "name `{name}` must be rejected");
+        assert!(project.assets().get(asset_id).is_none());
+    }
+    let _ = fs::remove_dir_all(&root);
+}

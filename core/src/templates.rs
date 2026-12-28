@@ -174,6 +174,9 @@ fn save_clip_template(
                     anyhow::bail!(EsotereelError::InvalidInput(format!("asset `{}` is missing and cannot be embedded in the template",
                         entry.name)));
                 }
+                // 名前は登録経路によらず単一ファイル名だけ
+                // （rename 等で区切り入りが残っていても外へ書かない）
+                validate_asset_file_name(&entry.name)?;
                 let embedded_name = unique_embedded_name(&copies, &entry.name);
                 copies.push((source_path, companion_dir.join(&embedded_name)));
                 template_assets.push(TemplateAsset {
@@ -246,11 +249,14 @@ fn unique_embedded_name(copies: &[(PathBuf, PathBuf)], asset_name: &str) -> Stri
 
 /// payload 内の名前は単一ファイル名だけ。区切り入りは
 /// ツリー外へ書き出す経路になるため拒否
+/// `\` は Unix では区切りでないため明示拒否（プロジェクト持ち越し対策）
 fn validate_asset_file_name(name: &str) -> anyhow::Result<()> {
-    let plain = Path::new(name)
-        .file_name()
-        .and_then(|file_name| file_name.to_str())
-        .is_some_and(|file_name| file_name == name);
+    let plain = !name.contains('/')
+        && !name.contains('\\')
+        && Path::new(name)
+            .file_name()
+            .and_then(|file_name| file_name.to_str())
+            .is_some_and(|file_name| file_name == name);
     if !plain {
         anyhow::bail!(EsotereelError::InvalidPath(format!(
             "invalid asset name `{name}`"
@@ -443,6 +449,9 @@ fn register_template_assets(
         if project.assets().get(asset.id).is_some() {
             continue;
         }
+        // 名前も単一ファイル名だけ。区切り入りを保存すると
+        // 素材込み保存のコピー先が付属ディレクトリ外になる
+        validate_asset_file_name(&asset.name)?;
         let fingerprint = asset.size.map(|size| AssetFingerprint {
             size,
             hash: asset
