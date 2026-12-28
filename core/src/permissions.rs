@@ -205,7 +205,9 @@ impl ServerState {
         }
     }
 
-    /// 確定済みセッションの直接登録。テストと内部経路用。
+    /// 確定済みセッションの直接登録。テスト専用。
+    /// 本番経路は `greet` だけ（任意レベル登録の誤用防止）
+    #[cfg(test)]
     pub fn admit_client(&self, client_id: ClientId, level: PermissionLevel, is_local: bool) {
         if let Ok(mut sessions) = self.sessions.write_or_err() {
             sessions.insert(
