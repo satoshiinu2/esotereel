@@ -22,6 +22,7 @@
 #include <qcontainerfwd.h>
 #include <qdebug.h>
 #include <qglobal.h>
+#include <cstdio>
 #include <stdexcept>
 
 using TimelineId = esotereel_gui_helper::TimelineId;
@@ -47,13 +48,59 @@ QString startupProjectPath;
 QString stdPluginDir;
 QString workingDir;
 
-// `--name <value>` 形式の起動引数。無ければ空
-QString argValue(const QStringList &args, const QString &name) {
-    const int index = args.indexOf(name);
-    if (index >= 0 && index + 1 < args.size()) {
-        return args.at(index + 1).trimmed();
+struct StartupArgs {
+    QString connectAddr;
+    bool startLocal = false;
+    bool help = false;
+};
+
+const char *const kGuiUsage =
+    "usage: esotereel_gui [options]\n"
+    "  --connect <addr>       join a remote server (skips the startup dialog)\n"
+    "  --local                start locally with a new project (skips the startup dialog)\n"
+    "  --plugin-dir <path>    standard plugin directory\n"
+    "  --working-dir <path>   working directory";
+
+// 起動引数の解析。未知の引数・値不足・重複・競合はエラー
+// （単体サーバー側と同じ流儀。無言でどちらかを勝たせない）
+// Qt／OS の単一ダッシュ引数は素通し
+bool parseStartupArgs(const QStringList &args, StartupArgs &out, QString &error) {
+    for (int i = 1; i < args.size(); ++i) {
+        const QString arg = args.at(i);
+        QString *valueTarget = nullptr;
+        if (arg == QStringLiteral("--connect")) {
+            valueTarget = &out.connectAddr;
+        } else if (arg == QStringLiteral("--plugin-dir")) {
+            valueTarget = &stdPluginDir;
+        } else if (arg == QStringLiteral("--working-dir")) {
+            valueTarget = &workingDir;
+        } else if (arg == QStringLiteral("--local")) {
+            out.startLocal = true;
+            continue;
+        } else if (arg == QStringLiteral("--help") || arg == QStringLiteral("-h")) {
+            out.help = true;
+            continue;
+        } else if (arg.startsWith(QLatin1Char('-')) && !arg.startsWith(QStringLiteral("--"))) {
+            continue;
+        } else {
+            error = QStringLiteral("unknown argument: %1").arg(arg);
+            return false;
+        }
+        if (!valueTarget->isEmpty()) {
+            error = QStringLiteral("duplicate argument: %1").arg(arg);
+            return false;
+        }
+        if (i + 1 >= args.size() || args.at(i + 1).trimmed().isEmpty()) {
+            error = QStringLiteral("%1 requires a value").arg(arg);
+            return false;
+        }
+        *valueTarget = args.at(++i).trimmed();
     }
-    return QString();
+    if (!out.connectAddr.isEmpty() && out.startLocal) {
+        error = QStringLiteral("--connect and --local cannot be used together");
+        return false;
+    }
+    return true;
 }
 
 int main(int argc, char **argv) {
@@ -62,12 +109,22 @@ int main(int argc, char **argv) {
     QCoreApplication::setOrganizationName(QStringLiteral("Esotereel"));
     QCoreApplication::setApplicationName(QStringLiteral("Esotereel"));
 
+    // 引数エラーは ClientState 構築前（セッションマーカー作成前）に弾く
+    StartupArgs startupArgs;
+    QString argError;
+    if (!parseStartupArgs(app.arguments(), startupArgs, argError)) {
+        std::fprintf(stderr, "%s\n%s\n", qPrintable(argError), kGuiUsage);
+        return 2;
+    }
+    if (startupArgs.help) {
+        std::fprintf(stdout, "%s\n", kGuiUsage);
+        return 0;
+    }
+    connectAddr = startupArgs.connectAddr;
+    const bool startLocal = startupArgs.startLocal;
+
     installQtMessageHandler();
     esotereel_gui_helper::init_rust_logger(qtLogCallback);
-
-    const QStringList earlyArgs = app.arguments();
-    stdPluginDir = argValue(earlyArgs, QStringLiteral("--plugin-dir"));
-    workingDir = argValue(earlyArgs, QStringLiteral("--working-dir"));
 
     esotereel_gui_helper::GuiCallbacks callbacks;
 
@@ -113,9 +170,6 @@ int main(int argc, char **argv) {
         // 起動時選択: --connect <addr> は Remote 参加、--local は
         // 新規プロジェクトで Local 開始。どちらも無ければ起動ダイアログ
         // （最近のプロジェクト／接続先履歴）
-        const QStringList args = app.arguments();
-        connectAddr = argValue(args, QStringLiteral("--connect"));
-        const bool startLocal = args.contains(QStringLiteral("--local"));
         // メインウィンドウを先に出し、起動ダイアログはその上に重ねる
         w.show();
         if (connectAddr.isEmpty() && !startLocal) {
