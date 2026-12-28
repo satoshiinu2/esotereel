@@ -21,6 +21,12 @@ pub struct ClientNetworkHandler {
     /// セッション終了後は送信を止めるための旗。`ClientState` の
     /// セッション状態と同期させる（終了時に false になる）。
     session_active: std::sync::atomic::AtomicBool,
+    /// 意図的切断（プロジェクトを閉じる等）。受信ループ終了時に
+    /// セッション終了として報告しないための旗
+    intentional_disconnect: std::sync::atomic::AtomicBool,
+    /// 接続世代。再接続後に旧受信ループの終了処理が
+    /// 新セッションを殺さないための識別子
+    connection_generation: std::sync::atomic::AtomicU64,
     /// 送信失敗の置き場。GUI のエラー回収（take_async_error）が
     /// ここから取り出して表示する。同じ失敗は重ねない。
     send_errors: RwLock<std::collections::VecDeque<EsotereelError>>,
@@ -37,6 +43,8 @@ impl ClientNetworkHandler {
         Self {
             tx: RwLock::new(None),
             session_active: std::sync::atomic::AtomicBool::new(true),
+            intentional_disconnect: std::sync::atomic::AtomicBool::new(false),
+            connection_generation: std::sync::atomic::AtomicU64::new(0),
             send_errors: RwLock::new(std::collections::VecDeque::new()),
         }
     }
@@ -45,6 +53,12 @@ impl ClientNetworkHandler {
         state: Arc<ClientState>,
         addr: &str,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        self.intentional_disconnect
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        let generation = self
+            .connection_generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
         let stream = TcpStream::connect(addr).await?;
         let (mut reader, mut writer) = split(stream);
 
@@ -90,9 +104,11 @@ impl ClientNetworkHandler {
                 log::error!(
                     "Client: frame size {size} exceeds limit {MAX_FRAME_SIZE}, disconnecting"
                 );
-                state.end_session(EsotereelError::Unclassified(format!(
-                    "server frame size {size} exceeds limit {MAX_FRAME_SIZE}"
-                )));
+                if self.is_current_generation(generation) {
+                    state.end_session(EsotereelError::Unclassified(format!(
+                        "server frame size {size} exceeds limit {MAX_FRAME_SIZE}"
+                    )));
+                }
                 break;
             }
             let mut buf = vec![0u8; size];
@@ -100,19 +116,32 @@ impl ClientNetworkHandler {
                 break;
             }
 
-            self.parse_and_handle_responce(&state, &buf);
+            // 旧世代の応答は捨てる（再接続後の混入防止）
+            if self.is_current_generation(generation) {
+                self.parse_and_handle_responce(&state, &buf);
+            }
         }
 
         // クリーンアップ。切断はセッション終了として明示し、GUI が
         // 操作できない状態と理由を表示できるようにする（既に終了
         // 理由が入っている場合は最初の理由が保たれる）。
         log::info!("Client: Server disconnected");
-        state.end_session(EsotereelError::Unclassified(
-            "disconnected from server".to_string(),
-        ));
+        // 意図的切断・旧世代はセッション終了として報告しない
+        if self.is_current_generation(generation)
+            && !self
+                .intentional_disconnect
+                .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            state.end_session(EsotereelError::Unclassified(
+                "disconnected from server".to_string(),
+            ));
+        }
         send_task.abort(); // 送信ループを強制終了
-        if let Ok(mut guard) = instance.tx.write_or_err() {
-            *guard = None; // 送信チャンネルをクリア
+        // 旧世代は新接続の送信チャンネルを消さない
+        if instance.is_current_generation(generation) {
+            if let Ok(mut guard) = instance.tx.write_or_err() {
+                *guard = None; // 送信チャンネルをクリア
+            }
         }
 
         Ok(())
@@ -159,6 +188,26 @@ impl ClientNetworkHandler {
             )))
         })?;
         Ok(serializer.into_serializer().into_inner())
+    }
+
+    /// 意図的切断。送信チャンネルを落として接続を閉じる。
+    /// セッション終了エラーは報告しない
+    fn is_current_generation(&self, generation: u64) -> bool {
+        self.connection_generation
+            .load(std::sync::atomic::Ordering::SeqCst)
+            == generation
+    }
+
+    pub fn disconnect(&self) {
+        // 旧受信ループを無効化
+        self.connection_generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.intentional_disconnect
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.set_session_active(false);
+        if let Ok(mut guard) = self.tx.write_or_err() {
+            *guard = None;
+        }
     }
 
     pub fn set_session_active(&self, active: bool) {

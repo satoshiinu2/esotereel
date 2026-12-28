@@ -522,6 +522,16 @@ impl ClientState {
         self.network.set_session_active(true);
     }
 
+    /// 意図的切断。セッション終了エラーは報告しない。
+    /// `clear_local_token` は Remote へ繋ぎ直すとき（トークン提示は
+    /// 内蔵サーバー接続だけ。Remote へ送ると不一致で切断される）
+    pub fn disconnect(&self, clear_local_token: bool) {
+        self.network.disconnect();
+        if clear_local_token {
+            self.set_local_token(None);
+        }
+    }
+
     pub fn session_state(&self) -> SessionState {
         self.session
             .lock()
