@@ -4,6 +4,7 @@ use std::sync::MutexGuard;
 
 use uuid::Uuid;
 
+use crate::permissions::PermissionLevel;
 use crate::plugin::{NamespacedID, property::PropertyKey};
 use crate::project::asset::{AssetEntry, AssetRegistry, SharedAssetRegistry};
 use crate::project::change::ChangeSet;
@@ -30,6 +31,9 @@ pub struct Project {
     /// kind 連番の intern テーブル。全タイムラインで共有し、採番の
     /// 権威はプロジェクト（サーバー側では core）です。保存はしません。
     kind_table: SharedKindTable,
+    /// 参加時デフォルトレベルの「希望」。認証設定そのものではなく、
+    /// 開くときにホストが確認してセッション設定へ採用する。
+    desired_default_level: Option<PermissionLevel>,
 }
 
 impl Default for Project {
@@ -47,7 +51,17 @@ impl Project {
             ids: IdGenerator::default(),
             assets: SharedAssetRegistry::default(),
             kind_table: new_shared_kind_table(),
+            desired_default_level: None,
         }
+    }
+
+    /// 参加時デフォルトレベルの「希望」。
+    pub fn desired_default_level(&self) -> Option<PermissionLevel> {
+        self.desired_default_level
+    }
+
+    pub fn set_desired_default_level(&mut self, level: Option<PermissionLevel>) {
+        self.desired_default_level = level;
     }
 
     /// kind intern テーブルのスナップショットを返します。
@@ -137,6 +151,7 @@ impl Project {
             ids: IdGenerator::default(),
             assets: SharedAssetRegistry::new(assets),
             kind_table: shared,
+            desired_default_level: None,
         };
         for (&timeline_id, timeline) in &project.timelines {
             project.ids.observe_timeline(timeline_id);
@@ -250,7 +265,10 @@ impl Project {
                     target: Some(entry.path().to_string_lossy().into_owned()),
                     relative: None,
                     file: None,
-                    size: entry.fingerprint.as_ref().map(|fingerprint| fingerprint.size),
+                    size: entry
+                        .fingerprint
+                        .as_ref()
+                        .map(|fingerprint| fingerprint.size),
                     hash: entry.fingerprint.as_ref().and_then(|f| f.hash_hex()),
                 });
             }
@@ -295,7 +313,6 @@ impl Project {
         self.assets.clone()
     }
 
-
     /// 外部ファイルをプロジェクトのアセットとして登録し、その `AssetRef` を返す。
     ///
     /// 同一パスが既に登録済みなら既存の ID を返す。クリップが参照する動画リソース
@@ -317,7 +334,9 @@ impl Project {
                     return Ok(id);
                 }
             }
-            anyhow::bail!(EsotereelError::InvalidInput(format!("asset ID `{id}` is already registered to another file")));
+            anyhow::bail!(EsotereelError::InvalidInput(format!(
+                "asset ID `{id}` is already registered to another file"
+            )));
         }
         assets.add_external(id, path)
     }
@@ -336,7 +355,9 @@ impl Project {
                     return Ok(id);
                 }
             }
-            anyhow::bail!(EsotereelError::InvalidInput(format!("asset ID `{id}` is already registered to another file")));
+            anyhow::bail!(EsotereelError::InvalidInput(format!(
+                "asset ID `{id}` is already registered to another file"
+            )));
         }
         assets.add_managed(id, name, path)
     }

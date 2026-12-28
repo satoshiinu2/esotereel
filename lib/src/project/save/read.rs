@@ -1,7 +1,7 @@
 //! プロジェクトの読み込み（遅延読み込みと overview 復旧）です。
 
-use std::collections::{BTreeMap, HashMap};
 use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,14 +20,13 @@ use crate::project::project::Project;
 use crate::project::size::Resolution;
 use crate::project::timeline::Timeline;
 
-
+use super::format::ChunkFile;
 use super::format::{
     CURRENT_PROJECT_VERSION, ChunkManifestEntry, LoadedProject, MIN_SUPPORTED_PROJECT_VERSION,
-    OverviewFile, Placement,
-    ProjectFile, PROJECT_FILE, SaveError, TIMELINES_DIR, TIMELINE_CHUNKS_DIR, TIMELINE_FILE,
-    TIMELINE_OVERVIEW_FILE, TimelineFile, format_chunk_save_file, overview_fingerprint,
+    OverviewFile, PROJECT_FILE, Placement, ProjectFile, SaveError, TIMELINE_CHUNKS_DIR,
+    TIMELINE_FILE, TIMELINE_OVERVIEW_FILE, TIMELINES_DIR, TimelineFile, format_chunk_save_file,
+    overview_fingerprint,
 };
-use super::format::ChunkFile;
 use super::fsutil::{existing_chunk_sizes, parse_chunk_file_index};
 
 /// プロジェクト読み込み。配置は overview、実体は遅延読み込み。
@@ -66,6 +65,7 @@ pub fn load_project(dir: &Path) -> Result<LoadedProject, SaveError> {
     }
 
     let mut project = Project::from_loaded(file.id, timelines, assets);
+    project.set_desired_default_level(file.desired_default_level);
     // 遅延読み込みした実体の取得元として、開いたフォルダの
     // チャンクストアを付けておく（保存先が変わったら付け直す）。
     project.attach_folder_chunk_stores(dir);
@@ -185,10 +185,7 @@ fn try_lazy_load(
                 ));
             }
             Err(error) => {
-                return reject(format!(
-                    "chunk {} file is unreadable: {error}",
-                    entry.index
-                ));
+                return reject(format!("chunk {} file is unreadable: {error}", entry.index));
             }
         }
         if manifest.insert(entry.index, entry).is_some() {

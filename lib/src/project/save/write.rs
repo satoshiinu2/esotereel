@@ -1,7 +1,7 @@
 //! プロジェクトの保存（書き込み）です。
 
-use std::collections::{BTreeMap, HashMap};
 use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,11 +20,10 @@ use crate::project::project::Project;
 use crate::project::size::Resolution;
 use crate::project::timeline::Timeline;
 
-
 use super::format::{
-    CURRENT_PROJECT_VERSION, ChunkClip, ChunkFile, ChunkManifestEntry, OverviewFile, Placement, PROJECT_FILE, ProjectFile, SaveError, TIMELINES_DIR,
-    TIMELINE_CHUNKS_DIR, TIMELINE_FILE, TIMELINE_OVERVIEW_FILE, TimelineFile,
-    format_chunk_save_file, overview_fingerprint,
+    CURRENT_PROJECT_VERSION, ChunkClip, ChunkFile, ChunkManifestEntry, OverviewFile, PROJECT_FILE,
+    Placement, ProjectFile, SaveError, TIMELINE_CHUNKS_DIR, TIMELINE_FILE, TIMELINE_OVERVIEW_FILE,
+    TIMELINES_DIR, TimelineFile, format_chunk_save_file, overview_fingerprint,
 };
 use super::fsutil::{existing_chunk_sizes, remove_stale_chunks, write_atomic};
 
@@ -50,6 +49,7 @@ pub fn save_project(project: &Project, dir: &Path) -> Result<(), SaveError> {
         id: project.id(),
         timelines: project.iter_timelines().map(|(&id, _)| id).collect(),
         assets: serde_json::to_value(&*project.assets())?,
+        desired_default_level: project.desired_default_level(),
     };
 
     fs::create_dir_all(dir)?;
@@ -83,9 +83,7 @@ pub fn save_project(project: &Project, dir: &Path) -> Result<(), SaveError> {
                 .and_then(|timeline| timeline.chunk_store())
                 .and_then(|store| store.copy_preserved_chunk(*index, &path))
                 .ok_or_else(|| {
-                    SaveError::Invalid(format!(
-                        "chunk {index} cannot be copied from its store"
-                    ))
+                    SaveError::Invalid(format!("chunk {index} cannot be copied from its store"))
                 })?
                 .map_err(|error| {
                     SaveError::Invalid(format!("failed to copy chunk {index}: {error:#}"))

@@ -1,7 +1,7 @@
 //! 保存ファイル形式の定義（バージョン・エラー・各 JSON の形）です。
 
-use std::collections::{BTreeMap, HashMap};
 use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,6 +10,7 @@ use rkyv::{Archive, CheckBytes, bytecheck};
 use thiserror::Error;
 use uuid::Uuid;
 
+use crate::permissions::PermissionLevel;
 use crate::project::asset::AssetRegistry;
 use crate::project::chunk::{CHUNK_TICKS, ChunkId, ChunkState, chunk_of};
 use crate::project::clip::Clip;
@@ -19,7 +20,6 @@ use crate::project::layer_outline::LayerOutline;
 use crate::project::project::Project;
 use crate::project::size::Resolution;
 use crate::project::timeline::Timeline;
-
 
 /// 形式バージョン履歴。リリース前のため 0 系、旧 1.x は互換対象外で拒否
 ///
@@ -31,6 +31,8 @@ use crate::project::timeline::Timeline;
 ///   削除済み実体を孤立として拒否するため minor
 /// - 0.2.1: `overview_fingerprint` とチャンク `file_size` 追加。旧リーダーは
 ///   無視して全実体を読むため revision
+/// - 0.2.2: `desired_default_level`（参加時デフォルトの希望）追加。
+///   旧リーダーは無視しても安全なため revision
 ///
 /// 上げ方の基準: 旧リーダーが無視しても安全なら revision、壊れるなら minor。
 /// 既存データの表現・意味が変わる場合はリリース前は互換対象外として明示拒否。
@@ -39,7 +41,7 @@ use crate::project::timeline::Timeline;
 pub const CURRENT_PROJECT_VERSION: ProjectVersion = ProjectVersion {
     major: 0,
     minor: 2,
-    revision: 1,
+    revision: 2,
 };
 
 /// 読み込みを受け付ける最古の形式バージョンです。これより古い形式と、
@@ -160,6 +162,9 @@ pub(super) struct ProjectFile {
     pub(super) id: Uuid,
     pub(super) timelines: Vec<TimelineId>,
     pub(super) assets: serde_json::Value,
+    /// 参加時デフォルトレベルの「希望」。0.2.2 で追加。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) desired_default_level: Option<PermissionLevel>,
 }
 
 /// `timelines/<id>/timeline.json` の内容です。

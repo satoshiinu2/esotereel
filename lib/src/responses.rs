@@ -2,13 +2,14 @@ use std::ops::Range;
 
 use rkyv::{Archive, CheckBytes, Deserialize, Serialize, bytecheck};
 
+use crate::permissions::{ClientInfo, PermissionLevel};
 use crate::plugin::property::PropertyKey;
 use crate::project::{
     Clip, TimelineTick,
     asset::AssetEntry,
     autosave::AutosaveGeneration,
     clip::ClipBindingValue,
-    ids::{AssetRef, ClipId, LayerFolderId, LayerId, ResourceId, TimelineId},
+    ids::{AssetRef, ClientId, ClipId, LayerFolderId, LayerId, ResourceId, TimelineId},
     layer::LayerMeta,
     layer_outline::{Meta, OutlineNode},
     save::{ProjectVersion, VersionStatus},
@@ -125,6 +126,9 @@ pub enum Response {
         path: String,
         version: ProjectVersion,
         status: VersionStatus,
+        /// プロジェクトの「希望」参加時デフォルト。現在のセッション
+        /// 設定と違う場合だけ入る。ホストが確認して採用するか決める。
+        desired_default_level: Option<PermissionLevel>,
     },
     /// プロジェクトを保存した先のフォルダ。
     ProjectSaved { path: String },
@@ -163,12 +167,20 @@ pub enum Response {
     /// 再発見での付け替えなど）。全クライアントへ配ります。
     AssetTreeNotices { notices: Vec<String> },
     /// 欠落アセット再発見検索の結果（要求したクライアント宛て）。
-    AssetSearchResult {
-        outcomes: Vec<AssetSearchOutcome>,
-    },
+    AssetSearchResult { outcomes: Vec<AssetSearchOutcome> },
     /// セッション終了。再同期不可の不整合・プロトコル違反時に送って切断。
     /// クライアントは操作不可にして理由表示
     SessionEnded { error: EsotereelError },
+    /// `Hello` への応答。自分の接続 ID と確定したレベル。
+    HelloAck {
+        client_id: ClientId,
+        level: PermissionLevel,
+        is_local: bool,
+    },
+    /// 接続一覧。ADMIN 持ちへだけ送る（参加・離脱・レベル変更時）。
+    ClientList { clients: Vec<ClientInfo> },
+    /// 自分のレベルが変わった通知。昇格・降格された側へ送る。
+    LevelChanged { level: PermissionLevel },
 }
 
 /// 再発見検索の1アセット分の結果です。
