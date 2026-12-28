@@ -1,3 +1,4 @@
+use esotereel_core::permissions::SessionConfig;
 use esotereel_core::server_network_start;
 use esotereel_lib::dirs::Directories;
 use esotereel_lib::{prebootstrap::PreBootstrapSettings, util::logger::init_logger_with_settings};
@@ -26,11 +27,20 @@ async fn main() {
     init_logger_with_settings(log_out_callback, &prebootstrap_settings);
 
     let server_addr = resolve_server_addr(env::var("ESOTEREEL_SERVER_ADDR").ok().as_deref());
-    server_network_start(&server_addr, None::<fn(bool, &str)>, dirs_def, None).await;
+    // 認証設定はセッション設定。起動時に環境変数で決まる
+    let session_config = SessionConfig::from_env();
+    server_network_start(
+        &server_addr,
+        None::<fn(bool, &str)>,
+        dirs_def,
+        None,
+        session_config,
+    )
+    .await;
 }
 
 /// The listen address used when `ESOTEREEL_SERVER_ADDR` is unset or blank.
-const DEFAULT_SERVER_ADDR: &str = "0.0.0.0:12345";
+const DEFAULT_SERVER_ADDR: &str = "127.0.0.1:12345";
 
 /// `ESOTEREEL_SERVER_ADDR` からサーバー listen アドレス解決
 /// 前後空白を除いてそのまま使用。未設定／空／空白のみは [`DEFAULT_SERVER_ADDR`]

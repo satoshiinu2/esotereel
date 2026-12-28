@@ -14,15 +14,16 @@ use esotereel_lib::{
     dirs::Directories,
     plugin::PluginLoader,
     project::asset::AssetEntry,
-    project::ids::{AssetRef, ClientId},
     project::ids::ResourceId,
     project::ids::TimelineId,
+    project::ids::{AssetRef, ClientId},
     state::{CommonState, HostState},
 };
 use tokio::sync::Notify;
 
 use crate::assets::UploadManager;
 use crate::network::ServerNetworkHandler;
+use crate::permissions::{ClientSessions, SessionConfig};
 use crate::project::history::HistoryStack;
 
 pub struct ServerState {
@@ -62,6 +63,13 @@ pub struct ServerState {
     /// 欠落アセットの再発見検索が実行中かどうかです。同時実行を
     /// 1件に制限します（走査とハッシュは重いため）。
     pub asset_search_running: AtomicBool,
+
+    /// セッション設定。起動時に決まり、参加時デフォルトだけ
+    /// ADMIN が変更できる。
+    pub session_config: RwLock<SessionConfig>,
+
+    /// 接続ごとの確定レベルと物理軸。
+    pub sessions: ClientSessions,
 }
 
 impl ServerState {
@@ -84,7 +92,18 @@ impl ServerState {
             kind_sync_len: Arc::new(Mutex::new(0)),
             asset_sync_snapshot: Arc::new(Mutex::new((HashMap::new(), Vec::new()))),
             asset_search_running: AtomicBool::new(false),
+            session_config: RwLock::new(SessionConfig::default()),
+            sessions: RwLock::new(HashMap::new()),
         }
+    }
+
+    /// 起動時セッション設定の適用。アップロード・クォータもここで渡す。
+    pub fn with_session_config(mut self, config: SessionConfig) -> Self {
+        if let Ok(mut uploads) = self.uploads.lock() {
+            uploads.set_quota_bytes(config.upload_quota_bytes);
+        }
+        self.session_config = RwLock::new(config);
+        self
     }
 
     pub fn get_or_create_resource_id(&self, path: &str) -> u32 {

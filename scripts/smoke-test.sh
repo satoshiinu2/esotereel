@@ -19,6 +19,8 @@ cargo build -p esotereel_core --bin esotereel_core --example smoke_client
 WORKDIR="$(mktemp -d)"
 SERVER_LOG="$WORKDIR/server.log"
 echo "== starting core server (log: $SERVER_LOG) =="
+# Local トークンはサーバーとクライアントで共有する（同一プロセス相当の証明）
+export ESOTEREEL_LOCAL_TOKEN="smoke-local-token"
 ESOTEREEL_PLUGIN_DIR="$PWD/plugins/std" ESOTEREEL_WORKING_DIR="$WORKDIR" \
     ./target/debug/esotereel_core >"$SERVER_LOG" 2>&1 &
 SERVER_PID=$!

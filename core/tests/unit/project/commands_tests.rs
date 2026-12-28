@@ -738,6 +738,9 @@ fn undo_only_reverts_own_connection_operations() {
         None,
     ));
     *state.project.write().unwrap() = Some(project);
+    // 両接続ともメンバー（EDIT 持ち）として挨拶済みにする
+    state.admit_client(1, esotereel_lib::permissions::PermissionLevel::Member, false);
+    state.admit_client(2, esotereel_lib::permissions::PermissionLevel::Member, false);
 
     let send = |client_id: ClientId, request: Request| {
         let bytes = rkyv::to_bytes::<_, 1024>(&request).unwrap();

@@ -23,7 +23,18 @@ use crate::network::ServerNetworkHandler;
 use crate::sync::on_project_event;
 use tokio::sync::Notify;
 
+use crate::permissions::SessionConfig;
 use crate::state::ServerState;
+
+/// テスト用 Local トークン。接続ヘルパーはこれで Host として挨拶する。
+const TEST_LOCAL_TOKEN: &str = "test-local-token";
+
+fn test_session_config() -> SessionConfig {
+    SessionConfig {
+        local_token: Some(TEST_LOCAL_TOKEN.to_string()),
+        ..SessionConfig::default()
+    }
+}
 
 /// A response frame must arrive within this long, otherwise the test
 /// treats the server as unresponsive.
@@ -39,7 +50,10 @@ fn test_server_state(tag: &str) -> (Arc<ServerState>, PathBuf) {
     ));
     let _ = std::fs::remove_dir_all(&working_dir);
     let dirs = Directories::new(None, Some(working_dir.clone()));
-    (Arc::new(ServerState::new(dirs, None)), working_dir)
+    (
+        Arc::new(ServerState::new(dirs, None).with_session_config(test_session_config())),
+        working_dir,
+    )
 }
 
 /// ephemeral ポートでサーバー起動、bind 済みアドレス返却
@@ -167,8 +181,8 @@ async fn connect_client_with_channel(
     let stream = TcpStream::connect(addr)
         .await
         .expect("connect to test server");
-    let (mut reader, writer) = stream.into_split();
-    let (tx, rx) = mpsc::unbounded_channel::<Vec<u8>>();
+    let (mut reader, mut writer) = stream.into_split();
+    let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
     tokio::spawn(async move {
         let mut len_buf = [0u8; 4];
         while reader.read_exact(&mut len_buf).await.is_ok() {
@@ -182,6 +196,15 @@ async fn connect_client_with_channel(
             }
         }
     });
+    // 最初のフレームは Hello。トークン付きで Local＋Host になる
+    send_request(
+        &mut writer,
+        &Request::Hello {
+            local_token: Some(TEST_LOCAL_TOKEN.to_string()),
+        },
+    )
+    .await;
+    wait_for_response(&mut rx, |resp| matches!(resp, Response::HelloAck { .. })).await;
     (writer, rx)
 }
 
@@ -475,6 +498,7 @@ async fn register_asset_reference_with_add_clip_delivers_update_clip_twice() {
                 }),
                 dirs,
                 Some(loader),
+                test_session_config(),
             ));
     });
     let addr = timeout(RECV_TIMEOUT, rx)
@@ -484,14 +508,12 @@ async fn register_asset_reference_with_add_clip_delivers_update_clip_twice() {
     let (mut writer, mut rx) = connect_client_with_channel(&addr).await;
 
     send_request(&mut writer, &Request::NewProject).await;
-    let meta = wait_for_response(&mut rx, |resp| matches!(resp, Response::ProjectMeta { .. }))
-        .await;
+    let meta =
+        wait_for_response(&mut rx, |resp| matches!(resp, Response::ProjectMeta { .. })).await;
     let layer_ids: Vec<LayerId> = match meta {
-        Response::ProjectMeta { timelines } => timelines[0]
-            .layers
-            .iter()
-            .map(|layer| layer.id)
-            .collect(),
+        Response::ProjectMeta { timelines } => {
+            timelines[0].layers.iter().map(|layer| layer.id).collect()
+        }
         _ => unreachable!(),
     };
     send_request(

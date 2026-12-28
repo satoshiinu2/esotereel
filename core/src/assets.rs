@@ -70,6 +70,10 @@ pub struct UploadManager {
     /// プロジェクトフォルダが無い場合の退避先です。
     root_dir: PathBuf,
     sessions: HashMap<AssetRef, UploadSession>,
+    /// 接続単位クォータ（累計バイト）。宣言サイズで課金する。
+    quota_bytes: u64,
+    /// 接続ごとの課金済み累計。切断で消える。
+    charged: HashMap<ClientId, u64>,
 }
 
 impl UploadManager {
@@ -82,7 +86,14 @@ impl UploadManager {
         Self {
             root_dir,
             sessions: HashMap::new(),
+            quota_bytes: crate::permissions::DEFAULT_UPLOAD_QUOTA_BYTES,
+            charged: HashMap::new(),
         }
+    }
+
+    /// クォータ設定。セッション設定の適用時に呼ぶ。
+    pub fn set_quota_bytes(&mut self, quota_bytes: u64) {
+        self.quota_bytes = quota_bytes;
     }
 
     /// アップロード開始、保存先に空ファイル用意
@@ -97,6 +108,19 @@ impl UploadManager {
         client_id: ClientId,
         dest: Option<(PathBuf, String)>,
     ) -> anyhow::Result<()> {
+        if self.sessions.contains_key(&asset_id) {
+            anyhow::bail!(EsotereelError::InvalidInput(format!(
+                "asset `{asset_id}` already has an active upload"
+            )));
+        }
+        // クォータ検査。宣言サイズで課金するので、巨大宣言だけで弾ける
+        let charged = self.charged.get(&client_id).copied().unwrap_or(0);
+        if charged.saturating_add(total_size) > self.quota_bytes {
+            anyhow::bail!(EsotereelError::UploadViolation(format!(
+                "upload quota exceeded for client {client_id}: {charged} + {total_size} > {}",
+                self.quota_bytes
+            )));
+        }
         let file_name = validate_file_name(file_name)?;
         let (path, file_name, folder) = match dest {
             Some((dir, folder)) => {
@@ -121,6 +145,7 @@ impl UploadManager {
             }
         };
         fs::File::create(&path)?;
+        *self.charged.entry(client_id).or_insert(0) += total_size;
 
         self.sessions.insert(
             asset_id,
@@ -190,6 +215,7 @@ impl UploadManager {
     /// 指定クライアントの未完了セッション全破棄（切断時、残留防止）
     /// 破棄で読み側は中断として目覚め、部分ファイルも削除
     pub fn abort_client_sessions(&mut self, client_id: ClientId) {
+        self.charged.remove(&client_id);
         let aborted: Vec<UploadSession> = self
             .sessions
             .extract_if(|_, session| session.client_id == client_id)
@@ -214,10 +240,13 @@ impl UploadManager {
             .map(|session| Arc::clone(&session.progress))
     }
 
-    /// アップロードの一部を、指定オフセットへ書き込む。
+    /// アップロードの一部を書き込む。所有者だけ、offset は受信済み
+    /// 接頭辞の続きだけ（連鎖検査）。違反は `UploadViolation` で、
+    /// ディスパッチャが切断する。
     pub fn write_chunk(
         &mut self,
         asset_id: AssetRef,
+        client_id: ClientId,
         offset: u64,
         data: &[u8],
     ) -> anyhow::Result<()> {
@@ -226,15 +255,27 @@ impl UploadManager {
                 "asset `{asset_id}` has no active upload"
             )))
         })?;
+        if session.client_id != client_id {
+            anyhow::bail!(EsotereelError::UploadViolation(format!(
+                "client {client_id} does not own the upload for asset `{asset_id}`"
+            )));
+        }
+        // offset 連鎖検査。飛び・再送・逆行は全部違反
+        let expected = session.progress.prefix_len();
+        if offset != expected {
+            anyhow::bail!(EsotereelError::UploadViolation(format!(
+                "upload offset chain broken for asset `{asset_id}`: got {offset}, expected {expected}"
+            )));
+        }
 
         let end = offset.checked_add(data.len() as u64).ok_or_else(|| {
-            anyhow::anyhow!(EsotereelError::InvalidInput(format!(
+            anyhow::anyhow!(EsotereelError::UploadViolation(format!(
                 "upload offset overflow for asset `{asset_id}`"
             )))
         })?;
 
         if end > session.total_size {
-            anyhow::bail!(EsotereelError::InvalidInput(format!(
+            anyhow::bail!(EsotereelError::UploadViolation(format!(
                 "chunk for asset `{asset_id}` exceeds the declared total size ({} > {})",
                 end, session.total_size
             )));
@@ -275,12 +316,18 @@ impl UploadManager {
     pub fn complete(
         &mut self,
         asset_id: AssetRef,
+        client_id: ClientId,
     ) -> anyhow::Result<(String, PathBuf, blake3::Hash, String)> {
         let session = self.sessions.get(&asset_id).ok_or_else(|| {
             anyhow::anyhow!(EsotereelError::InvalidInput(format!(
                 "asset `{asset_id}` has no active upload"
             )))
         })?;
+        if session.client_id != client_id {
+            anyhow::bail!(EsotereelError::UploadViolation(format!(
+                "client {client_id} does not own the upload for asset `{asset_id}`"
+            )));
+        }
 
         // 受信済み範囲の末尾ではなく、先頭から連続して届いた長さで判定する。
         // 末尾だけ届いた場合、ファイル長は total_size と一致しても
