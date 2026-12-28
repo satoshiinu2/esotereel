@@ -44,7 +44,7 @@ The built binaries read these variables at runtime:
 | --- | --- |
 | `ESOTEREEL_SERVER_ADDR` | Listen address of the core server. The standalone server defaults to `127.0.0.1:12345`; the GUI's internal server binds an ephemeral loopback port (`127.0.0.1:0`) when unset. Non-loopback binds are refused unless `ESOTEREEL_ALLOW_REMOTE_BIND=1`. |
 | `ESOTEREEL_ALLOW_REMOTE_BIND` | Set to `1` to explicitly allow a non-loopback listen address. There is no TLS yet; only enable this on a trusted LAN. |
-| `ESOTEREEL_CONNECT_ADDR` | GUI only: connect to this server as a remote participant instead of starting the internal server. Same as `--connect <addr>`. |
+| `ESOTEREEL_CONNECT_ADDR` | GUI only: connect to this server as a remote participant instead of starting the internal server. Same as `--connect <addr>`. Both skip the startup dialog; `--local` skips it and starts locally with a new project. |
 | `ESOTEREEL_LOCAL_TOKEN` | Standalone server only: token a client presents in `Hello` to prove it is the local (host) connection. The GUI's internal server generates its own per launch. |
 | `ESOTEREEL_DEFAULT_LEVEL` | Level remote participants join with: `visitor` (default), `member`, or `operator`. `member` assumes a trusted LAN with no authentication. |
 | `ESOTEREEL_UPLOAD_QUOTA_BYTES` | Per-connection cumulative upload quota in bytes (default 4 GiB). |
