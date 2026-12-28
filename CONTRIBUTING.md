@@ -45,7 +45,7 @@ accepts:
 | --- | --- |
 | `--addr <addr>` | Listen address (default `127.0.0.1:12345`). Non-loopback binds are refused unless `--allow-remote-bind` is given. |
 | `--allow-remote-bind` | Explicitly allow a non-loopback listen address. There is no TLS yet; only enable this on a trusted LAN. |
-| `--default-level <level>` | Level remote participants join with: `visitor` (default), `member`, or `operator`. `member` assumes a trusted LAN with no authentication. |
+| `--default-level <level>` | Level remote participants join with: `visitor` (default), `member`, or `operator`. `member` assumes a trusted LAN with no authentication. Even `operator` cannot discard the current project (new / open / autosave restore are ADMIN-only). |
 | `--upload-quota-bytes <n>` | Per-connection cumulative upload quota in bytes (default 4 GiB). |
 | `--local-token <token>` | Token a client presents in `Hello` to prove it is the local (host) connection. Without it, no local connection exists. |
 | `--plugin-dir <path>` | Path of the standard plugin directory. |
