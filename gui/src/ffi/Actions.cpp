@@ -375,10 +375,7 @@ Result<void> Actions::setLayout(ClientState *state, uint8_t layer, const QString
     auto result = esotereel_gui_helper::actions_set_layout(
         *state, layer, StringView::fromQUtf8String(placementUtf8), views.data(),
         static_cast<size_t>(views.size()));
-    if (!result.is_ok) {
-        return Result<void>::err(OwnedString::intoStdString(result.err));
-    }
-    return Result<void>::ok();
+    return Result<void>(result);
 }
 
 Result<void> Actions::resetLayout(ClientState *state, uint8_t layer, const QString &placement) {
@@ -388,10 +385,7 @@ Result<void> Actions::resetLayout(ClientState *state, uint8_t layer, const QStri
     QByteArray placementUtf8 = placement.toUtf8();
     auto result = esotereel_gui_helper::actions_reset_layout(
         *state, layer, StringView::fromQUtf8String(placementUtf8));
-    if (!result.is_ok) {
-        return Result<void>::err(OwnedString::intoStdString(result.err));
-    }
-    return Result<void>::ok();
+    return Result<void>(result);
 }
 
 Result<void> Actions::setKeybinding(ClientState *state, uint8_t layer, const QString &actionId,
@@ -403,10 +397,7 @@ Result<void> Actions::setKeybinding(ClientState *state, uint8_t layer, const QSt
     QByteArray keyUtf8 = key.toUtf8();
     auto result = esotereel_gui_helper::actions_set_keybinding(
         *state, layer, StringView::fromQUtf8String(idUtf8), StringView::fromQUtf8String(keyUtf8));
-    if (!result.is_ok) {
-        return Result<void>::err(OwnedString::intoStdString(result.err));
-    }
-    return Result<void>::ok();
+    return Result<void>(result);
 }
 
 Result<void> Actions::resetKeybinding(ClientState *state, uint8_t layer, const QString &actionId) {
@@ -416,10 +407,7 @@ Result<void> Actions::resetKeybinding(ClientState *state, uint8_t layer, const Q
     QByteArray idUtf8 = actionId.toUtf8();
     auto result = esotereel_gui_helper::actions_reset_keybinding(
         *state, layer, StringView::fromQUtf8String(idUtf8));
-    if (!result.is_ok) {
-        return Result<void>::err(OwnedString::intoStdString(result.err));
-    }
-    return Result<void>::ok();
+    return Result<void>(result);
 }
 
 Result<QVector<MenuInfo>> Actions::menus(ClientState *state) {
@@ -475,10 +463,7 @@ Result<void> Actions::setOverride(ClientState *state, uint8_t layer, const QStri
     auto result = esotereel_gui_helper::actions_set_override(
         *state, layer, StringView::fromQUtf8String(idUtf8),
         StringView::fromQUtf8String(fieldUtf8), StringView::fromQUtf8String(valueUtf8));
-    if (!result.is_ok) {
-        return Result<void>::err(OwnedString::intoStdString(result.err));
-    }
-    return Result<void>::ok();
+    return Result<void>(result);
 }
 
 Result<void> Actions::resetOverride(ClientState *state, uint8_t layer, const QString &actionId,
@@ -491,10 +476,7 @@ Result<void> Actions::resetOverride(ClientState *state, uint8_t layer, const QSt
     auto result = esotereel_gui_helper::actions_reset_override(
         *state, layer, StringView::fromQUtf8String(idUtf8),
         StringView::fromQUtf8String(fieldUtf8));
-    if (!result.is_ok) {
-        return Result<void>::err(OwnedString::intoStdString(result.err));
-    }
-    return Result<void>::ok();
+    return Result<void>(result);
 }
 
 Result<QVector<ActionDiagnostic>> Actions::diagnostics(ClientState *state,

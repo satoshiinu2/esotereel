@@ -35,10 +35,7 @@ Result<void> Panels::registerPanels(ClientState *state,
     }
     auto result = esotereel_gui_helper::panels_register(
         *state, views.data(), static_cast<size_t>(views.size()));
-    if (!result.is_ok) {
-        return Result<void>::err(OwnedString::intoStdString(result.err));
-    }
-    return Result<void>::ok();
+    return Result<void>(result);
 }
 
 Result<QVector<PanelDefinition>> Panels::list(ClientState *state) {
