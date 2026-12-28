@@ -8,6 +8,7 @@ use rkyv::ser::serializers::AllocSerializer;
 use rkyv::{AlignedVec, check_archived_root};
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, split};
 use tokio::net::TcpListener;
@@ -17,6 +18,10 @@ use crate::requests::on_request_receive;
 use crate::state::ServerState;
 
 type ClientSender = mpsc::UnboundedSender<AlignedVec>;
+
+/// `Hello` 前の接続上限。挨拶は接続直後なので正規の同時参加には
+/// 十分で、フレーム確保（1接続最大 512MiB）の母数を抑える
+pub(crate) const MAX_PENDING_CLIENTS: usize = 16;
 
 pub struct ServerNetworkHandler {
     pub dirty_signal: Arc<Notify>,
@@ -89,9 +94,19 @@ impl ServerNetworkHandler {
         }?;
 
         let mut client_id_counter = 0;
+        // Hello 前の接続数。挨拶完了か切断で1つ戻す（受信タスク側）
+        let pending_clients = Arc::new(AtomicUsize::new(0));
 
         loop {
             let (stream, _) = listener.accept().await?;
+            if pending_clients.fetch_add(1, Ordering::SeqCst) >= MAX_PENDING_CLIENTS {
+                pending_clients.fetch_sub(1, Ordering::SeqCst);
+                log::warn!(
+                    "rejecting connection: {MAX_PENDING_CLIENTS} clients already waiting for Hello"
+                );
+                drop(stream);
+                continue;
+            }
             let client_id = client_id_counter;
             client_id_counter += 1;
 
@@ -100,6 +115,7 @@ impl ServerNetworkHandler {
             // CLIENTSに登録
             let Ok(mut guard) = self.clients.write_or_err() else {
                 log::warn!("network: clients write lock poisoned, skipping client");
+                pending_clients.fetch_sub(1, Ordering::SeqCst);
                 continue;
             };
             guard.insert(client_id, tx);
@@ -109,6 +125,7 @@ impl ServerNetworkHandler {
 
             let instance = Arc::clone(&self);
             let state = Arc::clone(&state);
+            let pending_clients = Arc::clone(&pending_clients);
 
             // クライアントごとのメインタスク
             tokio::spawn(async move {
@@ -133,6 +150,8 @@ impl ServerNetworkHandler {
                 // B. 受信専用ループ（TCP -> HandleRequest）
 
                 tokio::spawn(async move {
+                    // pending 枠の所有。挨拶完了か切断で1回だけ戻す
+                    let mut pending_counted = true;
                     let mut size_buf = [0u8; 4];
                     while reader.read_exact(&mut size_buf).await.is_ok() {
                         let size = u32::from_le_bytes(size_buf) as usize;
@@ -156,8 +175,19 @@ impl ServerNetworkHandler {
                         if !instance.parse_and_handle_request(&state, &buf, client_id) {
                             break;
                         }
+                        if pending_counted
+                            && state
+                                .client_session(client_id)
+                                .is_some_and(|session| session.greeted)
+                        {
+                            pending_clients.fetch_sub(1, Ordering::SeqCst);
+                            pending_counted = false;
+                        }
                     }
 
+                    if pending_counted {
+                        pending_clients.fetch_sub(1, Ordering::SeqCst);
+                    }
                     // クリーンアップ
                     log::info!("Client {} disconnected", client_id);
                     send_task.abort(); // 送信タスクを終了させる
