@@ -64,15 +64,18 @@ pub fn on_request_receive(
         state.broadcast_client_list();
         return Ok(());
     }
-    if let Err(error) = permissions::authorize(state, client_id, request) {
-        // 権限不足は操作失敗として返して接続は続ける。
-        // 認証失敗は EndSession 分類なのでそのまま返して切断させる
-        if matches!(error, EsotereelError::PermissionDenied { .. }) {
-            state.network.send(client_id, &Response::Failed { error });
-            return Ok(());
+    let session = match permissions::authorize(state, client_id, request) {
+        Ok(session) => session,
+        Err(error) => {
+            // 権限不足は操作失敗として返して接続は続ける。
+            // 認証失敗は EndSession 分類なのでそのまま返して切断させる
+            if matches!(error, EsotereelError::PermissionDenied { .. }) {
+                state.network.send(client_id, &Response::Failed { error });
+                return Ok(());
+            }
+            return Err(error.into());
         }
-        return Err(error.into());
-    }
+    };
     match request {
         ArchivedRequest::Hello { .. } => unreachable!("handled above"),
         ArchivedRequest::SetClientLevel {
@@ -313,6 +316,7 @@ pub fn on_request_receive(
             templates::handle_expand_clip_template(
                 state,
                 client_id,
+                session.is_local,
                 AssetRef::from_bytes(*asset_id),
                 *timeline_id,
                 *layer_id,
@@ -328,6 +332,7 @@ pub fn on_request_receive(
             templates::handle_expand_clip_template_data(
                 state,
                 client_id,
+                session.is_local,
                 template_json,
                 *timeline_id,
                 *layer_id,
