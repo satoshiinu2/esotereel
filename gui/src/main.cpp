@@ -175,6 +175,9 @@ int main(int argc, char **argv) {
         if (connectAddr.isEmpty() && !startLocal) {
             window::dialog::StartupDialog startupDialog(&w);
             if (startupDialog.exec() != QDialog::Accepted) {
+                // exec 前の Quit。aboutToQuit が発火しないため
+                // ここでマーカーを消す（次回の誤復旧防止）
+                ProjectFiles::markCleanExit(state);
                 return 0;
             }
             const window::dialog::StartupChoice choice = startupDialog.choice();
