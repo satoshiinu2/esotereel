@@ -161,6 +161,7 @@ pub enum FfiHostCommand {
     ResetWindowLayout = 5,
     NewWindow = 6,
     About = 7,
+    CloseProject = 8,
 }
 
 impl From<HostCommand> for FfiHostCommand {
@@ -174,6 +175,7 @@ impl From<HostCommand> for FfiHostCommand {
             HostCommand::ResetWindowLayout => Self::ResetWindowLayout,
             HostCommand::NewWindow => Self::NewWindow,
             HostCommand::About => Self::About,
+            HostCommand::CloseProject => Self::CloseProject,
         }
     }
 }

@@ -29,3 +29,7 @@ fn new_window(ctx) {
 fn about(ctx) {
     ctx.host_command("about");
 }
+
+fn close_project(ctx) {
+    ctx.host_command("close_project");
+}

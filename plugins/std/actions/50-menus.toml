@@ -48,3 +48,9 @@ id = "about"
 category = "Help"
 label = "About Esotereel"
 placements = [{ where = "menu", menu = "help", group = "about" }]
+
+[[actions]]
+id = "close_project"
+category = "File"
+label = "Close Project"
+placements = [{ where = "menu", menu = "file", group = "project" }]
