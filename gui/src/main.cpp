@@ -109,6 +109,8 @@ int main(int argc, char **argv) {
             connectAddr = qEnvironmentVariable("ESOTEREEL_CONNECT_ADDR").trimmed();
         }
         const bool startLocal = args.contains(QStringLiteral("--local"));
+        // メインウィンドウを先に出し、起動ダイアログはその上に重ねる
+        w.show();
         if (connectAddr.isEmpty() && !startLocal) {
             window::dialog::StartupDialog startupDialog(&w);
             if (startupDialog.exec() != QDialog::Accepted) {
@@ -127,7 +129,6 @@ int main(int argc, char **argv) {
                 break;
             }
         }
-        w.show();
         if (connectAddr.isEmpty()) {
             startInternalServer();
         } else {
