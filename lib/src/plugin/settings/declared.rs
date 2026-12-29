@@ -49,18 +49,6 @@ pub const MEDIA_KIND_ORDER: NamespacedID = namespaced_id!(CORE_NAMESPACE, "media
 
 pub const ACTIONS_OVERRIDES: NamespacedID = namespaced_id!(CORE_NAMESPACE, "actions.overrides");
 
-pub const ACTIONS_LAYOUT_TIMELINE_TOOLBAR: NamespacedID =
-    namespaced_id!(CORE_NAMESPACE, "actions.layout.timeline_toolbar");
-
-pub const ACTIONS_LAYOUT_TIMELINE_CONTEXT: NamespacedID =
-    namespaced_id!(CORE_NAMESPACE, "actions.layout.timeline_context");
-
-pub const ACTIONS_LAYOUT_ASSETS_CONTEXT: NamespacedID =
-    namespaced_id!(CORE_NAMESPACE, "actions.layout.assets_context");
-
-pub const ACTIONS_LAYOUT_ASSETS_NAV: NamespacedID =
-    namespaced_id!(CORE_NAMESPACE, "actions.layout.assets_nav");
-
 /// コンテナ id → layout 要素列（action id / `container:<path>`）
 pub const ACTIONS_LAYOUTS: NamespacedID = namespaced_id!(CORE_NAMESPACE, "actions.layouts");
 
@@ -260,56 +248,8 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             prebootstraped: false,
         },
         SettingKeyInfo {
-            // 表示するアクション id の並び。未設定なら登録順で全部表示。
-            key: ACTIONS_LAYOUT_TIMELINE_TOOLBAR,
-            scope: SettingScope::Overridable,
-            kind: FieldTypeKind::Array {
-                item_kind: Box::new(FieldTypeKind::String),
-            },
-            default_value: None,
-            category: vec!["Actions".to_string()],
-            label: "Action layout (timeline_toolbar, legacy)".to_string(),
-            prebootstraped: false,
-        },
-        SettingKeyInfo {
-            // 表示するアクション id の並び。未設定なら登録順で全部表示。
-            key: ACTIONS_LAYOUT_TIMELINE_CONTEXT,
-            scope: SettingScope::Overridable,
-            kind: FieldTypeKind::Array {
-                item_kind: Box::new(FieldTypeKind::String),
-            },
-            default_value: None,
-            category: vec!["Actions".to_string()],
-            label: "Action layout (timeline_context, legacy)".to_string(),
-            prebootstraped: false,
-        },
-        SettingKeyInfo {
-            // 表示するアクション id の並び。未設定なら登録順で全部表示。
-            key: ACTIONS_LAYOUT_ASSETS_CONTEXT,
-            scope: SettingScope::Overridable,
-            kind: FieldTypeKind::Array {
-                item_kind: Box::new(FieldTypeKind::String),
-            },
-            default_value: None,
-            category: vec!["Actions".to_string()],
-            label: "Action layout (assets_context, legacy)".to_string(),
-            prebootstraped: false,
-        },
-        SettingKeyInfo {
-            // 表示するアクション id の並び。未設定なら登録順で全部表示。
-            key: ACTIONS_LAYOUT_ASSETS_NAV,
-            scope: SettingScope::Overridable,
-            kind: FieldTypeKind::Array {
-                item_kind: Box::new(FieldTypeKind::String),
-            },
-            default_value: None,
-            category: vec!["Actions".to_string()],
-            label: "Action layout (assets_nav, legacy)".to_string(),
-            prebootstraped: false,
-        },
-        SettingKeyInfo {
             // コンテナ id → 表示・順序の要素列。未設定のコンテナは
-            // weight → 登録順。旧 actions.layout.* は読み替え元
+            // weight → 登録順
             key: ACTIONS_LAYOUTS,
             scope: SettingScope::Overridable,
             kind: FieldTypeKind::Map {

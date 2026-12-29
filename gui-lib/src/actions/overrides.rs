@@ -454,19 +454,7 @@ impl ClientState {
         let container = parse_container(container, true).typed()?;
         let mut map = self.layer_layouts(layer).typed()?;
         map.remove(&container);
-        self.settings_set(layer, &declared::ACTIONS_LAYOUTS, FieldValue::Map(map))?;
-        // 旧キー読み替えが復活しないよう、ルート分は旧キーも消す
-        let legacy = match container.as_str() {
-            "timeline_toolbar" => Some(&declared::ACTIONS_LAYOUT_TIMELINE_TOOLBAR),
-            "timeline_context" => Some(&declared::ACTIONS_LAYOUT_TIMELINE_CONTEXT),
-            "assets_context" => Some(&declared::ACTIONS_LAYOUT_ASSETS_CONTEXT),
-            "assets_nav" => Some(&declared::ACTIONS_LAYOUT_ASSETS_NAV),
-            _ => None,
-        };
-        if let Some(key) = legacy {
-            self.settings_reset(layer, key)?;
-        }
-        Ok(())
+        self.settings_set(layer, &declared::ACTIONS_LAYOUTS, FieldValue::Map(map))
     }
 
     fn layer_layouts(&self, layer: Layer) -> anyhow::Result<BTreeMap<String, FieldValue>> {

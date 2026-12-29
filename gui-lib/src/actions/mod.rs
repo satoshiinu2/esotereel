@@ -130,7 +130,6 @@ impl ClientState {
     }
 
     /// コンテナの保存 layout。未設定なら `None`
-    /// 旧 `core:actions.layout.<root>` はルート分だけ読み替える
     pub(super) fn layout_entries(
         &self,
         container: &str,
@@ -138,18 +137,6 @@ impl ClientState {
         if let Some(FieldValue::Map(map)) = self.settings_get_value(&declared::ACTIONS_LAYOUTS)? {
             if let Some(value) = map.get(container) {
                 return Ok(Some(parse_layout_value(value)?));
-            }
-        }
-        let legacy = match container {
-            "timeline_toolbar" => Some(&declared::ACTIONS_LAYOUT_TIMELINE_TOOLBAR),
-            "timeline_context" => Some(&declared::ACTIONS_LAYOUT_TIMELINE_CONTEXT),
-            "assets_context" => Some(&declared::ACTIONS_LAYOUT_ASSETS_CONTEXT),
-            "assets_nav" => Some(&declared::ACTIONS_LAYOUT_ASSETS_NAV),
-            _ => None,
-        };
-        if let Some(key) = legacy {
-            if let Some(value) = self.settings_get_value(key)? {
-                return Ok(Some(parse_layout_value(&value)?));
             }
         }
         Ok(None)
