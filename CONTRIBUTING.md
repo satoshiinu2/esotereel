@@ -189,9 +189,8 @@ Names are split by layer, not unified into one case everywhere:
   such as action placements (`timeline_toolbar`, `assets_nav`) and
   action types (`run_script`, `open_panel`) belong to this
   configuration/declaration layer, not the surface layer, even though
-  plugin authors write them; they also appear inside setting keys
-  (`core:actions.layout.timeline_toolbar`), so kebab-casing them would
-  mix cases within one name.
+  plugin authors write them, so kebab-casing them would mix cases
+  within one name.
 - **`NamespacedID` follows Rust crate naming**: the `plugin_id` part is
   a package name, so kebab-case (`std`, `action-test`); the `local_id`
   part is a module path, so snake_case with `.`/`:` hierarchy
