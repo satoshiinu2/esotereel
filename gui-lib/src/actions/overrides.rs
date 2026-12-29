@@ -9,8 +9,8 @@ use esotereel_lib::{
     plugin::{
         NamespacedID,
         action::{
-            ActionRegistry, ActionSpec, ActionStore, PlacementRule, container_from_entry,
-            container_in_subtree, is_surface_container, normalize_category, normalize_key_binding,
+            ActionRegistry, ActionSpec, ActionStore, PlacementRule, container_in_subtree,
+            normalize_category, normalize_container_id, normalize_key_binding,
         },
         property::value::FieldValue,
         settings::{Layer, declared},
@@ -91,7 +91,7 @@ pub(super) fn placement_entries_override(
 ) -> anyhow::Result<Vec<FieldValue>> {
     let mut items = Vec::new();
     for entry in entries {
-        let probe = PlacementRule::parse(&container_from_entry(entry)?, None)?;
+        let probe = PlacementRule::parse(&normalize_container_id(entry)?, None)?;
         let kept: Vec<&PlacementRule> = existing
             .iter()
             .filter(|rule| same_placement_target(rule, &probe))
@@ -106,10 +106,9 @@ pub(super) fn placement_entries_override(
 }
 
 /// 上書き1要素（文字列省略形／テーブル形）を検証
-/// 旧形式 `{ where = "menu", menu = "file" }` と `menu:file` も読む
 pub(super) fn parse_override_rule(value: &FieldValue) -> anyhow::Result<PlacementRule> {
     match value {
-        FieldValue::String(text) => PlacementRule::parse(&container_from_entry(text)?, None),
+        FieldValue::String(text) => PlacementRule::parse(&normalize_container_id(text)?, None),
         FieldValue::Map(map) => {
             let where_ = match map.get("where") {
                 Some(FieldValue::String(text)) => text,
@@ -119,11 +118,6 @@ pub(super) fn parse_override_rule(value: &FieldValue) -> anyhow::Result<Placemen
             let when = match map.get("when") {
                 Some(FieldValue::String(text)) => Some(text.as_str()),
                 Some(_) => anyhow::bail!("placement `when` must be a string"),
-                None => None,
-            };
-            let menu = match map.get("menu") {
-                Some(FieldValue::String(text)) => Some(text.as_str()),
-                Some(_) => anyhow::bail!("placement `menu` must be a string"),
                 None => None,
             };
             let group = match map.get("group") {
@@ -138,13 +132,13 @@ pub(super) fn parse_override_rule(value: &FieldValue) -> anyhow::Result<Placemen
             };
             if let Some(key) = map
                 .keys()
-                .find(|key| !matches!(key.as_str(), "where" | "when" | "menu" | "group" | "weight"))
+                .find(|key| !matches!(key.as_str(), "where" | "when" | "group" | "weight"))
             {
                 anyhow::bail!(
-                    "unknown placement key `{key}`: expected `where`, `when`, `menu`, `group` or `weight`"
+                    "unknown placement key `{key}`: expected `where`, `when`, `group` or `weight`"
                 );
             }
-            PlacementRule::parse_full(where_, when, menu, group, weight)
+            PlacementRule::parse_full(where_, when, group, weight)
         }
         _ => {
             anyhow::bail!(
@@ -179,14 +173,9 @@ pub(super) fn apply_placement_patch(
             let FieldValue::String(text) = item else {
                 anyhow::bail!("placements patch `remove` must be an array of placement names");
             };
-            // 素の where はサブツリー前方一致。旧 `menu:file` は
-            // `file` へ読み替え、旧 `menu` はメニュー側全部を外す
-            if text == "menu" {
-                rules.retain(|rule| is_surface_container(&rule.container));
-            } else {
-                let target = container_from_entry(text)?;
-                rules.retain(|rule| !container_in_subtree(&rule.container, &target));
-            }
+            // サブツリー前方一致
+            let target = normalize_container_id(text)?;
+            rules.retain(|rule| !container_in_subtree(&rule.container, &target));
         }
     }
     if let Some(value) = patch.get("set") {

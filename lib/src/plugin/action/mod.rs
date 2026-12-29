@@ -28,13 +28,6 @@ pub const GUI_SURFACE_ROOTS: [&str; 4] = [
 /// 常設表示のルート（文脈タグなしで列挙、args フィルタなし）
 pub const PERMANENT_ROOTS: [&str; 2] = ["timeline_toolbar", "assets_nav"];
 
-/// コンテナ id が GUI 描画面のルートか、その配下か
-pub fn is_surface_container(container: &str) -> bool {
-    GUI_SURFACE_ROOTS
-        .iter()
-        .any(|root| container == *root || container.starts_with(&format!("{root}/")))
-}
-
 /// `container` が `ancestor` 自身か、そのサブツリーか
 pub fn container_in_subtree(container: &str, ancestor: &str) -> bool {
     container == ancestor || container.starts_with(&format!("{ancestor}/"))
@@ -131,39 +124,19 @@ pub fn normalize_container_id(text: &str) -> anyhow::Result<String> {
     Ok(segments.join("/"))
 }
 
-/// 編集・パッチ用の配置先文字列 → コンテナ id
-/// 旧形式 `menu:file` は `file` へ読み替える
-pub fn container_from_entry(entry: &str) -> anyhow::Result<String> {
-    let text = entry.strip_prefix("menu:").unwrap_or(entry);
-    normalize_container_id(text)
-}
-
 impl PlacementRule {
     /// 定義側・上書き側で共通の検証。タグ名自体は検証しない
     pub fn parse(where_: &str, when: Option<&str>) -> anyhow::Result<Self> {
-        Self::parse_full(where_, when, None, None, 0)
+        Self::parse_full(where_, when, None, 0)
     }
 
-    /// `menu` は旧形式 `{ where = "menu", menu = "file" }` の読み替え用
     pub fn parse_full(
         where_: &str,
         when: Option<&str>,
-        menu: Option<&str>,
         group: Option<&str>,
         weight: i64,
     ) -> anyhow::Result<Self> {
-        let container = match (where_, menu) {
-            ("menu", Some(menu)) => normalize_container_id(menu)?,
-            ("menu", None) => {
-                anyhow::bail!(
-                    "placement `menu` requires a `menu` id (e.g. `menu = \"file\"`); write the container path in `where` instead"
-                )
-            }
-            (_, Some(_)) => {
-                anyhow::bail!("placement `menu` is only valid with `where = \"menu\"`")
-            }
-            (where_, None) => normalize_container_id(where_)?,
-        };
+        let container = normalize_container_id(where_)?;
         let when = when.map(PlacementCondition::parse).transpose()?;
         let group = match group {
             Some(group) => {
@@ -438,23 +411,16 @@ impl ActionSpec {
             .ok_or_else(|| anyhow::anyhow!("action `{id}` disabled: placements is required"))?;
         let mut parsed_placements = Vec::new();
         for raw_placement in &placements {
-            let (text, when, menu, group, weight) = match raw_placement {
-                PlacementRaw::Simple(text) => (text, None, None, None, 0),
+            let (text, when, group, weight) = match raw_placement {
+                PlacementRaw::Simple(text) => (text, None, None, 0),
                 PlacementRaw::Table {
                     where_,
                     when,
-                    menu,
                     group,
                     weight,
-                } => (
-                    where_,
-                    when.as_deref(),
-                    menu.as_deref(),
-                    group.as_deref(),
-                    *weight,
-                ),
+                } => (where_, when.as_deref(), group.as_deref(), *weight),
             };
-            let rule = PlacementRule::parse_full(text, when, menu, group, weight)
+            let rule = PlacementRule::parse_full(text, when, group, weight)
                 .map_err(|error| anyhow::anyhow!("action `{id}` disabled: {error:#}"))?;
             parsed_placements.push(rule);
         }
@@ -625,14 +591,12 @@ impl ContainerSpec {
     }
 
     /// `containers/*.toml` の `[[containers]]` を解析
-    /// 旧形式 `[[menus]]` も同じ形で読む。不正なものはその分だけ無効化
+    /// 不正なものはその分だけ無効化
     pub fn parse_toml(text: &str, plugin_id: &str) -> anyhow::Result<ParsedContainers> {
         #[derive(serde::Deserialize)]
         struct ContainersFile {
             #[serde(default)]
             containers: Vec<ContainerRaw>,
-            #[serde(default)]
-            menus: Vec<ContainerRaw>,
         }
         #[derive(serde::Deserialize)]
         struct ContainerRaw {
@@ -646,7 +610,7 @@ impl ContainerSpec {
         let parsed: ContainersFile = toml::from_str(text)
             .map_err(|e| anyhow::anyhow!("failed to parse containers TOML in {plugin_id}: {e}"))?;
         let mut out = ParsedContainers::default();
-        for raw in parsed.containers.into_iter().chain(parsed.menus) {
+        for raw in parsed.containers {
             let id_text = raw.id.clone();
             let label = raw.label.clone();
             match Self::validate(raw.id, raw.label, raw.weight, raw.group, plugin_id) {

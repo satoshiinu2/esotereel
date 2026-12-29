@@ -587,7 +587,7 @@ script = "actions/group.rhai"
 placements = [{ where = "menu" }]
 "#;
     let parsed = ActionSpec::parse_toml(text, "std", None, None).unwrap();
-    assert_eq!(parsed.actions.len(), 2, "{:?}", parsed.errors);
+    assert_eq!(parsed.actions.len(), 3, "{:?}", parsed.errors);
     let mut all_containers = std_containers.containers;
     all_containers.extend(plugin_containers.containers);
     let registry = ActionRegistry::from_plugin_actions_and_containers(
@@ -615,7 +615,7 @@ placements = [{ where = "menu" }]
     assert_eq!(file_children, ["file/other", "file/export"]);
     // 未知メニューで無効化されたアクションと衝突したメニューは
     // id / label が残る。
-    assert_eq!(registry.errors.len(), 2, "{:?}", registry.errors);
+    assert_eq!(registry.errors.len(), 3, "{:?}", registry.errors);
     assert!(
         registry
             .errors

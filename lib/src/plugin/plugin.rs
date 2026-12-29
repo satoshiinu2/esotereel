@@ -268,7 +268,7 @@ impl Plugin {
     }
 
     /// containers/ 配下の全TOMLからコンテナ定義を集める。登録順は
-    /// ファイル名順、ファイル内は宣言順。旧 menus/ も同じ形で読む
+    /// ファイル名順、ファイル内は宣言順
     /// 壊れたファイルや不正な定義はその分だけ無効化
     fn load_containers(
         manifest: &PluginManifest,
@@ -276,62 +276,60 @@ impl Plugin {
     ) -> (Vec<ContainerSpec>, Vec<RegistryError>) {
         let mut containers = Vec::new();
         let mut errors = Vec::new();
-        for sub in ["containers", "menus"] {
-            let containers_dir = dir.join(sub);
-            if !containers_dir.exists() {
-                continue;
+        let containers_dir = dir.join("containers");
+        if !containers_dir.exists() {
+            return (containers, errors);
+        }
+        let entries = match std::fs::read_dir(&containers_dir) {
+            Ok(entries) => entries,
+            Err(error) => {
+                errors.push(RegistryError::new(format!(
+                    "failed to read containers directory {}: {error}",
+                    containers_dir.display()
+                )));
+                return (containers, errors);
             }
-            let entries = match std::fs::read_dir(&containers_dir) {
-                Ok(entries) => entries,
+        };
+        let mut toml_paths: Vec<PathBuf> = entries
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "toml"))
+            .collect();
+        toml_paths.sort();
+        for path in toml_paths {
+            let text = match std::fs::read_to_string(&path) {
+                Ok(text) => text,
                 Err(error) => {
                     errors.push(RegistryError::new(format!(
-                        "failed to read containers directory {}: {error}",
-                        containers_dir.display()
+                        "failed to read container definitions at {}: {error}",
+                        path.display()
                     )));
                     continue;
                 }
             };
-            let mut toml_paths: Vec<PathBuf> = entries
-                .filter_map(|entry| entry.ok())
-                .map(|entry| entry.path())
-                .filter(|path| path.extension().is_some_and(|ext| ext == "toml"))
-                .collect();
-            toml_paths.sort();
-            for path in toml_paths {
-                let text = match std::fs::read_to_string(&path) {
-                    Ok(text) => text,
-                    Err(error) => {
-                        errors.push(RegistryError::new(format!(
-                            "failed to read container definitions at {}: {error}",
-                            path.display()
-                        )));
-                        continue;
-                    }
-                };
-                match ContainerSpec::parse_toml(&text, &manifest.id) {
-                    Ok(parsed) => {
-                        errors.extend(parsed.errors);
-                        for container in parsed.containers {
-                            if containers
-                                .iter()
-                                .any(|existing: &ContainerSpec| existing.id == container.id)
-                            {
-                                errors.push(RegistryError::with_identity(
-                                    container.id.clone(),
-                                    container.label.clone(),
-                                    format!("duplicate container id `{}` disabled", container.id),
-                                ));
-                                continue;
-                            }
-                            containers.push(container);
+            match ContainerSpec::parse_toml(&text, &manifest.id) {
+                Ok(parsed) => {
+                    errors.extend(parsed.errors);
+                    for container in parsed.containers {
+                        if containers
+                            .iter()
+                            .any(|existing: &ContainerSpec| existing.id == container.id)
+                        {
+                            errors.push(RegistryError::with_identity(
+                                container.id.clone(),
+                                container.label.clone(),
+                                format!("duplicate container id `{}` disabled", container.id),
+                            ));
+                            continue;
                         }
+                        containers.push(container);
                     }
-                    Err(error) => errors.push(RegistryError::new(format!(
-                        "invalid container definitions in `{}` for plugin `{}`: {error:#}",
-                        path.display(),
-                        manifest.id
-                    ))),
                 }
+                Err(error) => errors.push(RegistryError::new(format!(
+                    "invalid container definitions in `{}` for plugin `{}`: {error:#}",
+                    path.display(),
+                    manifest.id
+                ))),
             }
         }
         (containers, errors)

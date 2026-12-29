@@ -736,8 +736,8 @@ placements = ["timeline_toolbar"]
     #[test]
     fn placement_entries_override_keeps_when_group_and_weight() {
         let existing = vec![
-            PlacementRule::parse_full("timeline_context", Some("#clip"), None, None, 5).unwrap(),
-            PlacementRule::parse_full("menu", None, Some("window"), Some("panels"), 0).unwrap(),
+            PlacementRule::parse_full("timeline_context", Some("#clip"), None, 5).unwrap(),
+            PlacementRule::parse_full("window", None, Some("panels"), 0).unwrap(),
             PlacementRule::parse("timeline_toolbar", None).unwrap(),
         ];
         // timeline_toolbar のチェックを外し、assets_context を新規追加。
@@ -832,7 +832,7 @@ placements = ["timeline_toolbar"]
     }
 
     #[test]
-    fn placements_patch_remove_matches_subtree_and_legacy_menu() {
+    fn placements_patch_remove_matches_subtree() {
         let base = vec![
             PlacementRule::parse("timeline_context", None).unwrap(),
             PlacementRule::parse("timeline_context/export", None).unwrap(),
@@ -851,13 +851,5 @@ placements = ["timeline_toolbar"]
                 .collect::<Vec<_>>(),
             ["file", "timeline_toolbar"]
         );
-        // 旧 remove = ["menu"] はメニュー側だけ外す
-        let patch = BTreeMap::from([(
-            "remove".to_string(),
-            FieldValue::Array(vec![FieldValue::String("menu".into())]),
-        )]);
-        let rules = apply_placement_patch(&base, &patch).unwrap();
-        assert!(rules.iter().all(|r| r.container != "file"));
-        assert_eq!(rules.len(), 3);
     }
 }
