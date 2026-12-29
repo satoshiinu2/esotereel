@@ -647,13 +647,13 @@ impl HostState for ClientState {
     type NetworkHandler = ClientNetworkHandler;
 
     fn apply_extra_plugin_fields(&self) -> anyhow::Result<()> {
-        let (schemas, plugin_actions, panels, menus, action_errors) = {
+        let (schemas, plugin_actions, panels, containers, action_errors) = {
             let loader = self.plugin_loader.read_or_err()?;
             (
                 loader.get_settings_schemas().to_vec(),
                 loader.get_actions().to_vec(),
                 loader.get_panels().to_vec(),
-                loader.get_menus().to_vec(),
+                loader.get_containers().to_vec(),
                 loader.action_errors().to_vec(),
             )
         };
@@ -684,10 +684,10 @@ impl HostState for ClientState {
 
         {
             let mut actions = self.actions.write_or_err()?;
-            *actions = ActionStore::from_plugin_actions_and_menus(
+            *actions = ActionStore::from_plugin_actions_and_containers(
                 plugin_actions,
                 panels,
-                menus,
+                containers,
                 action_errors,
             );
         }

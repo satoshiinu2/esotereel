@@ -9,8 +9,8 @@ use esotereel_lib::{
     plugin::{
         NamespacedID,
         action::{
-            ActionRegistry, ActionSpec, ActionStore, PlacementRule, normalize_category, normalize_key_binding,
-            normalize_menu_id,
+            ActionRegistry, ActionSpec, ActionStore, PlacementRule, container_from_entry,
+            container_in_subtree, is_surface_container, normalize_category, normalize_key_binding,
         },
         property::value::FieldValue,
         settings::{Layer, declared},
@@ -20,7 +20,7 @@ use esotereel_lib::{
 
 use crate::{error::TypedResult, state::ClientState};
 
-use super::{info::ActionInfo, parse_placement};
+use super::{info::ActionInfo, parse_container};
 
 pub(super) const OVERRIDES_KEY: &NamespacedID = &declared::ACTIONS_OVERRIDES;
 
@@ -47,29 +47,25 @@ pub(super) fn effective_placements<'a>(
         .unwrap_or(&spec.placements)
 }
 
-/// パッチの一致判定です。メニュー配置はメニュー id まで含めて
-/// 一致とみなします。
+/// パッチの一致判定。コンテナパス一致
 pub(super) fn same_placement_target(a: &PlacementRule, b: &PlacementRule) -> bool {
-    a.placement == b.placement && a.menu == b.menu
+    a.container == b.container
 }
 
-/// placements の編集・診断用表現です（`menu:file` 形式）。
+/// placements の編集・診断用表現（コンテナパス）
 pub(super) fn placement_entry(rule: &PlacementRule) -> String {
-    match &rule.menu {
-        Some(menu) => format!("menu:{menu}"),
-        None => AsRef::<str>::as_ref(&rule.placement).to_string(),
-    }
+    rule.container.clone()
 }
 
-/// ルールを上書き設定へ保存する値へ戻します。`when` / `menu` /
-/// `group` が無ければ文字列省略形、あればテーブル形です。
+/// ルールを上書き設定へ保存する値へ戻す
+/// `when` / `group` / `weight` が無ければ文字列省略形
 pub(super) fn rule_to_override_value(rule: &PlacementRule) -> FieldValue {
-    if rule.when.is_none() && rule.menu.is_none() && rule.group.is_none() {
-        return FieldValue::String(AsRef::<str>::as_ref(&rule.placement).to_string());
+    if rule.when.is_none() && rule.group.is_none() && rule.weight == 0 {
+        return FieldValue::String(rule.container.clone());
     }
     let mut map = BTreeMap::from([(
         "where".to_string(),
-        FieldValue::String(AsRef::<str>::as_ref(&rule.placement).to_string()),
+        FieldValue::String(rule.container.clone()),
     )]);
     if let Some(when) = &rule.when {
         map.insert(
@@ -77,28 +73,25 @@ pub(super) fn rule_to_override_value(rule: &PlacementRule) -> FieldValue {
             FieldValue::String(when.source().to_string()),
         );
     }
-    if let Some(menu) = &rule.menu {
-        map.insert("menu".to_string(), FieldValue::String(menu.clone()));
-    }
     if let Some(group) = &rule.group {
         map.insert("group".to_string(), FieldValue::String(group.clone()));
+    }
+    if rule.weight != 0 {
+        map.insert("weight".to_string(), FieldValue::Int(rule.weight));
     }
     FieldValue::Map(map)
 }
 
-/// 編集 UI チェックリスト（配置名列）を完全置換の上書き値へ変換
-/// 既存実効ルールと同配置先が残ればルール引き継ぎ、`when`／メニュー `group` を静かに落とさない。新規配置は条件なし追加
+/// 編集 UI チェックリスト（コンテナパス列）を完全置換の上書き値へ変換
+/// 既存実効ルールと同コンテナが残れば引き継ぎ、`when`／`group`／
+/// `weight` を静かに落とさない。新規は条件なし追加
 pub(super) fn placement_entries_override(
     existing: &[PlacementRule],
     entries: &[&str],
 ) -> anyhow::Result<Vec<FieldValue>> {
     let mut items = Vec::new();
     for entry in entries {
-        let probe = if let Some(menu) = entry.strip_prefix("menu:") {
-            PlacementRule::parse_full("menu", None, Some(menu), None)?
-        } else {
-            PlacementRule::parse(entry, None)?
-        };
+        let probe = PlacementRule::parse(&container_from_entry(entry)?, None)?;
         let kept: Vec<&PlacementRule> = existing
             .iter()
             .filter(|rule| same_placement_target(rule, &probe))
@@ -112,10 +105,11 @@ pub(super) fn placement_entries_override(
     Ok(items)
 }
 
-/// 上書き1要素（文字列省略形／`{ where, when }` テーブル形）を検証します。
+/// 上書き1要素（文字列省略形／テーブル形）を検証
+/// 旧形式 `{ where = "menu", menu = "file" }` と `menu:file` も読む
 pub(super) fn parse_override_rule(value: &FieldValue) -> anyhow::Result<PlacementRule> {
     match value {
-        FieldValue::String(text) => PlacementRule::parse(text, None),
+        FieldValue::String(text) => PlacementRule::parse(&container_from_entry(text)?, None),
         FieldValue::Map(map) => {
             let where_ = match map.get("where") {
                 Some(FieldValue::String(text)) => text,
@@ -137,32 +131,36 @@ pub(super) fn parse_override_rule(value: &FieldValue) -> anyhow::Result<Placemen
                 Some(_) => anyhow::bail!("placement `group` must be a string"),
                 None => None,
             };
+            let weight = match map.get("weight") {
+                Some(FieldValue::Int(value)) => *value,
+                Some(_) => anyhow::bail!("placement `weight` must be an integer"),
+                None => 0,
+            };
             if let Some(key) = map
                 .keys()
-                .find(|key| !matches!(key.as_str(), "where" | "when" | "menu" | "group"))
+                .find(|key| !matches!(key.as_str(), "where" | "when" | "menu" | "group" | "weight"))
             {
                 anyhow::bail!(
-                    "unknown placement key `{key}`: expected `where`, `when`, `menu` or `group`"
+                    "unknown placement key `{key}`: expected `where`, `when`, `menu`, `group` or `weight`"
                 );
             }
-            PlacementRule::parse_full(where_, when, menu, group)
+            PlacementRule::parse_full(where_, when, menu, group, weight)
         }
         _ => {
-            anyhow::bail!("placement must be a string or a `{{ where, when, menu, group }}` table")
+            anyhow::bail!(
+                "placement must be a string or a `{{ where, when, group, weight }}` table"
+            )
         }
     }
 }
-
-/// `ctx.actions(id)` の再帰実行器です。状態全体は持たず、実行に必要な
-/// 共有ハンドルだけを持ちます。
 
 pub(super) fn parse_override_rules(items: &[FieldValue]) -> anyhow::Result<Vec<PlacementRule>> {
     items.iter().map(parse_override_rule).collect()
 }
 
 /// パッチ形式（`{ add, remove, set }`）を定義側 placements へ適用。順序は remove → set → add
-/// `remove`: where 一致を全除去。`set`: where 一致を全差し替え、無ければ追加
-/// `add`: 同じ where が既にあれば無操作（既存 `when` 保持のため、条件変更は `set`）
+/// `remove`: コンテナサブツリー一致を全除去。`set`: コンテナ一致を全差し替え、無ければ追加
+/// `add`: 同じコンテナが既にあれば無操作（既存 `when` 保持のため、条件変更は `set`）
 pub(super) fn apply_placement_patch(
     base: &[PlacementRule],
     patch: &BTreeMap<String, FieldValue>,
@@ -181,14 +179,13 @@ pub(super) fn apply_placement_patch(
             let FieldValue::String(text) = item else {
                 anyhow::bail!("placements patch `remove` must be an array of placement names");
             };
-            // `menu:file` 形式ならそのメニューだけ、`menu` なら
-            // メニュー配置全部を外します。
-            if let Some(menu) = text.strip_prefix("menu:") {
-                let menu = normalize_menu_id(menu)?;
-                rules.retain(|rule| rule.menu.as_deref() != Some(menu.as_str()));
+            // 素の where はサブツリー前方一致。旧 `menu:file` は
+            // `file` へ読み替え、旧 `menu` はメニュー側全部を外す
+            if text == "menu" {
+                rules.retain(|rule| is_surface_container(&rule.container));
             } else {
-                let placement = parse_placement(text)?;
-                rules.retain(|rule| rule.placement != placement);
+                let target = container_from_entry(text)?;
+                rules.retain(|rule| !container_in_subtree(&rule.container, &target));
             }
         }
     }
@@ -372,9 +369,8 @@ impl ClientState {
             placements: {
                 let mut names: Vec<String> = Vec::new();
                 for rule in placements {
-                    let name = AsRef::<str>::as_ref(&rule.placement).to_string();
-                    if !names.contains(&name) {
-                        names.push(name);
+                    if !names.contains(&rule.container) {
+                        names.push(rule.container.clone());
                     }
                 }
                 names
@@ -410,28 +406,30 @@ impl ClientState {
             },
             placement_entries: placements.iter().map(placement_entry).collect(),
             default_placement_entries: spec.placements.iter().map(placement_entry).collect(),
-            menu_group: String::new(),
+            group: String::new(),
         }
     }
-
 }
 
 impl ClientState {
-    /// 指定層のレイアウトを設定します（表示・順序）。
+    /// 指定層でコンテナのレイアウトを設定（表示・順序）
+    /// 要素は action id か `container:<path>`。ドラッグ並び替えの保存先
+    /// （overrides へは書かない）
     pub fn actions_set_layout(
         &self,
         layer: Layer,
-        placement: &str,
-        ids: Vec<String>,
+        container: &str,
+        entries: Vec<String>,
     ) -> Result<(), EsotereelError> {
-        let placement = parse_placement(placement).typed()?;
-        let parsed: Vec<NamespacedID> = ids
-            .iter()
-            .map(|text| NamespacedID::parse(text))
-            .collect::<Result<_, _>>()?;
+        let container = parse_container(container, true).typed()?;
         {
             let store = self.actions_arc();
             let store = store.read_or_err().typed()?;
+            if !container.is_empty() && !store.registry.has_container(&container) {
+                return Err(EsotereelError::InvalidInput(format!(
+                    "container `{container}` does not exist"
+                )));
+            }
             let (overrides, _) = self.action_overrides(&store.registry).typed()?;
             let mut specs = store.registry.actions().to_vec();
             for spec in &mut specs {
@@ -442,30 +440,61 @@ impl ClientState {
                     spec.placements = rules.clone();
                 }
             }
-            let mut check = ActionStore::from_plugin_actions(
+            let mut check = ActionStore::from_plugin_actions_and_containers(
                 specs,
                 store.registry.panels().to_vec(),
+                store.registry.containers().to_vec(),
                 Vec::new(),
             );
-            check.set_layout(placement, parsed).typed()?;
+            check.set_layout(&container, entries.clone()).typed()?;
         }
-        let value = FieldValue::Array(ids.into_iter().map(FieldValue::String).collect());
-        self.settings_set(layer, &placement.layout_key(), value)
+        let mut map = self.layer_layouts(layer).typed()?;
+        map.insert(
+            container,
+            FieldValue::Array(entries.into_iter().map(FieldValue::String).collect()),
+        );
+        self.settings_set(layer, &declared::ACTIONS_LAYOUTS, FieldValue::Map(map))
     }
 
-    /// 指定層のレイアウト設定を消します（登録順に戻ります）。
+    /// 指定層のレイアウト設定を消す（weight → 登録順に戻る）
     pub fn actions_reset_layout(
         &self,
         layer: Layer,
-        placement: &str,
+        container: &str,
     ) -> Result<(), EsotereelError> {
-        let placement = parse_placement(placement).typed()?;
-        self.settings_reset(layer, &placement.layout_key())
+        let container = parse_container(container, true).typed()?;
+        let mut map = self.layer_layouts(layer).typed()?;
+        map.remove(&container);
+        self.settings_set(layer, &declared::ACTIONS_LAYOUTS, FieldValue::Map(map))?;
+        // 旧キー読み替えが復活しないよう、ルート分は旧キーも消す
+        let legacy = match container.as_str() {
+            "timeline_toolbar" => Some(&declared::ACTIONS_LAYOUT_TIMELINE_TOOLBAR),
+            "timeline_context" => Some(&declared::ACTIONS_LAYOUT_TIMELINE_CONTEXT),
+            "assets_context" => Some(&declared::ACTIONS_LAYOUT_ASSETS_CONTEXT),
+            "assets_nav" => Some(&declared::ACTIONS_LAYOUT_ASSETS_NAV),
+            _ => None,
+        };
+        if let Some(key) = legacy {
+            self.settings_reset(layer, key)?;
+        }
+        Ok(())
+    }
+
+    fn layer_layouts(&self, layer: Layer) -> anyhow::Result<BTreeMap<String, FieldValue>> {
+        let settings = self.settings_arc();
+        let settings = settings.read_or_err()?;
+        match settings.layer_value(layer, &declared::ACTIONS_LAYOUTS) {
+            Some(FieldValue::Map(map)) => Ok(map),
+            _ => Ok(BTreeMap::new()),
+        }
     }
 
     /// 指定層の上書きマップ生値です（他フィールドを壊さずに
     /// key だけ書き換えるため）。
-    pub(super) fn layer_overrides(&self, layer: Layer) -> anyhow::Result<BTreeMap<String, FieldValue>> {
+    pub(super) fn layer_overrides(
+        &self,
+        layer: Layer,
+    ) -> anyhow::Result<BTreeMap<String, FieldValue>> {
         let settings = self.settings_arc();
         let settings = settings.read_or_err()?;
         match settings.layer_value(layer, OVERRIDES_KEY) {
@@ -529,8 +558,8 @@ impl ClientState {
 
     /// 指定層でアクション上書き1フィールド変更。`field` は key / placements /
     /// category / label / icon
-    /// placements 値はカンマ区切り配置名列（`timeline_toolbar` / `menu:file`）、完全置換で保存。
-    /// 残る配置の `when` とメニュー `group` は既存実効ルールから引き継ぎ
+    /// placements 値はカンマ区切りコンテナパス列、完全置換で保存。
+    /// 残る配置の `when` / `group` / `weight` は既存実効ルールから引き継ぎ
     /// 手書き設定のパッチ形式は編集 UI では作らない
     pub fn actions_set_override(
         &self,
@@ -572,15 +601,14 @@ impl ClientState {
                     None => Vec::new(),
                 };
                 let items = placement_entries_override(&existing, &entries).typed()?;
-                // 検証（未知メニュー等は保存前に弾く）。
+                // 検証（未知コンテナは保存前に弾く）。
                 let rules = parse_override_rules(&items).typed()?;
                 for rule in &rules {
-                    if let Some(menu) = &rule.menu {
-                        if !store.registry.has_menu(menu) {
-                            return Err(EsotereelError::InvalidInput(format!(
-                                "menu `{menu}` does not exist"
-                            )));
-                        }
+                    if !store.registry.has_container(&rule.container) {
+                        return Err(EsotereelError::InvalidInput(format!(
+                            "container `{}` does not exist",
+                            rule.container
+                        )));
                     }
                 }
                 FieldValue::Array(items)

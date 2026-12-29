@@ -4,6 +4,7 @@ use esotereel_lib::{plugin::NamespacedID, project::ids::TimelineId};
 
 use super::{AssetNavKind, HostCommand};
 
+#[derive(Debug, Clone)]
 pub struct ActionInfo {
     pub id: String,
     pub label: String,
@@ -22,20 +23,30 @@ pub struct ActionInfo {
     /// 上書きされているフィールド名（key / placements / category /
     /// label / icon）。
     pub overridden_fields: Vec<String>,
-    /// 実効 placements の編集用表現（`timeline_toolbar` /
-    /// `menu:file` 形式。when 式は含みません）。
+    /// 実効 placements の編集用表現（コンテナパス。when 式は含みません）。
     pub placement_entries: Vec<String>,
     pub default_placement_entries: Vec<String>,
-    /// メニュー一覧取得時に、そのメニューでの区切りグループ。
-    pub menu_group: String,
+    /// 一覧取得時に、そのコンテナでの区切りグループ。
+    pub group: String,
 }
 
-/// GUI へ返すメニュー階層定義です。
+/// GUI へ返すコンテナ定義です。
 #[derive(Debug, Clone)]
-pub struct MenuInfo {
+pub struct ContainerInfo {
     pub id: String,
     pub label: String,
     pub parent: String,
+    pub weight: i64,
+    pub group: String,
+    /// GUI 描画面のルート（メニューバーには出さない）
+    pub surface_root: bool,
+}
+
+/// コンテナ直下の子（子コンテナかアクション）。順序解決済み
+#[derive(Debug, Clone)]
+pub enum ContainerChild {
+    Container(ContainerInfo),
+    Action(ActionInfo),
 }
 
 /// 診断表示の1行です。
@@ -43,7 +54,7 @@ pub struct MenuInfo {
 pub struct ActionDiagnostic {
     pub id: String,
     pub label: String,
-    /// 現在の文脈で表示される配置（`menu:file` 形式含む）。
+    /// 現在の文脈で表示されるコンテナパス。
     pub visible_in: Vec<String>,
     /// 出ていない理由・注意の一覧（空なら問題なし）。
     pub reasons: Vec<String>,
@@ -69,4 +80,3 @@ pub enum GuiHostEffect {
         operation: esotereel_lib::panel::PanelOperation,
     },
 }
-

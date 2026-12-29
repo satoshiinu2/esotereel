@@ -4,15 +4,16 @@
 use esotereel_lib::util::result::EsotereelError;
 use std::collections::HashSet;
 
-use esotereel_lib::{
-    plugin::action::ActionPlacement,
-    util::result::LockExt,
-};
+use std::collections::HashMap;
+
+use esotereel_lib::{plugin::action::PERMANENT_ROOTS, util::result::LockExt};
 
 use crate::{error::TypedResult, state::ClientState};
 
 use super::{
-    args_available, info::ActionDiagnostic, overrides::{effective_placements, placement_entry},
+    args_available,
+    info::ActionDiagnostic,
+    overrides::{effective_placements, placement_entry},
     placement_tag_set,
 };
 
@@ -30,6 +31,8 @@ impl ClientState {
         let (overrides, override_errors) = self.action_overrides(&store.registry).typed()?;
         // 出す側が申告した語彙（診断ビュー内でのみ未知判定に使います）。
         let vocab = self.vocab.read_or_err().typed()?;
+        // 保存 layout の有無（weight が影になる判定用）
+        let mut layout_known: HashMap<String, bool> = HashMap::new();
         let mut diagnostics = Vec::new();
         for spec in store.registry.actions() {
             let over = overrides.get(&spec.id);
@@ -51,12 +54,38 @@ impl ClientState {
             let empty_tags = HashSet::new();
             for rule in rules {
                 let entry = placement_entry(rule);
+                // 存在しないコンテナは fail-disabled。理由を出す
+                if !store.registry.has_container(&rule.container) {
+                    reasons.push(format!(
+                        "hidden in {entry}: container `{}` does not exist",
+                        rule.container
+                    ));
+                    continue;
+                }
+                // 保存 layout があると weight は順序に効かない
+                if rule.weight != 0 {
+                    let has_layout = match layout_known.get(&rule.container) {
+                        Some(known) => *known,
+                        None => {
+                            let known = self
+                                .layout_entries(&rule.container)
+                                .map(|entries| entries.is_some())
+                                .unwrap_or(false);
+                            layout_known.insert(rule.container.clone(), known);
+                            known
+                        }
+                    };
+                    if has_layout {
+                        reasons.push(format!(
+                            "weight {} in {entry} is shadowed by the saved layout",
+                            rule.weight
+                        ));
+                    }
+                }
                 // 常設配置（ツールバー／ナビバー）は文脈タグなしで列挙されるため、
                 // when は空タグで、args フィルタは適用なしで判定します。
-                let permanent = matches!(
-                    rule.placement,
-                    ActionPlacement::TimelineToolbar | ActionPlacement::AssetsNav
-                );
+                let root = rule.container.split('/').next().unwrap_or_default();
+                let permanent = PERMANENT_ROOTS.contains(&root);
                 let rule_tags = if permanent { &empty_tags } else { &tags };
                 if !rule.matches(rule_tags) {
                     if let Some(when) = &rule.when {
@@ -74,7 +103,7 @@ impl ClientState {
                     }
                     continue;
                 }
-                if !permanent && !args_available(spec, rule.placement, &tags, &vocab) {
+                if !permanent && !args_available(spec, &rule.container, &tags, &vocab) {
                     reasons.push(format!(
                         "hidden in {entry}: declared args [{}] cannot be supplied here",
                         spec.args.join(", ")
@@ -121,7 +150,7 @@ impl ClientState {
                 reasons,
             });
         }
-        // 無効化されたアクション（entry 欠落・未知メニュー等）も行として出す。
+        // 無効化されたもの（entry 欠落・未知コンテナ・衝突・親不在等）も行として出す。
         // 元の id / label を保持し、どのアクションか特定できるようにします。
         for error in &store.registry.errors {
             diagnostics.push(ActionDiagnostic {

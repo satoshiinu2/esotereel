@@ -109,7 +109,7 @@ mod tests {
             name: name.to_string(),
             source: "gui".to_string(),
             supplied_when_tags: tags.iter().map(|tag| tag.to_string()).collect(),
-            supplied_in_placements: Vec::new(),
+            supplied_in_containers: Vec::new(),
         }
     }
 
@@ -144,7 +144,7 @@ mod tests {
         assert!(!clip.is_suppliable(&HashSet::new(), "timeline_context"));
 
         let mut time = arg("time", &[]);
-        time.supplied_in_placements = vec!["timeline_context".to_string()];
+        time.supplied_in_containers = vec!["timeline_context".to_string()];
         assert!(time.is_suppliable(&HashSet::new(), "timeline_context"));
         assert!(!time.is_suppliable(&HashSet::new(), "assets_context"));
     }
