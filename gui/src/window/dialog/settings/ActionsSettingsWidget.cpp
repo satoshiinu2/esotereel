@@ -14,6 +14,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QMap>
+#include <QSignalBlocker>
 #include <QSplitter>
 #include <QTabWidget>
 #include <QTreeWidget>
@@ -302,17 +303,21 @@ void ActionsSettingsWidget::reloadLayout() {
     const bool firstLoad = containerCombo->count() == 0;
     const QString keepContainer =
         firstLoad ? QStringLiteral("timeline_toolbar") : currentContainer();
-    containerCombo->clear();
-    containerCombo->addItem(tr("(root)"), QString());
-    auto containersResult = Actions::containers(windowState.state);
-    if (containersResult.isOk()) {
-        for (const ContainerInfo &container : containersResult.unwrap()) {
-            containerCombo->addItem(
-                QStringLiteral("%1 (%2)").arg(container.label, container.id), container.id);
+    {
+        // 再構築中の currentIndexChanged で再入しない
+        const QSignalBlocker blocker(containerCombo);
+        containerCombo->clear();
+        containerCombo->addItem(tr("(root)"), QString());
+        auto containersResult = Actions::containers(windowState.state);
+        if (containersResult.isOk()) {
+            for (const ContainerInfo &container : containersResult.unwrap()) {
+                containerCombo->addItem(
+                    QStringLiteral("%1 (%2)").arg(container.label, container.id), container.id);
+            }
         }
+        const int keepIndex = containerCombo->findData(keepContainer);
+        containerCombo->setCurrentIndex(keepIndex >= 0 ? keepIndex : 0);
     }
-    const int keepIndex = containerCombo->findData(keepContainer);
-    containerCombo->setCurrentIndex(keepIndex >= 0 ? keepIndex : 0);
 
     layoutList->clear();
     auto all = Actions::list(windowState.state, QString());
