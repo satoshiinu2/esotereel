@@ -23,7 +23,8 @@ pub const CHUNK_KEEP_FREQUENTLY_USED: NamespacedID =
 pub const AUTOSAVE_INTERVAL_SECS: NamespacedID =
     namespaced_id!(CORE_NAMESPACE, "autosave.interval_secs");
 
-pub const AUTOSAVE_GENERATIONS: NamespacedID = namespaced_id!(CORE_NAMESPACE, "autosave.generations");
+pub const AUTOSAVE_GENERATIONS: NamespacedID =
+    namespaced_id!(CORE_NAMESPACE, "autosave.generations");
 
 pub const AUTOSAVE_MAX_TOTAL_BYTES: NamespacedID =
     namespaced_id!(CORE_NAMESPACE, "autosave.max_total_bytes");
@@ -46,8 +47,7 @@ pub const MEDIA_KIND_OVERRIDES: NamespacedID =
 
 pub const MEDIA_KIND_ORDER: NamespacedID = namespaced_id!(CORE_NAMESPACE, "media.kind_order");
 
-pub const ACTIONS_OVERRIDES: NamespacedID =
-    namespaced_id!(CORE_NAMESPACE, "actions.overrides");
+pub const ACTIONS_OVERRIDES: NamespacedID = namespaced_id!(CORE_NAMESPACE, "actions.overrides");
 
 pub const ACTIONS_LAYOUT_TIMELINE_TOOLBAR: NamespacedID =
     namespaced_id!(CORE_NAMESPACE, "actions.layout.timeline_toolbar");
@@ -61,8 +61,8 @@ pub const ACTIONS_LAYOUT_ASSETS_CONTEXT: NamespacedID =
 pub const ACTIONS_LAYOUT_ASSETS_NAV: NamespacedID =
     namespaced_id!(CORE_NAMESPACE, "actions.layout.assets_nav");
 
-pub const ACTIONS_LAYOUT_MENU: NamespacedID =
-    namespaced_id!(CORE_NAMESPACE, "actions.layout.menu");
+/// コンテナ id → layout 要素列（action id / `container:<path>`）
+pub const ACTIONS_LAYOUTS: NamespacedID = namespaced_id!(CORE_NAMESPACE, "actions.layouts");
 
 /// 宣言済みの全組み込みキーを返します。
 pub fn declared_keys() -> Vec<SettingKeyInfo> {
@@ -268,7 +268,7 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             },
             default_value: None,
             category: vec!["Actions".to_string()],
-            label: "Action layout (timeline_toolbar)".to_string(),
+            label: "Action layout (timeline_toolbar, legacy)".to_string(),
             prebootstraped: false,
         },
         SettingKeyInfo {
@@ -280,7 +280,7 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             },
             default_value: None,
             category: vec!["Actions".to_string()],
-            label: "Action layout (timeline_context)".to_string(),
+            label: "Action layout (timeline_context, legacy)".to_string(),
             prebootstraped: false,
         },
         SettingKeyInfo {
@@ -292,7 +292,7 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             },
             default_value: None,
             category: vec!["Actions".to_string()],
-            label: "Action layout (assets_context)".to_string(),
+            label: "Action layout (assets_context, legacy)".to_string(),
             prebootstraped: false,
         },
         SettingKeyInfo {
@@ -304,18 +304,21 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             },
             default_value: None,
             category: vec!["Actions".to_string()],
-            label: "Action layout (assets_nav)".to_string(),
+            label: "Action layout (assets_nav, legacy)".to_string(),
             prebootstraped: false,
         },
         SettingKeyInfo {
-            key: ACTIONS_LAYOUT_MENU,
+            // コンテナ id → 表示・順序の要素列。未設定のコンテナは
+            // weight → 登録順。旧 actions.layout.* は読み替え元
+            key: ACTIONS_LAYOUTS,
             scope: SettingScope::Overridable,
-            kind: FieldTypeKind::Array {
-                item_kind: Box::new(FieldTypeKind::String),
+            kind: FieldTypeKind::Map {
+                value_kind: Box::new(FieldTypeKind::Any),
+                known_keys: None,
             },
-            default_value: None,
+            default_value: Some(FieldValue::Map(Default::default())),
             category: vec!["Actions".to_string()],
-            label: "Action layout (menu)".to_string(),
+            label: "Action layouts (container id -> entries)".to_string(),
             prebootstraped: false,
         },
     ]

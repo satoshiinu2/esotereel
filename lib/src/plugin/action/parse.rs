@@ -61,6 +61,7 @@ pub(super) enum PlacementRaw {
         when: Option<String>,
         menu: Option<String>,
         group: Option<String>,
+        weight: i64,
     },
 }
 
@@ -95,9 +96,16 @@ impl<'de> serde::Deserialize<'de> for PlacementRaw {
                     Some(_) => return Err(D::Error::custom("placement `group` must be a string")),
                     None => None,
                 };
+                let weight = match table.remove("weight") {
+                    Some(toml::Value::Integer(value)) => value,
+                    Some(_) => {
+                        return Err(D::Error::custom("placement `weight` must be an integer"));
+                    }
+                    None => 0,
+                };
                 if let Some(key) = table.keys().next() {
                     return Err(D::Error::custom(format!(
-                        "unknown placement key `{key}`: expected `where`, `when`, `menu` or `group`"
+                        "unknown placement key `{key}`: expected `where`, `when`, `menu`, `group` or `weight`"
                     )));
                 }
                 Ok(PlacementRaw::Table {
@@ -105,6 +113,7 @@ impl<'de> serde::Deserialize<'de> for PlacementRaw {
                     when,
                     menu,
                     group,
+                    weight,
                 })
             }
             _ => Err(D::Error::custom(

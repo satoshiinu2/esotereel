@@ -24,22 +24,22 @@ pub struct ActionArgDefinition {
     /// この引数を渡せる文脈タグ（いずれか1つでも対象にあれば渡せる）。
     /// 空ならタグでは制限しません。
     pub supplied_when_tags: Vec<String>,
-    /// この引数を渡せる配置名（例: `timeline_context`）。
-    /// 空なら配置では制限しません。タグと配置の両方が指定された
-    /// 場合は、どちらか一方を満たせば渡せます。
-    pub supplied_in_placements: Vec<String>,
+    /// この引数を渡せるコンテナ（例: `timeline_context`、配下も含む）。
+    /// 空ならコンテナでは制限しません。タグとコンテナの両方が指定
+    /// された場合は、どちらか一方を満たせば渡せます。
+    pub supplied_in_containers: Vec<String>,
 }
 
 impl ActionArgDefinition {
-    /// 現在の文脈（対象タグ集合と配置名）でこの引数を渡せるかです。
-    pub fn is_suppliable(&self, tags: &std::collections::HashSet<String>, placement: &str) -> bool {
-        if self.supplied_when_tags.is_empty() && self.supplied_in_placements.is_empty() {
+    /// 現在の文脈（対象タグ集合とコンテナ）でこの引数を渡せるかです。
+    pub fn is_suppliable(&self, tags: &std::collections::HashSet<String>, container: &str) -> bool {
+        if self.supplied_when_tags.is_empty() && self.supplied_in_containers.is_empty() {
             return true;
         }
         self.supplied_when_tags.iter().any(|tag| tags.contains(tag))
             || self
-                .supplied_in_placements
+                .supplied_in_containers
                 .iter()
-                .any(|name| name == placement)
+                .any(|name| container == name || container.starts_with(&format!("{name}/")))
     }
 }

@@ -3,6 +3,18 @@ use std::{collections::BTreeMap, env, fs};
 
 use crate::plugin::{CompiledScript, PluginLoader};
 
+fn root_containers() -> Vec<ContainerSpec> {
+    ContainerSpec::parse_toml(
+        "[[containers]]\nid = \"timeline_toolbar\"\nlabel = \"Toolbar\"\n\
+         [[containers]]\nid = \"timeline_context\"\nlabel = \"Context\"\n\
+         [[containers]]\nid = \"assets_context\"\nlabel = \"Assets\"\n\
+         [[containers]]\nid = \"assets_nav\"\nlabel = \"Nav\"\n",
+        "std",
+    )
+    .unwrap()
+    .containers
+}
+
 #[test]
 fn parse_action_with_placements_and_default_key() {
     let text = r#"
@@ -19,17 +31,17 @@ default_key = "ctrl+space"
     assert_eq!(parsed.actions.len(), 1);
     assert_eq!(parsed.actions[0].id.full(), "std:play");
     assert_eq!(parsed.actions[0].entry, "play");
-    assert_eq!(parsed.actions[0].script.as_deref(), Some("actions/play.rhai"));
+    assert_eq!(
+        parsed.actions[0].script.as_deref(),
+        Some("actions/play.rhai")
+    );
     assert_eq!(
         parsed.actions[0]
             .placements
             .iter()
-            .map(|rule| rule.placement)
+            .map(|rule| rule.container.as_str())
             .collect::<Vec<_>>(),
-        vec![
-            ActionPlacement::TimelineToolbar,
-            ActionPlacement::TimelineContext
-        ]
+        vec!["timeline_toolbar", "timeline_context"]
     );
     assert_eq!(parsed.actions[0].default_key.as_deref(), Some("Ctrl+Space"));
 }
@@ -52,7 +64,7 @@ script = "actions/x.rhai"
 id = "bad_placement"
 label = "Bad placement"
 script = "actions/x.rhai"
-placements = ["nowhere"]
+placements = ["Nowhere!"]
 
 [[actions]]
 id = "key_only"
@@ -133,7 +145,12 @@ placements = ["timeline_toolbar"]
 default_key = "Ctrl+Z"
 "#;
     let parsed = ActionSpec::parse_toml(text, "std", None, None).unwrap();
-    ActionRegistry::from_plugin_actions(parsed.actions, Vec::new(), Vec::new())
+    ActionRegistry::from_plugin_actions_and_containers(
+        parsed.actions,
+        Vec::new(),
+        root_containers(),
+        Vec::new(),
+    )
 }
 
 #[test]
@@ -168,7 +185,7 @@ fn keybinding_conflict_and_unknown_action_are_errors() {
 }
 
 #[test]
-fn layout_rejects_unknown_and_undeclared_placement() {
+fn layout_rejects_unknown_and_undeclared_container() {
     let text = r#"
 [[actions]]
 id = "a"
@@ -177,38 +194,44 @@ script = "actions/a.rhai"
 placements = ["timeline_toolbar"]
 "#;
     let parsed = ActionSpec::parse_toml(text, "std", None, None).unwrap();
-    let mut store = ActionStore::from_plugin_actions(parsed.actions, Vec::new(), Vec::new());
-    let a = NamespacedID::new("std", "a").unwrap();
-    assert_eq!(
-        store.get_layout(ActionPlacement::TimelineToolbar),
-        vec![a.clone()]
+    let mut store = ActionStore::from_plugin_actions_and_containers(
+        parsed.actions,
+        Vec::new(),
+        root_containers(),
+        Vec::new(),
+    );
+    // 未設定は None（weight → 登録順）
+    assert!(store.get_layout("timeline_toolbar").is_none());
+    assert!(
+        store
+            .set_layout("timeline_context", vec!["std:a".to_string()])
+            .is_err()
     );
     assert!(
         store
-            .get_layout(ActionPlacement::TimelineContext)
-            .is_empty()
-    );
-    assert!(
-        store
-            .set_layout(ActionPlacement::TimelineContext, vec![a])
+            .set_layout("timeline_toolbar", vec!["std:missing".to_string()])
             .is_err()
     );
     assert!(
         store
             .set_layout(
-                ActionPlacement::TimelineToolbar,
-                vec![NamespacedID::new("std", "missing").unwrap()]
+                "timeline_toolbar",
+                vec!["container:timeline_context".to_string()]
             )
             .is_err()
     );
+    store.set_layout("timeline_toolbar", Vec::new()).unwrap();
+    assert_eq!(store.get_layout("timeline_toolbar"), Some(&[][..]));
+    // ルートの layout には子コンテナを置ける
     store
-        .set_layout(ActionPlacement::TimelineToolbar, Vec::new())
+        .set_layout(
+            "",
+            vec![
+                "container:timeline_context".to_string(),
+                "container:timeline_toolbar".to_string(),
+            ],
+        )
         .unwrap();
-    assert!(
-        store
-            .get_layout(ActionPlacement::TimelineToolbar)
-            .is_empty()
-    );
 }
 
 #[test]
@@ -392,24 +415,24 @@ placements = [{ where = "timeline_context", when = "#clpi" }]
     let split = &parsed.actions[0];
     let clip: HashSet<PlacementTag> = ["clip".to_string()].into_iter().collect();
     let layer: HashSet<PlacementTag> = ["layer".to_string()].into_iter().collect();
-    assert!(split.visible_in(ActionPlacement::TimelineContext, &clip));
-    assert!(!split.visible_in(ActionPlacement::TimelineContext, &layer));
+    assert!(split.visible_in("timeline_context", &clip));
+    assert!(!split.visible_in("timeline_context", &layer));
     // 無条件の placement はタグによらず表示される。
-    assert!(split.visible_in(ActionPlacement::TimelineToolbar, &HashSet::new()));
+    assert!(split.visible_in("timeline_toolbar", &HashSet::new()));
 
     let add = &parsed.actions[1];
-    assert!(add.visible_in(ActionPlacement::TimelineContext, &clip));
-    assert!(add.visible_in(ActionPlacement::TimelineContext, &layer));
+    assert!(add.visible_in("timeline_context", &clip));
+    assert!(add.visible_in("timeline_context", &layer));
     assert!(!add.visible_in(
-        ActionPlacement::TimelineContext,
+        "timeline_context",
         &["empty".to_string()].into_iter().collect()
     ));
 
     // GUI が渡せば未知だったタグでも一致する。
     let bad_tag = &parsed.actions[2];
-    assert!(!bad_tag.visible_in(ActionPlacement::TimelineContext, &clip));
+    assert!(!bad_tag.visible_in("timeline_context", &clip));
     assert!(bad_tag.visible_in(
-        ActionPlacement::TimelineContext,
+        "timeline_context",
         &["clpi".to_string()].into_iter().collect()
     ));
 }
@@ -509,25 +532,39 @@ placements = ["timeline_toolbar"]
 }
 
 #[test]
-fn menu_hierarchy_rules_and_unknown_menu_disables_action() {
+fn container_hierarchy_rules_and_unknown_container_disables_action() {
     // トップレベルもサブメニューも同じノードで、std とプラグインの
     // 定義に区別はない。並びは weight の大きい順、同値は定義順。
-    let std_menus = MenuSpec::parse_toml(
-        "[[menus]]\nid = \"file\"\nlabel = \"File\"\nweight = 500\n[[menus]]\nid = \"file/export\"\nlabel = \"Export\"\n",
+    let std_containers = ContainerSpec::parse_toml(
+        "[[containers]]\nid = \"file\"\nlabel = \"File\"\nweight = 500\n[[containers]]\nid = \"file/export\"\nlabel = \"Export\"\n",
         "std",
     )
     .unwrap();
-    assert_eq!(std_menus.menus.len(), 2, "{:?}", std_menus.errors);
+    assert_eq!(
+        std_containers.containers.len(),
+        2,
+        "{:?}",
+        std_containers.errors
+    );
 
-    let plugin_menus = MenuSpec::parse_toml(
-        "[[menus]]\nid = \"tools\"\nlabel = \"Tools\"\nweight = 600\n\
-         [[menus]]\nid = \"file/other\"\nlabel = \"Other\"\nweight = 10\n\
-         [[menus]]\nid = \"file\"\nlabel = \"Duplicate File\"\n",
+    let plugin_containers = ContainerSpec::parse_toml(
+        "[[containers]]\nid = \"tools\"\nlabel = \"Tools\"\nweight = 600\n\
+         [[containers]]\nid = \"file/other\"\nlabel = \"Other\"\nweight = 10\n\
+         [[containers]]\nid = \"file\"\nlabel = \"Duplicate File\"\n",
         "my-plugin",
     )
     .unwrap();
-    assert_eq!(plugin_menus.menus.len(), 3, "{:?}", plugin_menus.errors);
-    assert!(plugin_menus.errors.is_empty(), "{:?}", plugin_menus.errors);
+    assert_eq!(
+        plugin_containers.containers.len(),
+        3,
+        "{:?}",
+        plugin_containers.errors
+    );
+    assert!(
+        plugin_containers.errors.is_empty(),
+        "{:?}",
+        plugin_containers.errors
+    );
 
     // 存在しないメニューを指すアクションは無効化される。
     let text = r#"
@@ -535,13 +572,13 @@ fn menu_hierarchy_rules_and_unknown_menu_disables_action() {
 id = "export"
 label = "Export"
 script = "actions/group.rhai"
-placements = [{ where = "menu", menu = "file/export", group = "io" }]
+placements = [{ where = "file/export", group = "io", weight = 10 }]
 
 [[actions]]
 id = "lost"
 label = "Lost"
 script = "actions/group.rhai"
-placements = [{ where = "menu", menu = "file/nope" }]
+placements = [{ where = "file/nope" }]
 
 [[actions]]
 id = "no_menu_id"
@@ -551,50 +588,55 @@ placements = [{ where = "menu" }]
 "#;
     let parsed = ActionSpec::parse_toml(text, "std", None, None).unwrap();
     assert_eq!(parsed.actions.len(), 2, "{:?}", parsed.errors);
-    let mut all_menus = std_menus.menus;
-    all_menus.extend(plugin_menus.menus);
-    let registry = ActionRegistry::from_plugin_actions_and_menus(
+    let mut all_containers = std_containers.containers;
+    all_containers.extend(plugin_containers.containers);
+    let registry = ActionRegistry::from_plugin_actions_and_containers(
         parsed.actions,
         Vec::new(),
-        all_menus,
+        all_containers,
         Vec::new(),
     );
     assert_eq!(registry.actions().len(), 1, "{:?}", registry.errors);
     // プラグインのトップレベルが weight 順で先頭に来て、std の
     // file と衝突した後発定義だけが無効化される。
     let top_level: Vec<&str> = registry
-        .menus()
+        .containers()
         .iter()
-        .filter(|menu| menu.parent_id().is_none())
-        .map(|menu| menu.id.as_str())
+        .filter(|c| c.parent_id().is_none())
+        .map(|c| c.id.as_str())
         .collect();
     assert_eq!(top_level, ["tools", "file"]);
     let file_children: Vec<&str> = registry
-        .menus()
+        .containers()
         .iter()
-        .filter(|menu| menu.parent_id() == Some("file"))
-        .map(|menu| menu.id.as_str())
+        .filter(|c| c.parent_id() == Some("file"))
+        .map(|c| c.id.as_str())
         .collect();
     assert_eq!(file_children, ["file/other", "file/export"]);
     // 未知メニューで無効化されたアクションと衝突したメニューは
     // id / label が残る。
     assert_eq!(registry.errors.len(), 2, "{:?}", registry.errors);
-    assert!(registry
-        .errors
-        .iter()
-        .any(|error| error.id == "file" && error.label == "Duplicate File"));
-    assert!(registry
-        .errors
-        .iter()
-        .any(|error| error.id == "std:lost" && error.label == "Lost"));
+    assert!(
+        registry
+            .errors
+            .iter()
+            .any(|error| error.id == "file" && error.label == "Duplicate File")
+    );
+    assert!(
+        registry
+            .errors
+            .iter()
+            .any(|error| error.id == "std:lost" && error.label == "Lost")
+    );
     assert_eq!(registry.actions()[0].id.local_id(), "export");
     assert_eq!(
-        registry.actions()[0].placements[0].menu.as_deref(),
-        Some("file/export")
+        registry.actions()[0].placements[0].container.as_str(),
+        "file/export"
     );
     assert_eq!(
         registry.actions()[0].placements[0].group.as_deref(),
         Some("io")
     );
-    assert!(registry.has_menu("file/export"));
+    assert!(registry.has_container("file/export"));
+    assert_eq!(registry.actions()[0].placements[0].weight, 10);
 }

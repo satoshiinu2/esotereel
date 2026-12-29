@@ -4,13 +4,7 @@
 //! 実行はクライアントのみ。解析エラーはその action だけ無効化しエラー一覧へ
 //! （プラグイン全体は落とさない）
 
-use std::{
-    collections::{BTreeMap, HashMap, HashSet},
-    str::FromStr,
-};
-
-pub use enumset::EnumSet;
-use enumset::EnumSetType;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::plugin::{
     NamespacedID,
@@ -21,53 +15,29 @@ use crate::plugin::{
 mod parse;
 
 pub use parse::PanelRaw;
-pub use strum::VariantArray;
-use strum::{AsRefStr, EnumString};
 
-/// アクションの表示場所
-#[derive(
-    Debug,
-    Clone,
-    Copy,
-    PartialEq,
-    Eq,
-    Hash,
-    serde::Deserialize,
-    serde::Serialize,
-    AsRefStr,
-    EnumString,
-    VariantArray,
-)]
-#[serde(rename_all = "snake_case")]
-#[strum(serialize_all = "snake_case")]
-pub enum ActionPlacement {
-    /// タイムラインの上部のツールバー
-    TimelineToolbar,
-    /// タイムライン右クリックメニュー
-    TimelineContext,
-    /// アセットパネルの右クリックメニュー
-    AssetsContext,
-    /// アセットパネルのナビゲーションバー
-    AssetsNav,
-    /// メニューバー。入るメニューは `menu` フィールド（スラッシュパス）で
-    /// 指します。
-    Menu,
+/// GUI が描画面として持つルートコンテナ
+/// 他のルートコンテナはメニューバーに出る
+pub const GUI_SURFACE_ROOTS: [&str; 4] = [
+    "timeline_toolbar",
+    "timeline_context",
+    "assets_context",
+    "assets_nav",
+];
+
+/// 常設表示のルート（文脈タグなしで列挙、args フィルタなし）
+pub const PERMANENT_ROOTS: [&str; 2] = ["timeline_toolbar", "assets_nav"];
+
+/// コンテナ id が GUI 描画面のルートか、その配下か
+pub fn is_surface_container(container: &str) -> bool {
+    GUI_SURFACE_ROOTS
+        .iter()
+        .any(|root| container == *root || container.starts_with(&format!("{root}/")))
 }
 
-impl ActionPlacement {
-    /// この配置のレイアウトを保存する設定キーです。
-    pub fn layout_key(self) -> NamespacedID {
-        use crate::plugin::settings::declared;
-        match self {
-            ActionPlacement::TimelineToolbar => declared::ACTIONS_LAYOUT_TIMELINE_TOOLBAR,
-            ActionPlacement::TimelineContext => declared::ACTIONS_LAYOUT_TIMELINE_CONTEXT,
-            ActionPlacement::AssetsContext => declared::ACTIONS_LAYOUT_ASSETS_CONTEXT,
-            ActionPlacement::AssetsNav => declared::ACTIONS_LAYOUT_ASSETS_NAV,
-            // メニューはメニュー id ごとに並ぶため単一レイアウトを持ちません。
-            // 設定キーは互換のため返すだけで、GUI は使いません。
-            ActionPlacement::Menu => declared::ACTIONS_LAYOUT_MENU,
-        }
-    }
+/// `container` が `ancestor` 自身か、そのサブツリーか
+pub fn container_in_subtree(container: &str, ancestor: &str) -> bool {
+    container == ancestor || container.starts_with(&format!("{ancestor}/"))
 }
 
 /// placements の `when` 条件式の対象タグ。素の文字列、語彙は開いている
@@ -133,21 +103,20 @@ impl PlacementCondition {
     }
 }
 
-/// placements の1要素です。`when` が無ければ無条件に表示され、
-/// あれば対象タグ集合で条件が真のときだけ表示されます。
+/// placements の1要素。葉ノード
+/// `container` は入るコンテナのスラッシュパス、`when` 偽なら非表示
 #[derive(Debug, Clone)]
 pub struct PlacementRule {
-    pub placement: ActionPlacement,
+    pub container: String,
     pub when: Option<PlacementCondition>,
-    /// `where = "menu"` のとき入るメニュー id（スラッシュパス）。
-    pub menu: Option<String>,
-    /// メニュー内の区切りグループ。グループが変わる境界に区切り線を
-    /// 引きます（メニュー配置でのみ意味を持ちます）。
+    /// 区切りグループ。変わる境界に区切り線
     pub group: Option<String>,
+    /// 親コンテナ内の兄弟位置。大きい方が先、同値は登録順
+    pub weight: i64,
 }
 
-/// メニュー id（スラッシュパス）を検証・正規化します。
-pub fn normalize_menu_id(text: &str) -> anyhow::Result<String> {
+/// コンテナ id（スラッシュパス）を検証・正規化
+pub fn normalize_container_id(text: &str) -> anyhow::Result<String> {
     let segments: Vec<&str> = text.split('/').map(str::trim).collect();
     if segments.iter().any(|segment| {
         segment.is_empty()
@@ -156,64 +125,61 @@ pub fn normalize_menu_id(text: &str) -> anyhow::Result<String> {
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
     }) {
         anyhow::bail!(
-            "invalid menu id `{text}`: segments must be lowercase ascii, digits, `-` or `_`"
+            "invalid container id `{text}`: segments must be lowercase ascii, digits, `-` or `_`"
         );
     }
     Ok(segments.join("/"))
 }
 
+/// 編集・パッチ用の配置先文字列 → コンテナ id
+/// 旧形式 `menu:file` は `file` へ読み替える
+pub fn container_from_entry(entry: &str) -> anyhow::Result<String> {
+    let text = entry.strip_prefix("menu:").unwrap_or(entry);
+    normalize_container_id(text)
+}
+
 impl PlacementRule {
-    /// 定義側・ユーザー上書き側で共通の検証です。未知の placement や
-    /// 不正な `when` 式はエラーにします（タグ名自体は検証しません）。
+    /// 定義側・上書き側で共通の検証。タグ名自体は検証しない
     pub fn parse(where_: &str, when: Option<&str>) -> anyhow::Result<Self> {
-        Self::parse_full(where_, when, None, None)
+        Self::parse_full(where_, when, None, None, 0)
     }
 
+    /// `menu` は旧形式 `{ where = "menu", menu = "file" }` の読み替え用
     pub fn parse_full(
         where_: &str,
         when: Option<&str>,
         menu: Option<&str>,
         group: Option<&str>,
+        weight: i64,
     ) -> anyhow::Result<Self> {
-        let placement = ActionPlacement::from_str(where_).map_err(|_| {
-            anyhow::anyhow!(
-                "unknown placement `{where_}`: expected {}",
-                ActionPlacement::VARIANTS
-                    .iter()
-                    .map(|variant| AsRef::<str>::as_ref(variant))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        })?;
-        let when = when.map(PlacementCondition::parse).transpose()?;
-        let menu = match (placement, menu) {
-            (ActionPlacement::Menu, Some(menu)) => Some(normalize_menu_id(menu)?),
-            (ActionPlacement::Menu, None) => {
-                anyhow::bail!("placement `menu` requires a `menu` id (e.g. `menu = \"file\"` )")
+        let container = match (where_, menu) {
+            ("menu", Some(menu)) => normalize_container_id(menu)?,
+            ("menu", None) => {
+                anyhow::bail!(
+                    "placement `menu` requires a `menu` id (e.g. `menu = \"file\"`); write the container path in `where` instead"
+                )
             }
             (_, Some(_)) => {
                 anyhow::bail!("placement `menu` is only valid with `where = \"menu\"`")
             }
-            (_, None) => None,
+            (where_, None) => normalize_container_id(where_)?,
         };
+        let when = when.map(PlacementCondition::parse).transpose()?;
         let group = match group {
-            Some(group) if placement == ActionPlacement::Menu => {
+            Some(group) => {
                 let group = group.trim();
                 if group.is_empty() {
                     anyhow::bail!("placement `group` must not be empty");
                 }
                 Some(group.to_string())
             }
-            Some(_) => {
-                anyhow::bail!("placement `group` is only valid with `where = \"menu\"`")
-            }
             None => None,
         };
         Ok(Self {
-            placement,
+            container,
             when,
-            menu,
             group,
+            weight,
         })
     }
 
@@ -440,19 +406,19 @@ impl ActionSpec {
         Ok(out)
     }
 
-    /// その placement を（条件付きでも）宣言しているかです。
-    pub fn declares_placement(&self, placement: ActionPlacement) -> bool {
+    /// そのコンテナを（条件付きでも）宣言しているか
+    pub fn declares_container(&self, container: &str) -> bool {
         self.placements
             .iter()
-            .any(|rule| rule.placement == placement)
+            .any(|rule| rule.container == container)
     }
 
-    /// 対象タグ集合のもとでその placement に表示されるかです。
-    /// 同じ placement のルールが複数あれば、いずれかが真なら表示します。
-    pub fn visible_in(&self, placement: ActionPlacement, tags: &HashSet<PlacementTag>) -> bool {
+    /// 対象タグ集合のもとでそのコンテナに表示されるか
+    /// 同じコンテナのルールが複数あれば、いずれか真で表示
+    pub fn visible_in(&self, container: &str, tags: &HashSet<PlacementTag>) -> bool {
         self.placements
             .iter()
-            .any(|rule| rule.placement == placement && rule.matches(tags))
+            .any(|rule| rule.container == container && rule.matches(tags))
     }
 
     fn parse_action(
@@ -472,16 +438,23 @@ impl ActionSpec {
             .ok_or_else(|| anyhow::anyhow!("action `{id}` disabled: placements is required"))?;
         let mut parsed_placements = Vec::new();
         for raw_placement in &placements {
-            let (text, when, menu, group) = match raw_placement {
-                PlacementRaw::Simple(text) => (text, None, None, None),
+            let (text, when, menu, group, weight) = match raw_placement {
+                PlacementRaw::Simple(text) => (text, None, None, None, 0),
                 PlacementRaw::Table {
                     where_,
                     when,
                     menu,
                     group,
-                } => (where_, when.as_deref(), menu.as_deref(), group.as_deref()),
+                    weight,
+                } => (
+                    where_,
+                    when.as_deref(),
+                    menu.as_deref(),
+                    group.as_deref(),
+                    *weight,
+                ),
             };
-            let rule = PlacementRule::parse_full(text, when, menu, group)
+            let rule = PlacementRule::parse_full(text, when, menu, group, weight)
                 .map_err(|error| anyhow::anyhow!("action `{id}` disabled: {error:#}"))?;
             parsed_placements.push(rule);
         }
@@ -631,56 +604,61 @@ fn normalize_key_name(part: &str) -> Option<String> {
     Some(name.to_string())
 }
 
-/// メニューバー階層の1メニュー。id はスラッシュパス（`file/export`）で
-/// プラグイン横断共有。トップ／サブとも同じノード。std とプラグインに
+/// 配置コンテナ1件。id はスラッシュパス（`file/export`）で
+/// プラグイン横断共有。ルートもサブも同じノード、std とプラグインに
 /// 区別なし、id 衝突は後登録側を無効化
 #[derive(Debug, Clone)]
-pub struct MenuSpec {
+pub struct ContainerSpec {
     pub id: String,
     pub label: String,
     pub plugin_id: String,
-    /// 同じ親を持つメニュー同士の並び順です。省略時 0 で、
-    /// `asset_candidate` の weight と同じく大きい方が先に並びます。
-    /// 同値の場合は定義順です。
+    /// 親の中の兄弟位置。省略時 0、大きい方が先、同値は定義順
+    /// placement rule の weight と同じ意味
     pub weight: i64,
+    /// 区切りグループ。変わる境界に区切り線
+    pub group: Option<String>,
 }
 
-impl MenuSpec {
+impl ContainerSpec {
     pub fn parent_id(&self) -> Option<&str> {
         self.id.rsplit_once('/').map(|(parent, _)| parent)
     }
 
-    /// `menus/*.toml` の `[[menus]]` を解析します。不正なものは
-    /// そのメニューだけ無効化してエラー一覧に残します。
-    pub fn parse_toml(text: &str, plugin_id: &str) -> anyhow::Result<ParsedMenus> {
+    /// `containers/*.toml` の `[[containers]]` を解析
+    /// 旧形式 `[[menus]]` も同じ形で読む。不正なものはその分だけ無効化
+    pub fn parse_toml(text: &str, plugin_id: &str) -> anyhow::Result<ParsedContainers> {
         #[derive(serde::Deserialize)]
-        struct MenusFile {
+        struct ContainersFile {
             #[serde(default)]
-            menus: Vec<MenuRaw>,
+            containers: Vec<ContainerRaw>,
+            #[serde(default)]
+            menus: Vec<ContainerRaw>,
         }
         #[derive(serde::Deserialize)]
-        struct MenuRaw {
+        struct ContainerRaw {
             id: String,
             label: String,
             #[serde(default)]
             weight: i64,
+            #[serde(default)]
+            group: Option<String>,
         }
-        let parsed: MenusFile = toml::from_str(text)
-            .map_err(|e| anyhow::anyhow!("failed to parse menus TOML in {plugin_id}: {e}"))?;
-        let mut out = ParsedMenus::default();
-        for raw in parsed.menus {
+        let parsed: ContainersFile = toml::from_str(text)
+            .map_err(|e| anyhow::anyhow!("failed to parse containers TOML in {plugin_id}: {e}"))?;
+        let mut out = ParsedContainers::default();
+        for raw in parsed.containers.into_iter().chain(parsed.menus) {
             let id_text = raw.id.clone();
             let label = raw.label.clone();
-            match Self::validate(raw.id, raw.label, raw.weight, plugin_id) {
+            match Self::validate(raw.id, raw.label, raw.weight, raw.group, plugin_id) {
                 Ok(spec) => {
-                    if out.menus.iter().any(|menu| menu.id == spec.id) {
+                    if out.containers.iter().any(|c| c.id == spec.id) {
                         out.errors.push(RegistryError::with_identity(
                             spec.id.clone(),
                             spec.label.clone(),
-                            format!("duplicate menu id `{}` disabled", spec.id),
+                            format!("duplicate container id `{}` disabled", spec.id),
                         ));
                     } else {
-                        out.menus.push(spec);
+                        out.containers.push(spec);
                     }
                 }
                 Err(error) => out.errors.push(RegistryError::with_identity(
@@ -693,36 +671,54 @@ impl MenuSpec {
         Ok(out)
     }
 
-    fn validate(id: String, label: String, weight: i64, plugin_id: &str) -> anyhow::Result<Self> {
-        let id = normalize_menu_id(&id).map_err(|e| anyhow::anyhow!("menu disabled: {e}"))?;
+    fn validate(
+        id: String,
+        label: String,
+        weight: i64,
+        group: Option<String>,
+        plugin_id: &str,
+    ) -> anyhow::Result<Self> {
+        let id =
+            normalize_container_id(&id).map_err(|e| anyhow::anyhow!("container disabled: {e}"))?;
         if label.trim().is_empty() {
-            anyhow::bail!("menu `{id}` disabled: label must not be empty");
+            anyhow::bail!("container `{id}` disabled: label must not be empty");
         }
+        let group = match group {
+            Some(group) => {
+                let group = group.trim();
+                if group.is_empty() {
+                    anyhow::bail!("container `{id}` disabled: group must not be empty");
+                }
+                Some(group.to_string())
+            }
+            None => None,
+        };
         Ok(Self {
             id,
             label,
             plugin_id: plugin_id.to_string(),
             weight,
+            group,
         })
     }
 }
 
-/// `menus/*.toml` の解析結果です。
+/// `containers/*.toml` の解析結果
 #[derive(Debug, Default)]
-pub struct ParsedMenus {
-    pub menus: Vec<MenuSpec>,
+pub struct ParsedContainers {
+    pub containers: Vec<ContainerSpec>,
     pub errors: Vec<RegistryError>,
 }
 
-/// 「どんなアクションが存在しうるか」の一覧です。登録順を保持します。
+/// 「どんなアクションが存在しうるか」の一覧。登録順を保持
 #[derive(Debug, Default)]
 pub struct ActionRegistry {
     actions: Vec<ActionSpec>,
     index: HashMap<NamespacedID, usize>,
     panels: Vec<PanelSpec>,
     panel_index: HashMap<NamespacedID, usize>,
-    menus: Vec<MenuSpec>,
-    /// 無効化された action / panel の理由です。
+    containers: Vec<ContainerSpec>,
+    /// 無効化された action / panel / container の理由
     pub errors: Vec<RegistryError>,
 }
 
@@ -732,72 +728,71 @@ impl ActionRegistry {
         panels: Vec<PanelSpec>,
         errors: Vec<RegistryError>,
     ) -> Self {
-        Self::from_plugin_actions_and_menus(plugin_actions, panels, Vec::new(), errors)
+        Self::from_plugin_actions_and_containers(plugin_actions, panels, Vec::new(), errors)
     }
 
-    pub fn from_plugin_actions_and_menus(
+    pub fn from_plugin_actions_and_containers(
         plugin_actions: Vec<ActionSpec>,
         panels: Vec<PanelSpec>,
-        menus: Vec<MenuSpec>,
+        containers: Vec<ContainerSpec>,
         errors: Vec<RegistryError>,
     ) -> Self {
         let mut registry = Self {
             errors,
             ..Self::default()
         };
-        let mut menus = menus;
-        // 親が子より先に解決されるよう階層の浅い順にします（同階層は登録順）。
-        menus.sort_by_key(|menu| menu.id.chars().filter(|c| *c == '/').count());
-        for menu in menus {
-            if registry.menus.iter().any(|existing| existing.id == menu.id) {
+        let mut containers = containers;
+        // 親が子より先に解決されるよう階層の浅い順（同階層は登録順）
+        containers.sort_by_key(|c| c.id.chars().filter(|ch| *ch == '/').count());
+        for container in containers {
+            if registry
+                .containers
+                .iter()
+                .any(|existing| existing.id == container.id)
+            {
                 registry.errors.push(RegistryError::with_identity(
-                    menu.id.clone(),
-                    menu.label.clone(),
-                    format!("duplicate menu id `{}` disabled", menu.id),
+                    container.id.clone(),
+                    container.label.clone(),
+                    format!("duplicate container id `{}` disabled", container.id),
                 ));
                 continue;
             }
-            // 親メニューが無ければそのメニューだけ無効化します
-            // （全プラグイン読み込み後にここで解決します）。
-            if let Some(parent) = menu.parent_id() {
-                let parent_known = registry.menus.iter().any(|m| m.id == parent);
-                if !parent_known {
+            // 親不在はサブツリーごと無効化（全プラグイン読み込み後に解決）
+            if let Some(parent) = container.parent_id() {
+                if !registry.containers.iter().any(|c| c.id == parent) {
                     registry.errors.push(RegistryError::with_identity(
-                        menu.id.clone(),
-                        menu.label.clone(),
+                        container.id.clone(),
+                        container.label.clone(),
                         format!(
-                            "menu `{}` disabled: parent menu `{parent}` does not exist",
-                            menu.id
+                            "container `{}` disabled: parent container `{parent}` does not exist",
+                            container.id
                         ),
                     ));
                     continue;
                 }
             }
-            registry.menus.push(menu);
+            registry.containers.push(container);
         }
-        // 表示順は親ごとにまとめ、weight の大きい順にします。
-        // 安定ソートなので、同値の場合は定義順を保ちます。
-        registry.menus.sort_by(|a, b| {
+        // 表示順は親ごとにまとめ、weight の大きい順
+        // 安定ソートなので同値は定義順
+        registry.containers.sort_by(|a, b| {
             a.parent_id()
                 .cmp(&b.parent_id())
                 .then_with(|| b.weight.cmp(&a.weight))
         });
         for spec in plugin_actions {
-            // 存在しないメニューを指すアクションは無効化します。
-            if let Some(rule) = spec.placements.iter().find(|rule| {
-                rule.placement == ActionPlacement::Menu
-                    && !rule
-                        .menu
-                        .as_deref()
-                        .is_some_and(|menu| registry.has_menu(menu))
-            }) {
+            // 存在しないコンテナを指すアクションは無効化
+            if let Some(rule) = spec
+                .placements
+                .iter()
+                .find(|rule| !registry.has_container(&rule.container))
+            {
                 registry.errors.push(RegistryError::with_identity(
                     spec.id.full().to_string(),
                     spec.label.clone(),
                     format!(
-                        "action `{}` disabled: menu `{}` does not exist",
-                        spec.id,
-                        rule.menu.as_deref().unwrap_or_default()
+                        "action `{}` disabled: container `{}` does not exist",
+                        spec.id, rule.container
                     ),
                 ));
                 continue;
@@ -840,12 +835,24 @@ impl ActionRegistry {
         &self.panels
     }
 
-    pub fn menus(&self) -> &[MenuSpec] {
-        &self.menus
+    pub fn containers(&self) -> &[ContainerSpec] {
+        &self.containers
     }
 
-    pub fn has_menu(&self, id: &str) -> bool {
-        self.menus.iter().any(|menu| menu.id == id)
+    pub fn has_container(&self, id: &str) -> bool {
+        self.containers.iter().any(|c| c.id == id)
+    }
+
+    pub fn container(&self, id: &str) -> Option<&ContainerSpec> {
+        self.containers.iter().find(|c| c.id == id)
+    }
+
+    /// 親直下の子コンテナ。`None` はルート群。weight 順
+    pub fn child_containers(&self, parent: Option<&str>) -> Vec<&ContainerSpec> {
+        self.containers
+            .iter()
+            .filter(|c| c.parent_id() == parent)
+            .collect()
     }
 
     pub fn get(&self, id: &NamespacedID) -> Option<&ActionSpec> {
@@ -856,10 +863,10 @@ impl ActionRegistry {
         self.panel_index.get(id).map(|&i| &self.panels[i])
     }
 
-    pub fn actions_for_placement(&self, placement: ActionPlacement) -> Vec<&ActionSpec> {
+    pub fn actions_for_container(&self, container: &str) -> Vec<&ActionSpec> {
         self.actions
             .iter()
-            .filter(|a| a.declares_placement(placement))
+            .filter(|a| a.declares_container(container))
             .collect()
     }
 
@@ -908,11 +915,12 @@ impl ActionRegistry {
     }
 }
 
-/// レジストリ＋配置レイアウト（表示・順序）です。
+/// レジストリ＋コンテナ単位レイアウト（表示・順序）
+/// layout 要素は action id か `container:<path>`（子コンテナの位置）
 #[derive(Debug, Default)]
 pub struct ActionStore {
     pub registry: ActionRegistry,
-    layouts: HashMap<ActionPlacement, Vec<NamespacedID>>,
+    layouts: HashMap<String, Vec<String>>,
 }
 
 impl ActionStore {
@@ -931,66 +939,66 @@ impl ActionStore {
         }
     }
 
-    pub fn from_plugin_actions_and_menus(
+    pub fn from_plugin_actions_and_containers(
         plugin_actions: Vec<ActionSpec>,
         panels: Vec<PanelSpec>,
-        menus: Vec<MenuSpec>,
+        containers: Vec<ContainerSpec>,
         errors: Vec<RegistryError>,
     ) -> Self {
         Self {
-            registry: ActionRegistry::from_plugin_actions_and_menus(
+            registry: ActionRegistry::from_plugin_actions_and_containers(
                 plugin_actions,
                 panels,
-                menus,
+                containers,
                 errors,
             ),
             layouts: HashMap::new(),
         }
     }
 
-    /// 配置のレイアウトを返します。未設定ならレジストリ登録順のうち
-    /// その placement を宣言したもの全部です。
-    pub fn get_layout(&self, placement: ActionPlacement) -> Vec<NamespacedID> {
-        match self.layouts.get(&placement) {
-            Some(ids) => ids.clone(),
-            None => self
-                .registry
-                .actions_for_placement(placement)
-                .iter()
-                .map(|a| a.id.clone())
-                .collect(),
-        }
+    /// 保存済みレイアウト。未設定なら `None`（weight → 登録順で並ぶ）
+    pub fn get_layout(&self, container: &str) -> Option<&[String]> {
+        self.layouts.get(container).map(Vec::as_slice)
     }
 
-    /// 配置のレイアウトを設定します。未知の id や、その placement を
-    /// 宣言していない action はエラーにします。
+    /// レイアウトを設定。未知 id や、そのコンテナを宣言していない
+    /// action、子でないコンテナはエラー
     pub fn set_layout(
         &mut self,
-        placement: ActionPlacement,
-        ordered_ids: Vec<NamespacedID>,
+        container: &str,
+        ordered_entries: Vec<String>,
     ) -> anyhow::Result<()> {
         let mut seen = HashSet::new();
-        for id in &ordered_ids {
-            let spec = self
-                .registry
-                .get(id)
-                .ok_or_else(|| anyhow::anyhow!("unknown action `{id}` in layout"))?;
-            if !spec.declares_placement(placement) {
-                anyhow::bail!(
-                    "action `{id}` does not declare placement `{}`",
-                    AsRef::<str>::as_ref(&placement)
-                );
+        for entry in &ordered_entries {
+            if let Some(child) = entry.strip_prefix("container:") {
+                let spec = self
+                    .registry
+                    .container(child)
+                    .ok_or_else(|| anyhow::anyhow!("unknown container `{child}` in layout"))?;
+                let parent = spec.parent_id().unwrap_or_default();
+                if parent != container {
+                    anyhow::bail!("container `{child}` is not a child of `{container}`");
+                }
+            } else {
+                let id = NamespacedID::parse(entry)?;
+                let spec = self
+                    .registry
+                    .get(&id)
+                    .ok_or_else(|| anyhow::anyhow!("unknown action `{id}` in layout"))?;
+                if !spec.declares_container(container) {
+                    anyhow::bail!("action `{id}` does not declare container `{container}`");
+                }
             }
-            if !seen.insert(id.clone()) {
-                anyhow::bail!("duplicate action `{id}` in layout");
+            if !seen.insert(entry.clone()) {
+                anyhow::bail!("duplicate entry `{entry}` in layout");
             }
         }
-        self.layouts.insert(placement, ordered_ids);
+        self.layouts.insert(container.to_string(), ordered_entries);
         Ok(())
     }
 
-    pub fn clear_layout(&mut self, placement: ActionPlacement) {
-        self.layouts.remove(&placement);
+    pub fn clear_layout(&mut self, container: &str) {
+        self.layouts.remove(container);
     }
 }
 

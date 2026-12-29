@@ -29,12 +29,12 @@ placements = [{ where = "assets_context", when = "#asset" }]
 [[actions]]
 id = "assets_find_missing"
 label = "Find Missing..."
-placements = ["assets_context"]
+placements = [{ where = "assets_context", group = "global" }]
 
 [[actions]]
 id = "assets_rescan"
 label = "Rescan"
-placements = ["assets_context"]
+placements = [{ where = "assets_context", group = "global" }]
 default_key = "F5"
 
 [[actions]]

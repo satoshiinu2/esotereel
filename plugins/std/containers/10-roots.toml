@@ -1,0 +1,42 @@
+# 配置コンテナのルート。メニューもツールバーも同じノード
+# weight の大きい順。GUI 描画面のルート以外はメニューバーに出る
+[[containers]]
+id = "file"
+label = "File"
+weight = 500
+
+[[containers]]
+id = "edit"
+label = "Edit"
+weight = 400
+
+[[containers]]
+id = "view"
+label = "View"
+weight = 300
+
+[[containers]]
+id = "window"
+label = "Window"
+weight = 200
+
+[[containers]]
+id = "help"
+label = "Help"
+weight = 100
+
+[[containers]]
+id = "timeline_toolbar"
+label = "Timeline Toolbar"
+
+[[containers]]
+id = "timeline_context"
+label = "Timeline Context Menu"
+
+[[containers]]
+id = "assets_context"
+label = "Assets Context Menu"
+
+[[containers]]
+id = "assets_nav"
+label = "Assets Navigation Bar"

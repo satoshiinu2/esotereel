@@ -11,7 +11,7 @@ use anyhow::Context;
 use super::{
     NamespacedID, PluginManifest, PluginPermission,
     action::{
-        ActionSpec, ActionType, MenuSpec, PanelKind, PanelSpec, ParsedActions, RegistryError,
+        ActionSpec, ActionType, ContainerSpec, PanelKind, PanelSpec, ParsedActions, RegistryError,
     },
     clip::component::{ComponentDefinition, RuntimeDefinition, parse_component_definitions},
     property::PropertySchema,
@@ -38,8 +38,8 @@ pub struct Plugin {
     pub actions: Vec<ActionSpec>,
     pub action_scripts: HashMap<NamespacedID, CompiledScript>,
     pub panels: Vec<PanelSpec>,
-    pub menus: Vec<MenuSpec>,
-    /// 無効化された action / panel / menu の理由です。
+    pub containers: Vec<ContainerSpec>,
+    /// 無効化された action / panel / container の理由です。
     pub action_errors: Vec<RegistryError>,
     pub script: Option<CompiledScript>,
     pub dir: PathBuf,
@@ -128,8 +128,8 @@ impl Plugin {
         }
         let (panels, panel_errors) = Self::load_panels(&manifest, dir);
         action_errors.extend(panel_errors);
-        let (menus, menu_errors) = Self::load_menus(&manifest, &dir.join("menus"));
-        action_errors.extend(menu_errors);
+        let (containers, container_errors) = Self::load_containers(&manifest, dir);
+        action_errors.extend(container_errors);
         for error in &action_errors {
             log::error!("plugin `{}`: {error}", manifest.id);
         }
@@ -155,7 +155,7 @@ impl Plugin {
             actions,
             action_scripts,
             panels,
-            menus,
+            containers,
             action_errors,
             script,
             dir: dir.to_path_buf(),
@@ -267,71 +267,74 @@ impl Plugin {
         out
     }
 
-    /// menus/ 配下の全TOMLからメニュー階層定義を集める。登録順は
-    /// ファイル名順、ファイル内は宣言順です。壊れたファイルや不正な
-    /// メニューはその分だけ無効化してエラー一覧に残します。
-    fn load_menus(
+    /// containers/ 配下の全TOMLからコンテナ定義を集める。登録順は
+    /// ファイル名順、ファイル内は宣言順。旧 menus/ も同じ形で読む
+    /// 壊れたファイルや不正な定義はその分だけ無効化
+    fn load_containers(
         manifest: &PluginManifest,
-        menus_dir: &Path,
-    ) -> (Vec<MenuSpec>, Vec<RegistryError>) {
-        let mut menus = Vec::new();
+        dir: &Path,
+    ) -> (Vec<ContainerSpec>, Vec<RegistryError>) {
+        let mut containers = Vec::new();
         let mut errors = Vec::new();
-        if !menus_dir.exists() {
-            return (menus, errors);
-        }
-        let entries = match std::fs::read_dir(menus_dir) {
-            Ok(entries) => entries,
-            Err(error) => {
-                errors.push(RegistryError::new(format!(
-                    "failed to read menus directory {}: {error}",
-                    menus_dir.display()
-                )));
-                return (menus, errors);
+        for sub in ["containers", "menus"] {
+            let containers_dir = dir.join(sub);
+            if !containers_dir.exists() {
+                continue;
             }
-        };
-        let mut toml_paths: Vec<PathBuf> = entries
-            .filter_map(|entry| entry.ok())
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|ext| ext == "toml"))
-            .collect();
-        toml_paths.sort();
-        for path in toml_paths {
-            let text = match std::fs::read_to_string(&path) {
-                Ok(text) => text,
+            let entries = match std::fs::read_dir(&containers_dir) {
+                Ok(entries) => entries,
                 Err(error) => {
                     errors.push(RegistryError::new(format!(
-                        "failed to read menu definitions at {}: {error}",
-                        path.display()
+                        "failed to read containers directory {}: {error}",
+                        containers_dir.display()
                     )));
                     continue;
                 }
             };
-            match MenuSpec::parse_toml(&text, &manifest.id) {
-                Ok(parsed) => {
-                    errors.extend(parsed.errors);
-                    for menu in parsed.menus {
-                        if menus
-                            .iter()
-                            .any(|existing: &MenuSpec| existing.id == menu.id)
-                        {
-                            errors.push(RegistryError::with_identity(
-                                menu.id.clone(),
-                                menu.label.clone(),
-                                format!("duplicate menu id `{}` disabled", menu.id),
-                            ));
-                            continue;
-                        }
-                        menus.push(menu);
+            let mut toml_paths: Vec<PathBuf> = entries
+                .filter_map(|entry| entry.ok())
+                .map(|entry| entry.path())
+                .filter(|path| path.extension().is_some_and(|ext| ext == "toml"))
+                .collect();
+            toml_paths.sort();
+            for path in toml_paths {
+                let text = match std::fs::read_to_string(&path) {
+                    Ok(text) => text,
+                    Err(error) => {
+                        errors.push(RegistryError::new(format!(
+                            "failed to read container definitions at {}: {error}",
+                            path.display()
+                        )));
+                        continue;
                     }
+                };
+                match ContainerSpec::parse_toml(&text, &manifest.id) {
+                    Ok(parsed) => {
+                        errors.extend(parsed.errors);
+                        for container in parsed.containers {
+                            if containers
+                                .iter()
+                                .any(|existing: &ContainerSpec| existing.id == container.id)
+                            {
+                                errors.push(RegistryError::with_identity(
+                                    container.id.clone(),
+                                    container.label.clone(),
+                                    format!("duplicate container id `{}` disabled", container.id),
+                                ));
+                                continue;
+                            }
+                            containers.push(container);
+                        }
+                    }
+                    Err(error) => errors.push(RegistryError::new(format!(
+                        "invalid container definitions in `{}` for plugin `{}`: {error:#}",
+                        path.display(),
+                        manifest.id
+                    ))),
                 }
-                Err(error) => errors.push(RegistryError::new(format!(
-                    "invalid menu definitions in `{}` for plugin `{}`: {error:#}",
-                    path.display(),
-                    manifest.id
-                ))),
             }
         }
-        (menus, errors)
+        (containers, errors)
     }
 
     /// manifest の `[[panels]]` を解決します。不正なパネルはその

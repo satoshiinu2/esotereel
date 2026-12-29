@@ -10,7 +10,7 @@ use anyhow::Context;
 
 use super::{
     NamespacedID, Plugin, PluginManifest, PluginPermission,
-    action::{ActionSpec, MenuSpec, PanelSpec, RegistryError},
+    action::{ActionSpec, ContainerSpec, PanelSpec, RegistryError},
     clip::{
         ClipKindStore,
         component::{
@@ -63,7 +63,7 @@ pub struct PluginLoader {
     schemas_index: Vec<PropertySchema>,
     actions_index: Vec<ActionSpec>,
     panels_index: Vec<PanelSpec>,
-    menus_index: Vec<MenuSpec>,
+    containers_index: Vec<ContainerSpec>,
     action_errors_index: Vec<RegistryError>,
 }
 
@@ -83,7 +83,7 @@ impl PluginLoader {
             schemas_index: Vec::new(),
             actions_index: Vec::new(),
             panels_index: Vec::new(),
-            menus_index: Vec::new(),
+            containers_index: Vec::new(),
             action_errors_index: Vec::new(),
         }
     }
@@ -295,7 +295,7 @@ impl PluginLoader {
         let mut schemas_index: Vec<PropertySchema> = Vec::new();
         let mut actions_index: Vec<ActionSpec> = Vec::new();
         let mut panels_index: Vec<PanelSpec> = Vec::new();
-        let mut menus_index: Vec<MenuSpec> = Vec::new();
+        let mut containers_index: Vec<ContainerSpec> = Vec::new();
         let mut action_errors_index: Vec<RegistryError> = Vec::new();
 
         for (_, plugin) in &self.plugins {
@@ -329,7 +329,7 @@ impl PluginLoader {
 
             actions_index.extend(plugin.actions.iter().cloned());
             panels_index.extend(plugin.panels.iter().cloned());
-            menus_index.extend(plugin.menus.iter().cloned());
+            containers_index.extend(plugin.containers.iter().cloned());
             action_errors_index.extend(plugin.action_errors.iter().cloned());
         }
 
@@ -344,7 +344,7 @@ impl PluginLoader {
         self.schemas_index = schemas_index;
         self.actions_index = actions_index;
         self.panels_index = panels_index;
-        self.menus_index = menus_index;
+        self.containers_index = containers_index;
         self.action_errors_index = action_errors_index;
         if let Ok(mut cache) = self.resolved_definitions.write() {
             cache.clear();
@@ -580,9 +580,9 @@ impl PluginLoader {
         &self.panels_index
     }
 
-    /// 全メニュー階層定義へのスライス参照を返します。
-    pub fn get_menus(&self) -> &[MenuSpec] {
-        &self.menus_index
+    /// 全コンテナ定義へのスライス参照を返します。
+    pub fn get_containers(&self) -> &[ContainerSpec] {
+        &self.containers_index
     }
 
     /// プラグイン共通の Rhai スクリプトを返します。
