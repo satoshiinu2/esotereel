@@ -31,7 +31,7 @@ Result<void> Vocab::registerVocab(ClientState *state) {
     struct PackedArg {
         QByteArray name;
         QVector<QByteArray> suppliedWhenTags;
-        QVector<QByteArray> suppliedInPlacements;
+        QVector<QByteArray> suppliedInContainers;
         QVector<esotereel_gui_helper::FfiStringView> tagViews;
         QVector<esotereel_gui_helper::FfiStringView> placementViews;
     };
@@ -43,8 +43,8 @@ Result<void> Vocab::registerVocab(ClientState *state) {
         for (const QString &tag : arg.suppliedWhenTags) {
             packed.suppliedWhenTags.append(tag.toUtf8());
         }
-        for (const QString &placement : arg.suppliedInPlacements) {
-            packed.suppliedInPlacements.append(placement.toUtf8());
+        for (const QString &placement : arg.suppliedInContainers) {
+            packed.suppliedInContainers.append(placement.toUtf8());
         }
         packedArgs.append(std::move(packed));
     }
@@ -54,7 +54,7 @@ Result<void> Vocab::registerVocab(ClientState *state) {
         for (const QByteArray &tag : packed.suppliedWhenTags) {
             packed.tagViews.append(StringView::fromQUtf8String(tag));
         }
-        for (const QByteArray &placement : packed.suppliedInPlacements) {
+        for (const QByteArray &placement : packed.suppliedInContainers) {
             packed.placementViews.append(StringView::fromQUtf8String(placement));
         }
         argViews.append({StringView::fromQUtf8String(packed.name),

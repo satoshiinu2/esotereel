@@ -27,8 +27,8 @@ pub struct FfiActionArgDefinitionView {
     pub source: FfiStringView,
     pub supplied_when_tags: *const FfiStringView,
     pub supplied_when_tags_len: usize,
-    pub supplied_in_placements: *const FfiStringView,
-    pub supplied_in_placements_len: usize,
+    pub supplied_in_containers: *const FfiStringView,
+    pub supplied_in_containers_len: usize,
 }
 
 fn string_list(ptr: *const FfiStringView, len: usize) -> Result<Vec<String>, EsotereelError> {
@@ -87,9 +87,9 @@ pub unsafe extern "C" fn vocab_register(
                     view.supplied_when_tags,
                     view.supplied_when_tags_len,
                 )?,
-                supplied_in_placements: string_list(
-                    view.supplied_in_placements,
-                    view.supplied_in_placements_len,
+                supplied_in_containers: string_list(
+                    view.supplied_in_containers,
+                    view.supplied_in_containers_len,
                 )?,
             });
         }

@@ -19,7 +19,7 @@ ActionToolbarWidget::ActionToolbarWidget(QWidget *parent) : QWidget(parent) {
     layout->addStretch(1);
 }
 
-void ActionToolbarWidget::loadActions(WindowGState &windowState, const QString &placement,
+void ActionToolbarWidget::loadActions(WindowGState &windowState, const QString &container,
                                       TimelineCanvasWidget &canvasTarget) {
     for (auto *btn : currentButtons) {
         layout->removeWidget(btn);
@@ -28,9 +28,9 @@ void ActionToolbarWidget::loadActions(WindowGState &windowState, const QString &
     currentButtons.clear();
     currentIconPaths.clear();
 
-    auto result = Actions::list(windowState.state, placement);
+    auto result = Actions::listSubtree(windowState.state, container);
     if (result.isError()) {
-        qWarning() << "ActionToolbarWidget: failed to load actions for" << placement << ":"
+        qWarning() << "ActionToolbarWidget: failed to load actions for" << container << ":"
                    << QString::fromStdString(*result.getError());
         return;
     }

@@ -2,6 +2,8 @@
 
 #include "window/widget/assets/AssetsPanelInternal.h"
 
+#include <functional>
+
 namespace esotereel::window {
 
 void AssetsPanel::onNewFolderClicked() {
@@ -33,46 +35,69 @@ void AssetsPanel::showContextMenu(int assetIndex, const QString &folder,
                                                 : QString::fromLatin1(vocab::kTagEmpty)};
 
     QMenu menu(this);
-    auto actionsResult = Actions::list(state, QStringLiteral("assets_context"), targetTags);
-    if (actionsResult.isError()) {
-        qWarning() << "AssetsPanel: failed to load context actions:"
-                   << QString::fromStdString(*actionsResult.getError());
-        QAction *errorAction = menu.addAction(tr("Actions unavailable"));
-        errorAction->setEnabled(false);
-        menu.exec(globalPos);
-        return;
-    }
-    bool separatorPending = false;
-    for (const ActionInfo &action : actionsResult.unwrap()) {
-        const bool globalGroup = action.id == QStringLiteral("std:assets_find_missing") ||
-                                 action.id == QStringLiteral("std:assets_rescan");
-        if (globalGroup && !menu.isEmpty() && !separatorPending) {
-            menu.addSeparator();
-            separatorPending = true;
-        }
-        QString label = action.label;
-        if (!action.key.isEmpty()) {
-            label += QStringLiteral("\t%1").arg(action.key);
-        }
-        QAction *menuAction = menu.addAction(label);
-        if (action.id == QStringLiteral("std:asset_convert_to_managed") && hasAsset) {
-            menuAction->setEnabled(entries[assetIndex].availability == 0);
-        }
-        if (action.id == QStringLiteral("std:assets_find_missing")) {
-            menuAction->setEnabled(anyMissing());
-        }
-        if ((action.id == QStringLiteral("std:asset_folder_rename") ||
-             action.id == QStringLiteral("std:asset_folder_move") ||
-             action.id == QStringLiteral("std:asset_folder_delete")) &&
-            folder == QStringLiteral("imported")) {
-            menuAction->setEnabled(false);
-        }
-        const QString actionId = action.id;
-        connect(menuAction, &QAction::triggered, this,
-                [this, actionId, assetIndex, folder]() {
-                    runContextAction(actionId, assetIndex, folder);
-                });
-    }
+    // 子コンテナはサブメニュー、group 境界に区切り線
+    // 有効・無効は std アクション id で判定
+    std::function<void(const QString &, QMenu *)> populate =
+        [&](const QString &containerId, QMenu *target) {
+            auto childrenResult = Actions::containerChildren(state, containerId, targetTags);
+            if (childrenResult.isError()) {
+                qWarning() << "AssetsPanel: failed to load context actions:"
+                           << QString::fromStdString(*childrenResult.getError());
+                QAction *errorAction = target->addAction(tr("Actions unavailable"));
+                errorAction->setEnabled(false);
+                return;
+            }
+            QString previousGroup;
+            bool first = true;
+            for (const ContainerChild &child : childrenResult.unwrap()) {
+                if (child.isContainer) {
+                    auto subResult =
+                        Actions::containerChildren(state, child.container.id, targetTags);
+                    if (subResult.isError() || subResult.unwrap().isEmpty()) {
+                        continue;
+                    }
+                }
+                const QString group =
+                    child.isContainer ? child.container.group : child.action.group;
+                if (!first && group != previousGroup) {
+                    target->addSeparator();
+                }
+                first = false;
+                previousGroup = group;
+                if (child.isContainer) {
+                    if (child.container.id.isEmpty()) {
+                        continue;
+                    }
+                    QMenu *sub = target->addMenu(child.container.label);
+                    populate(child.container.id, sub);
+                    continue;
+                }
+                const ActionInfo &action = child.action;
+                QString label = action.label;
+                if (!action.key.isEmpty()) {
+                    label += QStringLiteral("\t%1").arg(action.key);
+                }
+                QAction *menuAction = target->addAction(label);
+                if (action.id == QStringLiteral("std:asset_convert_to_managed") && hasAsset) {
+                    menuAction->setEnabled(entries[assetIndex].availability == 0);
+                }
+                if (action.id == QStringLiteral("std:assets_find_missing")) {
+                    menuAction->setEnabled(anyMissing());
+                }
+                if ((action.id == QStringLiteral("std:asset_folder_rename") ||
+                     action.id == QStringLiteral("std:asset_folder_move") ||
+                     action.id == QStringLiteral("std:asset_folder_delete")) &&
+                    folder == QStringLiteral("imported")) {
+                    menuAction->setEnabled(false);
+                }
+                const QString actionId = action.id;
+                connect(menuAction, &QAction::triggered, this,
+                        [this, actionId, assetIndex, folder]() {
+                            runContextAction(actionId, assetIndex, folder);
+                        });
+            }
+        };
+    populate(QStringLiteral("assets_context"), &menu);
     menu.exec(globalPos);
 }
 

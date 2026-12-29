@@ -42,8 +42,29 @@ ActionInfo convertAction(FfiActionInfo ffi) {
     const QString defaultEntries = takeString(ffi.default_placement_entries);
     info.defaultPlacementEntries =
         defaultEntries.isEmpty() ? QStringList() : defaultEntries.split(",");
-    info.menuGroup = takeString(ffi.menu_group);
+    info.group = takeString(ffi.group);
     return info;
+}
+
+ContainerInfo convertContainer(esotereel_gui_helper::FfiContainerInfo ffi) {
+    ContainerInfo info;
+    info.id = takeString(ffi.id);
+    info.label = takeString(ffi.label);
+    info.parent = takeString(ffi.parent);
+    info.weight = ffi.weight;
+    info.group = takeString(ffi.group);
+    info.surfaceRoot = ffi.surface_root;
+    return info;
+}
+
+ContainerChild convertChild(esotereel_gui_helper::FfiContainerChild ffi) {
+    ContainerChild child;
+    // 未知 kind はコンテナ扱いで空 id（呼び出し側で読み飛ばす）
+    child.isContainer =
+        ffi.kind != esotereel_gui_helper::FfiContainerChildKind::Action;
+    child.container = convertContainer(ffi.container);
+    child.action = convertAction(ffi.action);
+    return child;
 }
 
 PanelInfo convertPanel(FfiPanelInfo ffi) {
@@ -266,12 +287,12 @@ InvocationArgs packInvocation(const ActionInvocation &invocation) {
 
 } // namespace
 
-Result<QVector<ActionInfo>> Actions::list(ClientState *state, const QString &placement,
+Result<QVector<ActionInfo>> Actions::list(ClientState *state, const QString &container,
                                           const QStringList &tags) {
     if (!state) {
         return Result<QVector<ActionInfo>>::err("State is null");
     }
-    QByteArray placementUtf8 = placement.toUtf8();
+    QByteArray containerUtf8 = container.toUtf8();
     QVector<QByteArray> tagUtf8;
     QVector<RawStringView> tagViews;
     for (const QString &tag : tags) {
@@ -281,7 +302,31 @@ Result<QVector<ActionInfo>> Actions::list(ClientState *state, const QString &pla
         tagViews.append(StringView::fromQUtf8String(utf8));
     }
     auto result = esotereel_gui_helper::actions_list(
-        *state, StringView::fromQUtf8String(placementUtf8), tagViews.data(),
+        *state, StringView::fromQUtf8String(containerUtf8), tagViews.data(),
+        static_cast<size_t>(tagViews.size()));
+    if (!result.is_ok) {
+        return Result<QVector<ActionInfo>>::err(OwnedString::intoStdString(result.value.err));
+    }
+    auto &array = result.value.ok;
+    return Result<QVector<ActionInfo>>::ok(convertArray(array, convertAction));
+}
+
+Result<QVector<ActionInfo>> Actions::listSubtree(ClientState *state, const QString &container,
+                                                 const QStringList &tags) {
+    if (!state) {
+        return Result<QVector<ActionInfo>>::err("State is null");
+    }
+    QByteArray containerUtf8 = container.toUtf8();
+    QVector<QByteArray> tagUtf8;
+    QVector<RawStringView> tagViews;
+    for (const QString &tag : tags) {
+        tagUtf8.append(tag.toUtf8());
+    }
+    for (const QByteArray &utf8 : tagUtf8) {
+        tagViews.append(StringView::fromQUtf8String(utf8));
+    }
+    auto result = esotereel_gui_helper::actions_list_subtree(
+        *state, StringView::fromQUtf8String(containerUtf8), tagViews.data(),
         static_cast<size_t>(tagViews.size()));
     if (!result.is_ok) {
         return Result<QVector<ActionInfo>>::err(OwnedString::intoStdString(result.value.err));
@@ -358,12 +403,12 @@ Actions::executeKey(ClientState *state, const QString &key, const ActionInvocati
     return Result<std::optional<QVector<HostEffect>>>::ok(effects);
 }
 
-Result<void> Actions::setLayout(ClientState *state, uint8_t layer, const QString &placement,
+Result<void> Actions::setLayout(ClientState *state, uint8_t layer, const QString &container,
                                 const QStringList &orderedIds) {
     if (!state) {
         return Result<void>::err("State is null");
     }
-    QByteArray placementUtf8 = placement.toUtf8();
+    QByteArray containerUtf8 = container.toUtf8();
     QVector<QByteArray> idUtf8;
     QVector<RawStringView> views;
     for (const QString &id : orderedIds) {
@@ -373,18 +418,18 @@ Result<void> Actions::setLayout(ClientState *state, uint8_t layer, const QString
         views.append(StringView::fromQUtf8String(utf8));
     }
     auto result = esotereel_gui_helper::actions_set_layout(
-        *state, layer, StringView::fromQUtf8String(placementUtf8), views.data(),
+        *state, layer, StringView::fromQUtf8String(containerUtf8), views.data(),
         static_cast<size_t>(views.size()));
     return Result<void>(result);
 }
 
-Result<void> Actions::resetLayout(ClientState *state, uint8_t layer, const QString &placement) {
+Result<void> Actions::resetLayout(ClientState *state, uint8_t layer, const QString &container) {
     if (!state) {
         return Result<void>::err("State is null");
     }
-    QByteArray placementUtf8 = placement.toUtf8();
+    QByteArray containerUtf8 = container.toUtf8();
     auto result = esotereel_gui_helper::actions_reset_layout(
-        *state, layer, StringView::fromQUtf8String(placementUtf8));
+        *state, layer, StringView::fromQUtf8String(containerUtf8));
     return Result<void>(result);
 }
 
@@ -410,30 +455,25 @@ Result<void> Actions::resetKeybinding(ClientState *state, uint8_t layer, const Q
     return Result<void>(result);
 }
 
-Result<QVector<MenuInfo>> Actions::menus(ClientState *state) {
+Result<QVector<ContainerInfo>> Actions::containers(ClientState *state) {
     if (!state) {
-        return Result<QVector<MenuInfo>>::err("State is null");
+        return Result<QVector<ContainerInfo>>::err("State is null");
     }
-    auto result = esotereel_gui_helper::actions_menus(*state);
+    auto result = esotereel_gui_helper::actions_containers(*state);
     if (!result.is_ok) {
-        return Result<QVector<MenuInfo>>::err(OwnedString::intoStdString(result.value.err));
+        return Result<QVector<ContainerInfo>>::err(OwnedString::intoStdString(result.value.err));
     }
     auto &array = result.value.ok;
-    return Result<QVector<MenuInfo>>::ok(convertArray(array, [](auto ffi) {
-        MenuInfo info;
-        info.id = takeString(ffi.id);
-        info.label = takeString(ffi.label);
-        info.parent = takeString(ffi.parent);
-        return info;
-    }));
+    return Result<QVector<ContainerInfo>>::ok(convertArray(array, convertContainer));
 }
 
-Result<QVector<ActionInfo>> Actions::listMenu(ClientState *state, const QString &menuId,
-                                              const QStringList &tags) {
+Result<QVector<ContainerChild>> Actions::containerChildren(ClientState *state,
+                                                           const QString &container,
+                                                           const QStringList &tags) {
     if (!state) {
-        return Result<QVector<ActionInfo>>::err("State is null");
+        return Result<QVector<ContainerChild>>::err("State is null");
     }
-    QByteArray menuUtf8 = menuId.toUtf8();
+    QByteArray containerUtf8 = container.toUtf8();
     QVector<QByteArray> tagUtf8;
     QVector<RawStringView> tagViews;
     for (const QString &tag : tags) {
@@ -442,14 +482,15 @@ Result<QVector<ActionInfo>> Actions::listMenu(ClientState *state, const QString 
     for (const QByteArray &utf8 : tagUtf8) {
         tagViews.append(StringView::fromQUtf8String(utf8));
     }
-    auto result = esotereel_gui_helper::actions_list_menu(
-        *state, StringView::fromQUtf8String(menuUtf8), tagViews.data(),
+    auto result = esotereel_gui_helper::actions_container_children(
+        *state, StringView::fromQUtf8String(containerUtf8), tagViews.data(),
         static_cast<size_t>(tagViews.size()));
     if (!result.is_ok) {
-        return Result<QVector<ActionInfo>>::err(OwnedString::intoStdString(result.value.err));
+        return Result<QVector<ContainerChild>>::err(
+            OwnedString::intoStdString(result.value.err));
     }
     auto &array = result.value.ok;
-    return Result<QVector<ActionInfo>>::ok(convertArray(array, convertAction));
+    return Result<QVector<ContainerChild>>::ok(convertArray(array, convertChild));
 }
 
 Result<void> Actions::setOverride(ClientState *state, uint8_t layer, const QString &actionId,

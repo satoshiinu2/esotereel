@@ -57,13 +57,9 @@ ActionsSettingsWidget::ActionsSettingsWidget(WindowGState &windowState, QWidget 
     auto *layoutTab = new QWidget();
     auto *layoutTabLayout = new QVBoxLayout(layoutTab);
     auto *placementLayout = new QHBoxLayout();
-    placementLayout->addWidget(new QLabel(tr("Placement:")));
-    placementCombo = new QComboBox();
-    placementCombo->addItem(tr("Timeline toolbar"), QStringLiteral("timeline_toolbar"));
-    placementCombo->addItem(tr("Timeline context menu"), QStringLiteral("timeline_context"));
-    placementCombo->addItem(tr("Assets context menu"), QStringLiteral("assets_context"));
-    placementCombo->addItem(tr("Assets navigation bar"), QStringLiteral("assets_nav"));
-    placementLayout->addWidget(placementCombo);
+    placementLayout->addWidget(new QLabel(tr("Container:")));
+    containerCombo = new QComboBox();
+    placementLayout->addWidget(containerCombo);
     placementLayout->addStretch(1);
     layoutTabLayout->addLayout(placementLayout);
 
@@ -209,7 +205,7 @@ ActionsSettingsWidget::ActionsSettingsWidget(WindowGState &windowState, QWidget 
     tabs->addTab(diagnosticsTab, tr("Diagnostics"));
 
     connect(layerCombo, &QComboBox::currentIndexChanged, this, [this]() { reload(); });
-    connect(placementCombo, &QComboBox::currentIndexChanged, this, [this]() { reloadLayout(); });
+    connect(containerCombo, &QComboBox::currentIndexChanged, this, [this]() { reloadLayout(); });
     connect(layoutList, &QListWidget::itemChanged, this, [this](QListWidgetItem *) {
         if (!reloading) {
             saveLayout();
@@ -236,7 +232,7 @@ ActionsSettingsWidget::ActionsSettingsWidget(WindowGState &windowState, QWidget 
         saveLayout();
     });
     connect(resetLayoutButton, &QPushButton::clicked, this, [this]() {
-        auto result = Actions::resetLayout(this->windowState.state, currentLayer(), currentPlacement());
+        auto result = Actions::resetLayout(this->windowState.state, currentLayer(), currentContainer());
         if (result.isError()) {
             showError(QString::fromStdString(*result.getError()));
             return;
@@ -275,8 +271,8 @@ uint8_t ActionsSettingsWidget::currentLayer() const {
     return static_cast<uint8_t>(layerCombo->currentData().toInt());
 }
 
-QString ActionsSettingsWidget::currentPlacement() const {
-    return placementCombo->currentData().toString();
+QString ActionsSettingsWidget::currentContainer() const {
+    return containerCombo->currentData().toString();
 }
 
 void ActionsSettingsWidget::showError(const QString &message) {
@@ -302,27 +298,53 @@ void ActionsSettingsWidget::reload() {
 
 void ActionsSettingsWidget::reloadLayout() {
     reloading = true;
+    // コンテナ一覧（ルート群 + 全コンテナ）。選択は保つ
+    const bool firstLoad = containerCombo->count() == 0;
+    const QString keepContainer =
+        firstLoad ? QStringLiteral("timeline_toolbar") : currentContainer();
+    containerCombo->clear();
+    containerCombo->addItem(tr("(root)"), QString());
+    auto containersResult = Actions::containers(windowState.state);
+    if (containersResult.isOk()) {
+        for (const ContainerInfo &container : containersResult.unwrap()) {
+            containerCombo->addItem(
+                QStringLiteral("%1 (%2)").arg(container.label, container.id), container.id);
+        }
+    }
+    const int keepIndex = containerCombo->findData(keepContainer);
+    containerCombo->setCurrentIndex(keepIndex >= 0 ? keepIndex : 0);
+
     layoutList->clear();
     auto all = Actions::list(windowState.state, QString());
     // レイアウト編集では when 条件によらず全件を見せるため全タグを渡す。
-    auto placed = Actions::list(windowState.state, currentPlacement(),
-vocab::allTags());
-    if (all.isError() || placed.isError()) {
-        auto &failed = all.isError() ? all : placed;
-        showError(QString::fromStdString(*failed.getError()));
+    auto children = Actions::containerChildren(windowState.state, currentContainer(),
+                                               vocab::allTags());
+    if (all.isError() || children.isError()) {
+        showError(QString::fromStdString(
+            all.isError() ? *all.getError() : *children.getError()));
         reloading = false;
         return;
     }
     QSet<QString> visibleIds;
-    for (const ActionInfo &info : placed.unwrap()) {
-        visibleIds.insert(info.id);
-        auto *item = new QListWidgetItem(info.label, layoutList);
-        item->setData(Qt::UserRole, info.id);
+    for (const ContainerChild &child : children.unwrap()) {
+        if (child.isContainer) {
+            if (child.container.id.isEmpty()) {
+                continue;
+            }
+            auto *item = new QListWidgetItem(
+                QStringLiteral("[%1]").arg(child.container.label), layoutList);
+            item->setData(Qt::UserRole, QStringLiteral("container:%1").arg(child.container.id));
+            item->setToolTip(child.container.id);
+            continue;
+        }
+        visibleIds.insert(child.action.id);
+        auto *item = new QListWidgetItem(child.action.label, layoutList);
+        item->setData(Qt::UserRole, child.action.id);
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
         item->setCheckState(Qt::Checked);
     }
     for (const ActionInfo &info : all.unwrap()) {
-        if (!info.placements.contains(currentPlacement()) || visibleIds.contains(info.id)) {
+        if (!info.placements.contains(currentContainer()) || visibleIds.contains(info.id)) {
             continue;
         }
         auto *item = new QListWidgetItem(info.label, layoutList);
@@ -334,14 +356,17 @@ vocab::allTags());
 }
 
 void ActionsSettingsWidget::saveLayout() {
-    QStringList ids;
+    QStringList entries;
     for (int i = 0; i < layoutList->count(); ++i) {
         QListWidgetItem *item = layoutList->item(i);
-        if (item->checkState() == Qt::Checked) {
-            ids.append(item->data(Qt::UserRole).toString());
+        const QString entry = item->data(Qt::UserRole).toString();
+        // 子コンテナは位置だけ保存。アクションはチェック分だけ
+        if (entry.startsWith(QStringLiteral("container:")) ||
+            item->checkState() == Qt::Checked) {
+            entries.append(entry);
         }
     }
-    auto result = Actions::setLayout(windowState.state, currentLayer(), currentPlacement(), ids);
+    auto result = Actions::setLayout(windowState.state, currentLayer(), currentContainer(), entries);
     if (result.isError()) {
         showError(QString::fromStdString(*result.getError()));
         reloadLayout();
@@ -430,14 +455,11 @@ void ActionsSettingsWidget::showEditorFor(const QString &actionId) {
         markIt.value()->setText(overridden ? tr("(overridden)") : QString());
     }
     placementsList->clear();
-    QStringList candidates = {QStringLiteral("timeline_toolbar"),
-                              QStringLiteral("timeline_context"),
-                              QStringLiteral("assets_context"),
-                              QStringLiteral("assets_nav")};
-    auto menusResult = Actions::menus(windowState.state);
-    if (menusResult.isOk()) {
-        for (const MenuInfo &menu : menusResult.unwrap()) {
-            candidates.append(QStringLiteral("menu:%1").arg(menu.id));
+    QStringList candidates;
+    auto containersResult = Actions::containers(windowState.state);
+    if (containersResult.isOk()) {
+        for (const ContainerInfo &container : containersResult.unwrap()) {
+            candidates.append(container.id);
         }
     }
     for (const QString &candidate : candidates) {

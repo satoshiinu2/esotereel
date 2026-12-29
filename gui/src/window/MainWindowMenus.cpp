@@ -59,55 +59,29 @@ void MainWindow::setupMenus() {
 
 void MainWindow::rebuildMenus() {
     menuBar()->clear();
-    auto menusResult = Actions::menus(windowState.state);
-    QVector<MenuInfo> menus;
-    if (menusResult.isOk()) {
-        menus = menusResult.unwrap();
-    }
-    if (menus.isEmpty()) {
-        // プラグイン読み込み前。完了通知で作り直す
+    // ルートコンテナのうち GUI 描画面でないものがメニューバー
+    auto childrenResult = Actions::containerChildren(
+        windowState.state, QString(), {QString::fromLatin1(vocab::kTagEmpty)});
+    if (childrenResult.isError()) {
         return;
     }
-    for (const MenuInfo &menu : menus) {
-        if (!menu.parent.isEmpty()) {
+    for (const ContainerChild &child : childrenResult.unwrap()) {
+        if (!child.isContainer || child.container.surfaceRoot) {
             continue;
         }
-        QMenu *top = menuBar()->addMenu(menu.label);
-        const QString menuId = menu.id;
-        connect(top, &QMenu::aboutToShow, this, [this, menuId, top]() {
-            populateMenu(menuId, top);
+        QMenu *top = menuBar()->addMenu(child.container.label);
+        const QString containerId = child.container.id;
+        connect(top, &QMenu::aboutToShow, this, [this, containerId, top]() {
+            populateMenu(containerId, top);
         });
     }
 }
 
-void MainWindow::populateMenu(const QString &menuId, QMenu *menu) {
+void MainWindow::populateMenu(const QString &containerId, QMenu *menu) {
     menu->clear();
-    // サブメニュー（階層定義から）。
-    auto menusResult = Actions::menus(windowState.state);
-    if (menusResult.isOk()) {
-        for (const MenuInfo &child : menusResult.unwrap()) {
-            if (child.parent != menuId) {
-                continue;
-            }
-            QMenu *sub = menu->addMenu(child.label);
-            const QString childId = child.id;
-            connect(sub, &QMenu::aboutToShow, this, [this, childId, sub]() {
-                populateMenu(childId, sub);
-            });
-        }
-    }
-    // メニュー項目（placements 経由）
-    // 文脈タグは対象なしとして when / args フィルタへ
-    auto actionsResult =
-        Actions::listMenu(windowState.state, menuId, {QString::fromLatin1(vocab::kTagEmpty)});
-    if (actionsResult.isError()) {
-        qWarning() << "MainWindow: failed to load menu actions for" << menuId << ":"
-                   << QString::fromStdString(*actionsResult.getError());
-        return;
-    }
-    // Window メニューのパネル項目はレジストリから自動生成
+    // Window コンテナのパネル項目はレジストリから自動生成
     bool hasPanelItems = false;
-    if (menuId == QStringLiteral("window")) {
+    if (containerId == QStringLiteral("window")) {
         auto panelsResult = Panels::list(windowState.state);
         if (panelsResult.isOk()) {
             for (const PanelDefinition &definition : panelsResult.unwrap()) {
@@ -129,17 +103,48 @@ void MainWindow::populateMenu(const QString &menuId, QMenu *menu) {
             }
         }
     }
+    // 子コンテナとアクションを順序解決済みの並びで出す
+    // 文脈タグは対象なしとして when / args フィルタへ
+    auto childrenResult = Actions::containerChildren(
+        windowState.state, containerId, {QString::fromLatin1(vocab::kTagEmpty)});
+    if (childrenResult.isError()) {
+        qWarning() << "MainWindow: failed to load menu actions for" << containerId << ":"
+                   << QString::fromStdString(*childrenResult.getError());
+        return;
+    }
     QString previousGroup;
     bool first = true;
-    for (const ActionInfo &action : actionsResult.unwrap()) {
-        if (!first && action.menuGroup != previousGroup) {
+    for (const ContainerChild &child : childrenResult.unwrap()) {
+        if (child.isContainer) {
+            // 空のサブメニューは出さない
+            auto subResult = Actions::containerChildren(
+                windowState.state, child.container.id,
+                {QString::fromLatin1(vocab::kTagEmpty)});
+            if (subResult.isError() || subResult.unwrap().isEmpty()) {
+                continue;
+            }
+        }
+        const QString group = child.isContainer ? child.container.group : child.action.group;
+        if (!first && group != previousGroup) {
             menu->addSeparator();
         }
         if (first && hasPanelItems) {
             menu->addSeparator();
         }
         first = false;
-        previousGroup = action.menuGroup;
+        previousGroup = group;
+        if (child.isContainer) {
+            if (child.container.id.isEmpty()) {
+                continue;
+            }
+            QMenu *sub = menu->addMenu(child.container.label);
+            const QString childId = child.container.id;
+            connect(sub, &QMenu::aboutToShow, this, [this, childId, sub]() {
+                populateMenu(childId, sub);
+            });
+            continue;
+        }
+        const ActionInfo &action = child.action;
         QString label = action.label;
         if (!action.key.isEmpty()) {
             label += QStringLiteral("\t%1").arg(action.key);

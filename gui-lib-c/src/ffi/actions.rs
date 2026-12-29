@@ -1,12 +1,15 @@
 //! アクションの FFI です。実装は `esotereel_gui_lib::actions` にあり、
 //! ここは C 構造体への詰め替えだけを行います。
 
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use esotereel_gui_lib::{
-    actions::{ActionDiagnostic, ActionInfo, AssetNavKind, GuiHostEffect, HostCommand, MenuInfo},
-    settings::Layer,
     EsotereelError, TimelineId,
+    actions::{
+        ActionDiagnostic, ActionInfo, AssetNavKind, ContainerChild, ContainerInfo, GuiHostEffect,
+        HostCommand,
+    },
+    settings::Layer,
 };
 
 use crate::ffi::{
@@ -36,26 +39,79 @@ pub struct FfiActionInfo {
     pub default_icon: FfiOwnedString,
     /// 上書き中フィールドのカンマ区切り。
     pub overridden_fields: FfiOwnedString,
-    /// 実効 placements のカンマ区切り（`menu:file` 形式含む）。
+    /// 実効 placements のカンマ区切り（コンテナパス）。
     pub placement_entries: FfiOwnedString,
     pub default_placement_entries: FfiOwnedString,
-    pub menu_group: FfiOwnedString,
+    pub group: FfiOwnedString,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-pub struct FfiMenuInfo {
+pub struct FfiContainerInfo {
     pub id: FfiOwnedString,
     pub label: FfiOwnedString,
     pub parent: FfiOwnedString,
+    pub weight: i64,
+    pub group: FfiOwnedString,
+    pub surface_root: bool,
 }
 
-impl From<&MenuInfo> for FfiMenuInfo {
-    fn from(info: &MenuInfo) -> Self {
+impl From<&ContainerInfo> for FfiContainerInfo {
+    fn from(info: &ContainerInfo) -> Self {
         Self {
             id: FfiOwnedString::from_string(info.id.clone()),
             label: FfiOwnedString::from_string(info.label.clone()),
             parent: FfiOwnedString::from_string(info.parent.clone()),
+            weight: info.weight,
+            group: FfiOwnedString::from_string(info.group.clone()),
+            surface_root: info.surface_root,
+        }
+    }
+}
+
+impl FfiContainerInfo {
+    fn empty() -> Self {
+        Self {
+            id: FfiOwnedString::from_string(String::new()),
+            label: FfiOwnedString::from_string(String::new()),
+            parent: FfiOwnedString::from_string(String::new()),
+            weight: 0,
+            group: FfiOwnedString::from_string(String::new()),
+            surface_root: false,
+        }
+    }
+}
+
+/// コンテナ直下の子の種別
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FfiContainerChildKind {
+    Container = 0,
+    Action = 1,
+}
+
+/// コンテナ直下の子。読むフィールドは kind で決まる
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct FfiContainerChild {
+    pub kind: FfiContainerChildKind,
+    pub container: FfiContainerInfo,
+    pub action: FfiActionInfo,
+}
+
+impl From<&ContainerChild> for FfiContainerChild {
+    fn from(child: &ContainerChild) -> Self {
+        match child {
+            ContainerChild::Container(info) => Self {
+                kind: FfiContainerChildKind::Container,
+                container: FfiContainerInfo::from(info),
+                action: FfiActionInfo::empty(),
+            },
+            ContainerChild::Action(info) => Self {
+                kind: FfiContainerChildKind::Action,
+                container: FfiContainerInfo::empty(),
+                action: FfiActionInfo::from(info),
+            },
         }
     }
 }
@@ -102,7 +158,31 @@ impl From<&ActionInfo> for FfiActionInfo {
             default_placement_entries: FfiOwnedString::from_string(
                 info.default_placement_entries.join(","),
             ),
-            menu_group: FfiOwnedString::from_string(info.menu_group.clone()),
+            group: FfiOwnedString::from_string(info.group.clone()),
+        }
+    }
+}
+
+impl FfiActionInfo {
+    fn empty() -> Self {
+        let empty = || FfiOwnedString::from_string(String::new());
+        Self {
+            id: empty(),
+            label: empty(),
+            tooltip: empty(),
+            icon: empty(),
+            action_type: empty(),
+            placements: empty(),
+            category: empty(),
+            default_key: empty(),
+            key: empty(),
+            default_label: empty(),
+            default_category: empty(),
+            default_icon: empty(),
+            overridden_fields: empty(),
+            placement_entries: empty(),
+            default_placement_entries: empty(),
+            group: empty(),
         }
     }
 }
@@ -497,25 +577,24 @@ fn invocation(
     Ok(invocation)
 }
 
-/// placement が空文字列なら全アクション、そうでなければその配置の
-/// レイアウト順です。`tags` はメニュー対象のタグ名列で、placements の
-/// `when` 条件が偽のアクションは除かれます。
+/// container が空文字列なら全アクション、そうでなければその
+/// コンテナ直下のアクションを順序解決して返す。`tags` は文脈タグ名列
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn actions_list(
     ptr_state: *const ClientStateHandle,
-    placement: FfiStringView,
+    container: FfiStringView,
     tags: *const FfiStringView,
     tags_len: usize,
 ) -> FfiResult<FfiArray<FfiActionInfo>> {
     fn inner(
         ptr_state: *const ClientStateHandle,
-        placement: FfiStringView,
+        container: FfiStringView,
         tags: *const FfiStringView,
         tags_len: usize,
     ) -> Result<FfiArray<FfiActionInfo>, EsotereelError> {
         let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
         let state = &*state;
-        let placement = placement.as_str()?;
+        let container = container.as_str()?;
         let views: &[FfiStringView] = if tags.is_null() || tags_len == 0 {
             &[]
         } else {
@@ -525,17 +604,50 @@ pub unsafe extern "C" fn actions_list(
             .iter()
             .map(|view| view.as_str().map(str::to_string))
             .collect::<Result<Vec<_>, _>>()?;
-        let infos = if placement.is_empty() {
+        let infos = if container.is_empty() {
             state.actions_all()?
         } else {
-            state.actions_for_placement(placement, &tags)?
+            state.actions_for_container(container, &tags)?
         };
         Ok(FfiArray::from_vec(
             infos.iter().map(FfiActionInfo::from).collect(),
         ))
     }
     match catch_unwind(AssertUnwindSafe(|| {
-        inner(ptr_state, placement, tags, tags_len)
+        inner(ptr_state, container, tags, tags_len)
+    })) {
+        Ok(Ok(v)) => FfiResult::ok(v),
+        Ok(Err(e)) => FfiResult::err(e),
+        Err(panic) => FfiResult::err_panic(panic),
+    }
+}
+
+/// サブツリー全体のアクションを平らに返す（ツールバー／ナビバー用）
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn actions_list_subtree(
+    ptr_state: *const ClientStateHandle,
+    container: FfiStringView,
+    tags: *const FfiStringView,
+    tags_len: usize,
+) -> FfiResult<FfiArray<FfiActionInfo>> {
+    fn inner(
+        ptr_state: *const ClientStateHandle,
+        container: FfiStringView,
+        tags: *const FfiStringView,
+        tags_len: usize,
+    ) -> Result<FfiArray<FfiActionInfo>, EsotereelError> {
+        let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
+        let tags = string_views(tags, tags_len)?;
+        Ok(FfiArray::from_vec(
+            state
+                .actions_for_container_subtree(container.as_str()?, &tags)?
+                .iter()
+                .map(FfiActionInfo::from)
+                .collect(),
+        ))
+    }
+    match catch_unwind(AssertUnwindSafe(|| {
+        inner(ptr_state, container, tags, tags_len)
     })) {
         Ok(Ok(v)) => FfiResult::ok(v),
         Ok(Err(e)) => FfiResult::err(e),
@@ -673,14 +785,14 @@ pub unsafe extern "C" fn actions_execute_key(
 pub unsafe extern "C" fn actions_set_layout(
     ptr_state: *const ClientStateHandle,
     layer: u8,
-    placement: FfiStringView,
+    container: FfiStringView,
     ids: *const FfiStringView,
     ids_len: usize,
 ) -> FfiResultVoid {
     fn inner(
         ptr_state: *const ClientStateHandle,
         layer: u8,
-        placement: FfiStringView,
+        container: FfiStringView,
         ids: *const FfiStringView,
         ids_len: usize,
     ) -> Result<(), EsotereelError> {
@@ -695,10 +807,10 @@ pub unsafe extern "C" fn actions_set_layout(
             .iter()
             .map(|view| view.as_str().map(str::to_string))
             .collect::<Result<Vec<_>, _>>()?;
-        state.actions_set_layout(Layer::from_index(layer).typed()?, placement.as_str()?, ids)
+        state.actions_set_layout(Layer::from_index(layer).typed()?, container.as_str()?, ids)
     }
     match catch_unwind(AssertUnwindSafe(|| {
-        inner(ptr_state, layer, placement, ids, ids_len)
+        inner(ptr_state, layer, container, ids, ids_len)
     })) {
         Ok(r) => FfiResultVoid::from_result(r),
         Err(panic) => FfiResultVoid::err_panic(panic),
@@ -709,17 +821,17 @@ pub unsafe extern "C" fn actions_set_layout(
 pub unsafe extern "C" fn actions_reset_layout(
     ptr_state: *const ClientStateHandle,
     layer: u8,
-    placement: FfiStringView,
+    container: FfiStringView,
 ) -> FfiResultVoid {
     fn inner(
         ptr_state: *const ClientStateHandle,
         layer: u8,
-        placement: FfiStringView,
+        container: FfiStringView,
     ) -> Result<(), EsotereelError> {
         ClientStateHandle::checked_from_ptr(ptr_state)?
-            .actions_reset_layout(Layer::from_index(layer).typed()?, placement.as_str()?)
+            .actions_reset_layout(Layer::from_index(layer).typed()?, container.as_str()?)
     }
-    match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, layer, placement))) {
+    match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, layer, container))) {
         Ok(r) => FfiResultVoid::from_result(r),
         Err(panic) => FfiResultVoid::err_panic(panic),
     }
@@ -786,16 +898,18 @@ fn string_views(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn actions_menus(
+pub unsafe extern "C" fn actions_containers(
     ptr_state: *const ClientStateHandle,
-) -> FfiResult<FfiArray<FfiMenuInfo>> {
-    fn inner(ptr_state: *const ClientStateHandle) -> Result<FfiArray<FfiMenuInfo>, EsotereelError> {
+) -> FfiResult<FfiArray<FfiContainerInfo>> {
+    fn inner(
+        ptr_state: *const ClientStateHandle,
+    ) -> Result<FfiArray<FfiContainerInfo>, EsotereelError> {
         let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
         Ok(FfiArray::from_vec(
             state
-                .actions_menus()?
+                .actions_containers()?
                 .iter()
-                .map(FfiMenuInfo::from)
+                .map(FfiContainerInfo::from)
                 .collect(),
         ))
     }
@@ -806,31 +920,32 @@ pub unsafe extern "C" fn actions_menus(
     }
 }
 
+/// コンテナ直下の子（子コンテナ＋アクション）。container 空はルート群
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn actions_list_menu(
+pub unsafe extern "C" fn actions_container_children(
     ptr_state: *const ClientStateHandle,
-    menu_id: FfiStringView,
+    container: FfiStringView,
     tags: *const FfiStringView,
     tags_len: usize,
-) -> FfiResult<FfiArray<FfiActionInfo>> {
+) -> FfiResult<FfiArray<FfiContainerChild>> {
     fn inner(
         ptr_state: *const ClientStateHandle,
-        menu_id: FfiStringView,
+        container: FfiStringView,
         tags: *const FfiStringView,
         tags_len: usize,
-    ) -> Result<FfiArray<FfiActionInfo>, EsotereelError> {
+    ) -> Result<FfiArray<FfiContainerChild>, EsotereelError> {
         let state = ClientStateHandle::checked_from_ptr(ptr_state)?;
         let tags = string_views(tags, tags_len)?;
         Ok(FfiArray::from_vec(
             state
-                .actions_for_menu(menu_id.as_str()?, &tags)?
+                .actions_container_children(container.as_str()?, &tags)?
                 .iter()
-                .map(FfiActionInfo::from)
+                .map(FfiContainerChild::from)
                 .collect(),
         ))
     }
     match catch_unwind(AssertUnwindSafe(|| {
-        inner(ptr_state, menu_id, tags, tags_len)
+        inner(ptr_state, container, tags, tags_len)
     })) {
         Ok(Ok(v)) => FfiResult::ok(v),
         Ok(Err(e)) => FfiResult::err(e),

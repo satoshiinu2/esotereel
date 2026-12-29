@@ -20,7 +20,7 @@ class ActionToolbarWidget : public QWidget {
   public:
     explicit ActionToolbarWidget(QWidget *parent = nullptr);
 
-    void loadActions(WindowGState &windowState, const QString &placement,
+    void loadActions(WindowGState &windowState, const QString &container,
                      TimelineCanvasWidget &canvasTarget);
 
   protected:

@@ -31,13 +31,23 @@ struct ActionInfo {
     QStringList overriddenFields;
     QStringList placementEntries;
     QStringList defaultPlacementEntries;
-    QString menuGroup;
+    QString group;
 };
 
-struct MenuInfo {
+struct ContainerInfo {
     QString id;
     QString label;
     QString parent;
+    int64_t weight = 0;
+    QString group;
+    bool surfaceRoot = false;
+};
+
+// コンテナ直下の子。isContainer で読む側が決まる
+struct ContainerChild {
+    bool isContainer = false;
+    ContainerInfo container;
+    ActionInfo action;
 };
 
 struct ActionDiagnostic {
@@ -118,10 +128,13 @@ struct ActionInvocation {
 
 class Actions {
   public:
-    // placement 空なら全アクション、指定時はその配置のレイアウト順
+    // container 空なら全アクション、指定時はそのコンテナ直下
     // tags は対象タグ名、placements の when が偽のものは除外
-    static Result<QVector<ActionInfo>> list(ClientState *state, const QString &placement,
+    static Result<QVector<ActionInfo>> list(ClientState *state, const QString &container,
                                             const QStringList &tags = {});
+    // サブツリー全体を平らに（ツールバー／ナビバー用）
+    static Result<QVector<ActionInfo>> listSubtree(ClientState *state, const QString &container,
+                                                   const QStringList &tags = {});
     static Result<QVector<PanelInfo>> panels(ClientState *state);
     static Result<QStringList> errors(ClientState *state);
     static Result<QVector<HostEffect>> execute(ClientState *state, const QString &actionId,
@@ -131,19 +144,22 @@ class Actions {
                                                                  const QString &key,
                                                                  const ActionInvocation &invocation);
     // layer: 0=User, 1=Project
-    static Result<void> setLayout(ClientState *state, uint8_t layer, const QString &placement,
-                                  const QStringList &orderedIds);
-    static Result<void> resetLayout(ClientState *state, uint8_t layer, const QString &placement);
+    // orderedEntries は action id か container:<path>
+    static Result<void> setLayout(ClientState *state, uint8_t layer, const QString &container,
+                                  const QStringList &orderedEntries);
+    static Result<void> resetLayout(ClientState *state, uint8_t layer, const QString &container);
     static Result<void> setKeybinding(ClientState *state, uint8_t layer, const QString &actionId,
                                       const QString &key);
     static Result<void> resetKeybinding(ClientState *state, uint8_t layer,
                                         const QString &actionId);
-    static Result<QVector<MenuInfo>> menus(ClientState *state);
-    static Result<QVector<ActionInfo>> listMenu(ClientState *state, const QString &menuId,
-                                                const QStringList &tags = {});
+    static Result<QVector<ContainerInfo>> containers(ClientState *state);
+    // コンテナ直下の子（子コンテナ＋アクション）。container 空はルート群
+    static Result<QVector<ContainerChild>> containerChildren(ClientState *state,
+                                                              const QString &container,
+                                                              const QStringList &tags = {});
     // field: key / placements / category / label / icon
-    // placements はカンマ区切り配置名（menu:file 形式含む）で完全置換
-    // 残る配置の when / group は既存ルールから引き継ぎ
+    // placements はカンマ区切りコンテナパスで完全置換
+    // 残る配置の when / group / weight は既存ルールから引き継ぎ
     static Result<void> setOverride(ClientState *state, uint8_t layer, const QString &actionId,
                                     const QString &field, const QString &value);
     // field が空なら全フィールドを既定に戻す。

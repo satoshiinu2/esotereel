@@ -36,12 +36,12 @@ class ActionsSettingsWidget : public QWidget {
     void showEditorFor(const QString &actionId);
     void saveField(const QString &field, const QString &value);
     uint8_t currentLayer() const;
-    QString currentPlacement() const;
+    QString currentContainer() const;
     void showError(const QString &message);
 
     WindowGState &windowState;
     QComboBox *layerCombo;
-    QComboBox *placementCombo;
+    QComboBox *containerCombo;
     QListWidget *layoutList;
     QTreeWidget *actionTree;
     QTreeWidget *diagnosticsTree;

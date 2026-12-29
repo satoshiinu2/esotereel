@@ -304,7 +304,7 @@ void AssetsPanel::reloadNavBar() {
 }
 
 void AssetsPanel::buildNavBar() {
-    // ボタンは actions レジストリ（assets_nav 配置）のレイアウト順
+    // ボタンは assets_nav サブツリーを平らに並べた順（flyout なし）
     // std はアイコン、未知はラベル表示
     // フォルダラベル前に並べるため既存を消して先頭へ挿入
     for (QPushButton *button : navButtons) {
@@ -312,7 +312,7 @@ void AssetsPanel::buildNavBar() {
         button->deleteLater();
     }
     navButtons.clear();
-    auto actionsResult = Actions::list(state, QStringLiteral("assets_nav"));
+    auto actionsResult = Actions::listSubtree(state, QStringLiteral("assets_nav"));
     if (actionsResult.isError()) {
         qWarning() << "AssetsPanel: failed to load navigation actions:"
                    << QString::fromStdString(*actionsResult.getError());

@@ -16,6 +16,7 @@ using LayerId = esotereel_gui_helper::LayerId;
 #include <QFormLayout>
 #include <QMenu>
 #include <QSpinBox>
+#include <functional>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -126,27 +127,57 @@ void TimelineCanvasWidget::contextMenuEvent(QContextMenuEvent *e) {
     }
 
     QMenu menu(this);
-    auto actionsResult =
-        Actions::list(windowState.state, QStringLiteral("timeline_context"), targetTags);
-    if (actionsResult.isError()) {
-        qWarning() << "TimelineCanvasWidget: failed to load context actions:"
-                   << QString::fromStdString(*actionsResult.getError());
-    } else {
-        for (const ActionInfo &action : actionsResult.unwrap()) {
-            QString label = action.label;
-            if (!action.key.isEmpty()) {
-                label += QStringLiteral("\t%1").arg(action.key);
+    // 子コンテナはサブメニュー、group 境界に区切り線
+    std::function<void(const QString &, QMenu *)> populate =
+        [&](const QString &containerId, QMenu *target) {
+            auto childrenResult =
+                Actions::containerChildren(windowState.state, containerId, targetTags);
+            if (childrenResult.isError()) {
+                qWarning() << "TimelineCanvasWidget: failed to load context actions:"
+                           << QString::fromStdString(*childrenResult.getError());
+                return;
             }
-            QAction *menuAction = menu.addAction(label);
-            const QString actionId = action.id;
-            QObject::connect(menuAction, &QAction::triggered, this,
-                             [this, actionId, invocation]() {
-                                 ActionHost::execute(windowState, *this, actionId, invocation);
-                                 this->markRowsDirty();
-                                 update();
-                             });
-        }
-    }
+            QString previousGroup;
+            bool first = true;
+            for (const ContainerChild &child : childrenResult.unwrap()) {
+                if (child.isContainer) {
+                    auto subResult = Actions::containerChildren(windowState.state,
+                                                                child.container.id, targetTags);
+                    if (subResult.isError() || subResult.unwrap().isEmpty()) {
+                        continue;
+                    }
+                }
+                const QString group =
+                    child.isContainer ? child.container.group : child.action.group;
+                if (!first && group != previousGroup) {
+                    target->addSeparator();
+                }
+                first = false;
+                previousGroup = group;
+                if (child.isContainer) {
+                    if (child.container.id.isEmpty()) {
+                        continue;
+                    }
+                    QMenu *sub = target->addMenu(child.container.label);
+                    populate(child.container.id, sub);
+                    continue;
+                }
+                const ActionInfo &action = child.action;
+                QString label = action.label;
+                if (!action.key.isEmpty()) {
+                    label += QStringLiteral("\t%1").arg(action.key);
+                }
+                QAction *menuAction = target->addAction(label);
+                const QString actionId = action.id;
+                QObject::connect(menuAction, &QAction::triggered, this,
+                                 [this, actionId, invocation]() {
+                                     ActionHost::execute(windowState, *this, actionId, invocation);
+                                     this->markRowsDirty();
+                                     update();
+                                 });
+            }
+        };
+    populate(QStringLiteral("timeline_context"), &menu);
     menu.addSeparator();
     QAction *resolutionAction = menu.addAction("Timeline resolution...");
     QObject::connect(resolutionAction, &QAction::triggered, this,

@@ -43,11 +43,11 @@ inline constexpr auto kInvocationDestFolder = "dest_folder";
 inline constexpr auto kInvocationIncludeAssets = "include_assets";
 
 /// arg の供給条件。suppliedWhenTags（対象タグ）か
-/// suppliedInPlacements（配置名）のどちらかで渡せる
+/// suppliedInContainers（配置名）のどちらかで渡せる
 struct ArgDefinition {
     const char *name;
     QStringList suppliedWhenTags;
-    QStringList suppliedInPlacements;
+    QStringList suppliedInContainers;
 };
 
 inline QVector<ArgDefinition> argDefinitions() {
