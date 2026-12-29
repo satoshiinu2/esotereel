@@ -31,7 +31,8 @@ The contents of `plugins/` are licensed under the BSD 3-Clause License (see [plu
 - Export functionality (FFmpeg integration)
 - Error handling UI
 - Text clip
-- Audio
+- Audio clip
+- Shape clip
 - Media management (relocation, missing files)
 
 ### Medium Priority
