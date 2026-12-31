@@ -8,9 +8,8 @@
     "env": {
       "RUST_BACKTRACE": "1",
       "CARGO_TARGET_DIR": "${ZED_WORKTREE_ROOT}/build/target",
-      "ESOTEREEL_PLUGIN_DIR": "${ZED_WORKTREE_ROOT}/plugins",
-      "ESOTEREEL_WORKING_DIR": "${ZED_WORKTREE_ROOT}/build/working",
     },
+    "args": ["--plugin-dir", "${ZED_WORKTREE_ROOT}/plugins", "--working-dir", "${ZED_WORKTREE_ROOT}/build/working"],
     "build": "build gui debug",
   },
   {
@@ -22,9 +21,8 @@
     "env": {
       "RUST_BACKTRACE": "1",
       "CARGO_TARGET_DIR": "${ZED_WORKTREE_ROOT}/build/target",
-      "ESOTEREEL_PLUGIN_DIR": "${ZED_WORKTREE_ROOT}/plugins",
-      "ESOTEREEL_WORKING_DIR": "${ZED_WORKTREE_ROOT}/build/working",
     },
+    "args": ["--plugin-dir", "${ZED_WORKTREE_ROOT}/plugins", "--working-dir", "${ZED_WORKTREE_ROOT}/build/working"],
     "build": "build core debug",
   },
 ]
