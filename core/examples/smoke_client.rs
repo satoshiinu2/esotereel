@@ -1,6 +1,6 @@
 //! Core サーバー スモークテスト用クライアント
 //! `scripts/smoke-test.sh` 起動の core（127.0.0.1:12345）へ NewProject ->
-//! FetchClipsInRange -> Command(AddLayer) 送信、ProjectMeta / UpdateClip /
+//! FetchClipsInRange -> Command(AddLayer) 送信、ProjectState / UpdateClip /
 //! UpdateLayer が制限時間内に返るか確認
 //! タイムアウトは異常終了（フリーズ／デッドロック検出）
 
@@ -105,12 +105,14 @@ async fn main() {
     })
     .await;
 
-    // 1. NewProject -> ProjectMeta (タイムライン1つ)
+    // 1. NewProject -> ProjectState(Some) (タイムライン1つ)
     send(&mut writer, &Request::NewProject {
         defaults: esotereel_lib::project::NewProjectDefaults::default(),
     }).await;
-    wait_for(&mut rx, "ProjectMeta after NewProject", |resp| match resp {
-        ArchivedResponse::ProjectMeta { timelines, .. } => timelines.len() == 1,
+    wait_for(&mut rx, "ProjectState after NewProject", |resp| match resp {
+        ArchivedResponse::ProjectState(state) => {
+            state.as_ref().is_some_and(|meta| meta.timelines.len() == 1)
+        }
         _ => false,
     })
     .await;

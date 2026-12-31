@@ -57,25 +57,60 @@ pub fn on_responce_recveve(
 ) -> EsotereelResult<()> {
     match responce {
         ArchivedResponse::Test => {}
-        ArchivedResponse::ProjectMeta {
-            project_id,
-            settings,
-            timelines,
-        } => {
-            let project_id: Option<String> = deserialize_validated(project_id);
-            let project_settings = settings
-                .as_ref()
-                .map(|archived| deserialize_validated(archived));
+        ArchivedResponse::ProjectState(project_state) => {
+            let Some(meta) = project_state.as_ref() else {
+                if let Ok(mut slot) = state.current_project_id.write_or_err() {
+                    *slot = None;
+                }
+                if let Ok(mut slot) = state.project_settings.write_or_err() {
+                    *slot = None;
+                }
+                if let Ok(mut folder) = state.current_project_folder.write_or_err() {
+                    *folder = None;
+                }
+                if let Err(error) = state.sync_project_layer() {
+                    log::warn!("failed to sync project layer settings: {error:#}");
+                }
+                if let Ok(mut generations) = state.autosave_generations.lock() {
+                    generations.clear();
+                }
+                if let Ok(mut assets) = state.synced_assets.lock() {
+                    assets.clear();
+                }
+                if let Ok(mut in_use) = state.synced_assets_in_use.lock() {
+                    in_use.clear();
+                }
+                if let Ok(mut folders) = state.synced_asset_folders.lock() {
+                    *folders = vec!["imported".to_string()];
+                }
+                let timeline_len = {
+                    let mut project_guard = state.project.write_or_err()?;
+                    let timeline_len = project_guard
+                        .as_ref()
+                        .map_or(0, |project| project.timeline_count());
+                    *project_guard = None;
+                    timeline_len
+                };
+                state.last_clips_fetch.clear();
+                (state.gui_callbacks.on_assets_changed)();
+                let fn_ptr = Arc::clone(&state.gui_callbacks.mark_dirty_timeline);
+                for i in 0..timeline_len {
+                    fn_ptr(i as TimelineId);
+                }
+                return Ok(());
+            };
+
             if let Ok(mut slot) = state.current_project_id.write_or_err() {
-                *slot = project_id;
+                *slot = Some(meta.project_id.as_str().to_string());
             }
             if let Ok(mut slot) = state.project_settings.write_or_err() {
-                *slot = project_settings;
+                *slot = Some(deserialize_validated(&meta.settings));
             }
             if let Err(error) = state.sync_project_layer() {
                 log::warn!("failed to sync project layer settings: {error:#}");
             }
-            let timeline_metas: Vec<TimelineMeta> = timelines
+            let timeline_metas: Vec<TimelineMeta> = meta
+                .timelines
                 .iter()
                 .map(|archived| {
                     let layer_metas: Vec<LayerMeta> = archived
@@ -656,7 +691,7 @@ pub fn on_responce_recveve(
                 *slot = in_use.into_iter().collect();
             }
             // ミラーのレジストリを権威側の内容へ収束させる。全量配信は
-            // プロジェクト開始時に限られ、その時点のミラーは ProjectMeta
+            // プロジェクト開始時に限られ、その時点のミラーは ProjectState
             // で作り直された直後なので、丸ごと置き換えてよい（ローカルで
             // 登録した分もサーバー側の登録として増分で再配信される）。
             let (project_arc, _) = project_and_callback(state);

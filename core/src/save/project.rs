@@ -14,7 +14,7 @@ use esotereel_lib::{
         ids::ClientId,
         save::{backup_project_folder, inspect_project, load_project, save_project},
     },
-    responses::Response,
+    responses::{ProjectMeta, Response},
     util::result::{EsotereelError, FailedOperation, LockExt, MutexExt},
 };
 
@@ -27,7 +27,7 @@ use crate::{
     state::ServerState,
 };
 
-/// プロジェクト差し替え、開始バンドル（`ProjectMeta`＋kind 表全量）送信
+/// プロジェクト差し替え、開始バンドル（`ProjectState`＋kind 表全量）送信
 /// ロック保持中送信を避けるため差し替え・履歴クリア後に送信（lock-order.md）
 pub fn install_project(
     state: &ServerState,
@@ -68,11 +68,11 @@ pub fn install_project(
         .network
         .send(
             client_id,
-            &Response::ProjectMeta {
-                project_id: Some(project_id),
-                settings: Some(settings),
+            &Response::ProjectState(Some(ProjectMeta {
+                project_id,
+                settings,
                 timelines,
-            },
+            })),
         );
     state.network.send(
         client_id,

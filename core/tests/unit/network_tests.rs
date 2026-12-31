@@ -511,10 +511,10 @@ async fn register_asset_reference_with_add_clip_delivers_update_clip_twice() {
         defaults: esotereel_lib::project::NewProjectDefaults::default(),
     }).await;
     let meta =
-        wait_for_response(&mut rx, |resp| matches!(resp, Response::ProjectMeta { .. })).await;
+        wait_for_response(&mut rx, |resp| matches!(resp, Response::ProjectState(Some(_)))).await;
     let layer_ids: Vec<LayerId> = match meta {
-        Response::ProjectMeta { timelines, .. } => {
-            timelines[0].layers.iter().map(|layer| layer.id).collect()
+        Response::ProjectState(Some(meta)) => {
+            meta.timelines[0].layers.iter().map(|layer| layer.id).collect()
         }
         _ => unreachable!(),
     };

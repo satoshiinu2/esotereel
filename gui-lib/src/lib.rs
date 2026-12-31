@@ -50,7 +50,7 @@ pub use esotereel_lib::{
         layer::LayerMeta,
         save::VersionStatus,
     },
-    responses::Response,
+    responses::{ProjectMeta, Response},
     util::{
         color::RgbaColor,
         result::{EsotereelError, LockExt, MutexExt, format_any_error},

@@ -18,19 +18,24 @@ use crate::project::{
 use crate::util::result::EsotereelError;
 use crate::util::rkyv_with::UuidAsBytes;
 
+/// 開いているプロジェクト全体のメタ情報。
+/// `project_id` はクライアント側 project 層設定の識別子。
+#[derive(Archive, Deserialize, Serialize, Clone)]
+#[archive_attr(derive(CheckBytes))]
+pub struct ProjectMeta {
+    pub project_id: String,
+    pub settings: ProjectSettings,
+    pub timelines: Vec<TimelineMeta>,
+}
+
 /// サーバー→クライアントのレスポンス。rkyv＋serde 両対応
 #[derive(Archive, Deserialize, Serialize)]
 #[archive_attr(derive(CheckBytes))]
 pub enum Response {
     /// 接続テスト用レスポンス。
     Test,
-    /// プロジェクト全体のメタ情報。`project_id` はクライアント側
-    /// project 層設定の識別子で、プロジェクト未開始なら `None`。
-    ProjectMeta {
-        project_id: Option<String>,
-        settings: Option<ProjectSettings>,
-        timelines: Vec<TimelineMeta>,
-    },
+    /// 現在のプロジェクト状態。プロジェクト未開始なら `None`。
+    ProjectState(Option<ProjectMeta>),
     /// サーバー権威のプロジェクト設定変更。
     ProjectSettingsChanged { settings: ProjectSettings },
     /// クリップの更新。
@@ -128,7 +133,7 @@ pub enum Response {
         project_id: String,
     },
     /// プロジェクトフォルダを開いた結果。メタ情報と kind 表は
-    /// 別途 `ProjectMeta` / `KindTableSync` で届く。
+    /// 別途 `ProjectState` / `KindTableSync` で届く。
     ProjectOpened {
         path: String,
         version: ProjectVersion,

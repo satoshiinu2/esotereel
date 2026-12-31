@@ -80,11 +80,11 @@ Bridge Layer は2クレートに分かれる。
   - `ServerState.network.client_views` の初期化
 
 #### Response
-- **Response Type**: `Response::ProjectMeta { timelines }`
+- **Response Type**: `Response::ProjectState(Some(ProjectMeta { timelines, .. }))`
 - **Network**: TCP送信
 
 #### GUI Update
-- **Response Handler**: `on_responce_recveve(Response::ProjectMeta)`
+- **Response Handler**: `on_responce_recveve(Response::ProjectState)`
 - **C++ Processing**: `Timeline::from_meta()` で骨格構築
 - **GUI State Update**: タイムラインUI表示
 
@@ -348,7 +348,7 @@ Bridge Layer は2クレートに分かれる。
 - CommandHistory
 
 ### 共有データ（同期）
-- Timelineメタデータ（ProjectMeta）
+- Timelineメタデータ（ProjectState）
 - Clipデータ（UpdateClip経由）
 - Layerデータ（UpdateLayer経由）
 - Outlineデータ（UpdateOutline経由）

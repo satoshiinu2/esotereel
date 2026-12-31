@@ -22,7 +22,7 @@ use esotereel_lib::{
         ids::{AssetRef, ClientId, TimelineId},
     },
     requests::{AddClipFromAsset, ArchivedAddClipFromAsset, ArchivedRequest},
-    responses::Response,
+    responses::{ProjectMeta, Response},
     util::{
         result::{EsotereelError, EsotereelResult, FailedOperation, LockExt, MutexExt},
         rkyv_with::deserialize_validated,
@@ -213,31 +213,25 @@ pub fn on_request_receive(
             let (project_arc, network) = (Arc::clone(&state.project), Arc::clone(&state.network));
 
             // プロジェクト未開始でも参加自体は成立させる（Remote が
-            // ホストより先に繋いだ場合）。空メタを返して待たせる
-            let (project_id, settings, timelines) = {
+            // ホストより先に繋いだ場合）。`None` を返して待たせる
+            let project_meta = {
                 let project_guard = project_arc.read_or_err()?;
-                match project_guard.as_ref() {
-                    Some(project) => (
-                        Some(project.id().to_string()),
-                        Some(project.settings()),
-                        project.timelines_meta(),
-                    ),
-                    None => (None, None, Vec::new()),
-                }
+                project_guard.as_ref().map(|project| ProjectMeta {
+                    project_id: project.id().to_string(),
+                    settings: project.settings(),
+                    timelines: project.timelines_meta(),
+                })
             };
-            let has_project = project_id.is_some();
+            let has_project = project_meta.is_some();
 
             // クライアントのビューを初期化：すべてのタイムラインを見ているとみなす
-            for timeline in &timelines {
-                network.update_client_view(client_id, timeline.id, i64::MIN..i64::MAX);
+            if let Some(meta) = &project_meta {
+                for timeline in &meta.timelines {
+                    network.update_client_view(client_id, timeline.id, i64::MIN..i64::MAX);
+                }
             }
 
-            let cmd = Response::ProjectMeta {
-                project_id,
-                settings,
-                timelines,
-            };
-            network.send(client_id, &cmd);
+            network.send(client_id, &Response::ProjectState(project_meta));
             if has_project {
                 sync::send_kind_table_sync(state, client_id)?;
                 assets::send_asset_table_sync(state, client_id)?;

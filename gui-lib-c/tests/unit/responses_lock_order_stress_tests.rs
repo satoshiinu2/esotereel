@@ -12,7 +12,7 @@ use crate::ffi::{
     stringview::FfiStringView,
 };
 use esotereel_gui_lib::{
-    Directories, LayerId, LayerMeta, Project, Resolution, Response, TimelineId,
+    Directories, LayerId, LayerMeta, Project, ProjectMeta, Resolution, Response, TimelineId,
     responses::on_responce_recveve,
     state::{ClientCallbacks, ClientState},
 };
@@ -66,11 +66,11 @@ fn seed_project(state: &Arc<ClientState>) -> (TimelineId, LayerId) {
     let layer_id = metas[0].layers[0].id;
     handle_response(
         state,
-        &Response::ProjectMeta {
-            project_id: Some(project.id().to_string()),
-            settings: Some(project.settings()),
+        &Response::ProjectState(Some(ProjectMeta {
+            project_id: project.id().to_string(),
+            settings: project.settings(),
             timelines: metas,
-        },
+        })),
     );
     (timeline_id, layer_id)
 }
@@ -88,7 +88,7 @@ fn concurrent_response_handling_and_gui_pattern_do_not_deadlock() {
 
     // ワーカーA: ネットワークスレッド役。
     // プロジェクトを変更するレスポンスを繰り返し適用する。
-    // ProjectMeta は state.project のインプレース更新も発生させる。
+    // ProjectState は state.project のインプレース更新も発生させる。
     let a_state = Arc::clone(&state);
     let a_tx = done_tx.clone();
     std::thread::spawn(move || {

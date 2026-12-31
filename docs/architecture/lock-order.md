@@ -76,7 +76,7 @@ GUI へデータを渡す FFI は、ガード自体を渡すのではなく、�
 ## プロジェクトの差し替えについて
 
 プロジェクトの差し替え（サーバーの NewProject、クライアントの
-ProjectMeta 適用）は、`state.project` の `Arc` を付け替えるのではなく、
+ProjectState 適用）は、`state.project` の `Arc` を付け替えるのではなく、
 既存の RwLock へのインプレース書き込み
 （`*project.write() = Some(…)`）で行う。
 このため差し替えは、Project の read ガードを保持している処理
