@@ -107,19 +107,19 @@ pub fn on_request_receive(
                     },
                 );
             } else {
-                if let Ok(mut config) = state.session_config.write_or_err() {
-                    config.default_level = level;
-                }
+                let mut config = state.session_config.write_or_err()?;
+                config.default_level = level;
+
                 // 現在のプロジェクトの「希望」にも書く。次回開くときの
                 // ホスト確認はこの値とセッション設定の差分で出る
-                if let Ok(mut guard) = state.project.write_or_err() {
-                    if let Some(project) = guard.as_mut() {
-                        project.set_desired_default_level(Some(level));
-                        state
-                            .project_dirty
-                            .store(true, std::sync::atomic::Ordering::SeqCst);
-                    }
+                let mut guard = state.project.write_or_err()?;
+                if let Some(project) = guard.as_mut() {
+                    project.set_desired_default_level(Some(level));
+                    state
+                        .project_dirty
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
                 }
+
                 log::info!("default level set to {level} by client {client_id}");
             }
         }
@@ -137,9 +137,18 @@ pub fn on_request_receive(
             // 無効な値なら既定解像度になります。
             let store = settings::load_settings_store(state);
             let initial_resolution = Resolution::new(
-                u32::try_from(store.effective_int(&declared::CLIP_CANVAS_WIDTH, 1920)).unwrap_or(0),
-                u32::try_from(store.effective_int(&declared::CLIP_CANVAS_HEIGHT, 1080))
-                    .unwrap_or(0),
+                u32::try_from(
+                    store
+                        .effective(&declared::CLIP_CANVAS_WIDTH)
+                        .unwrap_or(1920),
+                )
+                .unwrap_or(0),
+                u32::try_from(
+                    store
+                        .effective(&declared::CLIP_CANVAS_HEIGHT)
+                        .unwrap_or(1080),
+                )
+                .unwrap_or(0),
             )
             .valid_or(Resolution::default());
             let timeline_key = new_project.insert_timeline(placeholder_fps, initial_resolution);

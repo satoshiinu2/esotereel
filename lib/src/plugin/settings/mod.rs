@@ -13,13 +13,20 @@ pub use declared::declared_keys;
 pub use layer_file::{LayerValues, read_layer_file, resolve_effective, write_layer_value};
 pub use registry::{Layer, SettingKeyInfo, SettingScope};
 
-use std::{collections::HashMap, path::Path};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::{Path, PathBuf},
+};
 
 use anyhow::Context;
 
-use crate::plugin::{
-    NamespacedID,
-    property::{PropertySchema, value::FieldValue},
+use crate::{
+    plugin::{
+        NamespacedID,
+        property::{PropertySchema, value::FieldValue},
+    },
+    project::ids::AssetRef,
+    util::color::RgbaColor,
 };
 
 /// 設定ストア。レジストリとユーザー層・プロジェクト層の値を保持。
@@ -215,23 +222,9 @@ impl SettingsStore {
         value
     }
 
-    /// 指定キーの実効値を `i64` として返します。未宣言・未設定・型違いの
-    /// キーはフォールバックを返します。サーバー側など、解決済みの
-    /// 組み込みキーを読む場合に使います。
-    pub fn effective_int(&self, key: &NamespacedID, fallback: i64) -> i64 {
-        match self.effective_value(key) {
-            Some(FieldValue::Int(value)) => value,
-            _ => fallback,
-        }
-    }
-
-    /// 指定キーの実効値を `bool` として返します。未宣言・未設定・型違いの
-    /// キーはフォールバックを返します。
-    pub fn effective_bool(&self, key: &NamespacedID, fallback: bool) -> bool {
-        match self.effective_value(key) {
-            Some(FieldValue::Bool(value)) => value,
-            _ => fallback,
-        }
+    /// 指定キーの実効値を返します。未宣言・未設定・型違いは `None` です。
+    pub fn effective<T: FromFieldValue>(&self, key: &NamespacedID) -> Option<T> {
+        self.effective_value(key).and_then(T::from_field_value)
     }
 
     /// 指定した層の生値を返します。未設定・未宣言のキーは `None` です。
@@ -382,6 +375,41 @@ impl SettingsStore {
     }
 }
 
+impl Default for SettingsStore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub trait FromFieldValue: Sized {
+    fn from_field_value(value: FieldValue) -> Option<Self>;
+}
+
+macro_rules! impl_from_field_value {
+    ($($ty:ty => $($variant:ident)|+),+ $(,)?) => {$(
+        impl FromFieldValue for $ty {
+            fn from_field_value(value: FieldValue) -> Option<Self> {
+                match value {
+                    $(FieldValue::$variant(v))|+ => Some(v),
+                    _ => None,
+                }
+            }
+        }
+    )+};
+}
+
+impl_from_field_value! {
+    bool => Bool,
+    i64 => Int,
+    f64 => Float,
+    String => String | Enum,
+    Vec<PathBuf> => Path,
+    RgbaColor => Color,
+    AssetRef => AssetRef,
+    Vec<FieldValue> => Array,
+    BTreeMap<String, FieldValue> => Map,
+}
+
 /// ある層から見た設定エントリ1件です。FFI の `CSetting` に対応します。
 #[derive(Debug, Clone)]
 pub struct ListedSetting {
@@ -400,9 +428,3 @@ pub struct ListedSetting {
 #[cfg(test)]
 #[path = "../../../tests/unit/settings_tests.rs"]
 mod tests;
-
-impl Default for SettingsStore {
-    fn default() -> Self {
-        Self::new()
-    }
-}
