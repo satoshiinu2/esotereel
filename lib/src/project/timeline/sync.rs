@@ -7,7 +7,6 @@ use std::sync::Mutex;
 use crate::plugin::property::PropertyKey;
 use crate::project::TimelineTick;
 use crate::project::change::{ChangeSet, RemovedClipInfo};
-use crate::project::chunk::chunk_of;
 use crate::project::clip::Clip;
 use crate::project::clip::ClipBindingValue;
 use crate::project::ids::{ClipId, IdGenerator, LayerFolderId, LayerId};
@@ -78,7 +77,7 @@ impl Timeline {
 
     // クライアント側: ネットワーク経由の構築/マージ
 
-    /// ProjectMeta受信時、構造だけからTimelineの骨格を作る(Clip無し)。
+    /// ProjectState受信時、構造だけからTimelineの骨格を作る(Clip無し)。
     pub fn from_meta(meta: &TimelineMeta) -> Self {
         let layers = meta
             .layers
@@ -100,6 +99,7 @@ impl Timeline {
             id: meta.id,
             tps: meta.fps,
             resolution: meta.resolution,
+            chunk_ticks: super::valid_chunk_ticks(meta.chunk_ticks),
             layers,
             outline: meta.outline.clone(),
             chunks: BTreeMap::new(),
@@ -117,7 +117,7 @@ impl Timeline {
         for (layer_id, clip) in entries {
             // 登録先チャンクがアンロード中なら先に読み込む。失敗したら
             // このエントリは取り込まず、ログに残す。
-            if let Err(e) = self.ensure_chunk_ready_for_insert(chunk_of(clip.position)) {
+            if let Err(e) = self.ensure_chunk_ready_for_insert(self.chunk_of(clip.position)) {
                 log::error!("failed to load chunk for fetched clip {}: {e:#}", clip.id);
                 continue;
             }
@@ -140,7 +140,7 @@ impl Timeline {
     pub fn upsert_clip_from_network(&mut self, layer_id: LayerId, clip: Clip) {
         // 登録先チャンクがアンロード中なら先に読み込む。失敗したら
         // 取り込まず、ログに残す。
-        if let Err(e) = self.ensure_chunk_ready_for_insert(chunk_of(clip.position)) {
+        if let Err(e) = self.ensure_chunk_ready_for_insert(self.chunk_of(clip.position)) {
             log::error!("failed to load chunk for upserted clip {}: {e:#}", clip.id);
             return;
         }
@@ -203,6 +203,8 @@ pub struct TimelineMeta {
     pub fps: f64,
     /// タイムラインの解像度（幅・高さ、ピクセル）。
     pub resolution: Resolution,
+    /// チャンク幅（tick）。ミラーも同じ幅で分割する。
+    pub chunk_ticks: i64,
     pub layers: Vec<LayerMeta>,
     pub outline: LayerOutline,
 }
@@ -213,6 +215,7 @@ impl From<&Timeline> for TimelineMeta {
             id: tl.id,
             fps: tl.tps,
             resolution: tl.resolution,
+            chunk_ticks: tl.chunk_ticks(),
             layers: tl.layers_meta(),
             outline: tl.outline.clone(),
         }

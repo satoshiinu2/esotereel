@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use crate::plugin::NamespacedID;
 use crate::plugin::property::PropertyKey;
 use crate::plugin::property::value::FieldTypeKind;
-use crate::project::chunk::CHUNK_TICKS;
+use crate::project::chunk::DEFAULT_CHUNK_TICKS;
 
 fn key(full: &str) -> NamespacedID {
     NamespacedID::parse(full).unwrap()
@@ -47,7 +47,7 @@ fn defaults_match_documented_values() {
     let store = SettingsStore::new();
     assert_eq!(
         store.effective_value(&key("core:chunk.default_width_ticks")),
-        Some(FieldValue::Int(CHUNK_TICKS))
+        Some(FieldValue::Int(DEFAULT_CHUNK_TICKS))
     );
     assert_eq!(
         store.effective_value(&key("core:timeline.fps")),
@@ -128,7 +128,7 @@ fn values_outside_declared_scope_are_ignored() {
         .unwrap();
     assert_eq!(
         store.effective_value(&key("core:chunk.default_width_ticks")),
-        Some(FieldValue::Int(CHUNK_TICKS)),
+        Some(FieldValue::Int(DEFAULT_CHUNK_TICKS)),
         "プロジェクト側の default_width_ticks は無視されるべき"
     );
     assert_eq!(

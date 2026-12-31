@@ -508,7 +508,7 @@ async fn register_asset_reference_with_add_clip_delivers_update_clip_twice() {
     let (mut writer, mut rx) = connect_client_with_channel(&addr).await;
 
     send_request(&mut writer, &Request::NewProject {
-        defaults: esotereel_lib::project::NewProjectDefaults::default(),
+        defaults: esotereel_lib::project::NewTimelineDefaults::default(),
     }).await;
     let meta =
         wait_for_response(&mut rx, |resp| matches!(resp, Response::ProjectState(Some(_)))).await;

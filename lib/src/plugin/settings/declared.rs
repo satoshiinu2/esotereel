@@ -5,7 +5,7 @@ use crate::{
         property::value::{FieldTypeKind, FieldValue},
         settings::{SettingKeyInfo, SettingScope},
     },
-    project::chunk::CHUNK_TICKS,
+    project::chunk::DEFAULT_CHUNK_TICKS,
 };
 
 const CORE_NAMESPACE: &str = "core";
@@ -60,7 +60,7 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
                 min: Some(1),
                 max: None,
             },
-            default_value: Some(FieldValue::Int(CHUNK_TICKS)),
+            default_value: Some(FieldValue::Int(DEFAULT_CHUNK_TICKS)),
             category: vec!["Chunk".to_string()],
             label: "Default chunk width (ticks)".to_string(),
             prebootstraped: false,

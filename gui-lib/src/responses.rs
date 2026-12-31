@@ -128,6 +128,7 @@ pub fn on_responce_recveve(
                     TimelineMeta {
                         id: archived.id,
                         fps: archived.fps,
+                        chunk_ticks: archived.chunk_ticks,
                         resolution: Resolution {
                             width: archived.resolution.width,
                             height: archived.resolution.height,

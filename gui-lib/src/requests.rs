@@ -21,7 +21,7 @@ impl ClientState {
 
     pub fn req_new_project(&self) {
         self.network.send(&Request::NewProject {
-            defaults: self.new_project_defaults(),
+            defaults: self.new_timeline_defaults(),
         });
     }
 

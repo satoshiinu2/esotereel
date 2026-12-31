@@ -5,7 +5,7 @@ use rkyv::{Archive, CheckBytes, Deserialize, Serialize, bytecheck, with::Map};
 use crate::permissions::PermissionLevel;
 use crate::plugin::NamespacedID;
 use crate::project::{
-    MediaSec, NewProjectDefaults, ProjectSettings, TimelineTick,
+    MediaSec, NewTimelineDefaults, ProjectSettings, TimelineTick,
     command::CommandRequest,
     ids::{AssetRef, ClientId, LayerId, ResourceId, TimelineId},
 };
@@ -39,7 +39,7 @@ pub enum Request {
     /// 接続テスト用リクエスト。
     Test,
     /// 新規プロジェクト作成。初期値はクライアント設定の実効値。
-    NewProject { defaults: NewProjectDefaults },
+    NewProject { defaults: NewTimelineDefaults },
     /// プロジェクト全体のメタ情報取得。
     ProjectAll,
     /// 複数のコマンドをキュー付きで実行。

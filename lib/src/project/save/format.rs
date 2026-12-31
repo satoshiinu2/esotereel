@@ -12,7 +12,6 @@ use uuid::Uuid;
 
 use crate::permissions::PermissionLevel;
 use crate::project::asset::AssetRegistry;
-use crate::project::chunk::{CHUNK_TICKS, ChunkId, ChunkState, chunk_of};
 use crate::project::clip::Clip;
 use crate::project::ids::{ClipId, LayerId, TimelineId};
 use crate::project::layer::LayerMeta;

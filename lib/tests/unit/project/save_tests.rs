@@ -1097,3 +1097,55 @@ fn chunk_size_mismatch_falls_back_to_reading_bodies() {
 
     fs::remove_dir_all(&dir).unwrap();
 }
+
+/// チャンク幅はタイムラインごとに保持され、保存・読み込みでも
+/// その幅で分割されること。
+#[test]
+fn chunk_width_is_per_timeline_and_survives_save_load() {
+    use crate::project::NewTimelineDefaults;
+    use crate::project::chunk::ChunkState;
+
+    let dir = test_dir();
+    let mut project = Project::new();
+    let narrow_id = project.insert_timeline_with_defaults(NewTimelineDefaults {
+        chunk_ticks: 1_000,
+        ..NewTimelineDefaults::default()
+    });
+    let wide_id = project.insert_timeline_with_defaults(NewTimelineDefaults::default());
+    for timeline_id in [narrow_id, wide_id] {
+        let layer_id = *project
+            .timeline_ref(timeline_id)
+            .unwrap()
+            .iter_layers()
+            .next()
+            .unwrap()
+            .0;
+        project
+            .new_clip_in_timeline(
+                timeline_id,
+                layer_id,
+                1_500,
+                100,
+                NamespacedID::new("std", "video").unwrap(),
+                HashMap::new(),
+            )
+            .unwrap();
+    }
+
+    save_project(&project, &dir).unwrap();
+    let loaded = load_project(&dir).unwrap().project;
+
+    let narrow = loaded.timeline_ref(narrow_id).unwrap();
+    assert_eq!(narrow.chunk_ticks(), 1_000);
+    assert_eq!(narrow.chunk_of(1_500), 1);
+    assert_eq!(narrow.chunk_state(1), Some(ChunkState::Unloaded));
+    assert_eq!(narrow.iter_placements().count(), 1);
+
+    let wide = loaded.timeline_ref(wide_id).unwrap();
+    assert_eq!(wide.chunk_ticks(), 30_000);
+    assert_eq!(wide.chunk_of(1_500), 0);
+    assert_eq!(wide.chunk_state(0), Some(ChunkState::Unloaded));
+    assert_eq!(wide.iter_placements().count(), 1);
+
+    fs::remove_dir_all(&dir).unwrap();
+}

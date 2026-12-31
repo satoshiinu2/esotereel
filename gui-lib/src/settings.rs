@@ -7,7 +7,7 @@ use esotereel_lib::{
         property::value::{FieldTypeKind, FieldValue},
         settings::declared,
     },
-    project::{NewProjectDefaults, ProjectSettings, Resolution},
+    project::{NewTimelineDefaults, ProjectSettings, Resolution},
     util::result::LockExt,
 };
 
@@ -163,17 +163,17 @@ impl ClientState {
             .unwrap_or(false))
     }
 
-    /// 新規プロジェクト初期値。クライアント設定の実効値を1つにまとめる。
-    pub(crate) fn new_project_defaults(&self) -> NewProjectDefaults {
+    /// 新規タイムライン初期値。クライアント設定の実効値を1つにまとめる。
+    pub(crate) fn new_timeline_defaults(&self) -> NewTimelineDefaults {
         if let Err(error) = self.sync_project_layer() {
             log::warn!("failed to sync project layer settings: {error:#}");
         }
         let settings = self.settings_arc();
         let Ok(settings) = settings.read_or_err() else {
-            return NewProjectDefaults::default();
+            return NewTimelineDefaults::default();
         };
-        let defaults = NewProjectDefaults::default();
-        NewProjectDefaults {
+        let defaults = NewTimelineDefaults::default();
+        NewTimelineDefaults {
             fps: settings.effective(&declared::TIMELINE_FPS).unwrap_or(defaults.fps),
             resolution: Resolution::new(
                 u32::try_from(

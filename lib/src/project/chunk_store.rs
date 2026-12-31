@@ -8,7 +8,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use crate::project::chunk::{CHUNK_TICKS, ChunkId, ChunkStore};
+use crate::project::chunk::{ChunkId, ChunkStore, chunk_start};
 use crate::project::clip::Clip;
 use crate::project::ids::LayerId;
 use crate::project::save::{ChunkClip, ChunkFile, write_atomic};
@@ -18,13 +18,15 @@ use crate::util::result::{EsotereelError, EsotereelResult};
 #[derive(Debug)]
 pub struct FolderChunkStore {
     chunks_dir: PathBuf,
+    chunk_ticks: i64,
 }
 
 impl FolderChunkStore {
     /// タイムラインのフォルダ（`timelines/<id>/`）を指定して作ります。
-    pub fn new(timeline_dir: PathBuf) -> Self {
+    pub fn new(timeline_dir: PathBuf, chunk_ticks: i64) -> Self {
         Self {
             chunks_dir: timeline_dir.join("chunks"),
+            chunk_ticks,
         }
     }
 
@@ -38,7 +40,7 @@ impl ChunkStore for FolderChunkStore {
         let path = self.chunk_path(chunk_id);
         let text = fs::read_to_string(&path)?;
         let file: ChunkFile = serde_json::from_str(&text)?;
-        if file.index != chunk_id || file.start != chunk_id * CHUNK_TICKS {
+        if file.index != chunk_id || Some(file.start) != chunk_start(chunk_id, self.chunk_ticks) {
             anyhow::bail!(EsotereelError::InvalidInput(format!("chunk file {} does not match chunk {chunk_id}",
                 path.display())));
         }
@@ -63,9 +65,12 @@ impl ChunkStore for FolderChunkStore {
             })
             .collect();
         entries.sort_by_key(|entry| (entry.clip.position, entry.clip.id));
+        let start = chunk_start(chunk_id, self.chunk_ticks).ok_or_else(|| {
+            EsotereelError::InvalidInput(format!("chunk {chunk_id} start overflows"))
+        })?;
         let file = ChunkFile {
             index: chunk_id,
-            start: chunk_id * CHUNK_TICKS,
+            start,
             clips: entries,
         };
         write_atomic(

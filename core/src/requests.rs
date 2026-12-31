@@ -16,8 +16,7 @@ use esotereel_lib::{
         clip::component::Scheduler,
     },
     project::{
-        NewProjectDefaults, Project, ProjectSettings,
-        chunk::CHUNK_TICKS,
+        NewTimelineDefaults, Project, ProjectSettings,
         command::CommandRequest,
         ids::{AssetRef, ClientId, TimelineId},
     },
@@ -153,7 +152,7 @@ pub fn on_request_receive(
                 client_id
             );
 
-            let defaults: NewProjectDefaults = deserialize_validated(defaults);
+            let defaults: NewTimelineDefaults = deserialize_validated(defaults);
             if !defaults.fps.is_finite() || !(0.0 < defaults.fps && defaults.fps <= 1000.0) {
                 anyhow::bail!(EsotereelError::InvalidInput(format!(
                     "invalid initial fps: {}",
@@ -166,14 +165,14 @@ pub fn on_request_receive(
                     defaults.resolution.width, defaults.resolution.height
                 )));
             }
-            if defaults.chunk_ticks != CHUNK_TICKS {
+            if defaults.chunk_ticks <= 0 {
                 anyhow::bail!(EsotereelError::InvalidInput(format!(
-                    "dynamic chunk width is not supported yet: {} (runtime {CHUNK_TICKS})",
+                    "invalid chunk width: {}",
                     defaults.chunk_ticks
                 )));
             }
             let mut new_project = Project::new();
-            let timeline_key = new_project.insert_timeline(defaults.fps, defaults.resolution);
+            let timeline_key = new_project.insert_timeline_with_defaults(defaults);
 
             if timeline_key != 0 {
                 anyhow::bail!(EsotereelError::InternalInvariant(format!(

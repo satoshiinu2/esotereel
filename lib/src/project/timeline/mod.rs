@@ -4,10 +4,8 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use crate::project::change::ChangeSet;
-use crate::project::chunk::{
-    Chunk, ChunkId, ChunkState,
-    ChunkStore,
-};
+use crate::project::chunk::{Chunk, ChunkId, ChunkState, ChunkStore, DEFAULT_CHUNK_TICKS};
+use crate::project::settings::NewTimelineDefaults;
 use crate::project::ids::{ClipId, IdGenerator, LayerFolderId, LayerId};
 use crate::project::kind_table::{KindId, SharedKindTable, new_shared_kind_table};
 use crate::project::layer::{Layer, LayerMeta, LayerRemoveStrategy};
@@ -71,6 +69,9 @@ pub struct Timeline {
     /// タイムライン解像度。`tps` と同じくタイムライン所有で、描画基準と
     /// ドロップ時の `ctx.canvas` になる。保存対象、旧ファイルは既定で補完
     pub resolution: Resolution,
+    /// チャンク幅（tick）。作成時に決まり、以後変更不可。
+    /// 変える場合は全クリップの再分割が要るため別操作。
+    chunk_ticks: i64,
     layers: HashMap<LayerId, Layer>,
 
     /// クリップ実体と配置の所有者。開始位置が属するチャンクに分かれます。
@@ -112,6 +113,7 @@ impl Clone for Timeline {
             id: self.id,
             tps: self.tps,
             resolution: self.resolution,
+            chunk_ticks: self.chunk_ticks,
             layers: self.layers.clone(),
             outline: self.outline.clone(),
             chunks: self.chunks.clone(),
@@ -148,10 +150,30 @@ impl Timeline {
         resolution: Resolution,
         ids: &mut IdGenerator,
     ) -> Self {
+        Self::new_with_defaults(
+            id,
+            NewTimelineDefaults {
+                fps,
+                resolution,
+                chunk_ticks: DEFAULT_CHUNK_TICKS,
+            },
+            ids,
+        )
+    }
+
+    /// 初期値（fps・解像度・チャンク幅）を指定して作成します。
+    /// 無効なチャンク幅は既定幅に置き換えます。境界（リクエスト・
+    /// ファイル読み込み）では事前に明示エラーにすること。
+    pub fn new_with_defaults(
+        id: u64,
+        defaults: NewTimelineDefaults,
+        ids: &mut IdGenerator,
+    ) -> Self {
         let mut tl = Self {
             id,
-            tps: fps,
-            resolution: resolution.valid_or(Resolution::default()),
+            tps: defaults.fps,
+            resolution: defaults.resolution.valid_or(Resolution::default()),
+            chunk_ticks: valid_chunk_ticks(defaults.chunk_ticks),
             layers: HashMap::new(),
             chunks: BTreeMap::new(),
             locator: HashMap::new(),
@@ -171,10 +193,16 @@ impl Timeline {
 
     /// 空のタイムラインを作成します（レイヤーなし）。
     pub fn new_empty(id: u64, tps: f64) -> Self {
+        Self::new_empty_with_chunk_ticks(id, tps, DEFAULT_CHUNK_TICKS)
+    }
+
+    /// 空のタイムラインをチャンク幅指定で作成します（読み込み用）。
+    pub fn new_empty_with_chunk_ticks(id: u64, tps: f64, chunk_ticks: i64) -> Self {
         Self {
             id,
             tps,
             resolution: Self::DEFAULT_RESOLUTION,
+            chunk_ticks: valid_chunk_ticks(chunk_ticks),
             layers: HashMap::new(),
             outline: LayerOutline::default(),
             chunks: BTreeMap::new(),
@@ -189,6 +217,16 @@ impl Timeline {
     /// このタイムラインの解像度を返します。
     pub fn resolution(&self) -> Resolution {
         self.resolution
+    }
+
+    /// このタイムラインのチャンク幅（tick）を返します。
+    pub fn chunk_ticks(&self) -> i64 {
+        self.chunk_ticks
+    }
+
+    /// 開始位置が属するチャンクの連番を返します。
+    pub fn chunk_of(&self, position: i64) -> ChunkId {
+        crate::project::chunk::chunk_of(position, self.chunk_ticks)
     }
 
     /// 解像度を変更します。無効な寸法（幅・高さのどちらかが 0）は
@@ -395,3 +433,12 @@ use crate::project::clip::Clip;
 #[cfg(test)]
 #[path = "../../../tests/unit/project/timeline_tests.rs"]
 mod tests;
+
+/// 無効なチャンク幅を既定幅へ寄せる（内部構築用）。
+pub(crate) fn valid_chunk_ticks(chunk_ticks: i64) -> i64 {
+    if chunk_ticks > 0 {
+        chunk_ticks
+    } else {
+        DEFAULT_CHUNK_TICKS
+    }
+}

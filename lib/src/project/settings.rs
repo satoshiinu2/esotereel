@@ -5,7 +5,7 @@
 
 use rkyv::{Archive, CheckBytes, bytecheck};
 
-use crate::project::{Resolution, chunk::CHUNK_TICKS};
+use crate::project::{Resolution, chunk::DEFAULT_CHUNK_TICKS};
 
 /// プロジェクト単位の運用設定。
 #[derive(
@@ -62,7 +62,8 @@ impl ProjectSettings {
     }
 }
 
-/// 新規プロジェクト作成時の初期値。クライアント設定から組み立てて送る。
+/// 新規タイムライン作成時の初期値。クライアント設定から組み立てて送る。
+/// 新規プロジェクトでは最初のタイムラインに使う。
 #[derive(
     Debug,
     Clone,
@@ -75,21 +76,21 @@ impl ProjectSettings {
     rkyv::Serialize,
 )]
 #[archive_attr(derive(CheckBytes))]
-pub struct NewProjectDefaults {
-    /// 初期タイムラインの fps（tps）。
+pub struct NewTimelineDefaults {
+    /// タイムラインの fps（tps）。
     pub fps: f64,
-    /// 初期タイムライン解像度。
+    /// タイムライン解像度。
     pub resolution: Resolution,
-    /// 初期チャンク幅（tick）。現行ランタイムは `CHUNK_TICKS` 固定。
+    /// チャンク幅（tick）。作成時に決まり、以後変更不可。
     pub chunk_ticks: i64,
 }
 
-impl Default for NewProjectDefaults {
+impl Default for NewTimelineDefaults {
     fn default() -> Self {
         Self {
             fps: 60.0,
             resolution: Resolution::new(1920, 1080),
-            chunk_ticks: CHUNK_TICKS,
+            chunk_ticks: DEFAULT_CHUNK_TICKS,
         }
     }
 }

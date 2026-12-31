@@ -11,7 +11,7 @@ use crate::project::change::ChangeSet;
 use crate::project::clip::ClipBindingValue;
 use crate::project::ids::{AssetRef, ClipId, IdGenerator, LayerFolderId, LayerId, TimelineId};
 use crate::project::kind_table::{KindTable, SharedKindTable, new_shared_kind_table};
-use crate::project::settings::ProjectSettings;
+use crate::project::settings::{NewTimelineDefaults, ProjectSettings};
 use crate::project::size::Resolution;
 use crate::project::template::{ClipTemplate, TemplateAsset, TemplateAssetMode, TemplateClip};
 use crate::project::timeline::{Timeline, TimelineMeta};
@@ -190,8 +190,20 @@ impl Project {
 
     /// 指定 FPS と解像度で新しいタイムラインを追加し、その `TimelineId` を返します。
     pub fn insert_timeline(&mut self, fps: f64, resolution: Resolution) -> TimelineId {
+        self.insert_timeline_with_defaults(NewTimelineDefaults {
+            fps,
+            resolution,
+            ..NewTimelineDefaults::default()
+        })
+    }
+
+    /// 初期値（fps・解像度・チャンク幅）で新しいタイムラインを追加します。
+    pub fn insert_timeline_with_defaults(
+        &mut self,
+        defaults: NewTimelineDefaults,
+    ) -> TimelineId {
         let id = self.ids.next_timeline_id();
-        let mut timeline = Timeline::new_with_resolution(id, fps, resolution, &mut self.ids);
+        let mut timeline = Timeline::new_with_defaults(id, defaults, &mut self.ids);
         timeline.set_shared_kind_table(self.kind_table.clone());
         self.timelines.insert(id, timeline);
         id
@@ -484,7 +496,7 @@ impl Project {
         for (timeline_id, timeline) in self.timelines.iter_mut() {
             let timeline_dir = project_dir.join("timelines").join(timeline_id.to_string());
             timeline.set_chunk_store(Some(Box::new(
-                crate::project::chunk_store::FolderChunkStore::new(timeline_dir),
+                crate::project::chunk_store::FolderChunkStore::new(timeline_dir, timeline.chunk_ticks()),
             )));
         }
     }

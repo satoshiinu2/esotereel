@@ -25,7 +25,7 @@ pub mod value;
 
 pub use {
     clip::Clip, layer::Layer, layer_outline::LayerFolder, project::Project,
-    settings::{NewProjectDefaults, ProjectSettings}, size::Resolution, timeline::Timeline,
+    settings::{NewTimelineDefaults, ProjectSettings}, size::Resolution, timeline::Timeline,
 };
 
 /// タイムライン上の時刻を表すティック単位の ID（`i64`）です。

@@ -127,7 +127,7 @@ fn authorize_checks_both_axes() {
     // オペレーターでも拒否される
     for discard in [
         Request::NewProject {
-            defaults: esotereel_lib::project::NewProjectDefaults::default(),
+            defaults: esotereel_lib::project::NewTimelineDefaults::default(),
         },
         Request::RestoreAutosaveGeneration {
             generation_id: "generation".to_string(),
