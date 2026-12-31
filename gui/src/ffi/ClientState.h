@@ -60,6 +60,9 @@ class ClientState {
     }
 
     bool run(QString addr);
+    // 意図的切断。セッション終了エラーは報告されない。
+    // clearLocalToken は Remote へ繋ぎ直すとき
+    void disconnect(bool clearLocalToken);
     Result<Project> getProject() const;
     Result<void> bootstrap() const;
     Result<void> logDirectoriesInfo() const;

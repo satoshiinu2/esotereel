@@ -78,7 +78,8 @@ struct HostEffect {
         OpenSettings,
         ResetWindowLayout,
         NewWindow,
-        About
+        About,
+        CloseProject
     };
     // AssetPanelNav 効果の移動種別。
     enum class AssetNavKind { Invalid, Back, Forward, Up, ToggleView };

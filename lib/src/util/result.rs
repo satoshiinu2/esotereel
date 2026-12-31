@@ -8,6 +8,7 @@ use anyhow::Result;
 use rkyv::{Archive, CheckBytes, Deserialize, Serialize, bytecheck};
 
 use crate::{
+    permissions::Capability,
     plugin::{NamespacedID, property::PropertyKey},
     project::{
         TimelineTick,
@@ -234,6 +235,17 @@ pub enum EsotereelError {
         #[archive_attr(omit_bounds)]
         reason: Box<EsotereelError>,
     },
+    /// 権限不足。`missing` は足りない capability（Local 軸不足は
+    /// `LOCAL_FS` として現れる）。状態は壊れていない。
+    PermissionDenied {
+        missing: Capability,
+    },
+    /// 認証失敗（合わない Local トークン、Hello 前のリクエスト等）。
+    /// セッション終了。
+    AuthFailed(String),
+    /// アップロード規約違反（クォータ超過、offset 連鎖切れ、他人の
+    /// セッションへの書き込み）。セッション終了。
+    UploadViolation(String),
 }
 
 /// エラーの扱い分類（5段階）。深刻さでなく「次に何が起きるか」順
@@ -291,7 +303,9 @@ impl EsotereelError {
             | EsotereelError::PropertyNotFound(_)
             | EsotereelError::SerializationFailed(_)
             | EsotereelError::InternalInvariant(_)
-            | EsotereelError::PropertyRootNotFound(_) => ErrorHandling::EndSession,
+            | EsotereelError::PropertyRootNotFound(_)
+            | EsotereelError::AuthFailed(_)
+            | EsotereelError::UploadViolation(_) => ErrorHandling::EndSession,
             // FFI の null ポインターとパニックはプログラミングエラーで、
             // 状態を信用して続行できない。
             EsotereelError::NullPointer(_)
@@ -316,6 +330,7 @@ impl EsotereelError {
             | EsotereelError::SettingScopeViolation(_)
             | EsotereelError::PluginDefinitionInvalid(_)
             | EsotereelError::ActionOverrideInvalid { .. }
+            | EsotereelError::PermissionDenied { .. }
             | EsotereelError::Unclassified(_) => ErrorHandling::StatusBar,
         }
     }
@@ -367,6 +382,9 @@ impl EsotereelError {
             EsotereelError::InternalInvariant(_) => 41,
             EsotereelError::StaleRequest(_) => 42,
             EsotereelError::ActionOverrideInvalid { .. } => 43,
+            EsotereelError::PermissionDenied { .. } => 44,
+            EsotereelError::AuthFailed(_) => 45,
+            EsotereelError::UploadViolation(_) => 46,
         }
     }
 
@@ -512,6 +530,13 @@ impl fmt::Display for EsotereelError {
                     "action override for `{action_id_text}` ignored: {reason}"
                 ),
             },
+            EsotereelError::PermissionDenied { missing } => {
+                write!(f, "permission denied: missing {missing}")
+            }
+            EsotereelError::AuthFailed(message) => write!(f, "authentication failed: {message}"),
+            EsotereelError::UploadViolation(message) => {
+                write!(f, "upload violation: {message}")
+            }
         }
     }
 }

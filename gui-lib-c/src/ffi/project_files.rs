@@ -16,6 +16,7 @@ use esotereel_gui_lib::{
 use crate::ffi::{
     array::FfiArray,
     option::FfiOption,
+    permissions::CPermissionLevel,
     result::{FfiResult, FfiResultVoid},
     state::ClientStateHandle,
     stringview::{FfiOwnedString, FfiStringView},
@@ -63,6 +64,8 @@ pub struct CProjectOpened {
     pub version_minor: u32,
     pub version_revision: u32,
     pub status: CVersionStatus,
+    /// セッション設定と違う「希望」参加時デフォルト。ホスト確認用。
+    pub desired_default_level: FfiOption<CPermissionLevel>,
 }
 
 /// オートセーブ世代1件です。
@@ -355,6 +358,9 @@ pub extern "C" fn client_take_project_opened(
                 version_minor: opened.version_minor,
                 version_revision: opened.version_revision,
                 status: CVersionStatus::from(opened.status),
+                desired_default_level: FfiOption::from(
+                    opened.desired_default_level.map(CPermissionLevel::from),
+                ),
             }))
     }
     match catch_unwind(AssertUnwindSafe(|| inner(ptr_state))) {

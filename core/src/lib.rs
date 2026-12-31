@@ -1,3 +1,4 @@
+use crate::permissions::SessionConfig;
 use crate::{save::autosave::autosave_loop, state::ServerState, sync::on_project_event};
 use esotereel_lib::{dirs::Directories, plugin::PluginLoader, state::HostState};
 use std::sync::{Arc, RwLock};
@@ -5,6 +6,7 @@ use std::sync::{Arc, RwLock};
 pub mod asset_search;
 pub mod assets;
 pub mod network;
+pub mod permissions;
 pub mod project;
 pub mod requests;
 pub mod save;
@@ -19,11 +21,12 @@ pub async fn server_network_start<F>(
 
     dirs_def: Directories,
     plugin_loader: Option<Arc<RwLock<PluginLoader>>>, // クライアント側から提供
+    session_config: SessionConfig,
 ) where
     F: FnOnce(bool, &str),
 {
     let was_plugin_producted = plugin_loader.is_some();
-    let state = ServerState::new(dirs_def, plugin_loader);
+    let state = ServerState::new(dirs_def, plugin_loader).with_session_config(session_config);
 
     // プラグインが提供されたものではなかったらプラグインを並列で読み込む(すでに読み込まれているので)
     if !was_plugin_producted {

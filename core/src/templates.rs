@@ -174,6 +174,9 @@ fn save_clip_template(
                     anyhow::bail!(EsotereelError::InvalidInput(format!("asset `{}` is missing and cannot be embedded in the template",
                         entry.name)));
                 }
+                // 名前は登録経路によらず単一ファイル名だけ
+                // （rename 等で区切り入りが残っていても外へ書かない）
+                validate_asset_file_name(&entry.name)?;
                 let embedded_name = unique_embedded_name(&copies, &entry.name);
                 copies.push((source_path, companion_dir.join(&embedded_name)));
                 template_assets.push(TemplateAsset {
@@ -244,15 +247,34 @@ fn unique_embedded_name(copies: &[(PathBuf, PathBuf)], asset_name: &str) -> Stri
     unreachable!("unique_embedded_name always finds a free name")
 }
 
+/// payload 内の名前は単一ファイル名だけ。区切り入りは
+/// ツリー外へ書き出す経路になるため拒否
+/// `\` は Unix では区切りでないため明示拒否（プロジェクト持ち越し対策）
+fn validate_asset_file_name(name: &str) -> anyhow::Result<()> {
+    let plain = !name.contains('/')
+        && !name.contains('\\')
+        && Path::new(name)
+            .file_name()
+            .and_then(|file_name| file_name.to_str())
+            .is_some_and(|file_name| file_name == name);
+    if !plain {
+        anyhow::bail!(EsotereelError::InvalidPath(format!(
+            "invalid asset name `{name}`"
+        )));
+    }
+    Ok(())
+}
+
 pub fn handle_expand_clip_template(
     state: &Arc<ServerState>,
     client_id: ClientId,
+    is_local: bool,
     asset_id: AssetRef,
     timeline_id: TimelineId,
     layer_id: LayerId,
     position: TimelineTick,
 ) {
-    let result = expand_clip_template(state, client_id, asset_id, timeline_id, layer_id, position);
+    let result = expand_clip_template(state, client_id, is_local, asset_id, timeline_id, layer_id, position);
     match result {
         Ok(()) => {
             state.project_dirty.store(true, Ordering::SeqCst);
@@ -266,6 +288,7 @@ pub fn handle_expand_clip_template(
 fn expand_clip_template(
     state: &Arc<ServerState>,
     client_id: ClientId,
+    is_local: bool,
     asset_id: AssetRef,
     timeline_id: TimelineId,
     layer_id: LayerId,
@@ -303,7 +326,7 @@ fn expand_clip_template(
         (template, entry.folder.clone(), companion_dir)
     };
 
-    register_template_assets(project, &project_dir, &template, &template_folder, &companion_dir)?;
+    register_template_assets(project, &project_dir, &template, &template_folder, &companion_dir, is_local)?;
     expand_template_clips(state, client_id, project, &template, timeline_id, layer_id, position)
 }
 
@@ -420,11 +443,15 @@ fn register_template_assets(
     template: &ClipTemplate,
     template_folder: &str,
     companion_dir: &Path,
+    is_local: bool,
 ) -> anyhow::Result<()> {
     for asset in &template.assets {
         if project.assets().get(asset.id).is_some() {
             continue;
         }
+        // 名前も単一ファイル名だけ。区切り入りを保存すると
+        // 素材込み保存のコピー先が付属ディレクトリ外になる
+        validate_asset_file_name(&asset.name)?;
         let fingerprint = asset.size.map(|size| AssetFingerprint {
             size,
             hash: asset
@@ -438,6 +465,7 @@ fn register_template_assets(
                     .file
                     .as_deref()
                     .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput(format!("embedded asset `{}` has no file", asset.name))))?;
+                validate_asset_file_name(file)?;
                 let path = companion_dir.join(file);
                 if !path.is_file() {
                     anyhow::bail!(EsotereelError::InvalidInput(format!("embedded file for asset `{}` is missing: {}",
@@ -451,7 +479,13 @@ fn register_template_assets(
                 registry.set_entry_placement(asset.id, template_folder.to_string(), None)?;
             }
             TemplateAssetMode::Reference => {
-                let target = resolve_reference_target(project_dir, asset);
+                // payload 内パスは Local 軸限定。非 Local は参照先を
+                // 落として欠落登録（プロジェクトへも書かない）
+                let target = if is_local {
+                    resolve_reference_target(project_dir, asset)
+                } else {
+                    PathBuf::new()
+                };
                 if target.is_file() {
                     let mut registry = project.assets_mut();
                     registry.add_external(asset.id, &target)?;
@@ -497,12 +531,13 @@ fn resolve_reference_target(project_dir: &Path, asset: &TemplateAsset) -> PathBu
 pub fn handle_expand_clip_template_data(
     state: &Arc<ServerState>,
     client_id: ClientId,
+    is_local: bool,
     template_json: &str,
     timeline_id: TimelineId,
     layer_id: LayerId,
     position: TimelineTick,
 ) {
-    let result = expand_clip_template_data(state, client_id, template_json, timeline_id, layer_id, position);
+    let result = expand_clip_template_data(state, client_id, is_local, template_json, timeline_id, layer_id, position);
     match result {
         Ok(()) => {
             state.project_dirty.store(true, Ordering::SeqCst);
@@ -520,6 +555,7 @@ pub fn handle_expand_clip_template_data(
 fn expand_clip_template_data(
     state: &Arc<ServerState>,
     client_id: ClientId,
+    is_local: bool,
     template_json: &str,
     timeline_id: TimelineId,
     layer_id: LayerId,
@@ -538,7 +574,14 @@ fn expand_clip_template_data(
     for asset in &template.assets {
         let new_id = AssetRef::new_v4();
         remap.insert(asset.id, new_id);
-        let target = PathBuf::from(asset.target.as_deref().unwrap_or_default());
+        validate_asset_file_name(&asset.name)?;
+        // payload 内パスは Local 軸限定。非 Local は参照先を落として
+        // 欠落登録（コピーもプロジェクトへの書き込みもしない）
+        let target = if is_local {
+            PathBuf::from(asset.target.as_deref().unwrap_or_default())
+        } else {
+            PathBuf::new()
+        };
         if target.is_file() {
             fs::create_dir_all(&imported_dir)?;
             let file_name = unique_file_name(&imported_dir, &asset.name);
@@ -666,3 +709,7 @@ fn transfer_clips(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/templates_tests.rs"]
+mod tests;

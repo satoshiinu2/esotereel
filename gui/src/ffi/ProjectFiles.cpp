@@ -1,5 +1,6 @@
 #include "ProjectFiles.h"
 #include "ClientState.h"
+#include "Option.h"
 #include "StringView.h"
 
 namespace esotereel {
@@ -14,7 +15,8 @@ ProjectInspection::ProjectInspection(esotereel_gui_helper::CProjectInspection ff
 
 ProjectOpened::ProjectOpened(esotereel_gui_helper::CProjectOpened ffi)
     : path(OwnedString::toQString(ffi.path)), versionMajor(ffi.version_major),
-      versionMinor(ffi.version_minor), versionRevision(ffi.version_revision), status(ffi.status) {
+      versionMinor(ffi.version_minor), versionRevision(ffi.version_revision), status(ffi.status),
+      desiredDefaultLevel(Option::asOptional(ffi.desired_default_level)) {
     OwnedString::free(ffi.path);
 }
 

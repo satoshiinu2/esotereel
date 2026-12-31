@@ -156,17 +156,18 @@ void MainWindow::checkAsyncError() {
         if (handling == 4 && !sessionEnded) {
             sessionEnded = true;
             statusBar()->showMessage(message);
-            // セッション終了後は操作を受け付けない。再接続は
-            // アプリの再起動（新しいセッション）で行う。
+            // セッション終了後は操作を受け付けない。起動時選択へ戻して
+            // 選び直せるようにする（再起動は不要）
             if (dockManager != nullptr) {
                 dockManager->setEnabled(false);
             }
             menuBar()->setEnabled(false);
             QMessageBox::critical(
                 this, tr("Session Ended"),
-                tr("The session has ended and editing is disabled.\n%1\n"
-                   "Restart the application to start a new session.")
-                    .arg(message));
+                tr("The session has ended and editing is disabled.\n%1").arg(message));
+            if (returnToStartup) {
+                returnToStartup(true);
+            }
         } else if (handling == 5) {
             QMessageBox::critical(this, tr("Fatal Error"), message);
             close();
@@ -177,6 +178,14 @@ void MainWindow::checkAsyncError() {
     if (!sessionEnded) {
         checkKindSelectionPrompt();
     }
+}
+
+void MainWindow::resetForNewSession() {
+    sessionEnded = false;
+    if (dockManager != nullptr) {
+        dockManager->setEnabled(true);
+    }
+    menuBar()->setEnabled(true);
 }
 
 void MainWindow::checkKindSelectionPrompt() {

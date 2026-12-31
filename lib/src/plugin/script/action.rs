@@ -81,6 +81,7 @@ pub enum HostCommand {
     ResetWindowLayout,
     NewWindow,
     About,
+    CloseProject,
 }
 
 impl HostCommand {
@@ -94,6 +95,7 @@ impl HostCommand {
             HostCommand::ResetWindowLayout => "reset_window_layout",
             HostCommand::NewWindow => "new_window",
             HostCommand::About => "about",
+            HostCommand::CloseProject => "close_project",
         }
     }
 }
@@ -111,6 +113,7 @@ impl std::str::FromStr for HostCommand {
             "reset_window_layout" => Ok(HostCommand::ResetWindowLayout),
             "new_window" => Ok(HostCommand::NewWindow),
             "about" => Ok(HostCommand::About),
+            "close_project" => Ok(HostCommand::CloseProject),
             other => Err(EsotereelError::InvalidInput(format!(
                 "unknown host command `{other}`"
             ))),

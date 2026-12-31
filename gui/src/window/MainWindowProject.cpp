@@ -3,6 +3,7 @@
 #include "MainWindow.h"
 #include "WidgetManager.h"
 #include "ads_globals.h"
+#include "StartupHistory.h"
 #include "dialog/project/RecoveryDialog.h"
 #include "dialog/settings/SettingsDialog.h"
 #include "esotereel_gui_helper.h"
@@ -82,9 +83,9 @@ void MainWindow::openSettingsDialog() {
     }
 }
 
-void MainWindow::showRecoveryDialog() {
+bool MainWindow::showRecoveryDialog() {
     dialog::RecoveryDialog recoveryDialog(windowState, this);
-    recoveryDialog.exec();
+    return recoveryDialog.exec() == QDialog::Accepted;
 }
 
 void MainWindow::openProject() {
@@ -92,9 +93,13 @@ void MainWindow::openProject() {
     if (dir.isEmpty()) {
         return;
     }
+    openProjectPath(dir);
+}
+
+void MainWindow::openProjectPath(const QString &path) {
     // まずバージョンだけ確認し、判定に応じて段階表示してから開く。
-    windowState.state->requests().inspectProject(dir);
-    pollForInspection(dir, 0);
+    windowState.state->requests().inspectProject(path);
+    pollForInspection(path, 0);
 }
 
 void MainWindow::pollForInspection(const QString &path, int attempts) {
@@ -121,7 +126,7 @@ void MainWindow::confirmAndOpenProject(const ProjectInspection &inspection) {
     switch (inspection.status) {
     case CVersionStatus::Compatible:
     case CVersionStatus::NewerRevision: // そのまま開く
-        windowState.state->requests().openProject(inspection.path, false);
+        openProjectAndPoll(inspection.path, false);
         break;
     case CVersionStatus::NewerMinor: { // 警告＋バックアップボタン
         QMessageBox box(this);
@@ -135,9 +140,9 @@ void MainWindow::confirmAndOpenProject(const ProjectInspection &inspection) {
         box.addButton(QMessageBox::Cancel);
         box.exec();
         if (box.clickedButton() == backupButton) {
-            windowState.state->requests().openProject(inspection.path, true);
+            openProjectAndPoll(inspection.path, true);
         } else if (box.clickedButton() == openButton) {
-            windowState.state->requests().openProject(inspection.path, false);
+            openProjectAndPoll(inspection.path, false);
         }
         break;
     }
@@ -179,10 +184,80 @@ void MainWindow::confirmAndOpenProject(const ProjectInspection &inspection) {
         buttons->addWidget(cancelButton);
         layout->addLayout(buttons);
         if (dialog.exec() == QDialog::Accepted) {
-            windowState.state->requests().openProject(inspection.path, withBackup);
+            openProjectAndPoll(inspection.path, withBackup);
         }
         break;
     }
+    }
+}
+
+void MainWindow::openProjectAndPoll(const QString &path, bool backup) {
+    windowState.state->requests().openProject(path, backup);
+    pollForOpened(0);
+}
+
+void MainWindow::pollForOpened(int attempts) {
+    auto result = ProjectFiles::takeOpened(windowState.state);
+    if (result.isOk()) {
+        auto opened = result.unwrap();
+        if (opened.has_value()) {
+            // 開けた分だけ最近開いたプロジェクトへ（GUI 側履歴）
+            StartupHistory::recordRecentProject(opened->path);
+            confirmDesiredDefaultLevel(*opened);
+            return;
+        }
+    }
+    if (attempts >= 50) {
+        return;
+    }
+    QTimer::singleShot(100, this, [this, attempts]() { pollForOpened(attempts + 1); });
+}
+
+void MainWindow::pollForSaved(int attempts) {
+    auto result = ProjectFiles::takeSaved(windowState.state);
+    if (result.isOk()) {
+        auto saved = result.unwrap();
+        if (saved.has_value()) {
+            // 保存できた分だけ最近開いたプロジェクトへ（GUI 側履歴）
+            StartupHistory::recordRecentProject(*saved);
+            return;
+        }
+    }
+    if (attempts >= 50) {
+        return;
+    }
+    QTimer::singleShot(100, this, [this, attempts]() { pollForSaved(attempts + 1); });
+}
+
+// プロジェクトの「希望」参加時デフォルトは自動採用しない。
+// ホストが確認して初めてセッション設定へ入れる
+void MainWindow::confirmDesiredDefaultLevel(const ProjectOpened &opened) {
+    if (!opened.desiredDefaultLevel.has_value()) {
+        return;
+    }
+    const CPermissionLevel level = *opened.desiredDefaultLevel;
+    QString levelName;
+    switch (level) {
+    case CPermissionLevel::Visitor:
+        levelName = tr("Visitor (view only)");
+        break;
+    case CPermissionLevel::Member:
+        levelName = tr("Member (edit and upload)");
+        break;
+    case CPermissionLevel::Operator:
+        levelName = tr("Operator (member plus asset and project management)");
+        break;
+    case CPermissionLevel::Host:
+    default:
+        return;
+    }
+    const auto answer = QMessageBox::question(
+        this, tr("Join Permission"),
+        tr("This project requests that new participants join as %1. "
+           "Apply this to the current session?")
+            .arg(levelName));
+    if (answer == QMessageBox::Yes) {
+        windowState.state->requests().setDefaultLevel(level);
     }
 }
 
@@ -209,6 +284,7 @@ void MainWindow::saveProjectAs() {
         overwrite = true;
     }
     windowState.state->requests().saveProjectAs(dir, overwrite);
+    pollForSaved(0);
 }
 
 

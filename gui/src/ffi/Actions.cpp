@@ -125,6 +125,9 @@ HostEffect convertEffect(FfiHostEffect ffi) {
     case esotereel_gui_helper::FfiHostCommand::About:
         effect.command = HostEffect::HostCommand::About;
         break;
+    case esotereel_gui_helper::FfiHostCommand::CloseProject:
+        effect.command = HostEffect::HostCommand::CloseProject;
+        break;
     default:
         qWarning() << "Actions: unknown host command" << static_cast<int>(ffi.command);
         effect.command = HostEffect::HostCommand::Invalid;

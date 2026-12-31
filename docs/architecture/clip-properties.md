@@ -238,10 +238,11 @@ cargo test -p esotereel_lib --lib video_preview_renders_colored_pixels -- --igno
 ```
 
 実ファイルの5秒地点をパケット取得・デコードして描画し、読み戻した画素と比較する検証も用意している。
-次の環境変数で対象動画を指定する。
+対象動画は一時ディレクトリの `esotereel-test-video.mp4` に置く。
 
 ```bash
-ESOTEREEL_TEST_VIDEO=/path/to/video.mp4 cargo test -p esotereel_lib --lib video_file_preview_matches_decoded_frame -- --ignored --nocapture
+cp /path/to/video.mp4 "${TMPDIR:-/tmp}/esotereel-test-video.mp4"
+cargo test -p esotereel_lib --lib video_file_preview_matches_decoded_frame -- --ignored --nocapture
 ```
 
 クリップ追加の仮実装は長さが 50 tick 固定で、60 tick/秒のタイムラインでは約 0.83 秒となる。

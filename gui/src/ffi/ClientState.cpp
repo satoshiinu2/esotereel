@@ -65,6 +65,13 @@ bool ClientState::run(QString addr) {
     return true;
 }
 
+void ClientState::disconnect(bool clearLocalToken) {
+    if (!isValid()) {
+        return;
+    }
+    esotereel_gui_helper::client_state_disconnect(network_ptr, clearLocalToken);
+}
+
 Result<Project> ClientState::getProject() const {
     if (!isValid()) {
         return Result<Project>::err("Invalid network handler");

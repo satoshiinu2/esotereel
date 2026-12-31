@@ -11,6 +11,7 @@ pub mod decode;
 pub mod dirs;
 pub mod network;
 pub mod panel;
+pub mod permissions;
 pub mod plugin;
 pub mod prebootstrap;
 pub mod project;

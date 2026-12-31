@@ -118,12 +118,22 @@ pub fn handle_inspect_project(state: &ServerState, client_id: ClientId, path: &s
                 },
             );
         }
-        Err(error) => send_failed(state, client_id, FailedOperation::InspectProject, &error.into()),
+        Err(error) => send_failed(
+            state,
+            client_id,
+            FailedOperation::InspectProject,
+            &error.into(),
+        ),
     }
 }
 
 /// プロジェクトフォルダを開きます。
-pub fn handle_open_project(state: &Arc<ServerState>, client_id: ClientId, path: &str, backup: bool) {
+pub fn handle_open_project(
+    state: &Arc<ServerState>,
+    client_id: ClientId,
+    path: &str,
+    backup: bool,
+) {
     let dir = PathBuf::from(path);
     let result = (|| {
         if backup {
@@ -143,12 +153,28 @@ pub fn handle_open_project(state: &Arc<ServerState>, client_id: ClientId, path: 
                 send_failed(state, client_id, FailedOperation::OpenProject, &error);
                 return;
             }
+            // 「希望」は現在のセッション設定と違う場合だけ知らせる。
+            // 採用はホスト確認後、SetDefaultLevel で行う
+            let desired_default_level = {
+                let wish = state
+                    .project
+                    .read_or_err()
+                    .ok()
+                    .and_then(|guard| guard.as_ref().and_then(|p| p.desired_default_level()));
+                let current = state
+                    .session_config
+                    .read_or_err()
+                    .map(|config| config.default_level)
+                    .unwrap_or(esotereel_lib::permissions::PermissionLevel::Visitor);
+                wish.filter(|wish| *wish != current)
+            };
             state.network.send(
                 client_id,
                 &Response::ProjectOpened {
                     path: dir.to_string_lossy().into_owned(),
                     version,
                     status,
+                    desired_default_level,
                 },
             );
             spawn_asset_existence_check(state);
@@ -178,7 +204,12 @@ pub fn handle_save_project(state: &ServerState, client_id: ClientId, overwrite: 
 }
 
 /// 指定フォルダへ名前を付けて保存し、そのフォルダへ移ります。
-pub fn handle_save_project_as(state: &ServerState, client_id: ClientId, path: &str, overwrite: bool) {
+pub fn handle_save_project_as(
+    state: &ServerState,
+    client_id: ClientId,
+    path: &str,
+    overwrite: bool,
+) {
     let target = PathBuf::from(path);
     let result = (|| -> anyhow::Result<PathBuf> {
         let mut project_guard = state.project.write_or_err()?;
@@ -278,8 +309,10 @@ fn guard_foreign_project(
     }
     let (_, _, existing_id) = inspect_project(folder)?;
     if existing_id != project_id {
-        anyhow::bail!(EsotereelError::InvalidInput(format!("folder {} contains a different project ({existing_id}); refusing to overwrite without confirmation",
-            folder.display())));
+        anyhow::bail!(EsotereelError::InvalidInput(format!(
+            "folder {} contains a different project ({existing_id}); refusing to overwrite without confirmation",
+            folder.display()
+        )));
     }
     Ok(())
 }
@@ -300,8 +333,10 @@ fn prepare_save_target(
         return Ok(());
     }
     if !overwrite {
-        anyhow::bail!(EsotereelError::InvalidInput(format!("folder {} is not empty; refusing to save without overwrite confirmation",
-            target.display())));
+        anyhow::bail!(EsotereelError::InvalidInput(format!(
+            "folder {} is not empty; refusing to save without overwrite confirmation",
+            target.display()
+        )));
     }
     if target.join("project.json").exists() {
         let (_, _, existing_id) = inspect_project(target)?;

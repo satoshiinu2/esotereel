@@ -202,10 +202,11 @@ fn video_preview_with_shader_stack_deforms_pixels() {
 }
 
 #[test]
-#[ignore = "requires ESOTEREEL_TEST_VIDEO and a wgpu adapter"]
+#[ignore = "requires esotereel-test-video.mp4 in the temp dir and a wgpu adapter"]
 fn video_file_preview_matches_decoded_frame() {
-    let path =
-        std::env::var("ESOTEREEL_TEST_VIDEO").expect("set ESOTEREEL_TEST_VIDEO to a video file");
+    let path = std::env::temp_dir().join("esotereel-test-video.mp4");
+    assert!(path.exists(), "place a video file at {}", path.display());
+    let path = path.to_string_lossy().into_owned();
     with_preview(|ctx| {
         let mut source = crate::decode::videostreamer::VideoStreamer::new(&path).unwrap();
         let mut player = StreamPlayer::new_from_metadata(

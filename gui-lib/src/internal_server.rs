@@ -4,8 +4,9 @@
 
 use std::{path::PathBuf, sync::Arc};
 
+use esotereel_core::permissions::SessionConfig;
 use esotereel_core::server_network_start;
-use esotereel_lib::{dirs::Directories, util::result::EsotereelError};
+use esotereel_lib::{dirs::Directories, project::ids::AssetRef, util::result::EsotereelError};
 
 use crate::state::ClientState;
 
@@ -23,6 +24,14 @@ impl ClientState {
         std_plugin_dir: Option<PathBuf>,
         working_dir: Option<PathBuf>,
     ) {
+        // Local 軸の証明トークンは起動ごとに生成し、同一プロセス内の
+        // クライアントだけが知る。外部接続はこれを持てない
+        let local_token = AssetRef::new_v4().to_string();
+        self.set_local_token(Some(local_token.clone()));
+        // セッション設定は既定値固定（ビジター参加、loopback のみ）
+        let mut session_config = SessionConfig::default();
+        session_config.local_token = Some(local_token);
+
         let plugin_loader = self.plugin_loader_arc();
         let state = Arc::clone(self);
         let dirs_def = Directories::new(std_plugin_dir, working_dir);
@@ -59,6 +68,7 @@ impl ClientState {
                         }),
                         dirs_def,
                         Some(plugin_loader),
+                        session_config,
                     )
                     .await
                 });

@@ -11,6 +11,7 @@ namespace esotereel {
 class ClientState;
 
 using CVersionStatus = esotereel_gui_helper::CVersionStatus;
+using CPermissionLevel = esotereel_gui_helper::CPermissionLevel;
 
 // プロジェクトフォルダの事前確認結果。
 struct ProjectInspection {
@@ -32,6 +33,8 @@ struct ProjectOpened {
     uint32_t versionMinor = 0;
     uint32_t versionRevision = 0;
     CVersionStatus status = CVersionStatus::Compatible;
+    // セッション設定と違う「希望」参加時デフォルト。ホスト確認用。
+    std::optional<CPermissionLevel> desiredDefaultLevel;
 
     ProjectOpened() = default;
     explicit ProjectOpened(esotereel_gui_helper::CProjectOpened ffi);

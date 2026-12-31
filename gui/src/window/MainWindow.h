@@ -19,6 +19,7 @@ enum class Direction;
 namespace esotereel {
 class ClientState;
 struct ProjectInspection;
+struct ProjectOpened;
 } // namespace esotereel
 
 namespace esotereel::window {
@@ -66,7 +67,18 @@ class MainWindow : public QMainWindow {
     void refreshAssets();
 
     // 異常終了検知時に復旧一覧ダイアログを出す（main.cpp の接続時処理から）。
-    void showRecoveryDialog();
+    // 復元／新規を選んだら true、閉じたら false
+    bool showRecoveryDialog();
+
+    // 指定フォルダのプロジェクトを開く（起動時選択・メニュー共通）
+    void openProjectPath(const QString &path);
+
+    // 起動時選択へ戻る要求（main.cpp が設定）。
+    // 引数はセッション終了経由かどうか（閉じる操作は false）
+    std::function<void(bool)> returnToStartup;
+
+    // 新しいセッション用に編集無効化を解除する
+    void resetForNewSession();
 
     // ツールバー・アセットナビバーをレジストリから作り直す
     // bootstrap スレッドからも呼ばれるためメインスレッドへキュー
@@ -86,6 +98,10 @@ class MainWindow : public QMainWindow {
   private:
     void pollForInspection(const QString &path, int attempts);
     void confirmAndOpenProject(const ProjectInspection &inspection);
+    void openProjectAndPoll(const QString &path, bool backup);
+    void pollForOpened(int attempts);
+    void pollForSaved(int attempts);
+    void confirmDesiredDefaultLevel(const ProjectOpened &opened);
 
   private:
     void setupWindowState();

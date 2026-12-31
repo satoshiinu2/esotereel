@@ -10,8 +10,11 @@ use esotereel_lib::{
         probe::{asset_facts, probe_media},
         videostreamer::VideoStreamer,
     },
+    permissions::PermissionLevel,
     plugin::{
-        PluginLoader, clip::component::Scheduler, property::value::FieldValue,
+        PluginLoader,
+        clip::component::Scheduler,
+        property::value::FieldValue,
         settings::{SettingsStore, declared},
     },
     project::{
@@ -30,6 +33,7 @@ use esotereel_lib::{
 use crate::{
     asset_search, assets,
     network::ServerNetworkHandler,
+    permissions,
     project::{
         clip_add_core,
         commands::command_to_history,
@@ -45,7 +49,80 @@ pub fn on_request_receive(
     client_id: ClientId,
     state: &Arc<ServerState>,
 ) -> EsotereelResult<()> {
+    // 両軸検査。Hello だけが挨拶処理へ直行する
+    if let ArchivedRequest::Hello { local_token } = request {
+        let local_token: Option<String> = deserialize_validated(local_token);
+        let session = permissions::greet(state, client_id, local_token.as_deref())?;
+        state.network.send(
+            client_id,
+            &Response::HelloAck {
+                client_id,
+                level: session.level,
+                is_local: session.is_local,
+            },
+        );
+        state.broadcast_client_list();
+        return Ok(());
+    }
+    let session = match permissions::authorize(state, client_id, request) {
+        Ok(session) => session,
+        Err(error) => {
+            // 権限不足は操作失敗として返して接続は続ける。
+            // 認証失敗は EndSession 分類なのでそのまま返して切断させる
+            if matches!(error, EsotereelError::PermissionDenied { .. }) {
+                state.network.send(client_id, &Response::Failed { error });
+                return Ok(());
+            }
+            return Err(error.into());
+        }
+    };
     match request {
+        ArchivedRequest::Hello { .. } => unreachable!("handled above"),
+        ArchivedRequest::SetClientLevel {
+            client_id: target_id,
+            level,
+        } => {
+            let level: PermissionLevel = deserialize_validated(level);
+            match set_client_level(state, *target_id, level) {
+                Ok(()) => {
+                    state
+                        .network
+                        .send(*target_id, &Response::LevelChanged { level });
+                    state.broadcast_client_list();
+                }
+                Err(error) => {
+                    state.network.send(client_id, &Response::Failed { error });
+                }
+            }
+        }
+        ArchivedRequest::SetDefaultLevel { level } => {
+            let level: PermissionLevel = deserialize_validated(level);
+            if level == PermissionLevel::Host {
+                state.network.send(
+                    client_id,
+                    &Response::Failed {
+                        error: EsotereelError::InvalidInput(
+                            "default level cannot be host".to_string(),
+                        ),
+                    },
+                );
+            } else {
+                let mut config = state.session_config.write_or_err()?;
+                config.default_level = level;
+
+                // 現在のプロジェクトの「希望」にも書く。次回開くときの
+                // ホスト確認はこの値とセッション設定の差分で出る
+                let mut guard = state.project.write_or_err()?;
+                if let Some(project) = guard.as_mut() {
+                    project.set_desired_default_level(Some(level));
+                    state
+                        .project_dirty
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+
+                log::info!("default level set to {level} by client {client_id}");
+            }
+        }
         ArchivedRequest::Test => {}
         ArchivedRequest::NewProject => {
             log::info!(
@@ -60,14 +137,26 @@ pub fn on_request_receive(
             // 無効な値なら既定解像度になります。
             let store = settings::load_settings_store(state);
             let initial_resolution = Resolution::new(
-                u32::try_from(store.effective_int(&declared::CLIP_CANVAS_WIDTH, 1920)).unwrap_or(0),
-                u32::try_from(store.effective_int(&declared::CLIP_CANVAS_HEIGHT, 1080)).unwrap_or(0),
+                u32::try_from(
+                    store
+                        .effective(&declared::CLIP_CANVAS_WIDTH)
+                        .unwrap_or(1920),
+                )
+                .unwrap_or(0),
+                u32::try_from(
+                    store
+                        .effective(&declared::CLIP_CANVAS_HEIGHT)
+                        .unwrap_or(1080),
+                )
+                .unwrap_or(0),
             )
             .valid_or(Resolution::default());
             let timeline_key = new_project.insert_timeline(placeholder_fps, initial_resolution);
 
             if timeline_key != 0 {
-                anyhow::bail!(EsotereelError::InternalInvariant(format!("main timeline should be first, got key {timeline_key}")));
+                anyhow::bail!(EsotereelError::InternalInvariant(format!(
+                    "main timeline should be first, got key {timeline_key}"
+                )));
             }
 
             // Timeline::new()ですでに4つのデフォルトレイヤーを作成しているので、
@@ -122,13 +211,16 @@ pub fn on_request_receive(
             // 送信は Project ロック解放後に行う。
             let (project_arc, network) = (Arc::clone(&state.project), Arc::clone(&state.network));
 
+            // プロジェクト未開始でも参加自体は成立させる（Remote が
+            // ホストより先に繋いだ場合）。空メタを返して待たせる
             let timelines = {
                 let project_guard = project_arc.read_or_err()?;
-                let project = project_guard
-                    .as_ref()
-                    .ok_or(EsotereelError::ProjectNotFound)?;
-                project.timelines_meta()
+                match project_guard.as_ref() {
+                    Some(project) => project.timelines_meta(),
+                    None => Vec::new(),
+                }
             };
+            let has_project = !timelines.is_empty();
 
             // クライアントのビューを初期化：すべてのタイムラインを見ているとみなす
             for timeline in &timelines {
@@ -137,8 +229,10 @@ pub fn on_request_receive(
 
             let cmd = Response::ProjectMeta { timelines };
             network.send(client_id, &cmd);
-            sync::send_kind_table_sync(state, client_id)?;
-            assets::send_asset_table_sync(state, client_id)?;
+            if has_project {
+                sync::send_kind_table_sync(state, client_id)?;
+                assets::send_asset_table_sync(state, client_id)?;
+            }
         }
         ArchivedRequest::InspectProject { path } => {
             save::project::handle_inspect_project(state, client_id, path);
@@ -231,6 +325,7 @@ pub fn on_request_receive(
             templates::handle_expand_clip_template(
                 state,
                 client_id,
+                session.is_local,
                 AssetRef::from_bytes(*asset_id),
                 *timeline_id,
                 *layer_id,
@@ -246,6 +341,7 @@ pub fn on_request_receive(
             templates::handle_expand_clip_template_data(
                 state,
                 client_id,
+                session.is_local,
                 template_json,
                 *timeline_id,
                 *layer_id,
@@ -390,6 +486,9 @@ pub fn on_request_receive(
                 uploads.begin_in(asset_uuid, file_name_str, *total_size, client_id, dest)
             })();
             if let Err(error) = result {
+                if let Some(violation) = upload_violation(&error) {
+                    return Err(violation.into());
+                }
                 send_asset_import_failed(&network, client_id, asset_uuid, &error);
             }
         }
@@ -402,9 +501,12 @@ pub fn on_request_receive(
             let asset_uuid = AssetRef::from_bytes(*asset_id);
             let result = (|| -> anyhow::Result<()> {
                 let mut uploads = uploads.lock_or_err()?;
-                uploads.write_chunk(asset_uuid, *offset, data)
+                uploads.write_chunk(asset_uuid, client_id, *offset, data)
             })();
             if let Err(error) = result {
+                if let Some(violation) = upload_violation(&error) {
+                    return Err(violation.into());
+                }
                 send_asset_import_failed(&network, client_id, asset_uuid, &error);
             }
         }
@@ -425,7 +527,7 @@ pub fn on_request_receive(
                 // その後でプロジェクトの台帳へ登録する（ロックの保持範囲を分ける）。
                 let (name, path, hash, upload_folder) = {
                     let mut uploads = uploads.lock_or_err()?;
-                    uploads.complete(asset_uuid)?
+                    uploads.complete(asset_uuid, client_id)?
                 };
                 let mut project_guard = project_arc.write_or_err()?;
                 let project = project_guard
@@ -438,9 +540,11 @@ pub fn on_request_receive(
                 assets::place_uploaded_asset(state, project, asset_uuid, &path, &upload_folder)?;
                 let mut clip_added = false;
                 if let Some(add_clip) = add_clip {
-                    let source = path
-                        .to_str()
-                        .ok_or_else(|| anyhow::anyhow!(EsotereelError::InvalidInput("asset path is not valid UTF-8".to_string())))?;
+                    let source = path.to_str().ok_or_else(|| {
+                        anyhow::anyhow!(EsotereelError::InvalidInput(
+                            "asset path is not valid UTF-8".to_string()
+                        ))
+                    })?;
                     add_clip_from_asset(
                         project,
                         &loader_arc,
@@ -468,6 +572,9 @@ pub fn on_request_receive(
                     }
                 }
                 Err(error) => {
+                    if let Some(violation) = upload_violation(&error) {
+                        return Err(violation.into());
+                    }
                     if let Some(selection) = selection_required(&error) {
                         network.send(
                             client_id,
@@ -700,6 +807,19 @@ pub fn on_request_receive(
             }
         }
         ArchivedRequest::DebugFetchProjectStruct => {
+            // リリースからは外す。プロジェクト全量の文字列化は重く、
+            // 中身もそのまま漏れる
+            if cfg!(not(debug_assertions)) {
+                state.network.send(
+                    client_id,
+                    &Response::Failed {
+                        error: EsotereelError::InvalidInput(
+                            "debug request is disabled in release builds".to_string(),
+                        ),
+                    },
+                );
+                return Ok(());
+            }
             // 読み取り専用なので read ロックでよい。送信は解放後に行う。
             let (project_arc, network) = (Arc::clone(&state.project), Arc::clone(&state.network));
 
@@ -729,12 +849,13 @@ pub fn on_request_receive(
 
             let loader = loader_arc.read_or_err()?;
 
+            // 所有権検査。履歴は (接続, タイムライン) キーで、自分の
+            // エントリだけを引く。無ければ戻すものは無い（他人の履歴は
+            // キーが違うので触れない）
             let mut histories = histories_arc.lock_or_err()?;
-            let history = histories
-                .entry((client_id, *timeline_id))
-                .or_insert_with(|| HistoryStack::default());
-
-            undo_command(project, *timeline_id, history, &loader)?;
+            if let Some(history) = histories.get_mut(&(client_id, *timeline_id)) {
+                undo_command(project, *timeline_id, history, &loader)?;
+            }
             drop(project_guard);
             // must send to client
             network.notify_dirty();
@@ -755,11 +876,9 @@ pub fn on_request_receive(
             let loader = loader_arc.read_or_err()?;
 
             let mut histories = histories_arc.lock_or_err()?;
-            let history = histories
-                .entry((client_id, *timeline_id))
-                .or_insert_with(|| HistoryStack::default());
-
-            redo_command(project, *timeline_id, history, &loader)?;
+            if let Some(history) = histories.get_mut(&(client_id, *timeline_id)) {
+                redo_command(project, *timeline_id, history, &loader)?;
+            }
             drop(project_guard);
             // must send to client
             network.notify_dirty();
@@ -954,6 +1073,45 @@ pub fn send_failed(
             error: EsotereelError::operation_failed(operation, error),
         },
     );
+}
+
+/// 昇格・降格の実処理。Host 化と Local 接続の降格は不可。
+fn set_client_level(
+    state: &ServerState,
+    target_id: ClientId,
+    level: PermissionLevel,
+) -> Result<(), EsotereelError> {
+    if level == PermissionLevel::Host {
+        return Err(EsotereelError::InvalidInput(
+            "host level is local-only".to_string(),
+        ));
+    }
+    let mut sessions = state
+        .sessions
+        .write_or_err()
+        .map_err(|_| EsotereelError::LockPoisoned("sessions".to_string()))?;
+    let session = sessions
+        .get_mut(&target_id)
+        .filter(|session| session.greeted)
+        .ok_or_else(|| {
+            EsotereelError::InvalidInput(format!("client {target_id} is not connected"))
+        })?;
+    if session.is_local {
+        return Err(EsotereelError::InvalidInput(
+            "local client level cannot be changed".to_string(),
+        ));
+    }
+    session.level = level;
+    log::info!("client {target_id} level set to {level}");
+    Ok(())
+}
+
+/// アップロード規約違反なら型を取り出す。切断（EndSession）用。
+fn upload_violation(error: &anyhow::Error) -> Option<EsotereelError> {
+    match error.downcast_ref::<EsotereelError>() {
+        Some(violation @ EsotereelError::UploadViolation(_)) => Some(violation.clone()),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

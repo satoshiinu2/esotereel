@@ -13,6 +13,18 @@ void Requests::newProject() {
     esotereel_gui_helper::req_new_project(ptr_network);
 }
 
+void Requests::projectAll() {
+    esotereel_gui_helper::req_project_all(ptr_network);
+}
+
+void Requests::setClientLevel(uint32_t clientId, CPermissionLevel level) {
+    esotereel_gui_helper::req_set_client_level(ptr_network, clientId, level);
+}
+
+void Requests::setDefaultLevel(CPermissionLevel level) {
+    esotereel_gui_helper::req_set_default_level(ptr_network, level);
+}
+
 void Requests::inspectProject(const QString &path) {
     QByteArray pathUtf8 = path.toUtf8();
     esotereel_gui_helper::req_inspect_project(ptr_network, StringView::fromQUtf8String(pathUtf8));

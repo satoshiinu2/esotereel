@@ -23,7 +23,18 @@ use crate::network::ServerNetworkHandler;
 use crate::sync::on_project_event;
 use tokio::sync::Notify;
 
+use crate::permissions::SessionConfig;
 use crate::state::ServerState;
+
+/// テスト用 Local トークン。接続ヘルパーはこれで Host として挨拶する。
+const TEST_LOCAL_TOKEN: &str = "test-local-token";
+
+fn test_session_config() -> SessionConfig {
+    SessionConfig {
+        local_token: Some(TEST_LOCAL_TOKEN.to_string()),
+        ..SessionConfig::default()
+    }
+}
 
 /// A response frame must arrive within this long, otherwise the test
 /// treats the server as unresponsive.
@@ -39,7 +50,10 @@ fn test_server_state(tag: &str) -> (Arc<ServerState>, PathBuf) {
     ));
     let _ = std::fs::remove_dir_all(&working_dir);
     let dirs = Directories::new(None, Some(working_dir.clone()));
-    (Arc::new(ServerState::new(dirs, None)), working_dir)
+    (
+        Arc::new(ServerState::new(dirs, None).with_session_config(test_session_config())),
+        working_dir,
+    )
 }
 
 /// ephemeral ポートでサーバー起動、bind 済みアドレス返却
@@ -167,8 +181,8 @@ async fn connect_client_with_channel(
     let stream = TcpStream::connect(addr)
         .await
         .expect("connect to test server");
-    let (mut reader, writer) = stream.into_split();
-    let (tx, rx) = mpsc::unbounded_channel::<Vec<u8>>();
+    let (mut reader, mut writer) = stream.into_split();
+    let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
     tokio::spawn(async move {
         let mut len_buf = [0u8; 4];
         while reader.read_exact(&mut len_buf).await.is_ok() {
@@ -182,6 +196,15 @@ async fn connect_client_with_channel(
             }
         }
     });
+    // 最初のフレームは Hello。トークン付きで Local＋Host になる
+    send_request(
+        &mut writer,
+        &Request::Hello {
+            local_token: Some(TEST_LOCAL_TOKEN.to_string()),
+        },
+    )
+    .await;
+    wait_for_response(&mut rx, |resp| matches!(resp, Response::HelloAck { .. })).await;
     (writer, rx)
 }
 
@@ -475,6 +498,7 @@ async fn register_asset_reference_with_add_clip_delivers_update_clip_twice() {
                 }),
                 dirs,
                 Some(loader),
+                test_session_config(),
             ));
     });
     let addr = timeout(RECV_TIMEOUT, rx)
@@ -484,14 +508,12 @@ async fn register_asset_reference_with_add_clip_delivers_update_clip_twice() {
     let (mut writer, mut rx) = connect_client_with_channel(&addr).await;
 
     send_request(&mut writer, &Request::NewProject).await;
-    let meta = wait_for_response(&mut rx, |resp| matches!(resp, Response::ProjectMeta { .. }))
-        .await;
+    let meta =
+        wait_for_response(&mut rx, |resp| matches!(resp, Response::ProjectMeta { .. })).await;
     let layer_ids: Vec<LayerId> = match meta {
-        Response::ProjectMeta { timelines } => timelines[0]
-            .layers
-            .iter()
-            .map(|layer| layer.id)
-            .collect(),
+        Response::ProjectMeta { timelines } => {
+            timelines[0].layers.iter().map(|layer| layer.id).collect()
+        }
         _ => unreachable!(),
     };
     send_request(
@@ -540,4 +562,54 @@ async fn register_asset_reference_with_add_clip_delivers_update_clip_twice() {
     }
 
     let _ = std::fs::remove_dir_all(&working_dir);
+}
+
+/// 契約: Hello 前の接続は上限まで。超えた接続は即切断され、
+/// 挨拶が済めば枠が空いて次の接続を受け付ける。
+#[tokio::test]
+async fn pending_connections_are_capped_before_hello() {
+    let (state, dir) = test_server_state("pending-cap");
+    let addr = start_server(&state).await;
+
+    let mut pending = Vec::new();
+    for _ in 0..crate::network::MAX_PENDING_CLIENTS {
+        pending.push(connect_client(&addr).await);
+    }
+    // 受付完了を待つ（登録数＝pending 数）
+    for _ in 0..100 {
+        if state.sessions.read().unwrap().len() == crate::network::MAX_PENDING_CLIENTS {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        state.sessions.read().unwrap().len(),
+        crate::network::MAX_PENDING_CLIENTS
+    );
+
+    // 上限超過は挨拶前に切断される
+    let (_writer, mut reader) = connect_client(&addr).await;
+    let mut buf = [0u8; 4];
+    let read = timeout(RECV_TIMEOUT, reader.read_exact(&mut buf)).await;
+    assert!(
+        matches!(read, Ok(Err(_))),
+        "over-cap connection must be closed, got {read:?}"
+    );
+
+    // 1件挨拶すれば枠が空く
+    let (writer, reader) = &mut pending[0];
+    send_request(writer, &Request::Hello { local_token: None }).await;
+    let frame = timeout(RECV_TIMEOUT, read_frame(reader))
+        .await
+        .expect("HelloAck within timeout");
+    assert!(matches!(decode_response(&frame), Response::HelloAck { .. }));
+
+    let (mut writer, mut reader) = connect_client(&addr).await;
+    send_request(&mut writer, &Request::Hello { local_token: None }).await;
+    let frame = timeout(RECV_TIMEOUT, read_frame(&mut reader))
+        .await
+        .expect("HelloAck after a pending slot freed");
+    assert!(matches!(decode_response(&frame), Response::HelloAck { .. }));
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

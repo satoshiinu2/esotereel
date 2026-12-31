@@ -205,6 +205,12 @@ void MainWindow::runHostCommand(HostEffect::HostCommand command) {
         QMessageBox::about(this, tr("About Esotereel"),
                            tr("Esotereel\nA collaborative video editor."));
         break;
+    case HostEffect::HostCommand::CloseProject:
+        // プロジェクトを閉じて起動時選択へ戻る
+        if (returnToStartup) {
+            returnToStartup(false);
+        }
+        break;
     }
 }
 

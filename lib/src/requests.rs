@@ -2,11 +2,12 @@ use std::{collections::VecDeque, ops::Range};
 
 use rkyv::{Archive, CheckBytes, Deserialize, Serialize, bytecheck, with::Map};
 
+use crate::permissions::PermissionLevel;
 use crate::plugin::NamespacedID;
 use crate::project::{
     MediaSec, TimelineTick,
     command::CommandRequest,
-    ids::{AssetRef, LayerId, ResourceId, TimelineId},
+    ids::{AssetRef, ClientId, LayerId, ResourceId, TimelineId},
 };
 use crate::util::rkyv_with::UuidAsBytes;
 
@@ -213,4 +214,17 @@ pub enum Request {
         position: TimelineTick,
         move_clips: bool,
     },
+    /// 接続直後の挨拶。最初のフレーム必須。これ以外が先に来たら切断。
+    /// `local_token` は同一プロセス内接続の証明。合えば Local 軸＋Host、
+    /// 無ければ Remote で参加時デフォルトレベル。合わないトークンは切断。
+    Hello { local_token: Option<String> },
+    /// 接続のレベル変更（昇格・降格）。ADMIN のみ。
+    /// Host への変更と Local 接続の降格は不可。
+    SetClientLevel {
+        client_id: ClientId,
+        level: PermissionLevel,
+    },
+    /// 参加時デフォルトレベルの変更。ADMIN のみ。
+    /// セッション設定の変更で、現在のプロジェクトの「希望」にも書く。
+    SetDefaultLevel { level: PermissionLevel },
 }

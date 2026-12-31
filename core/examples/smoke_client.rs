@@ -95,6 +95,16 @@ async fn main() {
         }
     });
 
+    // 0. Hello（Local トークンは第1引数。スモーク用サーバー側と共有）
+    let local_token = std::env::args()
+        .nth(1)
+        .filter(|token| !token.trim().is_empty());
+    send(&mut writer, &Request::Hello { local_token }).await;
+    wait_for(&mut rx, "HelloAck", |resp| {
+        matches!(resp, ArchivedResponse::HelloAck { .. })
+    })
+    .await;
+
     // 1. NewProject -> ProjectMeta (タイムライン1つ)
     send(&mut writer, &Request::NewProject).await;
     wait_for(&mut rx, "ProjectMeta after NewProject", |resp| match resp {
@@ -128,12 +138,16 @@ async fn main() {
         },
     ));
     send(&mut writer, &Request::Command { commands }).await;
-    wait_for(&mut rx, "UpdateLayer after AddLayer command", |resp| match resp {
-        ArchivedResponse::UpdateLayer { layers, .. } => layers
-            .iter()
-            .any(|layer| layer.name.as_str() == "smoke-layer"),
-        _ => false,
-    })
+    wait_for(
+        &mut rx,
+        "UpdateLayer after AddLayer command",
+        |resp| match resp {
+            ArchivedResponse::UpdateLayer { layers, .. } => layers
+                .iter()
+                .any(|layer| layer.name.as_str() == "smoke-layer"),
+            _ => false,
+        },
+    )
     .await;
 
     println!("smoke: PASS (server stayed responsive through the whole sequence)");

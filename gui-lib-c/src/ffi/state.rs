@@ -122,6 +122,28 @@ pub extern "C" fn client_state_network_run(
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn client_state_disconnect(
+    ptr_state: *const ClientStateHandle,
+    clear_local_token: bool,
+) -> FfiResultVoid {
+    fn inner(
+        ptr_state: *const ClientStateHandle,
+        clear_local_token: bool,
+    ) -> Result<(), EsotereelError> {
+        if ptr_state.is_null() {
+            return Err(EsotereelError::NullPointer("ptr_state".to_string()).into());
+        }
+        ClientStateHandle::from_ptr(ptr_state).disconnect(clear_local_token);
+        Ok(())
+    }
+
+    match catch_unwind(AssertUnwindSafe(|| inner(ptr_state, clear_local_token))) {
+        Ok(r) => FfiResultVoid::from_result(r),
+        Err(panic) => FfiResultVoid::err_panic(panic),
+    }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn client_state_drop(ptr_state: *const ClientStateHandle) -> FfiResultVoid {
     fn inner(ptr_state: *const ClientStateHandle) -> Result<(), EsotereelError> {
         if ptr_state.is_null() {

@@ -1,22 +1,27 @@
-use esotereel_lib::network::{NetworkHandler, MAX_FRAME_SIZE};
+use esotereel_lib::network::{MAX_FRAME_SIZE, NetworkHandler};
 use esotereel_lib::project::ids::{ClientId, TimelineId};
 use esotereel_lib::requests::Request;
 use esotereel_lib::responses::Response;
 use esotereel_lib::util::result::{ErrorHandling, EsotereelError, LockExt, MutexExt};
-use rkyv::ser::serializers::AllocSerializer;
 use rkyv::ser::Serializer;
-use rkyv::{check_archived_root, AlignedVec};
+use rkyv::ser::serializers::AllocSerializer;
+use rkyv::{AlignedVec, check_archived_root};
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
-use tokio::io::{split, AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, split};
 use tokio::net::TcpListener;
-use tokio::sync::{mpsc, Notify};
+use tokio::sync::{Notify, mpsc};
 
 use crate::requests::on_request_receive;
 use crate::state::ServerState;
 
 type ClientSender = mpsc::UnboundedSender<AlignedVec>;
+
+/// `Hello` 前の接続上限。挨拶は接続直後なので正規の同時参加には
+/// 十分で、フレーム確保（1接続最大 512MiB）の母数を抑える
+pub(crate) const MAX_PENDING_CLIENTS: usize = 16;
 
 pub struct ServerNetworkHandler {
     pub dirty_signal: Arc<Notify>,
@@ -48,6 +53,23 @@ impl ServerNetworkHandler {
     where
         F: FnOnce(bool, &str),
     {
+        // 非 loopback bind は明示フラグ必須。TLS は無いので、
+        // 開ける判断は起動側が意識して行う
+        let allow_remote = state
+            .session_config
+            .read_or_err()
+            .map(|config| config.allow_remote_bind)
+            .unwrap_or(false);
+        if !allow_remote && !is_loopback_addr(addr) {
+            log::error!("refusing non-loopback bind {addr} without explicit allow flag");
+            if let Some(f) = on_server_ready {
+                f(false, addr);
+            }
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("non-loopback bind {addr} requires explicit allow flag"),
+            ));
+        }
         let listener = match TcpListener::bind(&addr).await {
             Ok(l) => {
                 // Report the address the OS actually bound. This matters
@@ -72,9 +94,19 @@ impl ServerNetworkHandler {
         }?;
 
         let mut client_id_counter = 0;
+        // Hello 前の接続数。挨拶完了か切断で1つ戻す（受信タスク側）
+        let pending_clients = Arc::new(AtomicUsize::new(0));
 
         loop {
             let (stream, _) = listener.accept().await?;
+            if pending_clients.fetch_add(1, Ordering::SeqCst) >= MAX_PENDING_CLIENTS {
+                pending_clients.fetch_sub(1, Ordering::SeqCst);
+                log::warn!(
+                    "rejecting connection: {MAX_PENDING_CLIENTS} clients already waiting for Hello"
+                );
+                drop(stream);
+                continue;
+            }
             let client_id = client_id_counter;
             client_id_counter += 1;
 
@@ -83,12 +115,17 @@ impl ServerNetworkHandler {
             // CLIENTSに登録
             let Ok(mut guard) = self.clients.write_or_err() else {
                 log::warn!("network: clients write lock poisoned, skipping client");
+                pending_clients.fetch_sub(1, Ordering::SeqCst);
                 continue;
             };
             guard.insert(client_id, tx);
 
+            // Hello 前は未挨拶セッション。権限は挨拶で確定する
+            state.register_pending_client(client_id);
+
             let instance = Arc::clone(&self);
             let state = Arc::clone(&state);
+            let pending_clients = Arc::clone(&pending_clients);
 
             // クライアントごとのメインタスク
             tokio::spawn(async move {
@@ -113,6 +150,8 @@ impl ServerNetworkHandler {
                 // B. 受信専用ループ（TCP -> HandleRequest）
 
                 tokio::spawn(async move {
+                    // pending 枠の所有。挨拶完了か切断で1回だけ戻す
+                    let mut pending_counted = true;
                     let mut size_buf = [0u8; 4];
                     while reader.read_exact(&mut size_buf).await.is_ok() {
                         let size = u32::from_le_bytes(size_buf) as usize;
@@ -136,8 +175,19 @@ impl ServerNetworkHandler {
                         if !instance.parse_and_handle_request(&state, &buf, client_id) {
                             break;
                         }
+                        if pending_counted
+                            && state
+                                .client_session(client_id)
+                                .is_some_and(|session| session.greeted)
+                        {
+                            pending_clients.fetch_sub(1, Ordering::SeqCst);
+                            pending_counted = false;
+                        }
                     }
 
+                    if pending_counted {
+                        pending_clients.fetch_sub(1, Ordering::SeqCst);
+                    }
                     // クリーンアップ
                     log::info!("Client {} disconnected", client_id);
                     send_task.abort(); // 送信タスクを終了させる
@@ -146,6 +196,7 @@ impl ServerNetworkHandler {
                         guard.remove(&client_id);
                     }
                     instance.remove_client_view(client_id);
+                    state.remove_client_session(client_id);
                     // 未完了のアップロードも残さない（読み側は中断で目覚める）
                     if let Ok(mut uploads) = state.uploads.lock_or_err() {
                         uploads.abort_client_sessions(client_id);
@@ -205,7 +256,12 @@ impl ServerNetworkHandler {
     }
 
     /// FetchClipsInRange受信時に呼び出し、クライアントの表示範囲を更新する
-    pub fn update_client_view(&self, client_id: ClientId, timeline_id: TimelineId, range: Range<i64>) {
+    pub fn update_client_view(
+        &self,
+        client_id: ClientId,
+        timeline_id: TimelineId,
+        range: Range<i64>,
+    ) {
         if let Ok(mut views) = self.client_views.write_or_err() {
             views
                 .entry(client_id)
@@ -261,9 +317,12 @@ impl ServerNetworkHandler {
         // 1024バイトの事前確保バッファを持つシリアライザ
         let mut serializer = AllocSerializer::<1024>::default();
 
-        serializer
-            .serialize_value(response)
-            .map_err(|e| anyhow::anyhow!(EsotereelError::SerializationFailed(format!("Serialization error: {:?}", e))))?;
+        serializer.serialize_value(response).map_err(|e| {
+            anyhow::anyhow!(EsotereelError::SerializationFailed(format!(
+                "Serialization error: {:?}",
+                e
+            )))
+        })?;
 
         Ok(serializer.into_serializer().into_inner())
     }
@@ -340,6 +399,21 @@ impl ServerNetworkHandler {
             }
         }
     }
+}
+
+/// bind アドレスが loopback か。IP リテラルと `localhost` だけ真。
+/// 名前解決はしない（解決結果次第で開く形を避ける）。
+pub(crate) fn is_loopback_addr(addr: &str) -> bool {
+    let host = match addr.rsplit_once(':') {
+        Some((host, _port)) => host.trim().trim_start_matches('[').trim_end_matches(']'),
+        None => addr.trim(),
+    };
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    host.parse::<std::net::IpAddr>()
+        .map(|ip| ip.is_loopback())
+        .unwrap_or(false)
 }
 
 #[cfg(test)]

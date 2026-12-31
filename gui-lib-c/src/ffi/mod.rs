@@ -13,6 +13,7 @@ pub mod internalserver;
 pub mod logger;
 pub mod option;
 pub mod panels;
+pub mod permissions;
 pub mod project;
 pub mod project_files;
 pub mod render;
