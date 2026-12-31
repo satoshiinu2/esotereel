@@ -34,6 +34,9 @@ fn failed_response_round_trips_error_variants() {
                     position: 30,
                     duration: 50,
                     kind_id: None,
+                    fit_to_screen: false,
+                    kind_overrides: Vec::new(),
+                    kind_order: Vec::new(),
                 },
                 candidates: vec![
                     crate::plugin::NamespacedID::parse("std:video").unwrap(),

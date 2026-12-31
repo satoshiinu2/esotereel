@@ -19,7 +19,7 @@ use esotereel_lib::{
     },
     prebootstrap::PreBootstrapSettings,
     project::{
-        MediaSec, Project, TimelineTick,
+        MediaSec, Project, ProjectSettings, TimelineTick,
         asset::AssetEntry,
         autosave::AutosaveGeneration,
         ids::{AssetRef, ClientId, ResourceId, TimelineId},
@@ -143,6 +143,13 @@ pub struct ClientState {
     /// サーバーが現在開いているプロジェクトフォルダ（開く／保存の
     /// 応答で更新される）。プロジェクト設定タブの編集先に使う。
     pub current_project_folder: Arc<RwLock<Option<String>>>,
+
+    /// サーバーが送る現在のプロジェクト識別子。クライアント側
+    /// project 層設定の保持先を分けるために使う。
+    pub current_project_id: Arc<RwLock<Option<String>>>,
+
+    /// サーバー権威のプロジェクト設定の同期コピー。
+    pub project_settings: Arc<RwLock<Option<ProjectSettings>>>,
 
     /// 内蔵サーバー接続の証明トークン。内蔵サーバー起動時に生成して
     /// ここへ置き、接続時の `Hello` で送る。Remote 接続では `None`。
@@ -304,6 +311,8 @@ impl ClientState {
             asset_tree_notices: Arc::new(Mutex::new(Vec::new())),
             asset_search_result: Arc::new(Mutex::new(None)),
             current_project_folder: Arc::new(RwLock::new(None)),
+            current_project_id: Arc::new(RwLock::new(None)),
+            project_settings: Arc::new(RwLock::new(None)),
             local_token: Arc::new(Mutex::new(None)),
             connection: Arc::new(Mutex::new(ConnectionInfo::default())),
             client_list: Arc::new(Mutex::new(Vec::new())),
@@ -728,14 +737,14 @@ impl HostState for ClientState {
                     log::warn!("Failed to load normal settings: {error}");
                 }
             }
-            let project_dir = self
-                .current_project_folder
+            let project_layer_file = self
+                .current_project_id
                 .read_or_err()
                 .ok()
                 .and_then(|guard| guard.clone())
-                .map(PathBuf::from);
-            if let Err(error) = settings.sync_project_layer(project_dir.as_deref()) {
-                log::warn!("Failed to load project settings: {error}");
+                .and_then(|project_id| self.dir.project_settings_path(&project_id).ok());
+            if let Err(error) = settings.sync_project_layer(project_layer_file.as_deref()) {
+                log::warn!("Failed to load project layer settings: {error}");
             }
             settings.merge_fields(schemas)
         }; // settings の write ガードはここで解放（apply_logging_settings が read を取るため）

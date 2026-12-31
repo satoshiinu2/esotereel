@@ -1,6 +1,8 @@
 use super::*;
 
+use esotereel_lib::plugin::property::value::FieldValue;
 use esotereel_lib::project::{Resolution, clip::ClipBindingValue};
+use esotereel_lib::project::TimelineConfig;
 
 fn hex_bytes(hex: &str) -> Vec<u8> {
     (0..hex.len())
@@ -33,7 +35,7 @@ fn add_asset_clip(name: &str, bytes: &[u8]) -> anyhow::Result<(Project, Timeline
     std::fs::write(&path, bytes).unwrap();
 
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let timeline_id = project.insert_timeline(TimelineConfig::new(60.0, Resolution::new(1920, 1080)));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -47,6 +49,9 @@ fn add_asset_clip(name: &str, bytes: &[u8]) -> anyhow::Result<(Project, Timeline
         position: 0,
         duration: 50,
         kind_id: None,
+        fit_to_screen: false,
+        kind_overrides: Vec::new(),
+        kind_order: Vec::new(),
     };
     let result = add_clip_from_asset(
         &mut project,
@@ -54,7 +59,6 @@ fn add_asset_clip(name: &str, bytes: &[u8]) -> anyhow::Result<(Project, Timeline
         esotereel_lib::project::ids::AssetRef::new_v4(),
         &add_clip,
         path.to_str().unwrap(),
-        &SettingsStore::new(),
     );
     std::fs::remove_file(&path).unwrap();
     result.map(|()| (project, timeline_id))

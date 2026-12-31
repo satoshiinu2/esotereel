@@ -1,6 +1,7 @@
 //! サーバーへの単発リクエスト送信の型付き API です。
 
 use esotereel_lib::permissions::PermissionLevel;
+use esotereel_lib::project::ProjectSettings;
 use esotereel_lib::project::ids::ClientId;
 use esotereel_lib::util::result::EsotereelError;
 use esotereel_lib::{
@@ -19,7 +20,15 @@ impl ClientState {
     }
 
     pub fn req_new_project(&self) {
-        self.network.send(&Request::NewProject);
+        self.network.send(&Request::NewProject {
+            timeline: self.timeline_config(),
+        });
+    }
+
+    /// サーバー権威のプロジェクト設定変更を送る。
+    pub fn req_set_project_settings(&self, settings: ProjectSettings) {
+        self.network
+            .send(&Request::SetProjectSettings { settings });
     }
 
     /// プロジェクト全体のメタ情報取得。Remote 参加時の初期同期用。

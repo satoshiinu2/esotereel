@@ -11,7 +11,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::project::asset::AssetRegistry;
-use crate::project::chunk::{CHUNK_TICKS, ChunkId, ChunkState, chunk_of};
+use crate::project::chunk::{ChunkId, ChunkState, chunk_start};
 use crate::project::clip::Clip;
 use crate::project::ids::{ClipId, LayerId, TimelineId};
 use crate::project::layer::LayerMeta;
@@ -50,6 +50,7 @@ pub fn save_project(project: &Project, dir: &Path) -> Result<(), SaveError> {
         timelines: project.iter_timelines().map(|(&id, _)| id).collect(),
         assets: serde_json::to_value(&*project.assets())?,
         desired_default_level: project.desired_default_level(),
+        settings: project.settings(),
     };
 
     fs::create_dir_all(dir)?;
@@ -161,12 +162,12 @@ fn build_timeline_files(
         // 残るため、マニフェストへ記録できるよう ID を控えておく。
         if timeline.get_layer(placement.layer_id).is_none() {
             deleted_clips
-                .entry(chunk_of(placement.position))
+                .entry(timeline.chunk_of(placement.position))
                 .or_default()
                 .push(clip_id);
             continue;
         }
-        let owner = chunk_of(placement.position);
+        let owner = timeline.chunk_of(placement.position);
         let rewrite_chunk = match rewrite.get(&owner) {
             Some(&flag) => flag,
             None => {
@@ -228,7 +229,7 @@ fn build_timeline_files(
                 kind_id: clip.kind_id.full().to_string(),
             });
             chunks
-                .entry(chunk_of(clip.position))
+                .entry(timeline.chunk_of(clip.position))
                 .or_default()
                 .push(ChunkClip {
                     layer: placement.layer_id,
@@ -257,21 +258,24 @@ fn build_timeline_files(
     let mut manifest: BTreeMap<ChunkId, ChunkManifestEntry> = BTreeMap::new();
     for (index, mut clips) in chunks {
         clips.sort_by_key(|c| (c.clip.position, c.clip.id));
+        let start = chunk_start(index, timeline.chunk_ticks()).ok_or_else(|| {
+            SaveError::Invalid(format!("chunk {index} start overflows"))
+        })?;
         let max_end = clips
             .iter()
             .map(|c| c.clip.position + c.clip.duration)
             .max()
-            .unwrap_or(index * CHUNK_TICKS);
+            .unwrap_or(start);
         let text = serde_json::to_string_pretty(&ChunkFile {
             index,
-            start: index * CHUNK_TICKS,
+            start,
             clips,
         })?;
         manifest.insert(
             index,
             ChunkManifestEntry {
                 index,
-                start: index * CHUNK_TICKS,
+                start,
                 max_end,
                 // 書き直したファイルに削除済み実体は含まれない。
                 deleted_clips: Vec::new(),
@@ -289,9 +293,12 @@ fn build_timeline_files(
         deleted.extend(timeline.deleted_clips_in_chunk(*index).iter().copied());
         deleted.sort_unstable();
         deleted.dedup();
+        let start = chunk_start(*index, timeline.chunk_ticks()).ok_or_else(|| {
+            SaveError::Invalid(format!("chunk {index} start overflows"))
+        })?;
         manifest.entry(*index).or_insert(ChunkManifestEntry {
             index: *index,
-            start: index * CHUNK_TICKS,
+            start,
             max_end: *max_end,
             deleted_clips: deleted,
             file_size: copy_size.or_else(|| existing_chunks.get(index).copied()),
@@ -305,11 +312,11 @@ fn build_timeline_files(
     let fingerprint = overview_fingerprint(&placements);
     let timeline_file = TimelineFile {
         id,
-        tps: timeline.tps,
-        resolution: timeline.resolution,
+        tps: timeline.tps(),
+        resolution: timeline.resolution(),
         layers,
         outline: timeline.outline.clone(),
-        chunk_ticks: CHUNK_TICKS,
+        chunk_ticks: timeline.chunk_ticks(),
         chunks: manifest.into_values().collect(),
         overview_fingerprint: Some(fingerprint),
     };

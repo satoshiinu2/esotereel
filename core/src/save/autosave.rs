@@ -1,8 +1,7 @@
 //! オートセーブ定期実行、世代一覧・復元、滞留チャンクのアンロード
-//! `on_project_event` が `project_dirty` を立て、設定間隔で `data_dir/autosave/` へ
-//! 世代書き込み（保存済み／未保存とも同扱い）。世代実処理は lib `autosave` API
-//! 同周期でアンロード判定。閾値は `chunk.unload_after_secs` /
-//! `chunk.keep_frequently_used` → `ChunkResidencyConfig`
+//! `on_project_event` が `project_dirty` を立て、プロジェクト設定の間隔で
+//! `data_dir/autosave/` へ世代書き込み（保存済み／未保存とも同扱い）。
+//! 世代実処理は lib `autosave` API。同周期でアンロード判定も行う
 
 use std::{
     path::PathBuf,
@@ -11,9 +10,8 @@ use std::{
 };
 
 use esotereel_lib::{
-    plugin::settings::{SettingsStore, declared},
     project::{
-        Project,
+        Project, ProjectSettings,
         autosave::{
             AutosaveGeneration, list_autosave_generations, restore_autosave_generation,
             write_autosave_generation,
@@ -30,41 +28,46 @@ use super::project::{install_project, make_temp_project_folder};
 use crate::{
     assets::{spawn_asset_existence_check, spawn_fingerprint_backfill},
     requests::send_failed,
-    settings,
     state::ServerState,
 };
 
 /// オートセーブの定期ループです。サーバー起動時に spawn します。
 pub async fn autosave_loop(state: Arc<ServerState>) {
+    let mut elapsed_secs = 0;
     loop {
-        let interval = settings::load_settings_store(&state)
-            .effective_int(&declared::AUTOSAVE_INTERVAL_SECS, 300)
-            .max(5) as u64;
-        tokio::time::sleep(Duration::from_secs(interval)).await;
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        elapsed_secs += 5;
+        if elapsed_secs < current_project_settings(&state).autosave_interval_secs {
+            continue;
+        }
+        elapsed_secs = 0;
         let tick_state = Arc::clone(&state);
         let _ = tokio::task::spawn_blocking(move || run_autosave_tick(&tick_state)).await;
     }
 }
 
-fn run_autosave_tick(state: &ServerState) {
-    let store = settings::load_settings_store(state);
-    unload_idle_chunks(state, &store);
-    write_generation_if_dirty(state, &store);
+fn current_project_settings(state: &ServerState) -> ProjectSettings {
+    state
+        .project
+        .read_or_err()
+        .ok()
+        .and_then(|guard| guard.as_ref().map(|project| project.settings()))
+        .unwrap_or_default()
 }
 
-/// 設定から供給した方針で、滞留チャンクをアンロードします。
+fn run_autosave_tick(state: &ServerState) {
+    let settings = current_project_settings(state);
+    unload_idle_chunks(state, settings);
+    write_generation_if_dirty(state, settings);
+}
+
+/// プロジェクト設定の方針で、滞留チャンクをアンロードします。
 /// 書き出しは各タイムラインのチャンクストア（プロジェクトフォルダ）
 /// へ行われます。
-fn unload_idle_chunks(state: &ServerState, store: &SettingsStore) {
+fn unload_idle_chunks(state: &ServerState, settings: ProjectSettings) {
     let config = ChunkResidencyConfig {
-        idle_timeout: Duration::from_secs(
-            store
-                .effective_int(&declared::CHUNK_UNLOAD_AFTER_SECS, 600)
-                .max(0) as u64,
-        ),
-        frequent_access_threshold: if store
-            .effective_bool(&declared::CHUNK_KEEP_FREQUENTLY_USED, true)
-        {
+        idle_timeout: Duration::from_secs(settings.chunk_unload_after_secs),
+        frequent_access_threshold: if settings.chunk_keep_frequently_used {
             ChunkResidencyConfig::default().frequent_access_threshold
         } else {
             0
@@ -103,7 +106,7 @@ fn unload_idle_chunks(state: &ServerState, store: &SettingsStore) {
 }
 
 /// 変更が溜まっていればオートセーブ世代を1つ書きます。
-fn write_generation_if_dirty(state: &ServerState, store: &SettingsStore) {
+fn write_generation_if_dirty(state: &ServerState, settings: ProjectSettings) {
     // 先にフラグを下ろし、書き込み中に来た変更は次の周期で拾います。
     // 失敗したらフラグを戻して再試行させます。
     if !state.project_dirty.swap(false, Ordering::SeqCst) {
@@ -121,12 +124,8 @@ fn write_generation_if_dirty(state: &ServerState, store: &SettingsStore) {
         let generation = write_autosave_generation(
             &data_dir,
             project,
-            store
-                .effective_int(&declared::AUTOSAVE_GENERATIONS, 5)
-                .max(0) as u32,
-            store
-                .effective_int(&declared::AUTOSAVE_MAX_TOTAL_BYTES, 1024 * 1024 * 1024)
-                .max(0) as u64,
+            settings.autosave_generations,
+            settings.autosave_max_total_bytes,
         )?;
         log::info!(
             "autosave: generation {} written for project {} ({} bytes)",

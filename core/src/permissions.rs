@@ -96,7 +96,7 @@ pub fn required_capabilities(request: &ArchivedRequest) -> Capability {
         ArchivedRequest::FetchStreamData { .. } => C::NONE,
         // 現在のプロジェクトを捨てる操作は ADMIN のみ
         // （未保存作業が消えるため。オペレーターでも不可）
-        ArchivedRequest::NewProject => C::ADMIN,
+        ArchivedRequest::NewProject { .. } => C::ADMIN,
         ArchivedRequest::RestoreAutosaveGeneration { .. } => C::ADMIN,
         // プロジェクト操作（捨てない分）
         ArchivedRequest::SaveProject { .. } => C::PROJECT_LIFECYCLE,
@@ -160,6 +160,8 @@ pub fn required_capabilities(request: &ArchivedRequest) -> Capability {
         // 権限・認証設定の変更
         ArchivedRequest::SetClientLevel { .. } => C::ADMIN,
         ArchivedRequest::SetDefaultLevel { .. } => C::ADMIN,
+        // サーバー権威のプロジェクト設定変更
+        ArchivedRequest::SetProjectSettings { .. } => C::PROJECT_LIFECYCLE,
     }
 }
 

@@ -1,3 +1,4 @@
+use esotereel_lib::project::TimelineConfig;
 use std::collections::HashMap;
 
 use super::*;
@@ -12,7 +13,7 @@ use esotereel_lib::plugin::{
 fn move_history_keeps_duration_on_undo_redo() {
     let mut project = Project::new();
     let loader = PluginLoader::new();
-    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let timeline_id = project.insert_timeline(TimelineConfig::new(60.0, Resolution::new(1920, 1080)));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -80,7 +81,7 @@ fn move_history_keeps_duration_on_undo_redo() {
 fn nested_folder_move_history_survives_undo_redo() {
     let mut project = Project::new();
     let loader = PluginLoader::new();
-    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let timeline_id = project.insert_timeline(TimelineConfig::new(60.0, Resolution::new(1920, 1080)));
 
     let root_folder = project
         .insert_folder_in_timeline(timeline_id, None, None, "root".to_string())
@@ -186,7 +187,7 @@ fn nested_folder_move_history_survives_undo_redo() {
 fn add_then_move_undo_redo_maintains_move_target() {
     let mut project = Project::new();
     let loader = PluginLoader::new();
-    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let timeline_id = project.insert_timeline(TimelineConfig::new(60.0, Resolution::new(1920, 1080)));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -251,7 +252,7 @@ fn add_then_move_undo_redo_maintains_move_target() {
 fn nested_property_edits_preserve_siblings_and_undo_redo() {
     let mut project = Project::new();
     let loader = PluginLoader::new();
-    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let timeline_id = project.insert_timeline(TimelineConfig::new(60.0, Resolution::new(1920, 1080)));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -343,7 +344,7 @@ fn clip_add_keeps_media_source_asset_ref() {
     use esotereel_lib::plugin::property::value::FieldValue;
 
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let timeline_id = project.insert_timeline(TimelineConfig::new(60.0, Resolution::new(1920, 1080)));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -399,7 +400,7 @@ fn shader_stack_property_edit_roundtrips_and_undo_restores_unset() {
 
     let mut project = Project::new();
     let loader = PluginLoader::new();
-    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let timeline_id = project.insert_timeline(TimelineConfig::new(60.0, Resolution::new(1920, 1080)));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -494,7 +495,7 @@ fn shader_stack_replace_survives_wire_and_undo_redo() {
 
     let mut project = Project::new();
     let loader = PluginLoader::new();
-    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let timeline_id = project.insert_timeline(TimelineConfig::new(60.0, Resolution::new(1920, 1080)));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -571,7 +572,7 @@ fn commands_work_on_unloaded_clips_after_lazy_load() {
 
     let mut project = Project::new();
     let loader = PluginLoader::new();
-    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let timeline_id = project.insert_timeline(TimelineConfig::new(60.0, Resolution::new(1920, 1080)));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -706,7 +707,7 @@ fn undo_only_reverts_own_connection_operations() {
     // 接続別履歴の契約: undo は自分の接続の操作だけを戻し、
     // 他接続の操作には触れない。
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let timeline_id = project.insert_timeline(TimelineConfig::new(60.0, Resolution::new(1920, 1080)));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -806,7 +807,7 @@ fn undo_skips_entry_changed_by_other_connection() {
     // エントリは捨てて次の候補へ進み、相手の変更は上書きしない。
     let mut project = Project::new();
     let loader = PluginLoader::new();
-    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let timeline_id = project.insert_timeline(TimelineConfig::new(60.0, Resolution::new(1920, 1080)));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -900,7 +901,7 @@ fn add_layer_undo_skips_when_layer_gained_clips() {
     // （他接続のクリップ配置が孤立するため）。
     let mut project = Project::new();
     let loader = PluginLoader::new();
-    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let timeline_id = project.insert_timeline(TimelineConfig::new(60.0, Resolution::new(1920, 1080)));
 
     let mut history_a = HistoryStack::default();
     execute_command_with_history(
@@ -957,7 +958,7 @@ fn stale_command_on_unloaded_clip_returns_current_placement() {
     use crate::requests::build_command_rejected_responses;
 
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let timeline_id = project.insert_timeline(TimelineConfig::new(60.0, Resolution::new(1920, 1080)));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -1063,7 +1064,7 @@ fn split_media_clip_follows_source_offset_and_undo_redo_restores() {
         .unwrap();
 
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let timeline_id = project.insert_timeline(TimelineConfig::new(60.0, Resolution::new(1920, 1080)));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -1187,7 +1188,7 @@ fn split_rejects_boundary_stale_and_duplicate_requests() {
     use esotereel_lib::project::command::{ClipSplitCtx, CommandRequest};
 
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let timeline_id = project.insert_timeline(TimelineConfig::new(60.0, Resolution::new(1920, 1080)));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -1269,7 +1270,7 @@ fn split_unloaded_clip_survives_save_and_reload() {
 
     let mut project = Project::new();
     let loader = PluginLoader::new();
-    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let timeline_id = project.insert_timeline(TimelineConfig::new(60.0, Resolution::new(1920, 1080)));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -1362,7 +1363,7 @@ fn split_undo_skips_when_right_half_changed_by_other_connection() {
 
     let mut project = Project::new();
     let loader = PluginLoader::new();
-    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let timeline_id = project.insert_timeline(TimelineConfig::new(60.0, Resolution::new(1920, 1080)));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -1446,7 +1447,7 @@ fn moving_media_clip_keeps_source_offset_but_left_trim_follows() {
         .unwrap();
 
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let timeline_id = project.insert_timeline(TimelineConfig::new(60.0, Resolution::new(1920, 1080)));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()

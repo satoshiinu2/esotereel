@@ -5,7 +5,9 @@ use esotereel_lib::{
     plugin::{
         NamespacedID,
         property::value::{FieldTypeKind, FieldValue},
+        settings::declared,
     },
+    project::{ProjectSettings, Resolution, TimelineConfig},
     util::result::LockExt,
 };
 
@@ -161,36 +163,94 @@ impl ClientState {
             .unwrap_or(false))
     }
 
+    /// 新規タイムライン初期値。クライアント設定の実効値を1つにまとめる。
+    pub(crate) fn timeline_config(&self) -> TimelineConfig {
+        if let Err(error) = self.sync_project_layer() {
+            log::warn!("failed to sync project layer settings: {error:#}");
+        }
+        let settings = self.settings_arc();
+        let Ok(settings) = settings.read_or_err() else {
+            return TimelineConfig::default();
+        };
+        let defaults = TimelineConfig::default();
+        TimelineConfig::new(
+            settings.effective(&declared::TIMELINE_FPS).unwrap_or(defaults.fps),
+            Resolution::new(
+                u32::try_from(
+                    settings
+                        .effective(&declared::CLIP_CANVAS_WIDTH)
+                        .unwrap_or(i64::from(defaults.resolution.width)),
+                )
+                .unwrap_or(0),
+                u32::try_from(
+                    settings
+                        .effective(&declared::CLIP_CANVAS_HEIGHT)
+                        .unwrap_or(i64::from(defaults.resolution.height)),
+                )
+                .unwrap_or(0),
+            )
+            .valid_or(defaults.resolution),
+        )
+        .with_chunk_ticks(
+            settings
+                .effective(&declared::CHUNK_DEFAULT_WIDTH_TICKS)
+                .unwrap_or(defaults.chunk_ticks()),
+        )
+    }
+
+    /// クリップ追加時のクライアント設定実効値。
+    pub(crate) fn clip_drop_preferences(&self) -> (bool, Vec<(String, String)>, Vec<String>) {
+        if let Err(error) = self.sync_project_layer() {
+            log::warn!("failed to sync project layer settings: {error:#}");
+        }
+        let settings = self.settings_arc();
+        let Ok(settings) = settings.read_or_err() else {
+            return (false, Vec::new(), Vec::new());
+        };
+        (
+            settings.effective(&declared::CLIP_DROP_FIT_TO_SCREEN).unwrap_or(false),
+            settings.kind_overrides(),
+            settings.kind_order(),
+        )
+    }
+
+    /// サーバー権威のプロジェクト設定の同期コピー。
+    pub fn project_settings(&self) -> Option<ProjectSettings> {
+        self.project_settings
+            .read_or_err()
+            .ok()
+            .and_then(|guard| *guard)
+    }
+
     /// 層の設定ファイルのパスを返します。
     fn layer_file(&self, layer: Layer) -> anyhow::Result<PathBuf> {
         match layer {
             Layer::User => Ok(self.dir.client_settings_path()?),
             Layer::Project => {
-                let folder = self
-                    .current_project_folder
+                let project_id = self
+                    .current_project_id
                     .read_or_err()?
                     .clone()
                     .ok_or_else(|| {
                         anyhow::anyhow!(EsotereelError::InvalidInput(
-                            "no project folder is open; open or save a project first".to_string()
+                            "no project is open".to_string()
                         ))
                     })?;
-                Ok(PathBuf::from(folder).join("settings.toml"))
+                self.dir.project_settings_path(&project_id)
             }
         }
     }
 
-    /// 現在開いているプロジェクトフォルダに合わせて、ストアのプロジェクト層を
-    /// 読み直します（フォルダが変わっていなければ何もしません）。
-    fn sync_project_layer(&self) -> anyhow::Result<()> {
-        let project_dir = self
-            .current_project_folder
-            .read_or_err()?
-            .clone()
-            .map(PathBuf::from);
+    /// 現在のプロジェクト識別子に合わせて、クライアント側 project 層を
+    /// 読み直します（識別子が変わっていなければ何もしません）。
+    pub(crate) fn sync_project_layer(&self) -> anyhow::Result<()> {
+        let layer_file = match self.current_project_id.read_or_err()?.clone() {
+            Some(project_id) => Some(self.dir.project_settings_path(&project_id)?),
+            None => None,
+        };
         let settings_arc = self.settings_arc();
         let mut settings = settings_arc.write_or_err()?;
-        settings.sync_project_layer(project_dir.as_deref())
+        settings.sync_project_layer(layer_file.as_deref())
     }
 }
 

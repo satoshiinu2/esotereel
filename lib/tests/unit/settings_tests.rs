@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use crate::plugin::NamespacedID;
 use crate::plugin::property::PropertyKey;
 use crate::plugin::property::value::FieldTypeKind;
-use crate::project::chunk::CHUNK_TICKS;
+use crate::project::chunk::DEFAULT_CHUNK_TICKS;
 
 fn key(full: &str) -> NamespacedID {
     NamespacedID::parse(full).unwrap()
@@ -47,28 +47,11 @@ fn defaults_match_documented_values() {
     let store = SettingsStore::new();
     assert_eq!(
         store.effective_value(&key("core:chunk.default_width_ticks")),
-        Some(FieldValue::Int(CHUNK_TICKS))
-    );
-    assert_eq!(store.effective_value(&key("core:chunk.width_ticks")), None);
-    assert_eq!(
-        store.effective_value(&key("core:chunk.unload_after_secs")),
-        Some(FieldValue::Int(600))
+        Some(FieldValue::Int(DEFAULT_CHUNK_TICKS))
     );
     assert_eq!(
-        store.effective_value(&key("core:chunk.keep_frequently_used")),
-        Some(FieldValue::Bool(true))
-    );
-    assert_eq!(
-        store.effective_value(&key("core:autosave.interval_secs")),
-        Some(FieldValue::Int(300))
-    );
-    assert_eq!(
-        store.effective_value(&key("core:autosave.generations")),
-        Some(FieldValue::Int(5))
-    );
-    assert_eq!(
-        store.effective_value(&key("core:autosave.max_total_bytes")),
-        Some(FieldValue::Int(1024 * 1024 * 1024))
+        store.effective_value(&key("core:timeline.fps")),
+        Some(FieldValue::Float(60.0))
     );
     assert_eq!(
         store.effective_value(&key("core:clip.canvas_width")),
@@ -99,55 +82,59 @@ fn later_layers_override_earlier_ones() {
     let project_dir = dir.join("project");
     write(
         &user,
-        "\"core:chunk.unload_after_secs\" = 100\n\"core:autosave.generations\" = 2\n",
+        "\"core:clip.drop_fit_to_screen\" = true\n\"core:clip.canvas_width\" = 1280\n",
     );
     write(
         &project_dir.join("settings.toml"),
-        "\"core:chunk.unload_after_secs\" = 200\n",
+        "\"core:clip.drop_fit_to_screen\" = false\n",
     );
 
     let mut store = SettingsStore::new();
     store.load_user_layer(&user).unwrap();
-    store.sync_project_layer(Some(&project_dir)).unwrap();
+    store
+        .sync_project_layer(Some(&project_dir.join("settings.toml")))
+        .unwrap();
     // Overridable なキーはプロジェクトが最終的に勝つ。
     assert_eq!(
-        store.effective_value(&key("core:chunk.unload_after_secs")),
-        Some(FieldValue::Int(200))
+        store.effective_value(&key("core:clip.drop_fit_to_screen")),
+        Some(FieldValue::Bool(false))
     );
     // ユーザーだけが指定したキーはユーザーの値が残る。
     assert_eq!(
-        store.effective_value(&key("core:autosave.generations")),
-        Some(FieldValue::Int(2))
+        store.effective_value(&key("core:clip.canvas_width")),
+        Some(FieldValue::Int(1280))
     );
 
     fs::remove_dir_all(&dir).unwrap();
 }
 
-/// スコープ外層の値は無視。ユーザーオンリーキーのプロジェクト指定と、
-/// プロジェクトオンリーキーのユーザー指定はどちらも無視されること
+/// スコープ外層の値は無視。ユーザーオンリーキーのプロジェクト指定は
+/// 無視されること
 #[test]
 fn values_outside_declared_scope_are_ignored() {
     let dir = test_dir("scope");
     let user = dir.join("user.toml");
     let project_dir = dir.join("project");
-    write(&user, "\"core:chunk.width_ticks\" = 60000\n");
+    write(&user, "\"core:clip.canvas_width\" = 1280\n");
     write(
         &project_dir.join("settings.toml"),
-        "\"core:chunk.default_width_ticks\" = 1000\n\"core:chunk.width_ticks\" = 45000\n",
+        "\"core:chunk.default_width_ticks\" = 1000\n\"core:clip.canvas_width\" = 640\n",
     );
 
     let mut store = SettingsStore::new();
     store.load_user_layer(&user).unwrap();
-    store.sync_project_layer(Some(&project_dir)).unwrap();
+    store
+        .sync_project_layer(Some(&project_dir.join("settings.toml")))
+        .unwrap();
     assert_eq!(
         store.effective_value(&key("core:chunk.default_width_ticks")),
-        Some(FieldValue::Int(CHUNK_TICKS)),
+        Some(FieldValue::Int(DEFAULT_CHUNK_TICKS)),
         "プロジェクト側の default_width_ticks は無視されるべき"
     );
     assert_eq!(
-        store.effective_value(&key("core:chunk.width_ticks")),
-        Some(FieldValue::Int(45000)),
-        "プロジェクト側の width_ticks は有効"
+        store.effective_value(&key("core:clip.canvas_width")),
+        Some(FieldValue::Int(1280)),
+        "UserOnly の canvas_width はユーザー層が有効"
     );
 
     fs::remove_dir_all(&dir).unwrap();
@@ -168,7 +155,9 @@ fn preview_quality_is_user_only() {
 
     let mut store = SettingsStore::new();
     store.load_user_layer(&user).unwrap();
-    store.sync_project_layer(Some(&project_dir)).unwrap();
+    store
+        .sync_project_layer(Some(&project_dir.join("settings.toml")))
+        .unwrap();
     assert_eq!(
         store.effective_value(&key("core:preview.quality")),
         Some(FieldValue::Enum("Half".to_string())),
@@ -185,14 +174,14 @@ fn unknown_keys_are_ignored() {
     let user = dir.join("user.toml");
     write(
         &user,
-        "\"core:chunk.unload_after_secs\" = 123\nunknown_key = true\n[future]\nsomething = 1\n",
+        "\"core:clip.canvas_width\" = 1234\nunknown_key = true\n[future]\nsomething = 1\n",
     );
 
     let mut store = SettingsStore::new();
     store.load_user_layer(&user).unwrap();
     assert_eq!(
-        store.effective_value(&key("core:chunk.unload_after_secs")),
-        Some(FieldValue::Int(123))
+        store.effective_value(&key("core:clip.canvas_width")),
+        Some(FieldValue::Int(1234))
     );
 
     fs::remove_dir_all(&dir).unwrap();
@@ -206,12 +195,12 @@ fn missing_files_are_skipped_and_broken_toml_fails() {
     let mut store = SettingsStore::new();
     store.load_user_layer(&absent).unwrap();
     assert_eq!(
-        store.effective_value(&key("core:chunk.unload_after_secs")),
-        Some(FieldValue::Int(600))
+        store.effective_value(&key("core:clip.canvas_width")),
+        Some(FieldValue::Int(1920))
     );
 
     let broken = dir.join("broken.toml");
-    write(&broken, "[chunk\nunload_after_secs = ");
+    write(&broken, "[clip\ncanvas_width = ");
     assert!(
         store.load_user_layer(&broken).is_err(),
         "壊れた TOML は黙って既定値に落ちてはいけない"
@@ -229,7 +218,7 @@ fn namespaced_keys_round_trip_as_quoted_flat_keys() {
     let user = dir.join("user.toml");
     write(
         &user,
-        "\"core:clip.canvas_width\" = 1280\n\"core:chunk.unload_after_secs\" = 123\n",
+        "\"core:clip.canvas_width\" = 1280\n\"core:clip.canvas_height\" = 720\n",
     );
 
     let store = SettingsStore::new();
@@ -240,8 +229,8 @@ fn namespaced_keys_round_trip_as_quoted_flat_keys() {
         Some(&FieldValue::Int(1280))
     );
     assert_eq!(
-        layer.values.get(&key("core:chunk.unload_after_secs")),
-        Some(&FieldValue::Int(123))
+        layer.values.get(&key("core:clip.canvas_height")),
+        Some(&FieldValue::Int(720))
     );
 
     // 書き込みも引用符付きで出て、再読み込みできること。
@@ -269,8 +258,8 @@ fn namespaced_keys_round_trip_as_quoted_flat_keys() {
     );
     // 他のキー側は消えていないこと。
     assert_eq!(
-        layer.values.get(&key("core:chunk.unload_after_secs")),
-        Some(&FieldValue::Int(123))
+        layer.values.get(&key("core:clip.canvas_height")),
+        Some(&FieldValue::Int(720))
     );
 
     // 削除（リセット）もできること。
@@ -311,13 +300,13 @@ fn removing_a_namespaced_key_keeps_other_keys() {
 fn values_outside_declared_kind_are_rejected() {
     let store = SettingsStore::new();
     let registry = store.registry();
-    let unload = registry
+    let canvas = registry
         .iter()
-        .find(|info| info.key.full() == "core:chunk.unload_after_secs")
+        .find(|info| info.key.full() == "core:clip.canvas_width")
         .unwrap();
-    assert!(unload.kind.check_value(&FieldValue::Int(10)).is_ok());
-    assert!(unload.kind.check_value(&FieldValue::Int(-1)).is_err());
-    assert!(unload.kind.check_value(&FieldValue::Bool(true)).is_err());
+    assert!(canvas.kind.check_value(&FieldValue::Int(10)).is_ok());
+    assert!(canvas.kind.check_value(&FieldValue::Int(0)).is_err());
+    assert!(canvas.kind.check_value(&FieldValue::Bool(true)).is_err());
 
     let level = registry
         .iter()
@@ -344,7 +333,9 @@ fn dot_canvas_keys_do_not_leak_into_initial_resolution() {
     assert!(store.info(&key("clip:canvas_width")).is_none());
     assert!(store.info(&key("clip:canvas_height")).is_none());
     store.load_user_layer(&user).unwrap();
-    store.sync_project_layer(Some(&project_dir)).unwrap();
+    store
+        .sync_project_layer(Some(&project_dir.join("settings.toml")))
+        .unwrap();
     // 実際に読まれるのは UserOnly の core:clip.* で、既定値のまま。
     assert_eq!(
         store.effective_value(&key("core:clip.canvas_width")),
@@ -364,7 +355,7 @@ fn dot_canvas_keys_do_not_leak_into_initial_resolution() {
 fn merge_failure_does_not_block_loaded_settings() {
     let dir = test_dir("merge-fail");
     let user = dir.join("user.toml");
-    write(&user, "\"core:chunk.unload_after_secs\" = 123\n");
+    write(&user, "\"core:clip.canvas_width\" = 1234\n");
 
     let mut store = SettingsStore::new();
     store.load_user_layer(&user).unwrap();
@@ -378,8 +369,8 @@ fn merge_failure_does_not_block_loaded_settings() {
     assert!(store.info(&key("std:good_int")).is_none());
     // 読み込み済みの組み込みキーは壊れていない。
     assert_eq!(
-        store.effective_value(&key("core:chunk.unload_after_secs")),
-        Some(FieldValue::Int(123))
+        store.effective_value(&key("core:clip.canvas_width")),
+        Some(FieldValue::Int(1234))
     );
 
     fs::remove_dir_all(&dir).unwrap();

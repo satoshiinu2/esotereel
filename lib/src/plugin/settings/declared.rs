@@ -5,28 +5,14 @@ use crate::{
         property::value::{FieldTypeKind, FieldValue},
         settings::{SettingKeyInfo, SettingScope},
     },
-    project::chunk::CHUNK_TICKS,
+    project::chunk::DEFAULT_CHUNK_TICKS,
 };
 
 const CORE_NAMESPACE: &str = "core";
 pub const CHUNK_DEFAULT_WIDTH_TICKS: NamespacedID =
     namespaced_id!(CORE_NAMESPACE, "chunk.default_width_ticks");
 
-pub const CHUNK_WIDTH_TICKS: NamespacedID = namespaced_id!(CORE_NAMESPACE, "chunk.width_ticks");
-
-pub const CHUNK_UNLOAD_AFTER_SECS: NamespacedID =
-    namespaced_id!(CORE_NAMESPACE, "chunk.unload_after_secs");
-
-pub const CHUNK_KEEP_FREQUENTLY_USED: NamespacedID =
-    namespaced_id!(CORE_NAMESPACE, "chunk.keep_frequently_used");
-
-pub const AUTOSAVE_INTERVAL_SECS: NamespacedID =
-    namespaced_id!(CORE_NAMESPACE, "autosave.interval_secs");
-
-pub const AUTOSAVE_GENERATIONS: NamespacedID = namespaced_id!(CORE_NAMESPACE, "autosave.generations");
-
-pub const AUTOSAVE_MAX_TOTAL_BYTES: NamespacedID =
-    namespaced_id!(CORE_NAMESPACE, "autosave.max_total_bytes");
+pub const TIMELINE_FPS: NamespacedID = namespaced_id!(CORE_NAMESPACE, "timeline.fps");
 
 pub const CLIP_CANVAS_WIDTH: NamespacedID = namespaced_id!(CORE_NAMESPACE, "clip.canvas_width");
 
@@ -71,81 +57,26 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
             key: CHUNK_DEFAULT_WIDTH_TICKS,
             scope: SettingScope::UserOnly,
             kind: FieldTypeKind::Int {
-                min: None,
+                min: Some(1),
                 max: None,
             },
-            default_value: Some(FieldValue::Int(CHUNK_TICKS)),
+            default_value: Some(FieldValue::Int(DEFAULT_CHUNK_TICKS)),
             category: vec!["Chunk".to_string()],
             label: "Default chunk width (ticks)".to_string(),
             prebootstraped: false,
         },
         SettingKeyInfo {
-            key: CHUNK_WIDTH_TICKS,
-            scope: SettingScope::ProjectOnly,
-            kind: FieldTypeKind::Int {
-                min: None,
-                max: None,
-            },
-            default_value: None,
-            category: vec!["Chunk".to_string()],
-            label: "Chunk width for next save (ticks)".to_string(),
-            prebootstraped: false,
-        },
-        SettingKeyInfo {
-            key: CHUNK_UNLOAD_AFTER_SECS,
-            scope: SettingScope::Overridable,
-            kind: FieldTypeKind::Int {
-                min: Some(0),
-                max: None,
-            },
-            default_value: Some(FieldValue::Int(600)),
-            category: vec!["Chunk".to_string()],
-            label: "Unload idle chunks after (seconds)".to_string(),
-            prebootstraped: false,
-        },
-        SettingKeyInfo {
-            key: CHUNK_KEEP_FREQUENTLY_USED,
-            scope: SettingScope::Overridable,
-            kind: FieldTypeKind::Bool,
-            default_value: Some(FieldValue::Bool(true)),
-            category: vec!["Chunk".to_string()],
-            label: "Keep frequently used chunks loaded".to_string(),
-            prebootstraped: false,
-        },
-        SettingKeyInfo {
-            key: AUTOSAVE_INTERVAL_SECS,
+            key: TIMELINE_FPS,
+            // 新規プロジェクト作成時の初期値だけに使う。
             scope: SettingScope::UserOnly,
-            kind: FieldTypeKind::Int {
-                min: Some(0),
-                max: None,
+            kind: FieldTypeKind::Float {
+                min: Some(0.001),
+                max: Some(1000.0),
+                step: 0.001,
             },
-            default_value: Some(FieldValue::Int(300)),
-            category: vec!["Autosave".to_string()],
-            label: "Autosave interval (seconds)".to_string(),
-            prebootstraped: false,
-        },
-        SettingKeyInfo {
-            key: AUTOSAVE_GENERATIONS,
-            scope: SettingScope::Overridable,
-            kind: FieldTypeKind::Int {
-                min: Some(0),
-                max: None,
-            },
-            default_value: Some(FieldValue::Int(5)),
-            category: vec!["Autosave".to_string()],
-            label: "Autosave generations kept".to_string(),
-            prebootstraped: false,
-        },
-        SettingKeyInfo {
-            key: AUTOSAVE_MAX_TOTAL_BYTES,
-            scope: SettingScope::UserOnly,
-            kind: FieldTypeKind::Int {
-                min: Some(0),
-                max: None,
-            },
-            default_value: Some(FieldValue::Int(1024 * 1024 * 1024)),
-            category: vec!["Autosave".to_string()],
-            label: "Autosave total size limit (bytes)".to_string(),
+            default_value: Some(FieldValue::Float(60.0)),
+            category: vec!["Timeline".to_string()],
+            label: "Default timeline fps".to_string(),
             prebootstraped: false,
         },
         SettingKeyInfo {
@@ -219,8 +150,7 @@ pub fn declared_keys() -> Vec<SettingKeyInfo> {
         },
         SettingKeyInfo {
             // 素材判別のユーザー上書き。式（asset_candidate の when と同じ言語）→ kind ID。
-            // 判別はサーバー（core）が行うため組み込みキーとして宣言し、
-            // プロジェクト層でも効く Overridable にする。
+            // クライアントが実効値をクリップ追加リクエストへ入れて送る。
             key: MEDIA_KIND_OVERRIDES,
             scope: SettingScope::Overridable,
             kind: FieldTypeKind::Map {

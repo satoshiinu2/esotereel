@@ -40,13 +40,13 @@
 - **Client View Updated**: `client_id` のビューを全タイムライン範囲に設定
 
 ### Response → GUI
-11. `Response::ProjectMeta { timelines }` を生成
+11. `Response::ProjectState(Some(ProjectMeta { timelines, .. }))` を生成
 12. `ServerNetworkHandler::send(client_id, &cmd)` でTCP送信
 
 ### GUI → GUI Update
 13. GUIがTCP受信
 14. `ClientNetworkHandler::parse_and_handle_responce()` でデシリアライズ
-15. `on_responce_recveve(Response::ProjectMeta)` を呼び出し
+15. `on_responce_recveve(Response::ProjectState)` を呼び出し
 16. FFIコールバックでC++側に通知
 17. C++が `Timeline::from_meta()` でTimeline骨格を作成（Clipなし）
 18. GUIがタイムラインUIを表示

@@ -1,4 +1,5 @@
 use super::*;
+use crate::project::TimelineConfig;
 use std::{collections::BTreeMap, env, fs};
 
 use crate::plugin::{CompiledScript, PluginLoader};
@@ -310,7 +311,7 @@ fn std_actions_load_and_clip_split_script_enqueues_split() {
 
     // 分割スクリプトを実プロジェクト文脈で実行し、分割コマンドが積まれること。
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let timeline_id = project.insert_timeline(TimelineConfig::new(60.0, Resolution::new(1920, 1080)));
     let layer_id = project
         .insert_layer_in_timeline(timeline_id, None, None, "Layer".to_owned())
         .unwrap();

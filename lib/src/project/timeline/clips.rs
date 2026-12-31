@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use crate::plugin::{NamespacedID, property::PropertyKey};
 use crate::project::TimelineTick;
-use crate::project::chunk::{ChunkId, ChunkPlacement, chunk_of};
+use crate::project::chunk::{ChunkId, ChunkPlacement};
 use crate::project::clip::Clip;
 use crate::project::clip::ClipBindingValue;
 use crate::project::ids::{ClipId, IdGenerator, LayerId};
@@ -97,7 +97,7 @@ impl Timeline {
             duration: clip.duration,
             kind,
         };
-        let chunk_id = chunk_of(clip.position);
+        let chunk_id = self.chunk_of(clip.position);
         self.chunks
             .entry(chunk_id)
             .or_default()
@@ -157,7 +157,7 @@ impl Timeline {
 
         // 登録先チャンクがアンロード中なら、先に読み込んでから登録する
         // （実体の一部だけが載った状態で Loaded にしないため）。
-        self.ensure_chunk_ready_for_insert(chunk_of(position))?;
+        self.ensure_chunk_ready_for_insert(self.chunk_of(position))?;
 
         let clip_id = ids.next_clip_id();
         let clip = Clip::new(clip_id, position, duration, kind_id, properties);
@@ -208,7 +208,7 @@ impl Timeline {
         if !self.layers.contains_key(&layer_id) {
             return Err(EsotereelError::LayerNotFound(layer_id).into());
         }
-        self.ensure_chunk_ready_for_insert(chunk_of(clip.position))?;
+        self.ensure_chunk_ready_for_insert(self.chunk_of(clip.position))?;
         let clip_id = clip.id;
         let position = clip.position;
         if self.locator.contains_key(&clip_id) {
@@ -396,8 +396,8 @@ impl Timeline {
             duration: new_duration,
             kind: current.kind,
         };
-        let old_chunk_id = chunk_of(current.position);
-        let new_chunk_id = chunk_of(new_position);
+        let old_chunk_id = self.chunk_of(current.position);
+        let new_chunk_id = self.chunk_of(new_position);
 
         if old_chunk_id == new_chunk_id {
             if let Some(chunk) = self.chunks.get_mut(&old_chunk_id) {
@@ -507,8 +507,8 @@ impl Timeline {
     /// 範囲に触れうるチャンク列。`max_end` が範囲開始を超える所まで遡る
     /// （範囲前開始の長いクリップ取りこぼし防止）
     pub(super) fn candidate_chunk_ids(&self, range: &Range<i64>) -> Vec<ChunkId> {
-        let end_c = chunk_of(range.end.saturating_sub(1).max(range.start));
-        let mut start_c = chunk_of(range.start);
+        let end_c = self.chunk_of(range.end.saturating_sub(1).max(range.start));
+        let mut start_c = self.chunk_of(range.start);
         while let Some((&prev, chunk)) = self.chunks.range(..start_c).next_back() {
             if chunk.max_end() > range.start {
                 start_c = prev;

@@ -1,4 +1,5 @@
 use super::*;
+use crate::project::TimelineConfig;
 use crate::project::Resolution;
 
 use crate::{
@@ -20,7 +21,7 @@ fn context_with_clip(allow_property_read: bool) -> (PluginActionContext, ClipId)
     );
 
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let timeline_id = project.insert_timeline(TimelineConfig::new(60.0, Resolution::new(1920, 1080)));
     let mut ids = IdGenerator::default();
     let timeline = project.timeline_mut(timeline_id).unwrap();
     let layer = timeline

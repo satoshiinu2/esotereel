@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use esotereel_lib::project::{
-    Project, Timeline, TimelineTick,
+    Project, Timeline, TimelineConfig, TimelineTick,
     ids::{ClipId, LayerFolderId, LayerId, TimelineId},
     layer_outline::OutlineNode,
 };
@@ -157,7 +157,7 @@ mod tests {
     #[test]
     fn build_layer_rows_preserves_insertion_order() {
         let mut project = Project::new();
-        let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+        let timeline_id = project.insert_timeline(TimelineConfig::new(60.0, Resolution::new(1920, 1080)));
 
         let five = project
             .insert_layer_in_timeline(timeline_id, None, None, "five".into())

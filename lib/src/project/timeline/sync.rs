@@ -7,7 +7,6 @@ use std::sync::Mutex;
 use crate::plugin::property::PropertyKey;
 use crate::project::TimelineTick;
 use crate::project::change::{ChangeSet, RemovedClipInfo};
-use crate::project::chunk::chunk_of;
 use crate::project::clip::Clip;
 use crate::project::clip::ClipBindingValue;
 use crate::project::ids::{ClipId, IdGenerator, LayerFolderId, LayerId};
@@ -17,7 +16,7 @@ use crate::project::layer_outline::{LayerOutline, Meta, OutlineNode};
 use crate::project::size::Resolution;
 use crate::util::result::EsotereelResult;
 
-use super::Timeline;
+use super::{Timeline, TimelineConfig};
 
 impl Timeline {
     pub fn touch_upsert(&mut self, id: ClipId) {
@@ -78,7 +77,7 @@ impl Timeline {
 
     // クライアント側: ネットワーク経由の構築/マージ
 
-    /// ProjectMeta受信時、構造だけからTimelineの骨格を作る(Clip無し)。
+    /// ProjectState受信時、構造だけからTimelineの骨格を作る(Clip無し)。
     pub fn from_meta(meta: &TimelineMeta) -> Self {
         let layers = meta
             .layers
@@ -98,8 +97,7 @@ impl Timeline {
 
         Self {
             id: meta.id,
-            tps: meta.fps,
-            resolution: meta.resolution,
+            config: meta.config.normalized(),
             layers,
             outline: meta.outline.clone(),
             chunks: BTreeMap::new(),
@@ -117,7 +115,7 @@ impl Timeline {
         for (layer_id, clip) in entries {
             // 登録先チャンクがアンロード中なら先に読み込む。失敗したら
             // このエントリは取り込まず、ログに残す。
-            if let Err(e) = self.ensure_chunk_ready_for_insert(chunk_of(clip.position)) {
+            if let Err(e) = self.ensure_chunk_ready_for_insert(self.chunk_of(clip.position)) {
                 log::error!("failed to load chunk for fetched clip {}: {e:#}", clip.id);
                 continue;
             }
@@ -140,7 +138,7 @@ impl Timeline {
     pub fn upsert_clip_from_network(&mut self, layer_id: LayerId, clip: Clip) {
         // 登録先チャンクがアンロード中なら先に読み込む。失敗したら
         // 取り込まず、ログに残す。
-        if let Err(e) = self.ensure_chunk_ready_for_insert(chunk_of(clip.position)) {
+        if let Err(e) = self.ensure_chunk_ready_for_insert(self.chunk_of(clip.position)) {
             log::error!("failed to load chunk for upserted clip {}: {e:#}", clip.id);
             return;
         }
@@ -179,11 +177,11 @@ impl Timeline {
     }
 
     pub fn sec_to_tick_round(&self, sec: f64) -> TimelineTick {
-        (sec * self.tps).round() as TimelineTick
+        (sec * self.config.fps).round() as TimelineTick
     }
 
     pub fn tick_to_sec(&self, tick: TimelineTick) -> f64 {
-        tick as f64 / self.tps
+        tick as f64 / self.config.fps
     }
 }
 
@@ -200,9 +198,8 @@ impl Timeline {
 #[archive_attr(derive(CheckBytes))]
 pub struct TimelineMeta {
     pub id: u64,
-    pub fps: f64,
-    /// タイムラインの解像度（幅・高さ、ピクセル）。
-    pub resolution: Resolution,
+    /// fps・解像度・チャンク幅。ミラーも同じ構成で分割する。
+    pub config: TimelineConfig,
     pub layers: Vec<LayerMeta>,
     pub outline: LayerOutline,
 }
@@ -211,8 +208,7 @@ impl From<&Timeline> for TimelineMeta {
     fn from(tl: &Timeline) -> Self {
         Self {
             id: tl.id,
-            fps: tl.tps,
-            resolution: tl.resolution,
+            config: tl.config,
             layers: tl.layers_meta(),
             outline: tl.outline.clone(),
         }

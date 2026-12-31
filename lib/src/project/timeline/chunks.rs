@@ -5,8 +5,7 @@ use std::time::Instant;
 
 use crate::plugin::NamespacedID;
 use crate::project::chunk::{
-    Chunk, ChunkId, ChunkPlacement, ChunkResidencyConfig, ChunkState,
-    ChunkStore, chunk_of,
+    Chunk, ChunkId, ChunkPlacement, ChunkResidencyConfig, ChunkState, ChunkStore,
 };
 use crate::project::clip::Clip;
 use crate::project::ids::{ClipId, LayerId};
@@ -87,7 +86,7 @@ impl Timeline {
             duration,
             kind,
         };
-        let chunk_id = chunk_of(position);
+        let chunk_id = self.chunk_of(position);
         if let Some(chunk) = self.chunks.get_mut(&chunk_id) {
             chunk.insert_placement_clean(placement, position);
         }

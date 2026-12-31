@@ -1,5 +1,5 @@
-//! 時間範囲で区切ったクリップ所有単位（チャンク）。所有は開始位置のチャンク、
-//! 幅は保存形式と揃えて `CHUNK_TICKS`
+//! 時間範囲で区切ったクリップ所有単位（チャンク）。所有は開始位置のチャンク。
+//! 幅はタイムライン作成時に決まり、保存形式の `chunk_ticks` と揃える
 //!
 //! 実体とは別に全クリップ分の配置（レイヤー・duration・kind 連番）を常駐。
 //! アンロード後も残り、ズームアウト描画・範囲検索の候補列挙に使う。
@@ -15,15 +15,23 @@ use crate::project::ids::{ClipId, LayerId};
 use crate::project::kind_table::KindId;
 use crate::util::result::EsotereelResult;
 
-/// チャンクの連番です。開始 tick を `CHUNK_TICKS` で割った値です。
+/// チャンクの連番です。開始 tick をそのタイムラインのチャンク幅で
+/// 割った値です。
 pub type ChunkId = i64;
 
-/// 1チャンクの時間幅（tick）です。保存形式のチャンク幅と一致させます。
-pub const CHUNK_TICKS: i64 = 30_000;
+/// 新規タイムラインの既定チャンク幅（tick）。
+pub const DEFAULT_CHUNK_TICKS: i64 = 30_000;
 
 /// 開始位置が属するチャンクの連番を返します。
-pub fn chunk_of(position: i64) -> ChunkId {
-    position.div_euclid(CHUNK_TICKS)
+/// `chunk_ticks` は正であること（作成時・読み込み時に検証する）。
+pub fn chunk_of(position: i64, chunk_ticks: i64) -> ChunkId {
+    debug_assert!(chunk_ticks > 0);
+    position.div_euclid(chunk_ticks)
+}
+
+/// チャンク開始 tick。溢れる組み合わせは `None`。
+pub fn chunk_start(chunk_id: ChunkId, chunk_ticks: i64) -> Option<i64> {
+    chunk_id.checked_mul(chunk_ticks)
 }
 
 /// 読み込み状態。`Loading` は遷移状態のみ（完了で `Loaded`、失敗で

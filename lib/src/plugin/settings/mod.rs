@@ -39,9 +39,9 @@ pub struct SettingsStore {
     registry_index: HashMap<NamespacedID, usize>,
     user: LayerValues,
     project: LayerValues,
-    /// `project` がどのプロジェクトフォルダから読んだものか。
-    /// フォルダが変わったら `sync_project_layer` で読み直します。
-    loaded_project_folder: Option<String>,
+    /// `project` がどのクライアント側 project 層ファイルから読んだものか。
+    /// ファイルが変わったら `sync_project_layer` で読み直します。
+    loaded_project_layer_file: Option<String>,
 }
 
 impl SettingsStore {
@@ -58,7 +58,7 @@ impl SettingsStore {
             registry_index,
             user: LayerValues::default(),
             project: LayerValues::default(),
-            loaded_project_folder: None,
+            loaded_project_layer_file: None,
         }
     }
 
@@ -150,25 +150,21 @@ impl SettingsStore {
         Ok(())
     }
 
-    /// プロジェクトフォルダが変わっていたら、プロジェクト層ファイルを
-    /// 読み直します。フォルダが無ければプロジェクト層は空になります。
-    pub fn sync_project_layer(&mut self, project_dir: Option<&Path>) -> anyhow::Result<()> {
-        let folder = project_dir.map(|dir| dir.to_string_lossy().into_owned());
-        if folder == self.loaded_project_folder {
+    /// クライアント側 project 層ファイルが変わっていたら読み直します。
+    /// ファイル指定が無ければ project 層は空になります。
+    pub fn sync_project_layer(&mut self, layer_file: Option<&Path>) -> anyhow::Result<()> {
+        let file = layer_file.map(|path| path.to_string_lossy().into_owned());
+        if file == self.loaded_project_layer_file {
             return Ok(());
         }
-        self.loaded_project_folder = folder;
-        self.project = match project_dir {
-            Some(dir) => {
-                read_layer_file(&dir.join("settings.toml"), &self.registry).with_context(|| {
-                    format!(
-                        "failed to load project settings from {}",
-                        dir.join("settings.toml").display()
-                    )
-                })?
-            }
+        let project = match layer_file {
+            Some(path) => read_layer_file(path, &self.registry).with_context(|| {
+                format!("failed to load project layer settings from {}", path.display())
+            })?,
             None => LayerValues::default(),
         };
+        self.loaded_project_layer_file = file;
+        self.project = project;
         Ok(())
     }
 
@@ -239,7 +235,7 @@ impl SettingsStore {
     pub fn list_for_layer(&self, layer: Layer) -> Vec<ListedSetting> {
         let effective = self.effective_values();
         // プロジェクトを開いていないとき、プロジェクト層は編集できない。
-        let project_open = self.loaded_project_folder.is_some();
+        let project_open = self.loaded_project_layer_file.is_some();
         self.registry
             .iter()
             .map(|info| {

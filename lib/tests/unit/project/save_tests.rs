@@ -1,4 +1,5 @@
 use super::*;
+use crate::project::TimelineConfig;
 use crate::project::Resolution;
 use std::collections::HashMap;
 
@@ -19,7 +20,7 @@ fn test_dir() -> PathBuf {
 /// 所有規則（チャンク0: 0〜29_999、チャンク1: 30_000〜）も検証可
 fn sample_project() -> (Project, crate::project::ids::TimelineId) {
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(30.0, Resolution::new(1920, 1080));
+    let timeline_id = project.insert_timeline(TimelineConfig::new(30.0, Resolution::new(1920, 1080)));
 
     let folder_id = project
         .insert_folder_in_timeline(timeline_id, None, None, "Folder".to_string())
@@ -261,7 +262,7 @@ fn save_load_round_trip_preserves_project() {
 
     // IdGenerator が復元され、新規 ID が既存と衝突しない。
     let mut reloaded = loaded.project;
-    let new_id = reloaded.insert_timeline(24.0, Resolution::new(1920, 1080));
+    let new_id = reloaded.insert_timeline(TimelineConfig::new(24.0, Resolution::new(1920, 1080)));
     assert_ne!(new_id, timeline_id);
     assert_eq!(reloaded.timeline_count(), 2);
 
@@ -275,7 +276,7 @@ fn save_load_round_trip_preserves_project() {
 fn save_load_round_trip_preserves_timeline_resolution() {
     let dir = test_dir();
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(30.0, Resolution::new(1920, 1080));
+    let timeline_id = project.insert_timeline(TimelineConfig::new(30.0, Resolution::new(1920, 1080)));
     project
         .timeline_mut(timeline_id)
         .unwrap()
@@ -333,7 +334,7 @@ fn load_reports_version_status_for_newer_files() {
         .unwrap();
     };
 
-    write_project(r#"{"major": 0, "minor": 2, "revision": 3}"#);
+    write_project(r#"{"major": 0, "minor": 2, "revision": 4}"#);
     assert_eq!(
         load_project(&dir).unwrap().status,
         VersionStatus::NewerRevision
@@ -388,7 +389,7 @@ fn load_reports_version_status_for_newer_files() {
 fn save_load_round_trip_preserves_asset_ref_values() {
     let dir = test_dir();
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(30.0, Resolution::new(1920, 1080));
+    let timeline_id = project.insert_timeline(TimelineConfig::new(30.0, Resolution::new(1920, 1080)));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -1094,6 +1095,57 @@ fn chunk_size_mismatch_falls_back_to_reading_bodies() {
     let timeline = loaded.timeline_ref(timeline_id).unwrap();
     assert_eq!(timeline.chunk_state(0), Some(ChunkState::Loaded));
     assert_eq!(timeline.iter_clips().count(), 3);
+
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// チャンク幅はタイムラインごとに保持され、保存・読み込みでも
+/// その幅で分割されること。
+#[test]
+fn chunk_width_is_per_timeline_and_survives_save_load() {
+    use crate::project::TimelineConfig;
+    use crate::project::chunk::ChunkState;
+
+    let dir = test_dir();
+    let mut project = Project::new();
+    let narrow_id = project.insert_timeline(
+        TimelineConfig::new(60.0, Resolution::new(1920, 1080)).with_chunk_ticks(1_000),
+    );
+    let wide_id = project.insert_timeline(TimelineConfig::default());
+    for timeline_id in [narrow_id, wide_id] {
+        let layer_id = *project
+            .timeline_ref(timeline_id)
+            .unwrap()
+            .iter_layers()
+            .next()
+            .unwrap()
+            .0;
+        project
+            .new_clip_in_timeline(
+                timeline_id,
+                layer_id,
+                1_500,
+                100,
+                NamespacedID::new("std", "video").unwrap(),
+                HashMap::new(),
+            )
+            .unwrap();
+    }
+
+    save_project(&project, &dir).unwrap();
+    let loaded = load_project(&dir).unwrap().project;
+
+    let narrow = loaded.timeline_ref(narrow_id).unwrap();
+    assert_eq!(narrow.chunk_ticks(), 1_000);
+    assert_eq!(narrow.chunk_of(1_500), 1);
+    assert_eq!(narrow.chunk_state(1), Some(ChunkState::Unloaded));
+    assert_eq!(narrow.iter_placements().count(), 1);
+
+    let wide = loaded.timeline_ref(wide_id).unwrap();
+    assert_eq!(wide.chunk_ticks(), 30_000);
+    assert_eq!(wide.chunk_of(1_500), 0);
+    assert_eq!(wide.chunk_state(0), Some(ChunkState::Unloaded));
+    assert_eq!(wide.iter_placements().count(), 1);
 
     fs::remove_dir_all(&dir).unwrap();
 }

@@ -90,6 +90,18 @@ impl Directories {
         Ok(self.config_dir()?.join("settings.toml"))
     }
 
+    /// クライアント側 project 層設定ファイルのパスを返します。
+    /// プロジェクトフォルダではなく、クライアント設定配下に
+    /// プロジェクト ID ごとに分けて保持します。
+    pub fn project_settings_path(&self, project_id: &str) -> anyhow::Result<PathBuf> {
+        let project_id = uuid::Uuid::parse_str(project_id)
+            .with_context(|| format!("invalid project id: {project_id}"))?;
+        Ok(self
+            .config_dir()?
+            .join("project-settings")
+            .join(format!("{project_id}.toml")))
+    }
+
     /// プリブートストラップ設定ファイル（`prebootstrap.toml`）のパスを返します。
     pub fn prebootstrap_settings_path(&self) -> anyhow::Result<PathBuf> {
         Ok(self.config_dir()?.join("prebootstrap.toml"))

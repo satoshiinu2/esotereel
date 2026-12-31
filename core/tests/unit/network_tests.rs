@@ -18,6 +18,7 @@ use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
+use esotereel_lib::project::TimelineConfig;
 
 use crate::network::ServerNetworkHandler;
 use crate::sync::on_project_event;
@@ -231,7 +232,7 @@ async fn wait_for_response(
 /// position 10 with duration 30.
 fn project_with_one_clip() -> (Project, TimelineId, LayerId, ClipId) {
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let timeline_id = project.insert_timeline(TimelineConfig::new(60.0, Resolution::new(1920, 1080)));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()
@@ -507,12 +508,14 @@ async fn register_asset_reference_with_add_clip_delivers_update_clip_twice() {
         .expect("server did not report an address");
     let (mut writer, mut rx) = connect_client_with_channel(&addr).await;
 
-    send_request(&mut writer, &Request::NewProject).await;
+    send_request(&mut writer, &Request::NewProject {
+        timeline: esotereel_lib::project::TimelineConfig::default(),
+    }).await;
     let meta =
-        wait_for_response(&mut rx, |resp| matches!(resp, Response::ProjectMeta { .. })).await;
+        wait_for_response(&mut rx, |resp| matches!(resp, Response::ProjectState(Some(_)))).await;
     let layer_ids: Vec<LayerId> = match meta {
-        Response::ProjectMeta { timelines } => {
-            timelines[0].layers.iter().map(|layer| layer.id).collect()
+        Response::ProjectState(Some(meta)) => {
+            meta.timelines[0].layers.iter().map(|layer| layer.id).collect()
         }
         _ => unreachable!(),
     };
@@ -541,6 +544,9 @@ async fn register_asset_reference_with_add_clip_delivers_update_clip_twice() {
                     position: 0,
                     duration: 50,
                     kind_id: None,
+                    fit_to_screen: false,
+                    kind_overrides: Vec::new(),
+                    kind_order: Vec::new(),
                 }),
             },
         )

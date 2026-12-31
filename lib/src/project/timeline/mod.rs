@@ -4,10 +4,7 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use crate::project::change::ChangeSet;
-use crate::project::chunk::{
-    Chunk, ChunkId, ChunkState,
-    ChunkStore,
-};
+use crate::project::chunk::{Chunk, ChunkId, ChunkState, ChunkStore};
 use crate::project::ids::{ClipId, IdGenerator, LayerFolderId, LayerId};
 use crate::project::kind_table::{KindId, SharedKindTable, new_shared_kind_table};
 use crate::project::layer::{Layer, LayerMeta, LayerRemoveStrategy};
@@ -16,9 +13,11 @@ use crate::project::size::Resolution;
 use crate::util::result::{EsotereelError, EsotereelResult, MutexExt};
 
 mod chunks;
+mod config;
 mod clips;
 mod sync;
 
+pub use config::TimelineConfig;
 pub use sync::TimelineMeta;
 
 /// Composite / Script / Mirror の入れ子実行を無限ループさせないための上限。
@@ -67,10 +66,12 @@ pub(crate) struct ChunkSaveInfo {
 #[archive_attr(derive(CheckBytes))]
 pub struct Timeline {
     pub id: u64,
-    pub tps: f64,
-    /// タイムライン解像度。`tps` と同じくタイムライン所有で、描画基準と
-    /// ドロップ時の `ctx.canvas` になる。保存対象、旧ファイルは既定で補完
-    pub resolution: Resolution,
+    /// fps・解像度・チャンク幅。
+    /// private なのは、直接代入だと同期用の差分マークが立たず、
+    /// 他クライアントへ変更が伝わらないため。
+    /// 読み取りは getter、解像度変更は `set_resolution` 経由のみ。
+    /// チャンク幅は作成時固定。
+    config: TimelineConfig,
     layers: HashMap<LayerId, Layer>,
 
     /// クリップ実体と配置の所有者。開始位置が属するチャンクに分かれます。
@@ -110,8 +111,7 @@ impl Clone for Timeline {
     fn clone(&self) -> Self {
         Self {
             id: self.id,
-            tps: self.tps,
-            resolution: self.resolution,
+            config: self.config,
             layers: self.layers.clone(),
             outline: self.outline.clone(),
             chunks: self.chunks.clone(),
@@ -148,10 +148,20 @@ impl Timeline {
         resolution: Resolution,
         ids: &mut IdGenerator,
     ) -> Self {
+        Self::new_with_config(
+            id,
+            TimelineConfig::new(fps, resolution),
+            ids,
+        )
+    }
+
+    /// 構成（fps・解像度・チャンク幅）を指定して作成します。
+    /// 無効値は既定へ寄せます。境界（リクエスト・ファイル読み込み）では
+    /// 事前に `TimelineConfig::validate` で明示エラーにすること。
+    pub fn new_with_config(id: u64, config: TimelineConfig, ids: &mut IdGenerator) -> Self {
         let mut tl = Self {
             id,
-            tps: fps,
-            resolution: resolution.valid_or(Resolution::default()),
+            config: config.normalized(),
             layers: HashMap::new(),
             chunks: BTreeMap::new(),
             locator: HashMap::new(),
@@ -171,10 +181,17 @@ impl Timeline {
 
     /// 空のタイムラインを作成します（レイヤーなし）。
     pub fn new_empty(id: u64, tps: f64) -> Self {
+        Self::new_empty_with_config(
+            id,
+            TimelineConfig::new(tps, TimelineConfig::default().resolution),
+        )
+    }
+
+    /// 空のタイムラインを構成指定で作成します（読み込み用）。
+    pub fn new_empty_with_config(id: u64, config: TimelineConfig) -> Self {
         Self {
             id,
-            tps,
-            resolution: Self::DEFAULT_RESOLUTION,
+            config: config.normalized(),
             layers: HashMap::new(),
             outline: LayerOutline::default(),
             chunks: BTreeMap::new(),
@@ -186,17 +203,40 @@ impl Timeline {
         }
     }
 
-    /// このタイムラインの解像度を返します。
+    /// このタイムラインの構成を返します（保存・メタ生成用）。
+    /// 外向きの読み取りは `tps` / `resolution` / `chunk_ticks`。
+    /// 書き換えは getter ではできない。解像度変更は `set_resolution`
+    /// 経由のみ（直接代入だと同期用の差分マークが立たないため）。
+    pub(crate) fn config(&self) -> &TimelineConfig {
+        &self.config
+    }
+
+    /// fps（tps）を返します。
+    pub fn tps(&self) -> f64 {
+        self.config.fps
+    }
+
+    /// 解像度を返します。
     pub fn resolution(&self) -> Resolution {
-        self.resolution
+        self.config.resolution
+    }
+
+    /// チャンク幅（tick）を返します。作成時固定。
+    pub fn chunk_ticks(&self) -> i64 {
+        self.config.chunk_ticks()
+    }
+
+    /// 開始位置が属するチャンクの連番を返します。
+    pub fn chunk_of(&self, position: i64) -> ChunkId {
+        crate::project::chunk::chunk_of(position, self.config.chunk_ticks())
     }
 
     /// 解像度を変更します。無効な寸法（幅・高さのどちらかが 0）は
     /// 既定解像度に置き換えます。変更は同期用の差分に記録します。
     pub fn set_resolution(&mut self, resolution: Resolution) {
-        let resolution = resolution.valid_or(Resolution::default());
-        if self.resolution != resolution {
-            self.resolution = resolution;
+        let resolution = resolution.valid_or(TimelineConfig::default().resolution);
+        if self.config.resolution != resolution {
+            self.config.resolution = resolution;
             self.changes.mark_timeline_resolution_changed();
         }
     }
@@ -395,3 +435,4 @@ use crate::project::clip::Clip;
 #[cfg(test)]
 #[path = "../../../tests/unit/project/timeline_tests.rs"]
 mod tests;
+

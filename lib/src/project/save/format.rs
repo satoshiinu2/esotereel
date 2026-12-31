@@ -12,12 +12,12 @@ use uuid::Uuid;
 
 use crate::permissions::PermissionLevel;
 use crate::project::asset::AssetRegistry;
-use crate::project::chunk::{CHUNK_TICKS, ChunkId, ChunkState, chunk_of};
 use crate::project::clip::Clip;
 use crate::project::ids::{ClipId, LayerId, TimelineId};
 use crate::project::layer::LayerMeta;
 use crate::project::layer_outline::LayerOutline;
 use crate::project::project::Project;
+use crate::project::settings::ProjectSettings;
 use crate::project::size::Resolution;
 use crate::project::timeline::Timeline;
 
@@ -33,6 +33,8 @@ use crate::project::timeline::Timeline;
 ///   無視して全実体を読むため revision
 /// - 0.2.2: `desired_default_level`（参加時デフォルトの希望）追加。
 ///   旧リーダーは無視しても安全なため revision
+/// - 0.2.3: `settings`（サーバー権威のプロジェクト設定）追加。
+///   旧リーダーは無視しても安全なため revision
 ///
 /// 上げ方の基準: 旧リーダーが無視しても安全なら revision、壊れるなら minor。
 /// 既存データの表現・意味が変わる場合はリリース前は互換対象外として明示拒否。
@@ -41,7 +43,7 @@ use crate::project::timeline::Timeline;
 pub const CURRENT_PROJECT_VERSION: ProjectVersion = ProjectVersion {
     major: 0,
     minor: 2,
-    revision: 2,
+    revision: 3,
 };
 
 /// 読み込みを受け付ける最古の形式バージョンです。これより古い形式と、
@@ -165,6 +167,9 @@ pub(super) struct ProjectFile {
     /// 参加時デフォルトレベルの「希望」。0.2.2 で追加。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) desired_default_level: Option<PermissionLevel>,
+    /// サーバー権威のプロジェクト設定。0.2.3 で追加。
+    #[serde(default)]
+    pub(super) settings: ProjectSettings,
 }
 
 /// `timelines/<id>/timeline.json` の内容です。

@@ -12,7 +12,7 @@ use crate::ffi::{
     stringview::FfiStringView,
 };
 use esotereel_gui_lib::{
-    Directories, LayerId, LayerMeta, Project, Resolution, Response, TimelineId,
+    Directories, LayerId, LayerMeta, Project, ProjectMeta, Resolution, Response, TimelineConfig, TimelineId,
     responses::on_responce_recveve,
     state::{ClientCallbacks, ClientState},
 };
@@ -61,10 +61,17 @@ fn handle_response(state: &Arc<ClientState>, resp: &Response) {
 
 fn seed_project(state: &Arc<ClientState>) -> (TimelineId, LayerId) {
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let timeline_id = project.insert_timeline(TimelineConfig::new(60.0, Resolution::new(1920, 1080)));
     let metas = project.timelines_meta();
     let layer_id = metas[0].layers[0].id;
-    handle_response(state, &Response::ProjectMeta { timelines: metas });
+    handle_response(
+        state,
+        &Response::ProjectState(Some(ProjectMeta {
+            project_id: project.id().to_string(),
+            settings: project.settings(),
+            timelines: metas,
+        })),
+    );
     (timeline_id, layer_id)
 }
 
@@ -81,7 +88,7 @@ fn concurrent_response_handling_and_gui_pattern_do_not_deadlock() {
 
     // ワーカーA: ネットワークスレッド役。
     // プロジェクトを変更するレスポンスを繰り返し適用する。
-    // ProjectMeta は state.project のインプレース更新も発生させる。
+    // ProjectState は state.project のインプレース更新も発生させる。
     let a_state = Arc::clone(&state);
     let a_tx = done_tx.clone();
     std::thread::spawn(move || {

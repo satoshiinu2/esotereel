@@ -29,7 +29,7 @@ State Mutation:
   - ServerState.project = Arc::new(RwLock::new(project))
   - ServerState.network.client_views[client_id] = {timeline_id: full_range}
     ↓
-Response: Response::ProjectMeta { timelines }
+Response: Response::ProjectState(Some(ProjectMeta { timelines, .. }))
     ↓
 Network: TCP Send
     ↓

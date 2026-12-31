@@ -126,7 +126,9 @@ fn authorize_checks_both_axes() {
     // 現在のプロジェクトを捨てる操作は ADMIN（Host）のみ。
     // オペレーターでも拒否される
     for discard in [
-        Request::NewProject,
+        Request::NewProject {
+            timeline: esotereel_lib::project::TimelineConfig::default(),
+        },
         Request::RestoreAutosaveGeneration {
             generation_id: "generation".to_string(),
         },

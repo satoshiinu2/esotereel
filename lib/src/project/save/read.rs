@@ -11,7 +11,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::project::asset::AssetRegistry;
-use crate::project::chunk::{CHUNK_TICKS, ChunkId, ChunkState, chunk_of};
+use crate::project::chunk::{ChunkId, ChunkState, chunk_start};
 use crate::project::clip::Clip;
 use crate::project::ids::{ClipId, LayerId, TimelineId};
 use crate::project::layer::LayerMeta;
@@ -66,6 +66,7 @@ pub fn load_project(dir: &Path) -> Result<LoadedProject, SaveError> {
 
     let mut project = Project::from_loaded(file.id, timelines, assets);
     project.set_desired_default_level(file.desired_default_level);
+    project.set_settings(file.settings);
     // 遅延読み込みした実体の取得元として、開いたフォルダの
     // チャンクストアを付けておく（保存先が変わったら付け直す）。
     project.attach_folder_chunk_stores(dir);
@@ -89,10 +90,17 @@ fn load_timeline(dir: &Path, timeline_id: TimelineId) -> Result<Timeline, SaveEr
         )));
     }
 
-    let mut timeline = Timeline::new_empty(timeline_id, timeline_file.tps);
-    timeline.resolution = timeline_file
-        .resolution
-        .valid_or(Timeline::DEFAULT_RESOLUTION);
+    if timeline_file.chunk_ticks <= 0 {
+        return Err(SaveError::Invalid(format!(
+            "chunk_ticks {} must be positive",
+            timeline_file.chunk_ticks
+        )));
+    }
+    let mut timeline = Timeline::new_empty_with_config(
+        timeline_id,
+        crate::project::TimelineConfig::new(timeline_file.tps, timeline_file.resolution)
+            .with_chunk_ticks(timeline_file.chunk_ticks),
+    );
     timeline.outline = timeline_file.outline.clone();
 
     let mut seen_layers = HashSet::new();
@@ -140,12 +148,6 @@ fn try_lazy_load(
         false
     };
 
-    if timeline_file.chunk_ticks != CHUNK_TICKS {
-        return reject(format!(
-            "chunk_ticks {} differs from runtime {CHUNK_TICKS}",
-            timeline_file.chunk_ticks
-        ));
-    }
     let Some(fingerprint) = &timeline_file.overview_fingerprint else {
         return reject("no overview fingerprint recorded".to_string());
     };
@@ -163,10 +165,10 @@ fn try_lazy_load(
     // マニフェストの整合と、チャンクファイルが同じ保存世代かを確認する。
     let mut manifest: HashMap<ChunkId, &ChunkManifestEntry> = HashMap::new();
     for entry in &timeline_file.chunks {
-        if entry.start != entry.index * CHUNK_TICKS {
+        if Some(entry.start) != chunk_start(entry.index, timeline_file.chunk_ticks) {
             return reject(format!(
-                "chunk {} start {} does not match chunk_ticks {CHUNK_TICKS}",
-                entry.index, entry.start
+                "chunk {} start {} does not match chunk_ticks {}",
+                entry.index, entry.start, timeline_file.chunk_ticks
             ));
         }
         let Some(file_size) = entry.file_size else {
@@ -210,7 +212,7 @@ fn try_lazy_load(
                 placement.layer
             ));
         }
-        let owner = chunk_of(placement.position);
+        let owner = timeline.chunk_of(placement.position);
         if !manifest.contains_key(&owner) {
             return reject(format!(
                 "placement of clip {} references chunk {owner} absent from manifest",
@@ -283,7 +285,7 @@ fn load_timeline_bodies(
             )));
         }
 
-        if chunk.start != entry.index * timeline_file.chunk_ticks {
+        if Some(chunk.start) != chunk_start(entry.index, timeline_file.chunk_ticks) {
             return Err(SaveError::Invalid(format!(
                 "chunk {} start {} does not match chunk_ticks {}",
                 entry.index, chunk.start, timeline_file.chunk_ticks
@@ -292,9 +294,7 @@ fn load_timeline_bodies(
 
         for chunk_clip in chunk.clips {
             let clip = chunk_clip.clip;
-            if clip.position < chunk.start
-                || clip.position >= chunk.start + timeline_file.chunk_ticks
-            {
+            if timeline.chunk_of(clip.position) != entry.index {
                 return Err(SaveError::Invalid(format!(
                     "clip {} at {} does not belong to chunk {}",
                     clip.id, clip.position, entry.index
@@ -304,7 +304,7 @@ fn load_timeline_bodies(
             // 除く。残すと overview の整合チェックが不整合と判定して
             // 実体から配置を再生成し、削除したクリップが復活してしまう。
             if entry.deleted_clips.contains(&clip.id) {
-                let owner = chunk_of(clip.position);
+                let owner = timeline.chunk_of(clip.position);
                 if !skipped_chunks.contains(&owner) {
                     skipped_chunks.push(owner);
                 }
@@ -351,7 +351,7 @@ fn load_timeline_bodies(
     // 引き継がれてフラグだけ消えることがないよう、次回保存で書き直す。
     let chunk_ids: Vec<ChunkId> = timeline
         .iter_placements()
-        .map(|(_, placement)| chunk_of(placement.position))
+        .map(|(_, placement)| timeline.chunk_of(placement.position))
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
