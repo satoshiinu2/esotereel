@@ -65,11 +65,12 @@ pub struct RenderBatch {
 /// シェーダスタック持ちクリップは描画前に compute 変形（`deform`）。
 /// Project ロックは呼び出し側がスナップショット抽出までに解放、ここでは
 /// 保持しない。GPU 読み戻しも呼び出し側で分離
+/// 戻り値は submit の SubmissionIndex（読み戻し待ちの対象指定用）
 pub fn render_frame_offscreen(
     util: &mut WGpuUtil,
     offscreen: &OffscreenTarget,
     ctx: &RenderContext,
-) -> EsotereelResult<()> {
+) -> EsotereelResult<wgpu::SubmissionIndex> {
     if offscreen.width == 0 || offscreen.height == 0 {
         return Err(EsotereelError::RenderError("window size is 0".to_string()).into());
     }
@@ -208,6 +209,5 @@ pub fn render_frame_offscreen(
         },
     );
 
-    util.queue.submit(std::iter::once(encoder.finish()));
-    Ok(())
+    Ok(util.queue.submit(std::iter::once(encoder.finish())))
 }

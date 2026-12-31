@@ -2,7 +2,10 @@ use std::{
     collections::{HashMap, HashSet, VecDeque},
     ops::Range,
     path::PathBuf,
-    sync::{Arc, Mutex, RwLock, RwLockReadGuard},
+    sync::{
+        Arc, Mutex, RwLock, RwLockReadGuard,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use dashmap::DashMap;
@@ -69,6 +72,10 @@ pub struct ClientState {
     pub last_stream_fetch: DashMap<ResourceId, Vec<Range<MediaSec>>>,
 
     pub media_fetch_cache: Arc<MediaFetchCache>,
+
+    /// プレビューに影響しうる変化の世代。応答受信ごとに進む
+    /// GUI は前回描画時の値と比較して再描画要否を決める
+    pub preview_generation: AtomicU64,
 
     /// 設定ストア。読み取りが支配的で書き込みは設定変更時のみのため、
     /// ストア単位の `RwLock` で保護し、ClientState 全体のロックは持たない。
@@ -296,6 +303,7 @@ impl ClientState {
             panels: Arc::new(RwLock::new(crate::panels::PanelRegistry::default())),
             vocab: Arc::new(RwLock::new(crate::vocab::VocabRegistry::default())),
             media_fetch_cache: Arc::new(MediaFetchCache::default()),
+            preview_generation: AtomicU64::new(0),
             gui_callbacks,
             async_error: Arc::new(Mutex::new(VecDeque::new())),
             reported_errors: Arc::new(Mutex::new(HashMap::new())),
@@ -695,6 +703,16 @@ impl ClientState {
 
     pub fn media_fetch_cache_arc(&self) -> Arc<MediaFetchCache> {
         Arc::clone(&self.media_fetch_cache)
+    }
+
+    /// プレビュー変化世代を進める（応答受信時）
+    pub fn bump_preview_generation(&self) {
+        self.preview_generation.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// 現在のプレビュー変化世代
+    pub fn preview_generation(&self) -> u64 {
+        self.preview_generation.load(Ordering::Relaxed)
     }
 
     pub fn settings_arc(&self) -> Arc<RwLock<SettingsStore>> {

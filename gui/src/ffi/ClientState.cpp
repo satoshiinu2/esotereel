@@ -116,6 +116,13 @@ Result<void> ClientState::takeAsyncError() const {
     return Result<void>(result);
 }
 
+uint64_t ClientState::previewGeneration() const {
+    if (!isValid()) {
+        return 0;
+    }
+    return esotereel_gui_helper::client_state_preview_generation(network_ptr);
+}
+
 Result<std::optional<KindSelectionPrompt>> ClientState::takeKindSelectionPrompt() const {
     if (!isValid()) {
         return Result<std::optional<KindSelectionPrompt>>::err("Invalid network handler");

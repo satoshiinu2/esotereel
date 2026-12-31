@@ -44,11 +44,6 @@ std::optional<int> previewQualityPercent(const std::string &quality) {
     return std::nullopt;
 }
 
-// 描画サイズ = 基準サイズ × プレビュー倍率（100/50/25）
-// 切り捨て回避のため割る数の半分を足してから割る
-int scaledPreviewDimension(int base, int percent) {
-    return qMax(1, (base * percent + 100 / 2) / 100);
-}
 } // namespace
 
 GpuPreviewWidget::GpuPreviewWidget(WindowGState *windowState, QWidget *parent)
@@ -62,6 +57,7 @@ GpuPreviewWidget::GpuPreviewWidget(WindowGState *windowState, QWidget *parent)
     connect(this, &GpuPreviewWidget::requestInit, m_worker, &GpuRenderWorker::initialize, Qt::QueuedConnection);
     connect(this, &GpuPreviewWidget::requestResize, m_worker, &GpuRenderWorker::resize, Qt::QueuedConnection);
     connect(this, &GpuPreviewWidget::requestRender, m_worker, &GpuRenderWorker::renderFrame, Qt::QueuedConnection);
+    connect(this, &GpuPreviewWidget::requestFlush, m_worker, &GpuRenderWorker::flushFrame, Qt::QueuedConnection);
     connect(m_worker, &GpuRenderWorker::frameReady, this, &GpuPreviewWidget::onFrameReady, Qt::QueuedConnection);
     connect(m_worker, &GpuRenderWorker::renderFinished, this, &GpuPreviewWidget::onRenderFinished,
             Qt::QueuedConnection);
@@ -72,9 +68,8 @@ GpuPreviewWidget::GpuPreviewWidget(WindowGState *windowState, QWidget *parent)
     connect(renderTimer, &QTimer::timeout, this, &GpuPreviewWidget::triggerRenderFrame);
     renderTimer->start(kRenderIntervalMs);
 
-    // 初期化時の描画サイズに保存済みの画質設定を反映する。
-    // 以後の変更は refreshPreviewQuality() で読み直す。
-    reloadPreviewQuality();
+    // 保存済みプレビュー設定を反映。以後の変更は refreshPreviewSettings()
+    reloadPreviewSettings();
 }
 
 GpuPreviewWidget::~GpuPreviewWidget() {
@@ -131,15 +126,30 @@ QSize GpuPreviewWidget::desiredRenderSize() {
     return QSize(qRound(width() * dpr), qRound(height() * dpr));
 }
 
-// プレビュー描画サイズ: 基準サイズ（desiredRenderSize）にプレビュー倍率を
-// 掛けたもの。エクスポートや最終出力には影響しない。
+// プレビュー描画サイズ: 基準サイズ × min(画質倍率, 表示必要倍率)
+// 表示より大きい画素は描いても捨てるだけ（読み戻し・コピー・paint の無駄）
+// エクスポートや最終出力には影響しない
 QSize GpuPreviewWidget::previewTargetSize() {
     const QSize base = desiredRenderSize();
-    if (base.width() == 0 || base.height() == 0) {
+    if (base.width() == 0 || base.height() == 0 || width() == 0 || height() == 0) {
         return QSize(0, 0);
     }
-    return QSize(scaledPreviewDimension(base.width(), m_previewQualityPercent),
-                 scaledPreviewDimension(base.height(), m_previewQualityPercent));
+
+    // 表示必要倍率: Fit は収まる倍率、固定ズームはその倍率。DPR 込み
+    const qreal displayScale = m_zoomScale.has_value()
+                                   ? *m_zoomScale
+                                   : std::min(static_cast<qreal>(width()) / base.width(),
+                                              static_cast<qreal>(height()) / base.height());
+    const qreal qualityScale = m_previewQualityPercent / 100.0;
+    qreal scale = std::min(qualityScale, displayScale * devicePixelRatioF());
+
+    // リサイズのたびにターゲットを作り直さないよう倍率を段階化
+    // 段階化で画質倍率を超えた分は戻す
+    constexpr qreal kScaleStep = 1.0 / 32.0;
+    scale = std::min(qualityScale, qCeil(scale / kScaleStep) * kScaleStep);
+
+    auto scaled = [scale](int v) { return qMax(2, qRound(v * scale) / 2 * 2); };
+    return QSize(scaled(base.width()), scaled(base.height()));
 }
 
 qreal GpuPreviewWidget::zoomScale() const {
@@ -227,8 +237,8 @@ void GpuPreviewWidget::showEvent(QShowEvent *event) {
 
 void GpuPreviewWidget::resizeEvent(QResizeEvent *event) {
     QWidget::resizeEvent(event);
-    // 描画ターゲットはタイムライン解像度基準、ウィジェット拡縮で
-    // 作り直さない（表示拡縮は paintEvent）。未初期化なら初期化だけ試行
+    // ターゲット寸法の追随は triggerRenderFrame の周期チェック側
+    // ここでは未初期化なら初期化だけ試行
     clampPan();
     if (!m_initialized) {
         ensureInitialized();
@@ -311,8 +321,9 @@ void GpuPreviewWidget::contextMenuEvent(QContextMenuEvent *event) {
     menu.exec(event->globalPos());
 }
 
-void GpuPreviewWidget::refreshPreviewQuality() {
-    reloadPreviewQuality();
+void GpuPreviewWidget::refreshPreviewSettings() {
+    reloadPreviewSettings();
+    m_dirty = true;
     if (!m_initialized) {
         return;
     }
@@ -326,19 +337,19 @@ void GpuPreviewWidget::refreshPreviewQuality() {
     emit requestResize(target.width(), target.height());
 }
 
-void GpuPreviewWidget::reloadPreviewQuality() {
+void GpuPreviewWidget::reloadPreviewSettings() {
     auto result = SettingsFiles::list(windowState->state, 0);
     if (result.isError()) {
-        qWarning() << "GpuPreviewWidget: failed to read preview quality:" << QString::fromStdString(*result.getError());
+        qWarning() << "GpuPreviewWidget: failed to read preview settings:" << QString::fromStdString(*result.getError());
         return;
     }
     for (const SettingEntry &entry : result.unwrap()) {
-        if (entry.key != QStringLiteral("core:preview.quality")) {
-            continue;
-        }
         const std::optional<FieldValue> value =
             entry.effectiveValue.has_value() ? entry.effectiveValue : entry.defaultValue;
-        if (value.has_value()) {
+        if (!value.has_value()) {
+            continue;
+        }
+        if (entry.key == QStringLiteral("core:preview.quality")) {
             if (const auto quality = value->asEnum()) {
                 if (const auto percent = previewQualityPercent(*quality)) {
                     m_previewQualityPercent = *percent;
@@ -347,10 +358,12 @@ void GpuPreviewWidget::reloadPreviewQuality() {
                                << QString::fromStdString(*quality);
                 }
             }
+        } else if (entry.key == QStringLiteral("core:preview.skip_unchanged_frames")) {
+            if (const auto skip = value->asBool()) {
+                m_skipUnchanged = *skip;
+            }
         }
-        return;
     }
-    qWarning() << "GpuPreviewWidget: core:preview.quality is not declared";
 }
 
 void GpuPreviewWidget::triggerRenderFrame() {
@@ -377,6 +390,8 @@ void GpuPreviewWidget::triggerRenderFrame() {
         }
         m_renderWidth = desired.width();
         m_renderHeight = desired.height();
+        m_dirty = true;
+        m_hasPendingFrame = false; // ターゲット再生成で保留は破棄
         emit requestResize(desired.width(), desired.height());
         return;
     }
@@ -402,7 +417,31 @@ void GpuPreviewWidget::triggerRenderFrame() {
     // 指す先が無効/書き換え中になっている可能性がある。
     const CameraInfo camera = *windowState->camera;
     const int64_t currentFrame = canvas->playhead;
+    const uint64_t generation = windowState->state->previewGeneration();
+    const QByteArray cameraBytes(reinterpret_cast<const char *>(&camera),
+                                 static_cast<qsizetype>(sizeof(camera)));
 
+    // 変化なしスキップ（設定で無効化可。デバッグ・計測用）
+    // キー: タイムライン・フレーム・変化世代・カメラ
+    const bool unchanged = m_lastTimelineId.has_value() && *m_lastTimelineId == canvas->timelineId &&
+                           m_lastFrame == currentFrame && m_lastGeneration == generation &&
+                           m_lastCameraBytes == cameraBytes;
+    if (m_skipUnchanged && !m_dirty && unchanged) {
+        // 保留中の最後の1枚だけ取り出す
+        if (m_hasPendingFrame) {
+            m_hasPendingFrame = false;
+            m_renderInFlight = true;
+            emit requestFlush();
+        }
+        return;
+    }
+
+    m_dirty = false;
+    m_lastTimelineId = canvas->timelineId;
+    m_lastFrame = currentFrame;
+    m_lastGeneration = generation;
+    m_lastCameraBytes = cameraBytes;
+    m_hasPendingFrame = true;
     m_renderInFlight = true;
     emit requestRender(canvas->timelineId, camera, currentFrame);
 }
@@ -416,7 +455,7 @@ void GpuPreviewWidget::paintEvent(QPaintEvent *event) {
     }
 
     // 枠外はペーストボード、枠内だけプロジェクト解像度の映像
-    // 描画ターゲットは解像度×画質倍率、ここは表示拡縮だけ
+    // 描画ターゲット寸法は previewTargetSize、ここは表示拡縮だけ
     // ペーストボード色は palette の Window（テーマ追随）
     painter.fillRect(rect(), palette().color(QPalette::Window));
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
@@ -457,6 +496,7 @@ void GpuPreviewWidget::onInitFailed(QString reason) {
 }
 
 void GpuPreviewWidget::onFrameFailed(QString reason) {
+    m_dirty = true; // 次周期で再試行
     qWarning() << "GpuPreviewWidget: frame failed:" << reason;
     // m_initializedはいじらない。単発失敗は次フレームで自然にリトライ。
     // ただし無言にはせず、同じ失敗は5秒に1回だけステータスバーへ出す。

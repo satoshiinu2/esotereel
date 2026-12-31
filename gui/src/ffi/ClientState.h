@@ -69,6 +69,8 @@ class ClientState {
     // バックグラウンドスレッド（bootstrap / network）が記録した非同期エラーを取得・クリアする。
     // 記録されていた場合は、そのメッセージを保持する Error を返す。無ければ Ok。
     Result<void> takeAsyncError() const;
+    // プレビュー変化世代（再描画判定用）
+    uint64_t previewGeneration() const;
     // kind 選択プロンプトを1件取り出す。無ければ nullopt。
     Result<std::optional<KindSelectionPrompt>> takeKindSelectionPrompt() const;
 

@@ -182,6 +182,17 @@ pub unsafe extern "C" fn client_state_take_error(
     }
 }
 
+/// プレビュー変化世代（再描画判定用、null は 0）
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn client_state_preview_generation(
+    ptr_state: *const ClientStateHandle,
+) -> u64 {
+    if ptr_state.is_null() {
+        return 0;
+    }
+    ClientStateHandle::from_ptr(ptr_state).preview_generation()
+}
+
 // Opaque pointer for C++ - hides the actual guard type
 #[repr(C)]
 pub struct ProjectReadGuard {

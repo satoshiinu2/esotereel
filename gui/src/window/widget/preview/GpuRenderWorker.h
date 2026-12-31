@@ -8,7 +8,7 @@
 
 namespace esotereel::window {
 using WGpuUtil = esotereel_gui_helper::WGpuUtil;
-using OffscreenTarget = esotereel_gui_helper::OffscreenTarget;
+using PreviewTarget = esotereel_gui_helper::PreviewTarget;
 
 class GpuRenderWorker : public QObject {
     Q_OBJECT
@@ -21,6 +21,8 @@ class GpuRenderWorker : public QObject {
     void resize(int w, int h);
     // CameraInfoは値渡し(GUIスレッド側のポインタ先に依存しない)
     void renderFrame(TimelineId timelineId, CameraInfo camera, int64_t currentFrame);
+    // 保留中フレームの取り出し（新規描画なし、dirty スキップ時用）
+    void flushFrame();
     // wgpuリソースをワーカースレッド上で解放する。冪等。
     void shutdown();
 
@@ -32,11 +34,13 @@ class GpuRenderWorker : public QObject {
     void frameFailed(QString reason);
 
   private:
-    void releaseOffscreen();
+    void releasePreviewTarget();
     void releaseWgpu();
+    // FrameRenderResult を frameReady / frameFailed へ変換
+    void emitFrameResult(esotereel_gui_helper::FrameRenderResult result);
 
     WindowGState *windowState;
     WGpuUtil *wgpuutil_ptr = nullptr;
-    OffscreenTarget *offscreen_ptr = nullptr;
+    PreviewTarget *preview_target_ptr = nullptr;
 };
 } // namespace esotereel::window
