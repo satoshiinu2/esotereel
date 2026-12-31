@@ -98,11 +98,8 @@ fn load_timeline(dir: &Path, timeline_id: TimelineId) -> Result<Timeline, SaveEr
     }
     let mut timeline = Timeline::new_empty_with_config(
         timeline_id,
-        crate::project::TimelineConfig::new(
-            timeline_file.tps,
-            timeline_file.resolution,
-            timeline_file.chunk_ticks,
-        ),
+        crate::project::TimelineConfig::new(timeline_file.tps, timeline_file.resolution)
+            .with_chunk_ticks(timeline_file.chunk_ticks),
     );
     timeline.outline = timeline_file.outline.clone();
 

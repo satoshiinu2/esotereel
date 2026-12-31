@@ -41,12 +41,17 @@ impl Default for TimelineConfig {
 }
 
 impl TimelineConfig {
-    pub fn new(fps: f64, resolution: Resolution, chunk_ticks: i64) -> Self {
+    pub fn new(fps: f64, resolution: Resolution) -> Self {
         Self {
             fps,
             resolution,
-            chunk_ticks,
+            chunk_ticks: DEFAULT_CHUNK_TICKS,
         }
+    }
+
+    pub fn with_chunk_ticks(mut self, chunk_ticks: i64) -> Self {
+        self.chunk_ticks = chunk_ticks;
+        self
     }
 
     /// チャンク幅（tick）を返します。

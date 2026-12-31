@@ -1,3 +1,4 @@
+use esotereel_lib::project::TimelineConfig;
 use std::collections::{BTreeMap, HashMap};
 
 use esotereel_lib::{
@@ -17,7 +18,7 @@ fn asset_in_use_is_conservative_while_chunks_are_unloaded() {
     // 使用中判定はプロパティ値の型走査なので、プラグイン定義は要らない。
 
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let timeline_id = project.insert_timeline(TimelineConfig::new(60.0, Resolution::new(1920, 1080)));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()

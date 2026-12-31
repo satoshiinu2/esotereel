@@ -150,7 +150,7 @@ impl Timeline {
     ) -> Self {
         Self::new_with_config(
             id,
-            TimelineConfig::new(fps, resolution, TimelineConfig::default().chunk_ticks()),
+            TimelineConfig::new(fps, resolution),
             ids,
         )
     }
@@ -183,11 +183,7 @@ impl Timeline {
     pub fn new_empty(id: u64, tps: f64) -> Self {
         Self::new_empty_with_config(
             id,
-            TimelineConfig::new(
-                tps,
-                TimelineConfig::default().resolution,
-                TimelineConfig::default().chunk_ticks(),
-            ),
+            TimelineConfig::new(tps, TimelineConfig::default().resolution),
         )
     }
 

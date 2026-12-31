@@ -190,6 +190,8 @@ impl ClientState {
                 .unwrap_or(0),
             )
             .valid_or(defaults.resolution),
+        )
+        .with_chunk_ticks(
             settings
                 .effective(&declared::CHUNK_DEFAULT_WIDTH_TICKS)
                 .unwrap_or(defaults.chunk_ticks()),

@@ -41,7 +41,7 @@ pub use esotereel_lib::{
         },
     },
     project::{
-        Clip, Layer, LayerFolder, Project, Resolution, Timeline, TimelineTick,
+        Clip, Layer, LayerFolder, Project, Resolution, Timeline, TimelineConfig, TimelineTick,
         clip::{ClipBindingValue, ShaderStackEntry},
         ids::{
             AssetRef, ClientId, ClipId, LayerDelta, LayerFolderId, LayerId, ResourceId, ScriptId,

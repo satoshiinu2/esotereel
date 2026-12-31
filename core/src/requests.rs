@@ -157,7 +157,7 @@ pub fn on_request_receive(
                 anyhow::bail!(EsotereelError::InvalidInput(reason));
             }
             let mut new_project = Project::new();
-            let timeline_key = new_project.insert_timeline_with_config(timeline);
+            let timeline_key = new_project.insert_timeline(timeline);
 
             if timeline_key != 0 {
                 anyhow::bail!(EsotereelError::InternalInvariant(format!(

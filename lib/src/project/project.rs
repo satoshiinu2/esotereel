@@ -189,13 +189,8 @@ impl Project {
         project
     }
 
-    /// 指定 FPS と解像度で新しいタイムラインを追加し、その `TimelineId` を返します。
-    pub fn insert_timeline(&mut self, fps: f64, resolution: Resolution) -> TimelineId {
-        self.insert_timeline_with_config(TimelineConfig::new(fps, resolution, TimelineConfig::default().chunk_ticks()))
-    }
-
     /// 構成（fps・解像度・チャンク幅）で新しいタイムラインを追加します。
-    pub fn insert_timeline_with_config(&mut self, config: TimelineConfig) -> TimelineId {
+    pub fn insert_timeline(&mut self, config: TimelineConfig) -> TimelineId {
         let id = self.ids.next_timeline_id();
         let mut timeline = Timeline::new_with_config(id, config, &mut self.ids);
         timeline.set_shared_kind_table(self.kind_table.clone());

@@ -18,6 +18,7 @@ use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::mpsc;
 use tokio::time::timeout;
+use esotereel_lib::project::TimelineConfig;
 
 use crate::network::ServerNetworkHandler;
 use crate::sync::on_project_event;
@@ -231,7 +232,7 @@ async fn wait_for_response(
 /// position 10 with duration 30.
 fn project_with_one_clip() -> (Project, TimelineId, LayerId, ClipId) {
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let timeline_id = project.insert_timeline(TimelineConfig::new(60.0, Resolution::new(1920, 1080)));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()

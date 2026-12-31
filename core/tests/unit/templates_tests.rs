@@ -11,6 +11,7 @@ use esotereel_lib::requests::Request;
 
 use crate::requests::on_request_receive;
 use crate::state::ServerState;
+use esotereel_lib::project::TimelineConfig;
 
 /// 契約: 非 Local メンバーのテンプレートドロップは payload 内パスを
 /// 読めない。コピーされず、欠落登録の参照先も空になる。
@@ -27,7 +28,7 @@ fn remote_template_drop_cannot_read_server_path() {
     fs::write(&secret, "secret").unwrap();
 
     let mut project = Project::new();
-    let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
+    let timeline_id = project.insert_timeline(TimelineConfig::new(60.0, Resolution::new(1920, 1080)));
     let layer_id = *project
         .timeline_ref(timeline_id)
         .unwrap()
