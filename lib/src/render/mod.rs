@@ -21,6 +21,7 @@ use crate::render::{
 pub mod deform;
 pub mod pipeline;
 pub mod snapshot;
+pub mod text;
 pub mod uniform;
 pub mod vertex;
 pub mod video;
