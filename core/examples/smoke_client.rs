@@ -107,7 +107,7 @@ async fn main() {
 
     // 1. NewProject -> ProjectState(Some) (タイムライン1つ)
     send(&mut writer, &Request::NewProject {
-        defaults: esotereel_lib::project::NewTimelineDefaults::default(),
+        timeline: esotereel_lib::project::TimelineConfig::default(),
     }).await;
     wait_for(&mut rx, "ProjectState after NewProject", |resp| match resp {
         ArchivedResponse::ProjectState(state) => {

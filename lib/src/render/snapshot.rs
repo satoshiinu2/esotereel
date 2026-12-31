@@ -50,7 +50,7 @@ impl RenderSnapshot {
         }
 
         Self {
-            tps: timeline.tps,
+            tps: timeline.tps(),
             clips,
             asset_paths: Arc::new(asset_paths),
         }

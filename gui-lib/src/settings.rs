@@ -7,7 +7,7 @@ use esotereel_lib::{
         property::value::{FieldTypeKind, FieldValue},
         settings::declared,
     },
-    project::{NewTimelineDefaults, ProjectSettings, Resolution},
+    project::{ProjectSettings, Resolution, TimelineConfig},
     util::result::LockExt,
 };
 
@@ -164,18 +164,18 @@ impl ClientState {
     }
 
     /// 新規タイムライン初期値。クライアント設定の実効値を1つにまとめる。
-    pub(crate) fn new_timeline_defaults(&self) -> NewTimelineDefaults {
+    pub(crate) fn timeline_config(&self) -> TimelineConfig {
         if let Err(error) = self.sync_project_layer() {
             log::warn!("failed to sync project layer settings: {error:#}");
         }
         let settings = self.settings_arc();
         let Ok(settings) = settings.read_or_err() else {
-            return NewTimelineDefaults::default();
+            return TimelineConfig::default();
         };
-        let defaults = NewTimelineDefaults::default();
-        NewTimelineDefaults {
-            fps: settings.effective(&declared::TIMELINE_FPS).unwrap_or(defaults.fps),
-            resolution: Resolution::new(
+        let defaults = TimelineConfig::default();
+        TimelineConfig::new(
+            settings.effective(&declared::TIMELINE_FPS).unwrap_or(defaults.fps),
+            Resolution::new(
                 u32::try_from(
                     settings
                         .effective(&declared::CLIP_CANVAS_WIDTH)
@@ -190,10 +190,10 @@ impl ClientState {
                 .unwrap_or(0),
             )
             .valid_or(defaults.resolution),
-            chunk_ticks: settings
+            settings
                 .effective(&declared::CHUNK_DEFAULT_WIDTH_TICKS)
-                .unwrap_or(defaults.chunk_ticks),
-        }
+                .unwrap_or(defaults.chunk_ticks()),
+        )
     }
 
     /// クリップ追加時のクライアント設定実効値。

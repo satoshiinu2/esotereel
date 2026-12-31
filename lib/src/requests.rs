@@ -5,7 +5,7 @@ use rkyv::{Archive, CheckBytes, Deserialize, Serialize, bytecheck, with::Map};
 use crate::permissions::PermissionLevel;
 use crate::plugin::NamespacedID;
 use crate::project::{
-    MediaSec, NewTimelineDefaults, ProjectSettings, TimelineTick,
+    MediaSec, ProjectSettings, TimelineConfig, TimelineTick,
     command::CommandRequest,
     ids::{AssetRef, ClientId, LayerId, ResourceId, TimelineId},
 };
@@ -38,8 +38,8 @@ pub struct AddClipFromAsset {
 pub enum Request {
     /// 接続テスト用リクエスト。
     Test,
-    /// 新規プロジェクト作成。初期値はクライアント設定の実効値。
-    NewProject { defaults: NewTimelineDefaults },
+    /// 新規プロジェクト作成。最初のタイムライン構成はクライアント設定の実効値。
+    NewProject { timeline: TimelineConfig },
     /// プロジェクト全体のメタ情報取得。
     ProjectAll,
     /// 複数のコマンドをキュー付きで実行。

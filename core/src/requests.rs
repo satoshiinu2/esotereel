@@ -16,7 +16,7 @@ use esotereel_lib::{
         clip::component::Scheduler,
     },
     project::{
-        NewTimelineDefaults, Project, ProjectSettings,
+        Project, ProjectSettings, TimelineConfig,
         command::CommandRequest,
         ids::{AssetRef, ClientId, TimelineId},
     },
@@ -146,33 +146,18 @@ pub fn on_request_receive(
                 });
         }
         ArchivedRequest::Test => {}
-        ArchivedRequest::NewProject { defaults } => {
+        ArchivedRequest::NewProject { timeline } => {
             log::info!(
                 "Server: Handling NewProject request from client {}",
                 client_id
             );
 
-            let defaults: NewTimelineDefaults = deserialize_validated(defaults);
-            if !defaults.fps.is_finite() || !(0.0 < defaults.fps && defaults.fps <= 1000.0) {
-                anyhow::bail!(EsotereelError::InvalidInput(format!(
-                    "invalid initial fps: {}",
-                    defaults.fps
-                )));
-            }
-            if !defaults.resolution.is_valid() {
-                anyhow::bail!(EsotereelError::InvalidInput(format!(
-                    "invalid initial resolution: {}x{}",
-                    defaults.resolution.width, defaults.resolution.height
-                )));
-            }
-            if defaults.chunk_ticks <= 0 {
-                anyhow::bail!(EsotereelError::InvalidInput(format!(
-                    "invalid chunk width: {}",
-                    defaults.chunk_ticks
-                )));
+            let timeline: TimelineConfig = deserialize_validated(timeline);
+            if let Err(reason) = timeline.validate() {
+                anyhow::bail!(EsotereelError::InvalidInput(reason));
             }
             let mut new_project = Project::new();
-            let timeline_key = new_project.insert_timeline_with_defaults(defaults);
+            let timeline_key = new_project.insert_timeline_with_config(timeline);
 
             if timeline_key != 0 {
                 anyhow::bail!(EsotereelError::InternalInvariant(format!(

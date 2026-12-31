@@ -96,14 +96,14 @@ fn load_timeline(dir: &Path, timeline_id: TimelineId) -> Result<Timeline, SaveEr
             timeline_file.chunk_ticks
         )));
     }
-    let mut timeline = Timeline::new_empty_with_chunk_ticks(
+    let mut timeline = Timeline::new_empty_with_config(
         timeline_id,
-        timeline_file.tps,
-        timeline_file.chunk_ticks,
+        crate::project::TimelineConfig::new(
+            timeline_file.tps,
+            timeline_file.resolution,
+            timeline_file.chunk_ticks,
+        ),
     );
-    timeline.resolution = timeline_file
-        .resolution
-        .valid_or(Timeline::DEFAULT_RESOLUTION);
     timeline.outline = timeline_file.outline.clone();
 
     let mut seen_layers = HashSet::new();

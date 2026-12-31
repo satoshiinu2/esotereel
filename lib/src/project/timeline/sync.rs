@@ -16,7 +16,7 @@ use crate::project::layer_outline::{LayerOutline, Meta, OutlineNode};
 use crate::project::size::Resolution;
 use crate::util::result::EsotereelResult;
 
-use super::Timeline;
+use super::{Timeline, TimelineConfig};
 
 impl Timeline {
     pub fn touch_upsert(&mut self, id: ClipId) {
@@ -97,9 +97,7 @@ impl Timeline {
 
         Self {
             id: meta.id,
-            tps: meta.fps,
-            resolution: meta.resolution,
-            chunk_ticks: super::valid_chunk_ticks(meta.chunk_ticks),
+            config: meta.config.normalized(),
             layers,
             outline: meta.outline.clone(),
             chunks: BTreeMap::new(),
@@ -179,11 +177,11 @@ impl Timeline {
     }
 
     pub fn sec_to_tick_round(&self, sec: f64) -> TimelineTick {
-        (sec * self.tps).round() as TimelineTick
+        (sec * self.config.fps).round() as TimelineTick
     }
 
     pub fn tick_to_sec(&self, tick: TimelineTick) -> f64 {
-        tick as f64 / self.tps
+        tick as f64 / self.config.fps
     }
 }
 
@@ -200,11 +198,8 @@ impl Timeline {
 #[archive_attr(derive(CheckBytes))]
 pub struct TimelineMeta {
     pub id: u64,
-    pub fps: f64,
-    /// タイムラインの解像度（幅・高さ、ピクセル）。
-    pub resolution: Resolution,
-    /// チャンク幅（tick）。ミラーも同じ幅で分割する。
-    pub chunk_ticks: i64,
+    /// fps・解像度・チャンク幅。ミラーも同じ構成で分割する。
+    pub config: TimelineConfig,
     pub layers: Vec<LayerMeta>,
     pub outline: LayerOutline,
 }
@@ -213,9 +208,7 @@ impl From<&Timeline> for TimelineMeta {
     fn from(tl: &Timeline) -> Self {
         Self {
             id: tl.id,
-            fps: tl.tps,
-            resolution: tl.resolution,
-            chunk_ticks: tl.chunk_ticks(),
+            config: tl.config,
             layers: tl.layers_meta(),
             outline: tl.outline.clone(),
         }

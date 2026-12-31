@@ -1102,16 +1102,17 @@ fn chunk_size_mismatch_falls_back_to_reading_bodies() {
 /// その幅で分割されること。
 #[test]
 fn chunk_width_is_per_timeline_and_survives_save_load() {
-    use crate::project::NewTimelineDefaults;
+    use crate::project::TimelineConfig;
     use crate::project::chunk::ChunkState;
 
     let dir = test_dir();
     let mut project = Project::new();
-    let narrow_id = project.insert_timeline_with_defaults(NewTimelineDefaults {
-        chunk_ticks: 1_000,
-        ..NewTimelineDefaults::default()
-    });
-    let wide_id = project.insert_timeline_with_defaults(NewTimelineDefaults::default());
+    let narrow_id = project.insert_timeline_with_config(TimelineConfig::new(
+        60.0,
+        Resolution::new(1920, 1080),
+        1_000,
+    ));
+    let wide_id = project.insert_timeline_with_config(TimelineConfig::default());
     for timeline_id in [narrow_id, wide_id] {
         let layer_id = *project
             .timeline_ref(timeline_id)

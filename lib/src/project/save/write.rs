@@ -312,8 +312,8 @@ fn build_timeline_files(
     let fingerprint = overview_fingerprint(&placements);
     let timeline_file = TimelineFile {
         id,
-        tps: timeline.tps,
-        resolution: timeline.resolution,
+        tps: timeline.tps(),
+        resolution: timeline.resolution(),
         layers,
         outline: timeline.outline.clone(),
         chunk_ticks: timeline.chunk_ticks(),

@@ -94,15 +94,15 @@ pub fn timeline_can_place(
 }
 
 pub fn timeline_fps(timeline: &Timeline) -> f64 {
-    timeline.tps
+    timeline.tps()
 }
 
 pub fn timeline_resolution_width(timeline: &Timeline) -> u32 {
-    timeline.resolution.width
+    timeline.resolution().width
 }
 
 pub fn timeline_resolution_height(timeline: &Timeline) -> u32 {
-    timeline.resolution.height
+    timeline.resolution().height
 }
 
 pub fn timeline_layer_by_id(timeline: &Timeline, layer_id: LayerId) -> Option<&Layer> {
