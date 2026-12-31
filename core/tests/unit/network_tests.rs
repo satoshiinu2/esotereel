@@ -507,11 +507,13 @@ async fn register_asset_reference_with_add_clip_delivers_update_clip_twice() {
         .expect("server did not report an address");
     let (mut writer, mut rx) = connect_client_with_channel(&addr).await;
 
-    send_request(&mut writer, &Request::NewProject).await;
+    send_request(&mut writer, &Request::NewProject {
+        defaults: esotereel_lib::project::NewProjectDefaults::default(),
+    }).await;
     let meta =
         wait_for_response(&mut rx, |resp| matches!(resp, Response::ProjectMeta { .. })).await;
     let layer_ids: Vec<LayerId> = match meta {
-        Response::ProjectMeta { timelines } => {
+        Response::ProjectMeta { timelines, .. } => {
             timelines[0].layers.iter().map(|layer| layer.id).collect()
         }
         _ => unreachable!(),
@@ -541,6 +543,9 @@ async fn register_asset_reference_with_add_clip_delivers_update_clip_twice() {
                     position: 0,
                     duration: 50,
                     kind_id: None,
+                    fit_to_screen: false,
+                    kind_overrides: Vec::new(),
+                    kind_order: Vec::new(),
                 }),
             },
         )

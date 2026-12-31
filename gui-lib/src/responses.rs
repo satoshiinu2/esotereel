@@ -57,7 +57,24 @@ pub fn on_responce_recveve(
 ) -> EsotereelResult<()> {
     match responce {
         ArchivedResponse::Test => {}
-        ArchivedResponse::ProjectMeta { timelines } => {
+        ArchivedResponse::ProjectMeta {
+            project_id,
+            settings,
+            timelines,
+        } => {
+            let project_id: Option<String> = deserialize_validated(project_id);
+            let project_settings = settings
+                .as_ref()
+                .map(|archived| deserialize_validated(archived));
+            if let Ok(mut slot) = state.current_project_id.write_or_err() {
+                *slot = project_id;
+            }
+            if let Ok(mut slot) = state.project_settings.write_or_err() {
+                *slot = project_settings;
+            }
+            if let Err(error) = state.sync_project_layer() {
+                log::warn!("failed to sync project layer settings: {error:#}");
+            }
             let timeline_metas: Vec<TimelineMeta> = timelines
                 .iter()
                 .map(|archived| {
@@ -103,6 +120,12 @@ pub fn on_responce_recveve(
 
             for i in 0..timeline_len {
                 fn_ptr(i as TimelineId);
+            }
+        }
+        ArchivedResponse::ProjectSettingsChanged { settings } => {
+            let settings = deserialize_validated(settings);
+            if let Ok(mut slot) = state.project_settings.write_or_err() {
+                *slot = Some(settings);
             }
         }
         ArchivedResponse::UpdateClip { timeline_id, clips } => {

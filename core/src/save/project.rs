@@ -41,6 +41,8 @@ pub fn install_project(
     let tree_report = folder
         .as_ref()
         .map(|folder| materialize_and_scan(folder, &mut project));
+    let project_id = project.id().to_string();
+    let settings = project.settings();
     let timelines = project.timelines_meta();
     let kind_entries: Vec<String> = project
         .kind_table()
@@ -64,7 +66,14 @@ pub fn install_project(
     }
     state
         .network
-        .send(client_id, &Response::ProjectMeta { timelines });
+        .send(
+            client_id,
+            &Response::ProjectMeta {
+                project_id: Some(project_id),
+                settings: Some(settings),
+                timelines,
+            },
+        );
     state.network.send(
         client_id,
         &Response::KindTableSync {

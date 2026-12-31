@@ -11,6 +11,7 @@ use crate::project::change::ChangeSet;
 use crate::project::clip::ClipBindingValue;
 use crate::project::ids::{AssetRef, ClipId, IdGenerator, LayerFolderId, LayerId, TimelineId};
 use crate::project::kind_table::{KindTable, SharedKindTable, new_shared_kind_table};
+use crate::project::settings::ProjectSettings;
 use crate::project::size::Resolution;
 use crate::project::template::{ClipTemplate, TemplateAsset, TemplateAssetMode, TemplateClip};
 use crate::project::timeline::{Timeline, TimelineMeta};
@@ -34,6 +35,8 @@ pub struct Project {
     /// 参加時デフォルトレベルの「希望」。認証設定そのものではなく、
     /// 開くときにホストが確認してセッション設定へ採用する。
     desired_default_level: Option<PermissionLevel>,
+    /// サーバー権威のプロジェクト設定。
+    settings: ProjectSettings,
 }
 
 impl Default for Project {
@@ -52,6 +55,7 @@ impl Project {
             assets: SharedAssetRegistry::default(),
             kind_table: new_shared_kind_table(),
             desired_default_level: None,
+            settings: ProjectSettings::default(),
         }
     }
 
@@ -62,6 +66,15 @@ impl Project {
 
     pub fn set_desired_default_level(&mut self, level: Option<PermissionLevel>) {
         self.desired_default_level = level;
+    }
+
+    /// サーバー権威のプロジェクト設定。
+    pub fn settings(&self) -> ProjectSettings {
+        self.settings
+    }
+
+    pub fn set_settings(&mut self, settings: ProjectSettings) {
+        self.settings = settings.normalized();
     }
 
     /// kind intern テーブルのスナップショットを返します。
@@ -152,6 +165,7 @@ impl Project {
             assets: SharedAssetRegistry::new(assets),
             kind_table: shared,
             desired_default_level: None,
+            settings: ProjectSettings::default(),
         };
         for (&timeline_id, timeline) in &project.timelines {
             project.ids.observe_timeline(timeline_id);

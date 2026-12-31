@@ -14,11 +14,10 @@ use esotereel_lib::{
     plugin::{
         PluginLoader,
         clip::component::Scheduler,
-        property::value::FieldValue,
-        settings::{SettingsStore, declared},
     },
     project::{
-        Project, Resolution,
+        NewProjectDefaults, Project, ProjectSettings,
+        chunk::CHUNK_TICKS,
         command::CommandRequest,
         ids::{AssetRef, ClientId, TimelineId},
     },
@@ -39,7 +38,7 @@ use crate::{
         commands::command_to_history,
         history::{HistoryStack, execute_command_with_history, redo_command, undo_command},
     },
-    save, settings,
+    save,
     state::ServerState,
     sync, templates,
 };
@@ -123,61 +122,63 @@ pub fn on_request_receive(
                 log::info!("default level set to {level} by client {client_id}");
             }
         }
+        ArchivedRequest::SetProjectSettings { settings } => {
+            let settings: ProjectSettings = deserialize_validated(settings);
+            let normalized = settings.normalized();
+            let mut guard = state.project.write_or_err()?;
+            let Some(project) = guard.as_mut() else {
+                state.network.send(
+                    client_id,
+                    &Response::Failed {
+                        error: EsotereelError::ProjectNotFound,
+                    },
+                );
+                return Ok(());
+            };
+            project.set_settings(normalized);
+            drop(guard);
+            state
+                .project_dirty
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            state
+                .network
+                .send_all(&Response::ProjectSettingsChanged {
+                    settings: normalized,
+                });
+        }
         ArchivedRequest::Test => {}
-        ArchivedRequest::NewProject => {
+        ArchivedRequest::NewProject { defaults } => {
             log::info!(
                 "Server: Handling NewProject request from client {}",
                 client_id
             );
 
+            let defaults: NewProjectDefaults = deserialize_validated(defaults);
+            if !defaults.fps.is_finite() || !(0.0 < defaults.fps && defaults.fps <= 1000.0) {
+                anyhow::bail!(EsotereelError::InvalidInput(format!(
+                    "invalid initial fps: {}",
+                    defaults.fps
+                )));
+            }
+            if !defaults.resolution.is_valid() {
+                anyhow::bail!(EsotereelError::InvalidInput(format!(
+                    "invalid initial resolution: {}x{}",
+                    defaults.resolution.width, defaults.resolution.height
+                )));
+            }
+            if defaults.chunk_ticks != CHUNK_TICKS {
+                anyhow::bail!(EsotereelError::InvalidInput(format!(
+                    "dynamic chunk width is not supported yet: {} (runtime {CHUNK_TICKS})",
+                    defaults.chunk_ticks
+                )));
+            }
             let mut new_project = Project::new();
-            let placeholder_fps = 60.0;
-            // 新規タイムラインの初期解像度は設定のキャンバス寸法
-            // （`core:clip.canvas_width` / `core:clip.canvas_height`）から取ります。
-            // 無効な値なら既定解像度になります。
-            let store = settings::load_settings_store(state);
-            let initial_resolution = Resolution::new(
-                u32::try_from(
-                    store
-                        .effective(&declared::CLIP_CANVAS_WIDTH)
-                        .unwrap_or(1920),
-                )
-                .unwrap_or(0),
-                u32::try_from(
-                    store
-                        .effective(&declared::CLIP_CANVAS_HEIGHT)
-                        .unwrap_or(1080),
-                )
-                .unwrap_or(0),
-            )
-            .valid_or(Resolution::default());
-            let timeline_key = new_project.insert_timeline(placeholder_fps, initial_resolution);
+            let timeline_key = new_project.insert_timeline(defaults.fps, defaults.resolution);
 
             if timeline_key != 0 {
                 anyhow::bail!(EsotereelError::InternalInvariant(format!(
                     "main timeline should be first, got key {timeline_key}"
                 )));
-            }
-
-            // Timeline::new()ですでに4つのデフォルトレイヤーを作成しているので、
-            // ここで重複して挿入する必要はない
-
-            // 設定のチャンク幅が実行時幅と違う場合は、黙って無視せず
-            // 警告を残す（実行時幅は CHUNK_TICKS 固定で、設定キーは
-            // 新規プロジェクトの既定値として宣言されている）。
-            if store.effective_int(
-                &declared::CHUNK_DEFAULT_WIDTH_TICKS,
-                esotereel_lib::project::chunk::CHUNK_TICKS,
-            ) != esotereel_lib::project::chunk::CHUNK_TICKS
-            {
-                log::warn!(
-                    "settings chunk.default_width_ticks={} differs from the runtime chunk width {}; dynamic chunk width is not supported yet",
-                    store.effective_int(
-                        &declared::CHUNK_DEFAULT_WIDTH_TICKS,
-                        esotereel_lib::project::chunk::CHUNK_TICKS
-                    ),
-                    esotereel_lib::project::chunk::CHUNK_TICKS
-                );
             }
 
             // 新規プロジェクトは仮フォルダ（data_dir/temp/<ID>）で開始し、
@@ -213,21 +214,29 @@ pub fn on_request_receive(
 
             // プロジェクト未開始でも参加自体は成立させる（Remote が
             // ホストより先に繋いだ場合）。空メタを返して待たせる
-            let timelines = {
+            let (project_id, settings, timelines) = {
                 let project_guard = project_arc.read_or_err()?;
                 match project_guard.as_ref() {
-                    Some(project) => project.timelines_meta(),
-                    None => Vec::new(),
+                    Some(project) => (
+                        Some(project.id().to_string()),
+                        Some(project.settings()),
+                        project.timelines_meta(),
+                    ),
+                    None => (None, None, Vec::new()),
                 }
             };
-            let has_project = !timelines.is_empty();
+            let has_project = project_id.is_some();
 
             // クライアントのビューを初期化：すべてのタイムラインを見ているとみなす
             for timeline in &timelines {
                 network.update_client_view(client_id, timeline.id, i64::MIN..i64::MAX);
             }
 
-            let cmd = Response::ProjectMeta { timelines };
+            let cmd = Response::ProjectMeta {
+                project_id,
+                settings,
+                timelines,
+            };
             network.send(client_id, &cmd);
             if has_project {
                 sync::send_kind_table_sync(state, client_id)?;
@@ -392,8 +401,6 @@ pub fn on_request_receive(
             );
             let asset_uuid = AssetRef::from_bytes(*asset_id);
             let path_str: &str = path;
-            // ファイルドロップ時の配置設定。プロジェクトのロックを取る前に読む。
-            let store = settings::load_settings_store(state);
             let result = (|| -> anyhow::Result<bool> {
                 let source_path = std::path::Path::new(path_str);
                 if !source_path.is_file() {
@@ -416,7 +423,6 @@ pub fn on_request_receive(
                         asset_uuid,
                         &add_clip,
                         path_str,
-                        &store,
                     )?;
                     clip_added = true;
                 }
@@ -519,8 +525,6 @@ pub fn on_request_receive(
                 Arc::clone(&state.common.plugin_loader),
             );
             let asset_uuid = AssetRef::from_bytes(*asset_id);
-            // ファイルドロップ時の配置設定。プロジェクトのロックを取る前に読む。
-            let store = settings::load_settings_store(state);
             let result = (|| -> anyhow::Result<bool> {
                 let add_clip = deserialize_add_clip(add_clip)?;
                 // 先にアップロード側で完了を検証してセッションを閉じ、
@@ -551,7 +555,6 @@ pub fn on_request_receive(
                         asset_uuid,
                         &add_clip,
                         source,
-                        &store,
                     )?;
                     clip_added = true;
                 }
@@ -958,7 +961,6 @@ fn add_clip_from_asset(
     asset_id: AssetRef,
     add_clip: &AddClipFromAsset,
     source_path: &str,
-    store: &SettingsStore,
 ) -> anyhow::Result<()> {
     const FALLBACK_CLIP_DURA_SEC: f64 = 10.0;
 
@@ -971,8 +973,8 @@ fn add_clip_from_asset(
             let facts = asset_facts(Path::new(source_path), media.as_ref());
             let selection = loader_guard.select_clip_kind(
                 &facts,
-                &store.kind_overrides(),
-                &store.kind_order(),
+                &add_clip.kind_overrides,
+                &add_clip.kind_order,
             )?;
             let Some(selection) = selection else {
                 return Err(EsotereelError::ClipKindSelectionRequired {
@@ -1002,7 +1004,7 @@ fn add_clip_from_asset(
         source_path,
         asset_id,
         media,
-        store.effective_bool(&declared::CLIP_DROP_FIT_TO_SCREEN, false),
+        add_clip.fit_to_screen,
         canvas,
     )?;
     let duration = {

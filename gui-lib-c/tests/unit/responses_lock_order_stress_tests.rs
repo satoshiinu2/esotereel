@@ -64,7 +64,14 @@ fn seed_project(state: &Arc<ClientState>) -> (TimelineId, LayerId) {
     let timeline_id = project.insert_timeline(60.0, Resolution::new(1920, 1080));
     let metas = project.timelines_meta();
     let layer_id = metas[0].layers[0].id;
-    handle_response(state, &Response::ProjectMeta { timelines: metas });
+    handle_response(
+        state,
+        &Response::ProjectMeta {
+            project_id: Some(project.id().to_string()),
+            settings: Some(project.settings()),
+            timelines: metas,
+        },
+    );
     (timeline_id, layer_id)
 }
 

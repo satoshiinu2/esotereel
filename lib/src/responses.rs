@@ -5,7 +5,7 @@ use rkyv::{Archive, CheckBytes, Deserialize, Serialize, bytecheck};
 use crate::permissions::{ClientInfo, PermissionLevel};
 use crate::plugin::property::PropertyKey;
 use crate::project::{
-    Clip, TimelineTick,
+    Clip, ProjectSettings, TimelineTick,
     asset::AssetEntry,
     autosave::AutosaveGeneration,
     clip::ClipBindingValue,
@@ -24,8 +24,15 @@ use crate::util::rkyv_with::UuidAsBytes;
 pub enum Response {
     /// 接続テスト用レスポンス。
     Test,
-    /// プロジェクト全体のメタ情報。
-    ProjectMeta { timelines: Vec<TimelineMeta> },
+    /// プロジェクト全体のメタ情報。`project_id` はクライアント側
+    /// project 層設定の識別子で、プロジェクト未開始なら `None`。
+    ProjectMeta {
+        project_id: Option<String>,
+        settings: Option<ProjectSettings>,
+        timelines: Vec<TimelineMeta>,
+    },
+    /// サーバー権威のプロジェクト設定変更。
+    ProjectSettingsChanged { settings: ProjectSettings },
     /// クリップの更新。
     UpdateClip {
         timeline_id: TimelineId,

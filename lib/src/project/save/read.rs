@@ -66,6 +66,7 @@ pub fn load_project(dir: &Path) -> Result<LoadedProject, SaveError> {
 
     let mut project = Project::from_loaded(file.id, timelines, assets);
     project.set_desired_default_level(file.desired_default_level);
+    project.set_settings(file.settings);
     // 遅延読み込みした実体の取得元として、開いたフォルダの
     // チャンクストアを付けておく（保存先が変わったら付け直す）。
     project.attach_folder_chunk_stores(dir);

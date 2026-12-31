@@ -6,16 +6,15 @@
 
 use crate::plugin::NamespacedID;
 use crate::plugin::property::value::{FieldTypeKind, FieldValue};
-use crate::project::chunk::CHUNK_TICKS;
 
 /// キーがどのスコープで設定できるかの宣言です。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SettingScope {
-    /// ユーザー設定でのみ設定できます。プロジェクト側の値は無視します。
+    /// ユーザー層でのみ設定できます。project 層の値は無視します。
     UserOnly,
-    /// プロジェクト設定でのみ設定できます。
-    /// ユーザー側の値は無視します。
+    /// クライアント側 project 層でのみ設定できます。
+    /// ユーザー層の値は無視します。
     ProjectOnly,
     /// どの層でも設定でき、後の層が前の層を上書きします。
     Overridable,
@@ -78,7 +77,7 @@ pub struct SettingKeyInfo {
     pub scope: SettingScope,
     /// 値の型。
     pub kind: FieldTypeKind,
-    /// 既定値。`chunk.width_ticks` のように「未設定」が既定のキーは `None`。
+    /// 既定値。「未設定」が既定のキーは `None`。
     pub default_value: Option<FieldValue>,
     /// 表示用のカテゴリ（`SettingsDialog` が表示に使う）。
     pub category: Vec<String>,

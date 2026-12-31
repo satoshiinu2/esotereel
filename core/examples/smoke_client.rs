@@ -106,9 +106,11 @@ async fn main() {
     .await;
 
     // 1. NewProject -> ProjectMeta (タイムライン1つ)
-    send(&mut writer, &Request::NewProject).await;
+    send(&mut writer, &Request::NewProject {
+        defaults: esotereel_lib::project::NewProjectDefaults::default(),
+    }).await;
     wait_for(&mut rx, "ProjectMeta after NewProject", |resp| match resp {
-        ArchivedResponse::ProjectMeta { timelines } => timelines.len() == 1,
+        ArchivedResponse::ProjectMeta { timelines, .. } => timelines.len() == 1,
         _ => false,
     })
     .await;

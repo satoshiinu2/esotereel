@@ -1,5 +1,6 @@
 use super::*;
 
+use esotereel_lib::plugin::property::value::FieldValue;
 use esotereel_lib::project::{Resolution, clip::ClipBindingValue};
 
 fn hex_bytes(hex: &str) -> Vec<u8> {
@@ -47,6 +48,9 @@ fn add_asset_clip(name: &str, bytes: &[u8]) -> anyhow::Result<(Project, Timeline
         position: 0,
         duration: 50,
         kind_id: None,
+        fit_to_screen: false,
+        kind_overrides: Vec::new(),
+        kind_order: Vec::new(),
     };
     let result = add_clip_from_asset(
         &mut project,
@@ -54,7 +58,6 @@ fn add_asset_clip(name: &str, bytes: &[u8]) -> anyhow::Result<(Project, Timeline
         esotereel_lib::project::ids::AssetRef::new_v4(),
         &add_clip,
         path.to_str().unwrap(),
-        &SettingsStore::new(),
     );
     std::fs::remove_file(&path).unwrap();
     result.map(|()| (project, timeline_id))

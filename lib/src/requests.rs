@@ -5,7 +5,7 @@ use rkyv::{Archive, CheckBytes, Deserialize, Serialize, bytecheck, with::Map};
 use crate::permissions::PermissionLevel;
 use crate::plugin::NamespacedID;
 use crate::project::{
-    MediaSec, TimelineTick,
+    MediaSec, NewProjectDefaults, ProjectSettings, TimelineTick,
     command::CommandRequest,
     ids::{AssetRef, ClientId, LayerId, ResourceId, TimelineId},
 };
@@ -20,9 +20,15 @@ pub struct AddClipFromAsset {
     pub position: TimelineTick,
     pub duration: TimelineTick,
     /// クリップ種別。`None` ならサーバーが素材を判別して決めます
-    /// （kind の `asset_candidate` ルール＋ユーザー上書き設定）。明示指定は
-    /// 判別を経由しない追加経路のために残します。
+    /// （kind の `asset_candidate` ルール＋クライアントが送る上書き）。
+    /// 明示指定は判別を経由しない追加経路のために残します。
     pub kind_id: Option<NamespacedID>,
+    /// 配置設定。クライアント設定の実効値を操作ごとに送る。
+    pub fit_to_screen: bool,
+    /// 素材判別の上書き（式 → kind ID）。クライアント設定の実効値。
+    pub kind_overrides: Vec<(String, String)>,
+    /// 素材判別の同点時順序。クライアント設定の実効値。
+    pub kind_order: Vec<String>,
 }
 
 /// クライアント→サーバーのリクエスト。rkyv＋serde 両対応で転送され、
@@ -32,8 +38,8 @@ pub struct AddClipFromAsset {
 pub enum Request {
     /// 接続テスト用リクエスト。
     Test,
-    /// 新規プロジェクト作成。
-    NewProject,
+    /// 新規プロジェクト作成。初期値はクライアント設定の実効値。
+    NewProject { defaults: NewProjectDefaults },
     /// プロジェクト全体のメタ情報取得。
     ProjectAll,
     /// 複数のコマンドをキュー付きで実行。
@@ -227,4 +233,6 @@ pub enum Request {
     /// 参加時デフォルトレベルの変更。ADMIN のみ。
     /// セッション設定の変更で、現在のプロジェクトの「希望」にも書く。
     SetDefaultLevel { level: PermissionLevel },
+    /// サーバー権威のプロジェクト設定変更。
+    SetProjectSettings { settings: ProjectSettings },
 }

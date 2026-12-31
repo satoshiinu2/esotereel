@@ -50,6 +50,7 @@ pub fn save_project(project: &Project, dir: &Path) -> Result<(), SaveError> {
         timelines: project.iter_timelines().map(|(&id, _)| id).collect(),
         assets: serde_json::to_value(&*project.assets())?,
         desired_default_level: project.desired_default_level(),
+        settings: project.settings(),
     };
 
     fs::create_dir_all(dir)?;

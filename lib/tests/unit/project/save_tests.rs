@@ -333,7 +333,7 @@ fn load_reports_version_status_for_newer_files() {
         .unwrap();
     };
 
-    write_project(r#"{"major": 0, "minor": 2, "revision": 3}"#);
+    write_project(r#"{"major": 0, "minor": 2, "revision": 4}"#);
     assert_eq!(
         load_project(&dir).unwrap().status,
         VersionStatus::NewerRevision

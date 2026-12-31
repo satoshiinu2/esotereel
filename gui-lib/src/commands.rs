@@ -163,6 +163,7 @@ impl CommandQueue {
             .register_asset(std::path::Path::new(source_path))
             .typed()?;
         drop(project_guard);
+        let (fit_to_screen, kind_overrides, kind_order) = state.clip_drop_preferences();
 
         self.enqueue_request(Request::RegisterAssetReference {
             asset_id: asset_ref,
@@ -175,6 +176,9 @@ impl CommandQueue {
                 position,
                 duration: 50,
                 kind_id: None,
+                fit_to_screen,
+                kind_overrides,
+                kind_order,
             }),
         });
 
@@ -237,6 +241,7 @@ impl CommandQueue {
             .ok_or(EsotereelError::ProjectNotFound)?;
         let path = project.assets().resolve(asset_id).typed()?.to_path_buf();
         drop(project_guard);
+        let (fit_to_screen, kind_overrides, kind_order) = state.clip_drop_preferences();
 
         self.enqueue_request(Request::RegisterAssetReference {
             asset_id,
@@ -248,6 +253,9 @@ impl CommandQueue {
                 position,
                 duration: 50,
                 kind_id,
+                fit_to_screen,
+                kind_overrides,
+                kind_order,
             }),
         });
 
