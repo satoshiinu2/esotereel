@@ -608,14 +608,16 @@ script = "video.rhai"
 /// セットすること（設定で画面いっぱいにも切り替わること）。
 #[test]
 fn std_media_file_drop_sets_size_and_clip_duration() {
-    let mut engine = rhai::Engine::new();
-    crate::plugin::script::file_drop::register_file_drop_api(&mut engine);
-    let ast = engine
-        .compile(include_str!(
-            "../../../../../plugins/std/components/media.rhai"
-        ))
+    // media.rhai は共通ヘルパーを import するため、プラグイン読み込み経由で取る
+    let plugin = crate::plugin::Plugin::load(std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../plugins/std"
+    )))
+    .unwrap();
+    let script = plugin
+        .component_scripts
+        .get(&NamespacedID::new("std", "media").unwrap())
         .unwrap();
-    let script = crate::plugin::script::CompiledScript::from_ast(ast);
     let media = Some(crate::decode::probe::MediaInfo {
         width: Some(640),
         height: Some(360),
@@ -644,7 +646,7 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
         crate::project::Resolution::default(),
     );
     let result = script
-        .call::<Dynamic>(&engine, "handle_file_drop", (context.clone(),))
+        .call::<Dynamic>(&plugin.engine, "handle_file_drop", (context.clone(),))
         .unwrap();
     assert_eq!(
         scale_of(&FieldValue::from_dynamic(result).unwrap()),
@@ -665,7 +667,7 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
         crate::project::Resolution::new(1920, 1080),
     );
     let result = script
-        .call::<Dynamic>(&engine, "handle_file_drop", (context.clone(),))
+        .call::<Dynamic>(&plugin.engine, "handle_file_drop", (context.clone(),))
         .unwrap();
     assert_eq!(
         scale_of(&FieldValue::from_dynamic(result).unwrap()),
@@ -685,7 +687,7 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
         crate::project::Resolution::default(),
     );
     let result = script
-        .call::<Dynamic>(&engine, "handle_file_drop", (context.clone(),))
+        .call::<Dynamic>(&plugin.engine, "handle_file_drop", (context.clone(),))
         .unwrap();
     let FieldValue::Map(properties) = FieldValue::from_dynamic(result).unwrap() else {
         panic!("handler should return a property map");

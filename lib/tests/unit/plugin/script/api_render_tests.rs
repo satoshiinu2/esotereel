@@ -350,7 +350,7 @@ fn transform_uses_degrees_and_rejects_invalid_vectors() {
 
 #[test]
 fn standard_image_script_renders_frame_at_source_time_zero() {
-    // std:image は source_offset を持たない。共有する media.rhai の
+    // std:image は source_offset を持たない。image.rhai の
     // render_frame が、クリップ内時刻によらず素材時刻 0 のフレームを
     // 引くこと（目印 capability なしで静止画が描けること）を確認する。
     let plugin = Plugin::load(std::path::Path::new(concat!(

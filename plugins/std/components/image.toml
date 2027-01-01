@@ -2,11 +2,9 @@
 id = "image"
 name = "Image"
 capabilities = ["file-drop-handler", "frame-provider"]
-# 能力関数（render_frame / handle_file_drop）は media.rhai 共用
-# 全 .rhai 合流のため同名関数は複数ファイルに置けない
 # std:media との差は source_offset の有無だけ
-# render_frame はその有無で静止画（素材時刻 0 固定）と動画を分岐
-script = "media.rhai"
+# render_frame は静止画として素材時刻 0 固定
+script = "image.rhai"
 properties = [
   { key = "media", label = "Media",
     kind = { type = "group" },
