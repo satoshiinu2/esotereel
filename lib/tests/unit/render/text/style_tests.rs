@@ -27,6 +27,33 @@ fn color_accepts_hex_string() {
 }
 
 #[test]
+fn rhai_map_converts_integer_numbers() {
+    // Rhai の整数リテラルは i64。f32 / u16 フィールドへ入ること
+    let mut map = rhai::Map::new();
+    map.insert("size".into(), rhai::Dynamic::from(64_i64));
+    map.insert("weight".into(), rhai::Dynamic::from(700_i64));
+    map.insert("align".into(), rhai::Dynamic::from("center"));
+    let style: TextStyle = rhai::serde::from_dynamic(&rhai::Dynamic::from(map)).unwrap();
+    assert_eq!(style.size, 64.0);
+    assert_eq!(style.weight, 700);
+    assert_eq!(style.align, TextAlign::Center);
+    assert_eq!(style.font, "");
+}
+
+#[test]
+fn rhai_map_rejects_unknown_field_and_bad_color() {
+    let mut map = rhai::Map::new();
+    map.insert("colour".into(), rhai::Dynamic::from("#FF0000"));
+    let result: Result<TextStyle, _> = rhai::serde::from_dynamic(&rhai::Dynamic::from(map));
+    assert!(result.is_err());
+
+    let mut map = rhai::Map::new();
+    map.insert("color".into(), rhai::Dynamic::from("red"));
+    let result: Result<TextStyle, _> = rhai::serde::from_dynamic(&rhai::Dynamic::from(map));
+    assert!(result.is_err());
+}
+
+#[test]
 fn cache_key_is_stable_and_style_sensitive() {
     let style = TextStyle::default();
     assert_eq!(style.cache_key("Text"), style.cache_key("Text"));

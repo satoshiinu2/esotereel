@@ -1,6 +1,9 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
-use crate::{render::text::TextTextureId, util::color::RgbaColor};
+use crate::{
+    render::text::TextTextureId,
+    util::{color::RgbaColor, serde_with::deserialize_f32},
+};
 
 /// テキストの水平揃え
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -18,6 +21,7 @@ pub enum TextAlign {
 pub struct TextStyle {
     /// フォント名。空はシステム既定
     pub font: String,
+    #[serde(deserialize_with = "deserialize_f32")]
     pub size: f32,
     /// `#RRGGBB` / `#RRGGBBAA` 文字列で受け渡し
     #[serde(

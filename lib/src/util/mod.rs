@@ -4,6 +4,7 @@ pub mod hash;
 pub mod logger;
 pub mod order_map;
 pub mod result;
+pub mod serde_with;
 pub mod rhai_type;
 pub mod rkyv_with;
 pub mod slot_map;
