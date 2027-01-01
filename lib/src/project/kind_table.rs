@@ -3,7 +3,7 @@
 //!
 //! セッション内 append-only、採番済み番号は再利用しない（欠番になる）
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use rkyv::{Archive, CheckBytes, bytecheck};
@@ -80,22 +80,34 @@ impl KindTable {
     }
 
     /// 配信された採番続きを `start` から追加。重なる範囲は番号と kind が
-    /// 一致する場合のみ受理、欠け・食い違いは `false`（ミラーは整合しない
-    /// 追記を拒否、権威は core 側）
+    /// 一致する場合のみ受理。欠け・食い違い・番号の溢れは表を変更せず `false`
     pub fn append_entries(&mut self, start: KindId, entries: &[NamespacedID]) -> bool {
-        for (offset, kind) in entries.iter().enumerate() {
-            let id = start + offset as KindId;
-            if (id as usize) < self.order.len() {
-                if self.order[id as usize] != *kind {
-                    return false;
-                }
-            } else if id as usize == self.order.len() {
-                if self.intern(kind) != id {
-                    return false;
-                }
-            } else {
+        if entries.is_empty() {
+            return true;
+        }
+        let Ok(last_offset) = KindId::try_from(entries.len() - 1) else {
+            return false;
+        };
+        if start.checked_add(last_offset).is_none() {
+            return false;
+        }
+        let Some(existing) = self.order.get(start as usize..) else {
+            return false;
+        };
+        let (overlap, suffix) = entries.split_at(existing.len().min(entries.len()));
+        if !existing.starts_with(overlap) {
+            return false;
+        }
+
+        // 既存の番号と追記内の重複を、採番前に検査
+        let mut seen = HashSet::with_capacity(suffix.len());
+        for kind in suffix {
+            if self.index.contains_key(kind) || !seen.insert(kind) {
                 return false;
             }
+        }
+        for kind in suffix {
+            self.intern(kind);
         }
         true
     }
@@ -110,3 +122,7 @@ impl KindTable {
         self.order.is_empty()
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/project/kind_table_tests.rs"]
+mod tests;
