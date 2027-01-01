@@ -6,6 +6,9 @@ pub mod style;
 
 pub use style::{TextAlign, TextStyle};
 
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Clone, Copy)]
+pub struct TextCacheKey(u64);
+
 pub struct TextRenderer {
     font_system: FontSystem,
     swash_cache: SwashCache,
@@ -28,6 +31,7 @@ impl TextRenderer {
     }
 
     pub fn render(&mut self, text: &str, style: &TextStyle) -> RenderedText {
+        // idk this shit
         let style = style.normalized();
         let metrics = Metrics::new(style.size, style.size * 1.2);
         let mut buffer = Buffer::new(&mut self.font_system, metrics);
