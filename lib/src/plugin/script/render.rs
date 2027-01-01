@@ -17,6 +17,7 @@ use crate::{
             MediaFetchCache,
             builder::{TextureRef, VertexBatch},
         },
+        text::cache::TextCache,
         vertex::Vertex,
     },
     util::result::MutexExt,
@@ -38,6 +39,7 @@ pub struct PluginRenderContext {
 
     path_to_stream: Arc<DashMap<String, StreamState>>,
     streams: Arc<DashMap<ResourceId, StreamPlayer>>,
+    text_cache: Arc<Mutex<TextCache>>,
     plugin_cache: Arc<MediaFetchCache>,
 }
 
@@ -50,6 +52,7 @@ impl PluginRenderContext {
         asset_paths: Arc<HashMap<AssetRef, String>>,
         path_to_stream: Arc<DashMap<String, StreamState>>,
         streams: Arc<DashMap<ResourceId, StreamPlayer>>,
+        text_cache: Arc<Mutex<TextCache>>,
         plugin_cache: Arc<MediaFetchCache>,
     ) -> Self {
         Self {
@@ -62,6 +65,7 @@ impl PluginRenderContext {
             requested_paths: Arc::new(Mutex::new(Vec::new())),
             path_to_stream,
             streams,
+            text_cache,
             plugin_cache,
         }
     }
@@ -135,8 +139,8 @@ impl PluginRenderContext {
         self.base_transform *= transform;
     }
 
-    fn is_texture_ref_drawable(&mut self, texture_ref: TextureRef) -> bool {
-        let drawable = match texture_ref {
+    fn is_texture_ref_drawable(&self, texture_ref: TextureRef) -> bool {
+        match texture_ref {
             TextureRef::Stream(id) => self
                 .streams
                 .get(&id)
@@ -144,11 +148,10 @@ impl PluginRenderContext {
                 .is_some_and(|(w, h)| w > 0 && h > 0),
             TextureRef::Text(id) => self
                 .text_cache
-                .lock()
+                .lock_or_err()
                 .map(|cache| cache.dimensions(id).is_some_and(|(w, h)| w > 0 && h > 0))
                 .unwrap_or(false),
-        };
-        drawable
+        }
     }
 
     pub fn render_texture_with_transform(&mut self, texture_ref: TextureRef, transform: Mat4) {
@@ -408,13 +411,13 @@ pub(crate) fn register_render_api(engine: &mut rhai::Engine, manifest: &PluginMa
 
     engine.register_fn(
         "render_texture",
-        |ctx: &mut PluginRenderContext, tex: i64, transform: Mat4| {
+        |ctx: &mut PluginRenderContext, tex: TextureRef, transform: Mat4| {
             ctx.render_texture_with_transform(tex, transform)
         },
     );
     engine.register_fn(
         "render_texture",
-        |ctx: &mut PluginRenderContext, tex: i64, x: f64, y: f64, w: f64, h: f64| {
+        |ctx: &mut PluginRenderContext, tex: TextureRef, x: f64, y: f64, w: f64, h: f64| {
             ctx.render_texture_with_rect(tex, x, y, w, h)
         },
     );

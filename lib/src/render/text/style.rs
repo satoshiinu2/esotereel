@@ -1,6 +1,6 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
-use crate::{render::text::TextCacheKey, util::color::RgbaColor};
+use crate::{render::text::TextTextureId, util::color::RgbaColor};
 
 /// テキストの水平揃え
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -73,7 +73,7 @@ impl TextStyle {
     }
 
     /// 文字列＋正規化スタイルのキャッシュキー。同一内容は同一値
-    pub fn cache_key(&self, text: &str) -> TextCacheKey {
+    pub fn cache_key(&self, text: &str) -> TextTextureId {
         let style = self.normalized();
         let mut hasher = blake3::Hasher::new();
         hasher.update(text.as_bytes());
@@ -89,7 +89,7 @@ impl TextStyle {
         hasher.update(&[style.italic as u8]);
         let hash = hasher.finalize();
         let bytes = u64::from_le_bytes(hash.as_bytes()[..8].try_into().unwrap_or([0; 8]));
-        TextCacheKey(bytes)
+        TextTextureId(bytes)
     }
 }
 

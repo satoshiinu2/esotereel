@@ -8,9 +8,10 @@ pub use wgpu::SubmissionIndex;
 use crate::{
     plugin::shader::ComputeStackRunner,
     project::ids::ResourceId,
-    render::pipeline::WgpuRenderResources,
+    render::{frame::builder::TextureRef, pipeline::WgpuRenderResources},
 };
 
+// TODO: redocument/comment
 /// wgpu デバイス・キュー・リソース。オフスクリーン専用
 /// （サーフェスなし、読み戻しあり）
 pub struct WGpuUtil {
@@ -21,7 +22,7 @@ pub struct WGpuUtil {
     pub config_width: u32,
     pub config_height: u32,
     pub resources: WgpuRenderResources,
-    pub textures: HashMap<ResourceId, (wgpu::Texture, wgpu::BindGroup)>,
+    pub textures: HashMap<TextureRef, (wgpu::Texture, wgpu::BindGroup)>,
     /// シェーダスタック実行ランナー。パイプラインキャッシュをフレーム間で保持します。
     pub compute_runner: ComputeStackRunner,
 }
@@ -163,9 +164,7 @@ impl OffscreenTarget {
         Ok(self.copy_out())
     }
 
-    fn map_buffer(
-        &self,
-    ) -> std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>> {
+    fn map_buffer(&self) -> std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>> {
         let (tx, rx) = std::sync::mpsc::channel();
         self.buffer
             .slice(..)

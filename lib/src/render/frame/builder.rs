@@ -9,11 +9,10 @@ use crate::{
         script::render::PluginRenderContext,
     },
     project::{
-        Clip,
         clip::{ClipBindingValue, ShaderStackEntry},
-        ids::{ResourceId, TextTextureId},
+        ids::ResourceId,
     },
-    render::{RenderContext, vertex::Vertex},
+    render::{RenderContext, text::TextTextureId, vertex::Vertex},
     util::result::LockExt,
 };
 use glam::Mat4;
@@ -93,6 +92,7 @@ pub fn build_vertices<'a>(ctx: &RenderContext<'a>) -> VertexBuildOutput<'a> {
             Arc::clone(&ctx.snapshot.asset_paths),
             Arc::clone(ctx.path_to_stream),
             Arc::clone(ctx.streams),
+            Arc::clone(ctx.text_cache),
             Arc::clone(ctx.media_fetch_cache),
         );
 

@@ -2,12 +2,14 @@ use cosmic_text::{
     Align, Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, Style, SwashCache, Weight,
 };
 
+pub mod cache;
 pub mod style;
 
 pub use style::{TextAlign, TextStyle};
 
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Clone, Copy)]
-pub struct TextCacheKey(u64);
+#[repr(transparent)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Clone, Copy)]
+pub struct TextTextureId(u64);
 
 pub struct TextRenderer {
     font_system: FontSystem,

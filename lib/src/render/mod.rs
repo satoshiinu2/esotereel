@@ -34,6 +34,8 @@ pub struct RenderContext<'a> {
     pub path_to_stream: &'a Arc<DashMap<String, StreamState>>,
     /// リソース ID → ストリームプレイヤーのマップ。
     pub streams: &'a Arc<DashMap<ResourceId, StreamPlayer>>,
+
+pub    text_cache: &'a Arc<Mutex<TextCache>>
     /// メディアフェッチキャッシュ。
     pub media_fetch_cache: &'a Arc<MediaFetchCache>,
 
