@@ -192,7 +192,7 @@ capability はコンポーネント側で宣言するのが基本で、本体は
 
 - video_source コンポーネントはコンポーネント側で `frame-provider` 等を宣言し、プロパティ `media`（group）のメンバー `source`（`asset-ref` 型）と `source_offset`（`int` 型、tick 単位）には capability を宣言しません
 - `render_frame` / `prefetch` は `props[":#media"].source` と `source_offset` を読み、`ctx.clip_time() + source_offset / ctx.tps()` で素材時刻を計算して `ctx.get_texture(source, 素材時刻)` を呼びます（[スクリプト API リファレンス](script-api.md) 第 3 節）
-- image コンポーネント（`std:image`）は `source_offset` を持たず、`clip-move-observable` も宣言しません。スクリプトは `components/image.rhai` で、`render_frame` は静止画として `ctx.get_texture(source, 0.0)` と素材時刻 0 固定で取ります。ドロップ時の初期プロパティ構築は video_source と共通ヘルパー（`components/source_drop.rhai`）を import して共有します。目印 capability は使いません
+- image_source コンポーネント（`std:image_source`）は `source_offset` を持たず、`clip-move-observable` も宣言しません。スクリプトは `components/image_source.rhai` で、`render_frame` は静止画として `ctx.get_texture(source, 0.0)` と素材時刻 0 固定で取ります。ドロップ時の初期プロパティ構築は video_source と共通ヘルパー（`components/source_drop.rhai`）を import して共有します。目印 capability は使いません
 
 アセット参照の検出は capability ではなく `asset-ref` 型のプロパティの走査で行われ、値はアセットレジストリ経由で実パスへ解決されます。`source` が未設定・未解決の場合、`get_texture` は `-1` を返し、そのクリップは描画されません。
 

@@ -56,7 +56,7 @@ fn render_frame(ctx, props) {
 }
 ```
 
-素材側の標準関数（`prefetch`、`handle_file_drop`）も、video_source コンポーネントの `components/video_source.rhai` に定義されています。image コンポーネント（`std:image`）は `components/image.rhai` に自分の `render_frame`（素材時刻 0 固定）と `handle_file_drop` を持ち、ドロップ時の初期プロパティ構築だけ共通ヘルパー `components/source_drop.rhai` を import して video_source と共有します。クリップ長を素材に合わせる処理は video_source 側だけにあります。`handle_file_drop` だけは呼び出し規約が異なり、引数はファイルドロップ用コンテキスト（FileDropContext）1 つで、戻り値は初期プロパティのマップです。コンテキストからは `ctx.path`（パス）、`ctx.asset_ref`（登録済みアセットへの参照）、`ctx.dropped`（素材の寸法・`Size`、取れなければ `()`）、`ctx.canvas`（ドロップ先タイムラインの解像度・`Size`）、`ctx.duration`（素材の長さ・秒、取れなければ `()`）、配置設定 `ctx.fit_to_screen` が参照でき、`ctx.set_clip_duration(seconds)` でクリップ長を指定できます。`Size` は `width` / `height`（整数ピクセル）を持つ構造体です。詳細は [プロパティのファイルドロップ設計](../architecture/property-drop-target.md) を参照してください。
+素材側の標準関数（`prefetch`、`handle_file_drop`）も、video_source コンポーネントの `components/video_source.rhai` に定義されています。image_source コンポーネント（`std:image_source`）は `components/image_source.rhai` に自分の `render_frame`（素材時刻 0 固定）と `handle_file_drop` を持ち、ドロップ時の初期プロパティ構築だけ共通ヘルパー `components/source_drop.rhai` を import して video_source と共有します。クリップ長を素材に合わせる処理は video_source 側だけにあります。`handle_file_drop` だけは呼び出し規約が異なり、引数はファイルドロップ用コンテキスト（FileDropContext）1 つで、戻り値は初期プロパティのマップです。コンテキストからは `ctx.path`（パス）、`ctx.asset_ref`（登録済みアセットへの参照）、`ctx.dropped`（素材の寸法・`Size`、取れなければ `()`）、`ctx.canvas`（ドロップ先タイムラインの解像度・`Size`）、`ctx.duration`（素材の長さ・秒、取れなければ `()`）、配置設定 `ctx.fit_to_screen` が参照でき、`ctx.set_clip_duration(seconds)` でクリップ長を指定できます。`Size` は `width` / `height`（整数ピクセル）を持つ構造体です。詳細は [プロパティのファイルドロップ設計](../architecture/property-drop-target.md) を参照してください。
 
 ### 2.1 引数
 

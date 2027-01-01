@@ -350,7 +350,7 @@ fn transform_uses_degrees_and_rejects_invalid_vectors() {
 
 #[test]
 fn standard_image_script_renders_frame_at_source_time_zero() {
-    // std:image は source_offset を持たない。image.rhai の
+    // std:image_source は source_offset を持たない。image_source.rhai の
     // render_frame が、クリップ内時刻によらず素材時刻 0 のフレームを
     // 引くこと（目印 capability なしで静止画が描けること）を確認する。
     let plugin = Plugin::load(std::path::Path::new(concat!(
@@ -365,7 +365,7 @@ fn standard_image_script_renders_frame_at_source_time_zero() {
             .unwrap()
             .clone()
     };
-    let image_component = component("image");
+    let image_component = component("image_source");
     let transform_component = component("transform");
     let fields: Vec<_> = image_component
         .properties
@@ -401,7 +401,7 @@ fn standard_image_script_renders_frame_at_source_time_zero() {
     use crate::plugin::property::value::FieldValue;
     set_map(
         &mut props,
-        "image",
+        "image_source",
         "media",
         vec![("source", FieldValue::AssetRef(asset_ref))],
     );
@@ -452,7 +452,7 @@ fn standard_image_script_renders_frame_at_source_time_zero() {
     );
     let script = plugin
         .component_scripts
-        .get(&crate::plugin::NamespacedID::new("std", "image").unwrap())
+        .get(&crate::plugin::NamespacedID::new("std", "image_source").unwrap())
         .unwrap();
     script
         .call::<()>(
