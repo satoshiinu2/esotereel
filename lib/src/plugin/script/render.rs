@@ -172,7 +172,7 @@ impl PluginRenderContext {
         }
     }
 
-    // deprecated?
+    // 矩形指定。寸法チェックなし（従来挙動）
     pub fn render_texture_with_rect(
         &mut self,
         texture_ref: TextureRef,
@@ -181,10 +181,6 @@ impl PluginRenderContext {
         width: f64,
         height: f64,
     ) {
-        if !self.is_texture_ref_drawable(texture_ref) {
-            return;
-        }
-
         if let Ok(mut guard) = self.batches.lock_or_err() {
             guard.push(VertexBatch {
                 vertices: Vertex::rect(0.0, 0.0, 1.0, 1.0, [1.0, 1.0, 1.0, 1.0]).to_vec(),
@@ -409,16 +405,21 @@ pub(crate) fn register_render_api(engine: &mut rhai::Engine, manifest: &PluginMa
         );
     }
 
+    // i64 は get_texture の返り値。負は無効
     engine.register_fn(
         "render_texture",
-        |ctx: &mut PluginRenderContext, tex: TextureRef, transform: Mat4| {
-            ctx.render_texture_with_transform(tex, transform)
+        |ctx: &mut PluginRenderContext, tex: i64, transform: Mat4| {
+            if let Ok(id) = u32::try_from(tex) {
+                ctx.render_texture_with_transform(TextureRef::Stream(id), transform);
+            }
         },
     );
     engine.register_fn(
         "render_texture",
-        |ctx: &mut PluginRenderContext, tex: TextureRef, x: f64, y: f64, w: f64, h: f64| {
-            ctx.render_texture_with_rect(tex, x, y, w, h)
+        |ctx: &mut PluginRenderContext, tex: i64, x: f64, y: f64, w: f64, h: f64| {
+            if let Ok(id) = u32::try_from(tex) {
+                ctx.render_texture_with_rect(TextureRef::Stream(id), x, y, w, h);
+            }
         },
     );
 
