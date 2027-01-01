@@ -4,11 +4,11 @@ use dashmap::DashMap;
 use ordered_float::OrderedFloat;
 
 use crate::{
+    StreamState,
     decode::streamplayer::{FetchState, StreamPlayer},
     project::ids::ResourceId,
-    render::video::MediaFetchCache,
+    render::frame::MediaFetchCache,
     requests::Request,
-    StreamState,
 };
 
 /// バッファの十分性判定結果です。

@@ -29,8 +29,8 @@ use crate::{
         ids::{ClipId, ResourceId, TimelineId},
     },
     render::{
+        frame::{MediaFetchCache, builder::VertexBatch},
         vertex::Vertex,
-        video::{MediaFetchCache, builder::VertexBatch},
     },
     requests::Request,
     util::result::{LockExt, MutexExt},

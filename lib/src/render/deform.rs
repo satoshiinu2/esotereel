@@ -25,7 +25,7 @@ use crate::{
         shader::{ComputePass, CoreParamValue, ShaderDefinition, ShaderKind, ShaderProperty},
     },
     project::clip::ShaderStackEntry,
-    render::{RenderBatch, RenderContext, video::builder::ClipDeformation, wgpuutil::WGpuUtil},
+    render::{RenderBatch, RenderContext, frame::builder::ClipDeformation, wgpuutil::WGpuUtil},
     util::result::LockExt,
 };
 

@@ -9,9 +9,10 @@ use crate::{
         ids::IdGenerator,
     },
     render::{
-        RenderContext, render_frame_offscreen,
+        RenderContext,
+        frame::{MediaFetchCache, builder::build_vertices},
+        render_frame_offscreen,
         snapshot::RenderSnapshot,
-        video::{MediaFetchCache, builder::build_vertices},
         wgpuutil::{OffscreenTarget, WGpuUtil},
     },
 };

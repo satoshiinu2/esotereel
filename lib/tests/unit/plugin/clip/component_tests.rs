@@ -300,10 +300,7 @@ fn file_drop_handler_returns_property_map() {
     let FieldValue::Map(media) = properties.get("std:video_source#media").unwrap() else {
         panic!("media property should be a map");
     };
-    assert!(matches!(
-        media.get("source"),
-        Some(FieldValue::AssetRef(_))
-    ));
+    assert!(matches!(media.get("source"), Some(FieldValue::AssetRef(_))));
 }
 
 #[test]
@@ -580,7 +577,7 @@ script = "video.rhai"
         }],
     );
 
-    use crate::render::video::MediaFetchCache;
+    use crate::render::frame::MediaFetchCache;
     use dashmap::DashMap;
     use glam::Mat4;
     use std::sync::Arc;

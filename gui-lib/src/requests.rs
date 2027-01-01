@@ -7,7 +7,7 @@ use esotereel_lib::util::result::EsotereelError;
 use esotereel_lib::{
     decode::streamplayer::FetchState,
     project::{TimelineTick, ids::TimelineId},
-    render::video::request::request_stream_packets_for_time,
+    render::frame::request::request_stream_packets_for_time,
     requests::Request,
     util::result::LockExt,
 };
@@ -27,8 +27,7 @@ impl ClientState {
 
     /// サーバー権威のプロジェクト設定変更を送る。
     pub fn req_set_project_settings(&self, settings: ProjectSettings) {
-        self.network
-            .send(&Request::SetProjectSettings { settings });
+        self.network.send(&Request::SetProjectSettings { settings });
     }
 
     /// プロジェクト全体のメタ情報取得。Remote 参加時の初期同期用。

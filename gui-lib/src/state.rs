@@ -28,7 +28,7 @@ use esotereel_lib::{
         ids::{AssetRef, ClientId, ResourceId, TimelineId},
         save::VersionStatus,
     },
-    render::video::MediaFetchCache,
+    render::frame::MediaFetchCache,
     state::{CommonState, HostState},
     util::result::{ErrorHandling, EsotereelError, LockExt, MutexExt, format_panic_payload},
 };

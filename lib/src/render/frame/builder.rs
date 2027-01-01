@@ -11,19 +11,25 @@ use crate::{
     project::{
         Clip,
         clip::{ClipBindingValue, ShaderStackEntry},
-        ids::ResourceId,
+        ids::{ResourceId, TextTextureId},
     },
     render::{RenderContext, vertex::Vertex},
     util::result::LockExt,
 };
 use glam::Mat4;
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum TextureRef {
+    Stream(ResourceId),
+    Text(TextTextureId),
+}
+
 /// 1 つのテクスチャと変換行列をまとめた頂点バッチです。
 ///
 /// `texture_id` でどのビデオテクスチャを使用するかを識別します。
 pub struct VertexBatch {
     pub vertices: Vec<Vertex>,
-    pub texture_id: ResourceId,
+    pub texture_ref: TextureRef,
     pub transform: Mat4,
 }
 
@@ -125,7 +131,6 @@ pub fn build_vertices<'a>(ctx: &RenderContext<'a>) -> VertexBuildOutput<'a> {
         deformations,
     }
 }
-
 
 #[cfg(test)]
 #[path = "../../../tests/unit/render/video/builder_tests.rs"]

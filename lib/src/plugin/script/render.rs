@@ -13,8 +13,11 @@ use crate::{
     plugin::{PluginManifest, PluginPermission},
     project::ids::{AssetRef, ClipId, ResourceId},
     render::{
+        frame::{
+            MediaFetchCache,
+            builder::{TextureRef, VertexBatch},
+        },
         vertex::Vertex,
-        video::{MediaFetchCache, builder::VertexBatch},
     },
     util::result::MutexExt,
 };
@@ -92,7 +95,12 @@ impl PluginRenderContext {
         self.get_texture_at_path(&path, start_seconds, lookahead_seconds)
     }
 
-    fn get_texture_at_path(&mut self, path: &str, start_seconds: f64, lookahead_seconds: f64) -> i64 {
+    fn get_texture_at_path(
+        &mut self,
+        path: &str,
+        start_seconds: f64,
+        lookahead_seconds: f64,
+    ) -> i64 {
         let range: Range<f64> = start_seconds..(start_seconds + lookahead_seconds.max(0.0));
 
         match self.path_to_stream.get(path).map(|s| *s) {
@@ -127,25 +135,31 @@ impl PluginRenderContext {
         self.base_transform *= transform;
     }
 
-    pub fn render_texture_with_transform(&mut self, texture_id: i64, transform: Mat4) {
-        let Ok(resource_id) = u32::try_from(texture_id) else {
-            return;
+    fn is_texture_ref_drawable(&mut self, texture_ref: TextureRef) -> bool {
+        let drawable = match texture_ref {
+            TextureRef::Stream(id) => self
+                .streams
+                .get(&id)
+                .map(|player| player.dimensions())
+                .is_some_and(|(w, h)| w > 0 && h > 0),
+            TextureRef::Text(id) => self
+                .text_cache
+                .lock()
+                .map(|cache| cache.dimensions(id).is_some_and(|(w, h)| w > 0 && h > 0))
+                .unwrap_or(false),
         };
-        let has_dimensions = self
-            .streams
-            .get(&resource_id)
-            .map(|player| player.dimensions())
-            .is_some_and(|(width, height)| width > 0 && height > 0);
-        if !has_dimensions {
+        drawable
+    }
+
+    pub fn render_texture_with_transform(&mut self, texture_ref: TextureRef, transform: Mat4) {
+        if !self.is_texture_ref_drawable(texture_ref) {
             return;
         }
-        if texture_id < 0 {
-            return;
-        }
+
         if let Ok(mut guard) = self.batches.lock_or_err() {
             guard.push(VertexBatch {
                 vertices: Vertex::rect(0.0, 0.0, 1.0, 1.0, [1.0, 1.0, 1.0, 1.0]).to_vec(),
-                texture_id: resource_id,
+                texture_ref,
                 transform: self.base_transform
                     * transform
                     * Mat4::from_translation(Vec3::new(-0.5, -0.5, 0.0)),
@@ -155,14 +169,23 @@ impl PluginRenderContext {
         }
     }
 
-    pub fn render_texture(&mut self, texture_id: i64, x: f64, y: f64, width: f64, height: f64) {
-        if texture_id < 0 {
+    // deprecated?
+    pub fn render_texture_with_rect(
+        &mut self,
+        texture_ref: TextureRef,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+    ) {
+        if !self.is_texture_ref_drawable(texture_ref) {
             return;
         }
+
         if let Ok(mut guard) = self.batches.lock_or_err() {
             guard.push(VertexBatch {
                 vertices: Vertex::rect(0.0, 0.0, 1.0, 1.0, [1.0, 1.0, 1.0, 1.0]).to_vec(),
-                texture_id: texture_id as u32,
+                texture_ref,
                 transform: self.base_transform
                     * Mat4::from_translation(Vec3::new(x as f32, y as f32, 0.0))
                     * Mat4::from_scale(Vec3::new(width as f32, height as f32, 1.0)),
@@ -392,12 +415,10 @@ pub(crate) fn register_render_api(engine: &mut rhai::Engine, manifest: &PluginMa
     engine.register_fn(
         "render_texture",
         |ctx: &mut PluginRenderContext, tex: i64, x: f64, y: f64, w: f64, h: f64| {
-            ctx.render_texture(tex, x, y, w, h)
+            ctx.render_texture_with_rect(tex, x, y, w, h)
         },
     );
 
-    engine.register_fn("clip_time", |ctx: &mut PluginRenderContext| {
-        ctx.clip_time()
-    });
+    engine.register_fn("clip_time", |ctx: &mut PluginRenderContext| ctx.clip_time());
     engine.register_fn("tps", |ctx: &mut PluginRenderContext| ctx.tps());
 }

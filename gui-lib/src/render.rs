@@ -1,7 +1,7 @@
 use esotereel_lib::{
     project::ids::TimelineId,
+    render::frame::request::request_stream_packets_for_time,
     render::snapshot::RenderSnapshot,
-    render::video::request::request_stream_packets_for_time,
     render::wgpuutil::{OffscreenTarget, SubmissionIndex},
     render::{RenderContext, render_frame_offscreen},
     util::result::{EsotereelError, LockExt},

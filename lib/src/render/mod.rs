@@ -6,7 +6,7 @@ use crate::{
     plugin::PluginLoader,
     project::{TimelineTick, camera::CameraInfo, ids::ResourceId},
     render::{
-        video::{MediaFetchCache, update_timline_clips_texture},
+        frame::{MediaFetchCache, update_timline_clips_texture},
         wgpuutil::OffscreenTarget,
     },
     util::result::{EsotereelError, EsotereelResult},
@@ -15,16 +15,16 @@ use dashmap::DashMap;
 use glam::Mat4;
 
 use crate::render::{
-    snapshot::RenderSnapshot, vertex::Vertex, video::builder::build_vertices, wgpuutil::WGpuUtil,
+    frame::builder::build_vertices, snapshot::RenderSnapshot, vertex::Vertex, wgpuutil::WGpuUtil,
 };
 
 pub mod deform;
+pub mod frame;
 pub mod pipeline;
 pub mod snapshot;
 pub mod text;
 pub mod uniform;
 pub mod vertex;
-pub mod video;
 pub mod wgpuutil;
 
 /// 1フレーム描画コンテキスト。各フィールドは `'a` で結びレンダースレッドから
@@ -94,7 +94,7 @@ pub fn render_frame_offscreen(
         .map(|b| {
             let bind_group = util
                 .textures
-                .get(&b.texture_id)
+                .get(&b.texture_ref)
                 .map(|(_, bg)| bg.clone())
                 .unwrap_or_else(|| util.resources.dummy_bind_group.clone());
 
