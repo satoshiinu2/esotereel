@@ -107,10 +107,18 @@ fn render_frame(ctx, props) {
 
 ### 3.1 変換行列（Mat4）
 
-変換行列を作る方法は 2 つあります。
+変換行列を作る方法は次のとおりです。
 
 - マップに対する `as_mat4()` メソッド: `position`, `rotation`, `scale` の各キーに 3 要素の数値配列を持つマップから変換行列を生成します。transform コンポーネントの `transform` プロパティはこの形式です
 - 関数 `mat4_trs(position, rotation, scale)`: 3 つの引数はいずれも 3 要素の数値配列です
+- 関数 `mat4_translation(x, y, z)` / `mat4_scale(x, y, z)` / `mat4_rotation(x, y, z)`: 1 要素だけの行列をスカラー 3 つから生成します
+
+行列同士は `*` で合成できます。`A * B` は B を先に適用し、次に A を適用します。
+
+```rhai
+let m = mat4_translation(100.0, 50.0, 0.0) * mat4_rotation(0.0, 0.0, 45.0);
+ctx.render_texture(tex, m);
+```
 
 いずれも、回転は**度単位**で XYZ オイラー角として解釈されます。要素数が 3 でない、数値でない、有限でない値を含む場合はエラーになります。
 

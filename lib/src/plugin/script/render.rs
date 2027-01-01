@@ -276,6 +276,59 @@ fn read_rhai_vector(fields: &rhai::Map, key: &str) -> Result<[f32; 3], Box<rhai:
     Ok(vector)
 }
 
+// スカラー引数。int / float 混在可、非有限はエラー
+fn mat4_scalar(value: rhai::Dynamic) -> Result<f32, Box<rhai::EvalAltResult>> {
+    let number = value
+        .clone()
+        .try_cast::<f64>()
+        .or_else(|| value.try_cast::<i64>().map(|v| v as f64))
+        .ok_or_else(|| Box::<rhai::EvalAltResult>::from("mat4 arguments must be numbers"))?;
+    let number = number as f32;
+    if !number.is_finite() {
+        return Err("mat4 arguments must be finite".into());
+    }
+    Ok(number)
+}
+
+fn mat4_vec3(
+    x: rhai::Dynamic,
+    y: rhai::Dynamic,
+    z: rhai::Dynamic,
+) -> Result<Vec3, Box<rhai::EvalAltResult>> {
+    Ok(Vec3::new(mat4_scalar(x)?, mat4_scalar(y)?, mat4_scalar(z)?))
+}
+
+pub(crate) fn mat4_translation(
+    x: rhai::Dynamic,
+    y: rhai::Dynamic,
+    z: rhai::Dynamic,
+) -> Result<Mat4, Box<rhai::EvalAltResult>> {
+    Ok(Mat4::from_translation(mat4_vec3(x, y, z)?))
+}
+
+pub(crate) fn mat4_scale(
+    x: rhai::Dynamic,
+    y: rhai::Dynamic,
+    z: rhai::Dynamic,
+) -> Result<Mat4, Box<rhai::EvalAltResult>> {
+    Ok(Mat4::from_scale(mat4_vec3(x, y, z)?))
+}
+
+// 回転は度、XYZ順。transform プロパティと同じ規約
+pub(crate) fn mat4_rotation(
+    x: rhai::Dynamic,
+    y: rhai::Dynamic,
+    z: rhai::Dynamic,
+) -> Result<Mat4, Box<rhai::EvalAltResult>> {
+    let rotation = mat4_vec3(x, y, z)? * (std::f32::consts::PI / 180.0);
+    Ok(Mat4::from_quat(Quat::from_euler(
+        EulerRot::XYZ,
+        rotation.x,
+        rotation.y,
+        rotation.z,
+    )))
+}
+
 pub const DEFAULT_LOOKAHEAD_SECONDS: f64 = 1.0;
 
 /// 描画系 API をエンジンへ登録する。
@@ -287,6 +340,11 @@ pub(crate) fn register_render_api(engine: &mut rhai::Engine, manifest: &PluginMa
     engine.register_type_with_name::<PluginRenderContext>("RenderContext");
     engine.register_type_with_name::<Mat4>("Mat4");
     engine.register_fn("mat4_trs", transform_matrix);
+    engine.register_fn("mat4_translation", mat4_translation);
+    engine.register_fn("mat4_scale", mat4_scale);
+    engine.register_fn("mat4_rotation", mat4_rotation);
+    // A * B は B を先に適用
+    engine.register_fn("*", |a: Mat4, b: Mat4| a * b);
     engine.register_fn(
         "as_mat4",
         |fields: rhai::Map| -> Result<Mat4, Box<rhai::EvalAltResult>> {

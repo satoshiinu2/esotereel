@@ -344,6 +344,38 @@ fn transform_uses_degrees_and_rejects_invalid_vectors() {
 }
 
 #[test]
+fn mat4_helpers_compose_in_script_with_degrees() {
+    let mut engine = rhai::Engine::new();
+    let manifest = PluginManifest {
+        id: "test".to_string(),
+        name: "test".to_string(),
+        version: "0.0.0".to_string(),
+        permissions: vec![],
+        panels: Vec::new(),
+    };
+    register_render_api(&mut engine, &manifest);
+
+    // A * B は B 先行。回転 90 は度。int / float 混在可
+    let matrix: Mat4 = engine
+        .eval("mat4_translation(10, 0, 0) * mat4_rotation(0.0, 0.0, 90)")
+        .unwrap();
+    assert!((matrix.transform_point3(Vec3::X) - Vec3::new(10.0, 1.0, 0.0)).length() < 0.0001);
+
+    let scaled: Mat4 = engine.eval("mat4_scale(2, 3, 1)").unwrap();
+    assert_eq!(
+        scaled.transform_point3(Vec3::new(1.0, 1.0, 0.0)),
+        Vec3::new(2.0, 3.0, 0.0)
+    );
+
+    // 非有限はエラー
+    let mut scope = rhai::Scope::new();
+    scope.push("inf", f64::INFINITY);
+    assert!(engine
+        .eval_with_scope::<Mat4>(&mut scope, "mat4_translation(inf, 0, 0)")
+        .is_err());
+}
+
+#[test]
 fn standard_image_script_renders_frame_at_source_time_zero() {
     // std:image_source は source_offset を持たない。image_source.rhai の
     // render_frame が、クリップ内時刻によらず素材時刻 0 のフレームを
