@@ -1,4 +1,4 @@
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 use crate::{
     StreamState,
@@ -7,6 +7,7 @@ use crate::{
     project::{TimelineTick, camera::CameraInfo, ids::ResourceId},
     render::{
         frame::{MediaFetchCache, update_timline_clips_texture},
+        text::cache::TextCache,
         wgpuutil::OffscreenTarget,
     },
     util::result::{EsotereelError, EsotereelResult},
@@ -35,7 +36,8 @@ pub struct RenderContext<'a> {
     /// リソース ID → ストリームプレイヤーのマップ。
     pub streams: &'a Arc<DashMap<ResourceId, StreamPlayer>>,
 
-pub    text_cache: &'a Arc<Mutex<TextCache>>
+    /// テキストテクスチャの CPU キャッシュ。
+    pub text_cache: &'a Arc<Mutex<TextCache>>,
     /// メディアフェッチキャッシュ。
     pub media_fetch_cache: &'a Arc<MediaFetchCache>,
 

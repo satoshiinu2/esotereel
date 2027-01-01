@@ -589,6 +589,9 @@ script = "video.rhai"
         Arc::new(std::collections::HashMap::new()),
         Arc::new(DashMap::new()),
         Arc::new(DashMap::new()),
+        Arc::new(std::sync::Mutex::new(
+            crate::render::text::cache::TextCache::new(),
+        )),
         Arc::new(MediaFetchCache::default()),
     );
     let scheduler = Scheduler::new();

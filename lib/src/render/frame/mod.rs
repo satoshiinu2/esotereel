@@ -8,7 +8,7 @@ use ffmpeg::util::frame::video::Video;
 use crate::{
     StreamState,
     project::ids::{ClipId, ResourceId},
-    render::{RenderContext, wgpuutil::WGpuUtil},
+    render::{RenderContext, frame::builder::TextureRef, wgpuutil::WGpuUtil},
 };
 
 pub mod builder;
@@ -82,7 +82,7 @@ fn ensure_and_update_texture(util: &mut WGpuUtil, resource_id: ResourceId, frame
     let (width, height) = (frame.width(), frame.height());
     let mut should_recreate = false;
 
-    if let Some((texture, _)) = util.textures.get(&resource_id) {
+    if let Some((texture, _)) = util.textures.get(&TextureRef::Stream(resource_id)) {
         if texture.width() != width || texture.height() != height {
             should_recreate = true;
         }
@@ -132,11 +132,12 @@ fn ensure_and_update_texture(util: &mut WGpuUtil, resource_id: ResourceId, frame
                 },
             ],
         });
-        util.textures.insert(resource_id, (texture, bind_group));
+        util.textures
+            .insert(TextureRef::Stream(resource_id), (texture, bind_group));
     }
 
     // update texture
-    if let Some((texture, _)) = util.textures.get(&resource_id) {
+    if let Some((texture, _)) = util.textures.get(&TextureRef::Stream(resource_id)) {
         util.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture,

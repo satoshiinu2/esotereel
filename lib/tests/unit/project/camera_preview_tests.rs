@@ -13,12 +13,13 @@ use crate::{
         frame::{MediaFetchCache, builder::build_vertices},
         render_frame_offscreen,
         snapshot::RenderSnapshot,
+        text::cache::TextCache,
         wgpuutil::{OffscreenTarget, WGpuUtil},
     },
 };
 use dashmap::DashMap;
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 fn with_preview(test: impl FnOnce(&RenderContext)) {
     let mut loader = PluginLoader::new();
@@ -102,6 +103,7 @@ fn with_preview(test: impl FnOnce(&RenderContext)) {
     let paths = Arc::new(DashMap::new());
     paths.insert("fixture.mp4".into(), StreamState::Loaded(1));
     let cache = Arc::new(MediaFetchCache::default());
+    let text_cache = Arc::new(Mutex::new(TextCache::new()));
     let loader = Arc::new(RwLock::new(loader));
     let camera = CameraInfo {
         position: Vec3::ZERO,
@@ -120,6 +122,7 @@ fn with_preview(test: impl FnOnce(&RenderContext)) {
         path_to_stream: &paths,
         streams: &streams,
         media_fetch_cache: &cache,
+        text_cache: &text_cache,
         plugin_loader: &loader,
         snapshot: &snapshot,
         camera_info: &camera,

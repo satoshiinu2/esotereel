@@ -148,6 +148,7 @@ pub fn render_frame(
         path_to_stream: &state.stream_state_map,
         streams: &state.stream_players,
         media_fetch_cache: &state.media_fetch_cache,
+        text_cache: &state.text_cache,
         plugin_loader: &state.plugin_loader,
         snapshot: &snapshot,
         camera_info,

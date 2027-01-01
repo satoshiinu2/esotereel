@@ -28,7 +28,7 @@ use esotereel_lib::{
         ids::{AssetRef, ClientId, ResourceId, TimelineId},
         save::VersionStatus,
     },
-    render::frame::MediaFetchCache,
+    render::{frame::MediaFetchCache, text::cache::TextCache},
     state::{CommonState, HostState},
     util::result::{ErrorHandling, EsotereelError, LockExt, MutexExt, format_panic_payload},
 };
@@ -72,6 +72,9 @@ pub struct ClientState {
     pub last_stream_fetch: DashMap<ResourceId, Vec<Range<MediaSec>>>,
 
     pub media_fetch_cache: Arc<MediaFetchCache>,
+
+    /// テキストテクスチャの CPU キャッシュ。FontSystem 保持のため1つだけ
+    pub text_cache: Arc<Mutex<TextCache>>,
 
     /// プレビューに影響しうる変化の世代。応答受信ごとに進む
     /// GUI は前回描画時の値と比較して再描画要否を決める
@@ -303,6 +306,7 @@ impl ClientState {
             panels: Arc::new(RwLock::new(crate::panels::PanelRegistry::default())),
             vocab: Arc::new(RwLock::new(crate::vocab::VocabRegistry::default())),
             media_fetch_cache: Arc::new(MediaFetchCache::default()),
+            text_cache: Arc::new(Mutex::new(TextCache::new())),
             preview_generation: AtomicU64::new(0),
             gui_callbacks,
             async_error: Arc::new(Mutex::new(VecDeque::new())),

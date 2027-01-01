@@ -7,11 +7,9 @@ pub use wgpu::SubmissionIndex;
 
 use crate::{
     plugin::shader::ComputeStackRunner,
-    project::ids::ResourceId,
     render::{frame::builder::TextureRef, pipeline::WgpuRenderResources},
 };
 
-// TODO: redocument/comment
 /// wgpu デバイス・キュー・リソース。オフスクリーン専用
 /// （サーフェスなし、読み戻しあり）
 pub struct WGpuUtil {

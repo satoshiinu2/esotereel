@@ -136,6 +136,9 @@ fn standard_video_script_uses_pixel_dimensions_from_transform_scale() {
         Arc::clone(&asset_paths),
         Arc::clone(&path_to_stream),
         Arc::clone(&streams),
+        Arc::new(std::sync::Mutex::new(
+            crate::render::text::cache::TextCache::new(),
+        )),
         Arc::clone(&cache),
     );
     let engine = &plugin.engine;
@@ -199,6 +202,9 @@ fn standard_video_script_uses_pixel_dimensions_from_transform_scale() {
             Arc::clone(&asset_paths),
             Arc::clone(&path_to_stream),
             Arc::clone(&streams),
+            Arc::new(std::sync::Mutex::new(
+                crate::render::text::cache::TextCache::new(),
+            )),
             Arc::clone(&cache),
         );
         script
@@ -254,6 +260,9 @@ fn standard_video_script_uses_pixel_dimensions_from_transform_scale() {
         Arc::clone(&asset_paths),
         Arc::clone(&path_to_stream),
         Arc::clone(&streams),
+        Arc::new(std::sync::Mutex::new(
+            crate::render::text::cache::TextCache::new(),
+        )),
         Arc::clone(&cache),
     );
     script
@@ -281,6 +290,9 @@ fn media_api_is_registered_only_with_media_permission() {
             Arc::new(std::collections::HashMap::new()),
             Arc::new(DashMap::new()),
             Arc::new(DashMap::new()),
+            Arc::new(std::sync::Mutex::new(
+                crate::render::text::cache::TextCache::new(),
+            )),
             Arc::new(MediaFetchCache::default()),
         )
     };
@@ -475,6 +487,9 @@ fn standard_image_script_renders_frame_at_source_time_zero() {
         )])),
         path_to_stream,
         streams,
+        Arc::new(std::sync::Mutex::new(
+            crate::render::text::cache::TextCache::new(),
+        )),
         Arc::new(MediaFetchCache::default()),
     );
     let script = plugin

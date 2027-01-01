@@ -25,7 +25,7 @@ pub enum TextureRef {
 
 /// 1 つのテクスチャと変換行列をまとめた頂点バッチです。
 ///
-/// `texture_id` でどのビデオテクスチャを使用するかを識別します。
+/// `texture_ref` で使用するテクスチャを識別します。
 pub struct VertexBatch {
     pub vertices: Vec<Vertex>,
     pub texture_ref: TextureRef,
