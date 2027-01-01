@@ -1,4 +1,4 @@
-import "./media_drop" as drop;
+import "./source_drop" as drop;
 
 fn render_frame(ctx, props) {
     // 静止画は素材時刻 0 のフレーム固定

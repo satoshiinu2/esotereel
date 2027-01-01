@@ -38,7 +38,7 @@ import パスの規則は次のとおりです。
 
 コンポーネントが capability を宣言すると、Scheduler が対応する標準関数を `(ctx, props)` の 2 引数で呼び出します（capability と標準関数の対応は [コンポーネント定義リファレンス](components.md) を参照）。
 
-標準プラグインの `components/media.rhai`（`std:media` コンポーネント、`render_frame`）:
+標準プラグインの `components/video_source.rhai`（`std:video_source` コンポーネント、`render_frame`）:
 
 ```rhai
 fn source_time(ctx, props) {
@@ -56,14 +56,14 @@ fn render_frame(ctx, props) {
 }
 ```
 
-素材側の標準関数（`prefetch`、`handle_file_drop`）も、media コンポーネントの `components/media.rhai` に定義されています。image コンポーネント（`std:image`）は `components/image.rhai` に自分の `render_frame`（素材時刻 0 固定）と `handle_file_drop` を持ち、ドロップ時の初期プロパティ構築だけ共通ヘルパー `components/media_drop.rhai` を import して media と共有します。クリップ長を素材に合わせる処理は media 側だけにあります。`handle_file_drop` だけは呼び出し規約が異なり、引数はファイルドロップ用コンテキスト（FileDropContext）1 つで、戻り値は初期プロパティのマップです。コンテキストからは `ctx.path`（パス）、`ctx.asset_ref`（登録済みアセットへの参照）、`ctx.dropped`（素材の寸法・`Size`、取れなければ `()`）、`ctx.canvas`（ドロップ先タイムラインの解像度・`Size`）、`ctx.duration`（素材の長さ・秒、取れなければ `()`）、配置設定 `ctx.fit_to_screen` が参照でき、`ctx.set_clip_duration(seconds)` でクリップ長を指定できます。`Size` は `width` / `height`（整数ピクセル）を持つ構造体です。詳細は [プロパティのファイルドロップ設計](../architecture/property-drop-target.md) を参照してください。
+素材側の標準関数（`prefetch`、`handle_file_drop`）も、video_source コンポーネントの `components/video_source.rhai` に定義されています。image コンポーネント（`std:image`）は `components/image.rhai` に自分の `render_frame`（素材時刻 0 固定）と `handle_file_drop` を持ち、ドロップ時の初期プロパティ構築だけ共通ヘルパー `components/source_drop.rhai` を import して video_source と共有します。クリップ長を素材に合わせる処理は video_source 側だけにあります。`handle_file_drop` だけは呼び出し規約が異なり、引数はファイルドロップ用コンテキスト（FileDropContext）1 つで、戻り値は初期プロパティのマップです。コンテキストからは `ctx.path`（パス）、`ctx.asset_ref`（登録済みアセットへの参照）、`ctx.dropped`（素材の寸法・`Size`、取れなければ `()`）、`ctx.canvas`（ドロップ先タイムラインの解像度・`Size`）、`ctx.duration`（素材の長さ・秒、取れなければ `()`）、配置設定 `ctx.fit_to_screen` が参照でき、`ctx.set_clip_duration(seconds)` でクリップ長を指定できます。`Size` は `width` / `height`（整数ピクセル）を持つ構造体です。詳細は [プロパティのファイルドロップ設計](../architecture/property-drop-target.md) を参照してください。
 
 ### 2.1 引数
 
 - `ctx`: 描画コンテキスト（RenderContext、第 3 節）。描画はこのオブジェクトへのメソッド呼び出しで行います
 - `props`: そのコンポーネントから見えるプロパティへのアクセス口。マップではなく、キーアクセスのたびに値が解決されます。キーの形式は参照先で決まります（自プロパティは `:#` 形式、依存は宣言名）
 
-`props` で参照できるのは、自コンポーネントのプロパティと、`[[requires]]` で宣言した依存先コンポーネントのプロパティだけです。他コンポーネントの値が必要な場合は `[[requires]]` で依存を宣言してください（[コンポーネント定義リファレンス](components.md) 第 4.1 節）。上の例の `transform` は、media コンポーネントが transform コンポーネントへの依存を `name = "transform"` で宣言しているために見えています。
+`props` で参照できるのは、自コンポーネントのプロパティと、`[[requires]]` で宣言した依存先コンポーネントのプロパティだけです。他コンポーネントの値が必要な場合は `[[requires]]` で依存を宣言してください（[コンポーネント定義リファレンス](components.md) 第 4.1 節）。上の例の `transform` は、video_source コンポーネントが transform コンポーネントへの依存を `name = "transform"` で宣言しているために見えています。
 
 - 自コンポーネントのプロパティは、`props[":#media"]` のように `:#` を付けた形式でのみ参照できます。自プロパティを裸の名前で引くと、`:#` 形式へ誘導するエラーになります
 - 依存は、`props["transform"]` のように宣言名（裸の名前）で参照します
@@ -164,7 +164,7 @@ fn undo(ctx) {
 | `ctx.project.request_set_clip_shader_stack(clip_id, stack)` | `property_write` | クリップのシェーダスタックを丸ごと差し替えるリクエストを発行します |
 | `ctx.project.request_set_timeline_resolution(width, height)` | `edit` | タイムラインの解像度を設定するリクエストを発行します。幅・高さは両方とも 0 より大きい必要があります |
 
-`request_clips_move` の各要素は `#{clip_id, base_position, base_duration, new_position, new_duration, new_layer_id}`、`request_clips_resize` の各要素は `#{clip_id, left_edge, base_position, base_duration, new_position, new_duration}`、`request_clips_split` の各要素は `#{clip_id, base_position, base_duration, split_position}` のマップです。`split_position` は分割位置（絶対ティック）で、クリップの内側でなければサーバー側で拒否されます。`base_*` はクライアントが認識している現在値で、サーバー側のステールネス検出に使います。`request_add_clip` の `properties` はプロパティキー（`"std:media#media"` 形式）から値へのマップ、`drop_source_path` は unit（なし）か文字列です。`request_add_layer` / `request_add_folder` の `parent_folder_id` と `insert_index` は unit（なし）か整数です。`request_set_clip_shader_stack` の各要素は `#{shader_id, properties}` のマップで、`properties` は省略すると空になります。
+`request_clips_move` の各要素は `#{clip_id, base_position, base_duration, new_position, new_duration, new_layer_id}`、`request_clips_resize` の各要素は `#{clip_id, left_edge, base_position, base_duration, new_position, new_duration}`、`request_clips_split` の各要素は `#{clip_id, base_position, base_duration, split_position}` のマップです。`split_position` は分割位置（絶対ティック）で、クリップの内側でなければサーバー側で拒否されます。`base_*` はクライアントが認識している現在値で、サーバー側のステールネス検出に使います。`request_add_clip` の `properties` はプロパティキー（`"std:video_source#media"` 形式）から値へのマップ、`drop_source_path` は unit（なし）か文字列です。`request_add_layer` / `request_add_folder` の `parent_folder_id` と `insert_index` は unit（なし）か整数です。`request_set_clip_shader_stack` の各要素は `#{shader_id, properties}` のマップで、`properties` は省略すると空になります。
 
 ### 4.2 ctx.assets
 
@@ -183,7 +183,7 @@ fn undo(ctx) {
 マニフェストの `property_write` 権限を宣言したプラグインでのみ使えます。書き込み対象は自プラグインのコンポーネントが所有するプロパティに限られ、他プラグインのプロパティを書くには `cross_plugin` 権限も必要です（権限が無い場合はエラーになります）。旧 `ctx.set_property` の直接書き込みは廃止され、このリクエスト経由でのみ書けます。実際の適用・履歴記録・変更通知はサーバー側のコマンド実行で行います。
 
 ```rhai
-ctx.project.request_set_clip_property_value(clip_id, "std:media#media/source_offset", 100);
+ctx.project.request_set_clip_property_value(clip_id, "std:video_source#media/source_offset", 100);
 ```
 
 - 第 1 引数: クリップ ID（整数）

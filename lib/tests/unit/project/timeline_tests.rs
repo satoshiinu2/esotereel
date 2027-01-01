@@ -51,9 +51,9 @@ fn query_range_includes_long_clip_starting_in_earlier_chunk() {
         .insert_layer(&mut ids, "Layer 2".into(), None, None)
         .unwrap();
     // チャンク 0 に開始し、チャンク 1 の途中まで伸びる長いクリップ。
-    let long = add_clip(&mut timeline, &mut ids, layer, 0, 40_000, "std:media");
+    let long = add_clip(&mut timeline, &mut ids, layer, 0, 40_000, "std:video_source");
     // チャンク 1 に開始する短いクリップ（長いクリップと重なるため別レイヤー）。
-    let short = add_clip(&mut timeline, &mut ids, layer2, 35_000, 100, "std:media");
+    let short = add_clip(&mut timeline, &mut ids, layer2, 35_000, 100, "std:video_source");
 
     // 旧 ChunkIndex テストは候補列挙レベルの検証だったが、query_range は
     // 厳密に重なるものだけを返すため、両方と重なる範囲で確認する。
@@ -66,7 +66,7 @@ fn query_range_includes_long_clip_starting_in_earlier_chunk() {
 #[test]
 fn query_range_skips_clip_ending_exactly_at_range_start() {
     let (mut timeline, mut ids, layer) = single_layer_timeline();
-    add_clip(&mut timeline, &mut ids, layer, 0, 30_000, "std:media");
+    add_clip(&mut timeline, &mut ids, layer, 0, 30_000, "std:video_source");
 
     let found = query_clip_ids(&timeline, 30_000..31_000);
     assert!(found.is_empty(), "範囲開始で終わるクリップは重ならない: {found:?}");
@@ -76,7 +76,7 @@ fn query_range_skips_clip_ending_exactly_at_range_start() {
 #[test]
 fn query_range_includes_clip_starting_inside_range() {
     let (mut timeline, mut ids, layer) = single_layer_timeline();
-    let clip = add_clip(&mut timeline, &mut ids, layer, 35_000, 100, "std:media");
+    let clip = add_clip(&mut timeline, &mut ids, layer, 35_000, 100, "std:video_source");
 
     assert_eq!(query_clip_ids(&timeline, 30_000..40_000), vec![clip]);
 }
@@ -89,8 +89,8 @@ fn placement_tracks_layer_duration_and_interned_kind() {
     let layer2 = timeline
         .insert_layer(&mut ids, "Layer 2".into(), None, None)
         .unwrap();
-    let a = add_clip(&mut timeline, &mut ids, layer, 0, 100, "std:media");
-    let b = add_clip(&mut timeline, &mut ids, layer2, 0, 200, "std:media");
+    let a = add_clip(&mut timeline, &mut ids, layer, 0, 100, "std:video_source");
+    let b = add_clip(&mut timeline, &mut ids, layer2, 0, 200, "std:video_source");
     let c = add_clip(&mut timeline, &mut ids, layer2, 300, 100, "std:transform");
 
     let pa = timeline.get_placement(a).unwrap();
@@ -118,7 +118,7 @@ fn set_clip_placement_resyncs_layer_position_and_duration() {
     let layer2 = timeline
         .insert_layer(&mut ids, "Layer 2".into(), None, None)
         .unwrap();
-    let clip = add_clip(&mut timeline, &mut ids, layer, 0, 100, "std:media");
+    let clip = add_clip(&mut timeline, &mut ids, layer, 0, 100, "std:video_source");
 
     assert!(timeline.set_clip_placement(clip, layer2, 500, 250));
 
@@ -139,7 +139,7 @@ fn set_clip_placement_resyncs_layer_position_and_duration() {
 #[test]
 fn kind_numbers_are_not_reused_after_clip_removal() {
     let (mut timeline, mut ids, layer) = single_layer_timeline();
-    let a = add_clip(&mut timeline, &mut ids, layer, 0, 100, "std:media");
+    let a = add_clip(&mut timeline, &mut ids, layer, 0, 100, "std:video_source");
     let b = add_clip(&mut timeline, &mut ids, layer, 200, 100, "std:transform");
     let kind_a = timeline.get_placement(a).unwrap().kind;
     let kind_b = timeline.get_placement(b).unwrap().kind;
@@ -161,7 +161,7 @@ fn kind_numbers_are_not_reused_after_clip_removal() {
 #[test]
 fn move_clip_across_chunks_keeps_body_and_placement_consistent() {
     let (mut timeline, mut ids, layer) = single_layer_timeline();
-    let clip = add_clip(&mut timeline, &mut ids, layer, 0, 100, "std:media");
+    let clip = add_clip(&mut timeline, &mut ids, layer, 0, 100, "std:video_source");
 
     timeline.move_clip(clip, 35_000).unwrap();
 
@@ -180,8 +180,8 @@ fn remove_clip_by_id_returns_owning_layer() {
     let layer2 = timeline
         .insert_layer(&mut ids, "Layer 2".into(), None, None)
         .unwrap();
-    add_clip(&mut timeline, &mut ids, layer, 0, 100, "std:media");
-    let target = add_clip(&mut timeline, &mut ids, layer2, 0, 100, "std:media");
+    add_clip(&mut timeline, &mut ids, layer, 0, 100, "std:video_source");
+    let target = add_clip(&mut timeline, &mut ids, layer2, 0, 100, "std:video_source");
 
     let (removed, owner) = timeline.remove_clip_by_id(target).unwrap();
     assert_eq!(removed.id, target);
@@ -232,7 +232,7 @@ impl ChunkStore for MemoryStore {
 #[test]
 fn unload_drops_body_but_keeps_placement_and_reload_restores_it() {
     let (mut timeline, mut ids, layer) = single_layer_timeline();
-    let clip = add_clip(&mut timeline, &mut ids, layer, 0, 100, "std:media");
+    let clip = add_clip(&mut timeline, &mut ids, layer, 0, 100, "std:video_source");
     timeline.set_chunk_store(Some(Box::new(MemoryStore::default())));
 
     timeline.unload_chunk(0).unwrap();
@@ -263,7 +263,7 @@ fn unload_drops_body_but_keeps_placement_and_reload_restores_it() {
 #[test]
 fn get_clip_mut_loads_unloaded_chunk_first() {
     let (mut timeline, mut ids, layer) = single_layer_timeline();
-    let clip = add_clip(&mut timeline, &mut ids, layer, 0, 100, "std:media");
+    let clip = add_clip(&mut timeline, &mut ids, layer, 0, 100, "std:video_source");
     timeline.set_chunk_store(Some(Box::new(MemoryStore::default())));
     timeline.unload_chunk(0).unwrap();
     assert!(!timeline.is_clip_loaded(clip));
@@ -277,7 +277,7 @@ fn get_clip_mut_loads_unloaded_chunk_first() {
 #[test]
 fn unload_without_store_fails_and_keeps_body() {
     let (mut timeline, mut ids, layer) = single_layer_timeline();
-    let clip = add_clip(&mut timeline, &mut ids, layer, 0, 100, "std:media");
+    let clip = add_clip(&mut timeline, &mut ids, layer, 0, 100, "std:video_source");
 
     assert!(timeline.unload_chunk(0).is_err());
     assert_eq!(timeline.chunk_state(0), Some(ChunkState::Loaded));
@@ -289,7 +289,7 @@ fn unload_without_store_fails_and_keeps_body() {
 #[test]
 fn load_rejects_bodies_that_disagree_with_placements() {
     let (mut timeline, mut ids, layer) = single_layer_timeline();
-    let clip = add_clip(&mut timeline, &mut ids, layer, 0, 100, "std:media");
+    let clip = add_clip(&mut timeline, &mut ids, layer, 0, 100, "std:video_source");
     let store = MemoryStore::default();
     let shared = store.chunks.clone();
     timeline.set_chunk_store(Some(Box::new(store)));
@@ -313,8 +313,8 @@ fn load_rejects_bodies_that_disagree_with_placements() {
 fn unload_idle_chunks_respects_idle_time_and_frequency() {
     let (mut timeline, mut ids, layer) = single_layer_timeline();
     // チャンク 0 と チャンク 1 に1つずつ置く。
-    let hot = add_clip(&mut timeline, &mut ids, layer, 0, 100, "std:media");
-    let cold = add_clip(&mut timeline, &mut ids, layer, 35_000, 100, "std:media");
+    let hot = add_clip(&mut timeline, &mut ids, layer, 0, 100, "std:video_source");
+    let cold = add_clip(&mut timeline, &mut ids, layer, 35_000, 100, "std:video_source");
     timeline.set_chunk_store(Some(Box::new(MemoryStore::default())));
 
     // hot 側は繰り返し触る（登録時の1回＋ここで3回 = 4アクセス）。
@@ -347,7 +347,7 @@ fn unload_idle_chunks_respects_idle_time_and_frequency() {
 #[test]
 fn ensure_range_loaded_restores_clips_for_query_range() {
     let (mut timeline, mut ids, layer) = single_layer_timeline();
-    let clip = add_clip(&mut timeline, &mut ids, layer, 0, 100, "std:media");
+    let clip = add_clip(&mut timeline, &mut ids, layer, 0, 100, "std:video_source");
     timeline.set_chunk_store(Some(Box::new(MemoryStore::default())));
     timeline.unload_chunk(0).unwrap();
     assert!(query_clip_ids(&timeline, 0..100).is_empty());
@@ -361,7 +361,7 @@ fn ensure_range_loaded_restores_clips_for_query_range() {
 #[test]
 fn unload_idle_chunks_starts_idle_clock_for_unobserved_chunks() {
     let (mut timeline, mut ids, layer) = single_layer_timeline();
-    let clip = add_clip(&mut timeline, &mut ids, layer, 0, 100, "std:media");
+    let clip = add_clip(&mut timeline, &mut ids, layer, 0, 100, "std:video_source");
     timeline.set_chunk_store(Some(Box::new(MemoryStore::default())));
 
     // クローンはチャンク実体を引き継ぐが、アクセス記録は持ち越さない。
@@ -398,10 +398,10 @@ fn project_shares_kind_numbering_across_timelines() {
     };
 
     let a = project
-        .new_clip_in_timeline(t1, layer_of(&project, t1), 0, 100, kind("std:media"), HashMap::new())
+        .new_clip_in_timeline(t1, layer_of(&project, t1), 0, 100, kind("std:video_source"), HashMap::new())
         .unwrap();
     let b = project
-        .new_clip_in_timeline(t2, layer_of(&project, t2), 0, 100, kind("std:media"), HashMap::new())
+        .new_clip_in_timeline(t2, layer_of(&project, t2), 0, 100, kind("std:video_source"), HashMap::new())
         .unwrap();
     let c = project
         .new_clip_in_timeline(

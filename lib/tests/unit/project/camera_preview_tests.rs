@@ -31,11 +31,11 @@ fn with_preview(test: impl FnOnce(&RenderContext)) {
     let mut properties =
         ClipBindingValue::default_properties(&loader.get_clip_properties(&kind).unwrap());
     // コンポーネントが提供するプロパティは所有者付きのキーで配置される:
-    // std:media#media, std:transform#transform など
+    // std:video_source#media, std:transform#transform など
     let media_value = properties
         .get_mut(
             &crate::plugin::property::PropertyKey::new(
-                NamespacedID::new("std", "media").unwrap(),
+                NamespacedID::new("std", "video_source").unwrap(),
                 "media",
             )
             .unwrap(),

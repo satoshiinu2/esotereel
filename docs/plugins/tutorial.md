@@ -14,15 +14,15 @@ video クリップは、次のファイルの組み合わせでできていま�
 |----------|------|
 | `plugins/std/manifest.toml` | プラグイン `std` の宣言 |
 | `plugins/std/clips/video.toml` | クリップ種別 `std:video` の宣言（構成コンポーネントの指定を含む） |
-| `plugins/std/components/media.toml` | コンポーネント `std:media` の定義 |
+| `plugins/std/components/video_source.toml` | コンポーネント `std:video_source` の定義 |
 | `plugins/std/components/transform.toml` | コンポーネント `std:transform` の定義 |
-| `plugins/std/components/video.toml` | コンポーネント `std:video` の定義（media / transform を束ねる合成役） |
-| `plugins/std/components/media.rhai` | `std:media` のスクリプト（素材系の標準関数と `render_frame`） |
+| `plugins/std/components/video.toml` | コンポーネント `std:video` の定義（video_source / transform を束ねる合成役） |
+| `plugins/std/components/video_source.rhai` | `std:video_source` のスクリプト（素材系の標準関数と `render_frame`） |
 
 ポイントは 2 つです。
 
-1. **クリップ種別が `components` で構成コンポーネントを宣言する**こと。種別 `std:video` は `components = ["media", "transform", "video"]` と宣言し、プロパティと描画は media / transform が、合成は video が持ちます。コンポーネントは種別から独立した部品で、他の種別からも再利用できます
-2. **描画は capability ベース**であること。media コンポーネントは `frame-provider` を宣言し、Scheduler が標準関数 `render_frame` を media の props で呼びます。media は `[[requires]]` で transform に依存し、スクリプトは自プロパティの `source` / `source_offset` と `ctx.clip_time()` / `ctx.tps()` から素材時刻を計算して `ctx.get_texture(...)` でテクスチャを受け取り、`ctx.render_texture(...)` で描画します。video コンポーネントは media と transform への依存を宣言する合成役です
+1. **クリップ種別が `components` で構成コンポーネントを宣言する**こと。種別 `std:video` は `components = ["video_source", "transform", "video"]` と宣言し、プロパティと描画は video_source / transform が、合成は video が持ちます。コンポーネントは種別から独立した部品で、他の種別からも再利用できます
+2. **描画は capability ベース**であること。video_source コンポーネントは `frame-provider` を宣言し、Scheduler が標準関数 `render_frame` を video_source の props で呼びます。video_source は `[[requires]]` で transform に依存し、スクリプトは自プロパティの `source` / `source_offset` と `ctx.clip_time()` / `ctx.tps()` から素材時刻を計算して `ctx.get_texture(...)` でテクスチャを受け取り、`ctx.render_texture(...)` で描画します。video コンポーネントは video_source と transform への依存を宣言する合成役です
 
 ## 2. 新しいプラグインを作る
 
@@ -66,7 +66,7 @@ video クリップは、次のファイルの組み合わせでできていま�
    ```
 
 4. コンポーネントを定義する（`components/photo.toml`）
-   - メディア担当（`photo`）と変換担当（`photo-transform`）の 2 つのコンポーネントに分けます。手順 3 の `components` でこの 2 つを宣言しています（std の video では、メディア担当 `media` と変換担当 `transform` に合成役の `video` を加えた 3 部品にしています）
+   - メディア担当（`photo`）と変換担当（`photo-transform`）の 2 つのコンポーネントに分けます。手順 3 の `components` でこの 2 つを宣言しています（std の video では、メディア担当 `video_source` と変換担当 `transform` に合成役の `video` を加えた 3 部品にしています）
    - メディア担当は `frame-provider` と `prefetchable` を宣言しメディアプロパティを持ち、変換担当は変換プロパティを持ちます
 
    ```toml

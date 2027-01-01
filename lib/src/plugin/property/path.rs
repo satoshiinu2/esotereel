@@ -6,7 +6,7 @@ use crate::plugin::{NamespacedID, property::PropertyKey};
 
 /// プロパティルート＋メンバー名列。ラベルは同一性に含まれない。
 /// 文字列表現 `plugin:component#property/member...`
-/// （例: `std:media#media/source`）
+/// （例: `std:video_source#media/source`）
 #[derive(
     PartialEq,
     Eq,

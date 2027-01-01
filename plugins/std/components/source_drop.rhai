@@ -1,4 +1,4 @@
-// std:media / std:image 共通のドロップ初期プロパティ
+// std:video_source / std:image 共通のドロップ初期プロパティ
 // 自コンポーネントの media プロパティを相対形で参照
 fn drop_properties(ctx) {
     let properties = #{

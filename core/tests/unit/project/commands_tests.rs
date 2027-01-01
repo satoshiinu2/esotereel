@@ -357,7 +357,7 @@ fn clip_add_keeps_media_source_asset_ref() {
     let registered_ref = project
         .register_asset(std::path::Path::new("/tmp/movie.mp4"))
         .unwrap();
-    let source_path = PropertyPath::parse("std:media#media/source").unwrap();
+    let source_path = PropertyPath::parse("std:video_source#media/source").unwrap();
     let media_map = BTreeMap::from([(
         "source".to_string(),
         FieldValue::AssetRef(registered_ref),
@@ -1072,7 +1072,7 @@ fn split_media_clip_follows_source_offset_and_undo_redo_restores() {
         .next()
         .unwrap()
         .0;
-    let media_key = PropertyKey::parse("std:media#media").unwrap();
+    let media_key = PropertyKey::parse("std:video_source#media").unwrap();
     let properties = HashMap::from([(
         media_key,
         ClipBindingValue::Static(FieldValue::Map(BTreeMap::from([
@@ -1120,7 +1120,7 @@ fn split_media_clip_follows_source_offset_and_undo_redo_restores() {
     .unwrap();
     assert_eq!(history.undo_count(), 1);
 
-    let offset_path = PropertyPath::parse("std:media#media/source_offset").unwrap();
+    let offset_path = PropertyPath::parse("std:video_source#media/source_offset").unwrap();
     let (left, right_id, right) = {
         let timeline = project.timeline_ref(timeline_id).unwrap();
         let left = timeline.get_clip(clip_id).unwrap().clone();
@@ -1455,7 +1455,7 @@ fn moving_media_clip_keeps_source_offset_but_left_trim_follows() {
         .next()
         .unwrap()
         .0;
-    let media_key = PropertyKey::parse("std:media#media").unwrap();
+    let media_key = PropertyKey::parse("std:video_source#media").unwrap();
     let properties = HashMap::from([(
         media_key,
         ClipBindingValue::Static(FieldValue::Map(BTreeMap::from([
@@ -1467,7 +1467,7 @@ fn moving_media_clip_keeps_source_offset_but_left_trim_follows() {
     let clip_id = project
         .new_clip_in_timeline(timeline_id, layer_id, 10, 60, kind_id, properties)
         .unwrap();
-    let offset_path = PropertyPath::parse("std:media#media/source_offset").unwrap();
+    let offset_path = PropertyPath::parse("std:video_source#media/source_offset").unwrap();
     let offset = |project: &Project| {
         project
             .timeline_ref(timeline_id)

@@ -3,7 +3,7 @@ id = "video"
 name = "Video"
 
 [[components.requires]]
-name = "media"
+name = "video_source"
 required = true
 
 [[components.requires]]

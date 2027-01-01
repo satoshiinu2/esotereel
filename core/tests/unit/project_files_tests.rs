@@ -37,9 +37,9 @@ fn asset_in_use_is_conservative_while_chunks_are_unloaded() {
     let nested_id = project
         .register_asset(std::path::Path::new("/tmp/in-use-nested.mp4"))
         .unwrap();
-    let media_key = PropertyKey::new(NamespacedID::new("std", "media").unwrap(), "media").unwrap();
+    let media_key = PropertyKey::new(NamespacedID::new("std", "video_source").unwrap(), "media").unwrap();
     let extra_key =
-        PropertyKey::new(NamespacedID::new("std", "media").unwrap(), "extra").unwrap();
+        PropertyKey::new(NamespacedID::new("std", "video_source").unwrap(), "extra").unwrap();
     let properties = HashMap::from([
         (
             media_key,

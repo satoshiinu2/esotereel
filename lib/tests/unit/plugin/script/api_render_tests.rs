@@ -13,11 +13,11 @@ fn standard_video_script_uses_pixel_dimensions_from_transform_scale() {
     )))
     .unwrap();
     // プロパティはコンポーネントが提供する。クリップ種別 std:video を構成する
-    // std:media と std:transform のスキーマを合成し、media / transform
+    // std:video_source と std:transform のスキーマを合成し、video_source / transform
     // プロパティを含むことを確認する。
     let media_component = plugin
         .component_definitions
-        .get(&crate::plugin::NamespacedID::new("std", "media").unwrap())
+        .get(&crate::plugin::NamespacedID::new("std", "video_source").unwrap())
         .unwrap();
     let transform_component = plugin
         .component_definitions
@@ -54,15 +54,15 @@ fn standard_video_script_uses_pixel_dimensions_from_transform_scale() {
             .map(|(path, _)| path.to_string())
             .collect::<Vec<_>>(),
         [
-            "std:media#media/source",
-            "std:media#media/source_offset",
+            "std:video_source#media/source",
+            "std:video_source#media/source_offset",
             "std:transform#transform/position",
             "std:transform#transform/rotation",
             "std:transform#transform/scale"
         ]
     );
     let mut props = ClipBindingValue::default_properties(fields);
-    // コンポーネントのプロパティは所有者付きのキー（std:media#media, std:transform#transform）で配置される。
+    // コンポーネントのプロパティは所有者付きのキー（std:video_source#media, std:transform#transform）で配置される。
     // transform デフォルト値をセット（as_mat4 は position/rotation/scale を全て要求する）
     let transform_value = props
         .get_mut(
@@ -96,7 +96,7 @@ fn standard_video_script_uses_pixel_dimensions_from_transform_scale() {
     let media_value = props
         .get_mut(
             &crate::plugin::property::PropertyKey::new(
-                crate::plugin::NamespacedID::new("std", "media").unwrap(),
+                crate::plugin::NamespacedID::new("std", "video_source").unwrap(),
                 "media",
             )
             .unwrap(),
@@ -146,7 +146,7 @@ fn standard_video_script_uses_pixel_dimensions_from_transform_scale() {
     let engine = &plugin.engine;
     let script = plugin
         .component_scripts
-        .get(&crate::plugin::NamespacedID::new("std", "media").unwrap())
+        .get(&crate::plugin::NamespacedID::new("std", "video_source").unwrap())
         .unwrap();
     script
         .call::<()>(
@@ -236,7 +236,7 @@ fn standard_video_script_uses_pixel_dimensions_from_transform_scale() {
         .properties
         .get_mut(
             &crate::plugin::property::PropertyKey::new(
-                crate::plugin::NamespacedID::new("std", "media").unwrap(),
+                crate::plugin::NamespacedID::new("std", "video_source").unwrap(),
                 "media",
             )
             .unwrap(),

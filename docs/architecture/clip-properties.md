@@ -7,7 +7,7 @@
 構成コンポーネントを宣言し、プロパティは構成全体から合成される。
 全プラグインの読み込み後に参照を解決するため、ファイルの読み込み順には依存しない。
 本体が他コンポーネントのプロパティを参照する場合はコンポーネントが宣言する
-能力（`ComponentCapability`）から解決し、プロパティアドレス（`std:media#media`
+能力（`ComponentCapability`）から解決し、プロパティアドレス（`std:video_source#media`
 など）をコード中にハードコードしてはならない。素材ソースや素材時刻への写像の
 ようにコンポーネント自身のプロパティで完結するものは本体が逆引きせず、
 コンポーネントのスクリプトが自プロパティを読んで処理する。
@@ -18,15 +18,15 @@
 （先頭の `:` が所有者の省略＝self を明示する）。
 
 ```toml
-# components/media.toml
+# components/video_source.toml
 [[components]]
-id = "media"
-name = "Media"
+id = "video_source"
+name = "Video Source"
 capabilities = ["prefetchable", "file-drop-handler", "frame-provider", "clip-move-observable"]
 editor = "video"
-script = "media.rhai"
+script = "video_source.rhai"
 properties = [
-  { key = "media", label = "Media", kind = { type = "group" }, fields = [ { key = "source", label = "Source", kind = { type = "asset-ref" }, default = "" }, { key = "source_offset", label = "Source Offset", kind = { type = "int" }, default = 0 } ], default = { source = "", source_offset = 0 } },
+  { key = "media", label = "Video Source", kind = { type = "group" }, fields = [ { key = "source", label = "Source", kind = { type = "asset-ref" }, default = "" }, { key = "source_offset", label = "Source Offset", kind = { type = "int" }, default = 0 } ], default = { source = "", source_offset = 0 } },
 ]
 
 [[components.requires]]
@@ -48,7 +48,7 @@ id = "video"
 name = "Video"
 
 [[components.requires]]
-name = "media"
+name = "video_source"
 required = true
 
 [[components.requires]]
@@ -60,16 +60,16 @@ required = true
 id = "video"
 render_script = "render_clip_video"
 tags = ["media"]
-components = ["media", "transform", "video"]
+components = ["video_source", "transform", "video"]
 ```
 
 capability はコンポーネントが提供する能力の宣言であり、Scheduler 等は
-コンポーネント側の宣言を見て標準関数を呼ぶ。media の `source` / `source_offset`
+コンポーネント側の宣言を見て標準関数を呼ぶ。video_source の `source` / `source_offset`
 にはプロパティ側の capability を宣言しない。どのアセットを素材時刻何秒で読むかは
-media コンポーネントのスクリプトが自プロパティから決め、本体は `asset-ref` 型
+video_source コンポーネントのスクリプトが自プロパティから決め、本体は `asset-ref` 型
 プロパティの走査でアセット参照を検出して実パスへ解決し、
 `ctx.get_texture(asset_ref, start_seconds)` で引けるようにする。
-変換情報は能力では逆引きせず、media コンポーネントのスクリプトが
+変換情報は能力では逆引きせず、video_source コンポーネントのスクリプトが
 `[[components.requires]]` で宣言した transform コンポーネントへの依存経由で読む。
 
 グループ型プロパティのメンバー名（`source`, `source_offset` 等）はコンポーネント
@@ -136,9 +136,9 @@ Rhai は `props["generator:telop"].caption.content` のようにアクセスす�
 スキーマは `FieldTypeKind::Group { fields }` と
 `FieldTypeKind::Map { value_kind, known_keys }` のツリーとして保持し、
 値は `FieldValue::Map` を使って同じ階層で保存する。
-ルートは所有コンポーネントの ID とプロパティ名（`std:media#media`）、
+ルートは所有コンポーネントの ID とプロパティ名（`std:video_source#media`）、
 グループ内のメンバーは `/` 区切りのローカル名となる。
-例: `std:media#media/source_offset`、`std:transform#transform/scale`。
+例: `std:video_source#media/source_offset`、`std:transform#transform/scale`。
 
 編集対象は型付き `PropertyPath` で指定する。文字列表現は `std:transform#transform/scale` や
 `generator:telop#caption/content`。ラベルや表示カテゴリを変更してもパスは変わらない。
@@ -152,7 +152,7 @@ GUI はルートグループのタブと再帰的な折りたたみセクショ�
 `text:transform#transform/scale` のようにパスが異なる項目は一括編集の対象にならない。
 
 旧プロパティ値の自動移行は未実装。以前の `std:video/media/source` や `std:video/transform/scale` は、
-それぞれ `std:media#media/source`、`std:transform#transform/scale` に変わる。
+それぞれ `std:video_source#media/source`、`std:transform#transform/scale` に変わる。
 標準動画スクリプトは今回のアドレス形式を前提とする。
 通信コマンドのキー型は `NamespacedID` から `PropertyPath` に変わるため、クライアントとサーバーは
 同じ版を使う必要がある。
@@ -177,7 +177,7 @@ GUI はルートグループのタブと再帰的な折りたたみセクショ�
 `scale` の X・Y は倍率ではなく描画幅・高さ（ピクセル単位）を表し、表示サイズはこの値だけで決まる。
 元動画の解像度は表示サイズに自動反映しないため、元動画と異なる縦横比も指定できる。
 例えば `[544.0, 408.0, 1.0]` は 544 × 408 ピクセル、`[272.0, 204.0, 1.0]` は
-272 × 204 ピクセルで描画する。スキーマの既定値は `[1.0, 1.0, 1.0]` だが、ファイルドロップ時は標準の media ハンドラが素材の寸法から表示サイズをセットする（設定 `clip.drop_fit_to_screen` で画面いっぱい／素材のピクセル数を切り替え）。
+272 × 204 ピクセルで描画する。スキーマの既定値は `[1.0, 1.0, 1.0]` だが、ファイルドロップ時は標準のドロップハンドラが素材の寸法から表示サイズをセットする（設定 `clip.drop_fit_to_screen` で画面いっぱい／素材のピクセル数を切り替え）。
 
 | フィールド | 内容 | 既定値 |
 | --- | --- | --- |

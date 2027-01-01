@@ -7,7 +7,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::plugin::NamespacedID;
 
 /// プロパティ識別子。所有者＋ローカル名、正規形 `plugin:component#name`
-/// （例: `std:media#media`）。ローカル名が空なら名前空間直下の識別子で
+/// （例: `std:video_source#media`）。ローカル名が空なら名前空間直下の識別子で
 /// 文字列表現は所有者の `NamespacedID` そのもの（例: `core:log.level`）
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Archive, rkyv::Serialize, rkyv::Deserialize)]
 #[archive_attr(derive(CheckBytes))]

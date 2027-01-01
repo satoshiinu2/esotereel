@@ -1,4 +1,4 @@
-import "./media_drop" as drop;
+import "./source_drop" as drop;
 
 // 素材時刻への写像はこのコンポーネントの仕事。クリップ内時刻に
 // source_offset（tick）を加えて秒へ変換する。

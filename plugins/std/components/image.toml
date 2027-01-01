@@ -2,7 +2,7 @@
 id = "image"
 name = "Image"
 capabilities = ["file-drop-handler", "frame-provider"]
-# std:media との差は source_offset の有無だけ
+# std:video_source との差は source_offset の有無だけ
 # render_frame は静止画として素材時刻 0 固定
 script = "image.rhai"
 properties = [

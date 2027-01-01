@@ -2,10 +2,10 @@ use super::*;
 
 #[test]
 fn parse_canonical_address() {
-    let path = PropertyPath::parse("std:media#media/source").unwrap();
-    assert_eq!(path.root().address(), "std:media#media");
+    let path = PropertyPath::parse("std:video_source#media/source").unwrap();
+    assert_eq!(path.root().address(), "std:video_source#media");
     assert_eq!(path.members(), &["source"]);
-    assert_eq!(path.to_string(), "std:media#media/source");
+    assert_eq!(path.to_string(), "std:video_source#media/source");
 }
 
 #[test]
@@ -24,9 +24,9 @@ fn parse_rejects_relative_form_without_context() {
 
 #[test]
 fn parse_in_context_accepts_relative_form() {
-    let owner = NamespacedID::new("std", "media").unwrap();
+    let owner = NamespacedID::new("std", "video_source").unwrap();
     let path = PropertyPath::parse_in_context(":#media/source", &owner).unwrap();
-    assert_eq!(path.to_string(), "std:media#media/source");
+    assert_eq!(path.to_string(), "std:video_source#media/source");
     // `:` を欠いた `#property/...` は相対形として受理しない。
     assert!(PropertyPath::parse_in_context("#media/source", &owner).is_err());
     // 絶対形もそのまま受理する。
@@ -42,7 +42,7 @@ fn parse_rejects_root_without_namespace() {
 
 #[test]
 fn parse_rejects_empty_member() {
-    assert!(PropertyPath::parse("std:media#media//source").is_err());
+    assert!(PropertyPath::parse("std:video_source#media//source").is_err());
 }
 
 #[test]
