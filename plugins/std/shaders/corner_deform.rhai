@@ -1,9 +1,11 @@
 // Corner Deform 変換スクリプト
-// [[requires]] 先の get_offsets を imports 経由で呼び、四隅オフセット
+// [[requires]] 先の props を get_offsets へ渡し、四隅オフセット
 // （[x, y] ×4）を Params メンバー名に合わせてスカラー展開
 // 結果はグローバル変数 `params` の値
-fn build_inputs(props, imports) {
-    let corners = imports.get_offsets();
+import "../components/corner_deform" as cd;
+
+fn build_inputs(props) {
+    let corners = cd::get_offsets(props.corner_deform);
     let tl = corners[0];
     let tr = corners[1];
     let br = corners[2];

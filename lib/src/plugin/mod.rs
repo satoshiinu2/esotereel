@@ -1,7 +1,7 @@
 //! プラグインシステム
 //!
 //! 構成は `manifest.toml` / `settings.toml` / `clips/` / `components/` /
-//! `shaders/` / `actions/` / `script.rhai`。`PluginLoader` が並列読み込みし、
+//! `shaders/` / `actions/`。`PluginLoader` が並列読み込みし、
 //! 1つの失敗で全体を止めない。プロパティ ID はハードコードせず
 //! `ComponentCapability` から解決（AGENTS.md 第9条）
 

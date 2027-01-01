@@ -276,10 +276,7 @@ fn file_drop_handler_returns_property_map() {
                 "#,
         )
         .unwrap();
-    let script = crate::plugin::script::CompiledScript {
-        ast,
-        available_functions: vec!["handle_file_drop".to_string()],
-    };
+    let script = crate::plugin::script::CompiledScript::from_ast(ast);
 
     let context = crate::plugin::script::file_drop::FileDropContext::new(
         "/media/clip.mp4".to_string(),
@@ -618,10 +615,7 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
             "../../../../../plugins/std/components/media.rhai"
         ))
         .unwrap();
-    let script = crate::plugin::script::CompiledScript {
-        ast,
-        available_functions: vec!["handle_file_drop".to_string()],
-    };
+    let script = crate::plugin::script::CompiledScript::from_ast(ast);
     let media = Some(crate::decode::probe::MediaInfo {
         width: Some(640),
         height: Some(360),

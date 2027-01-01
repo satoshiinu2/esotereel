@@ -293,10 +293,7 @@ fn media_api_is_registered_only_with_media_permission() {
         let ast = engine
             .compile("fn probe(ctx, asset) { ctx.get_texture(asset, 0.0) }")
             .unwrap();
-        crate::plugin::script::CompiledScript {
-            ast,
-            available_functions: vec!["probe".to_string()],
-        }
+        crate::plugin::script::CompiledScript::from_ast(ast)
     };
 
     // 権限なしでは get_texture が登録されず、呼び出しがエラーになる

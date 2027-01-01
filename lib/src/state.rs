@@ -9,7 +9,7 @@ use dashmap::DashMap;
 use crate::dirs::Directories;
 use crate::network::NetworkHandler;
 use crate::plugin::script::api::register_fn_for;
-use crate::plugin::script::new_script_engine;
+use crate::plugin::script::{PluginModuleResolver, new_plugin_script_engine};
 use crate::plugin::{PluginLoadedResult, PluginLoader, PluginPermission};
 use crate::project::Project;
 use crate::util::result::LockExt;
@@ -40,9 +40,19 @@ pub struct CommonState {
 }
 
 /// アクション用エンジンのキャッシュです。`ctx.actions` の再帰実行器と
-/// 共有できるよう `Arc` で持ちます。
-pub type ActionEngineCache =
-    Arc<RwLock<HashMap<String, (Vec<PluginPermission>, Arc<rhai::Engine>)>>>;
+/// 共有できるよう `Arc` で持ちます。resolver が変わったら（再読み込み）作り直します。
+pub type ActionEngineCache = Arc<
+    RwLock<
+        HashMap<
+            String,
+            (
+                Vec<PluginPermission>,
+                PluginModuleResolver,
+                Arc<rhai::Engine>,
+            ),
+        >,
+    >,
+>;
 
 impl CommonState {
     /// `shared_plugin_loader` 指定時は再利用、なければ新規作成
@@ -83,7 +93,7 @@ impl CommonState {
         action_engines: &ActionEngineCache,
         plugin_id: &str,
     ) -> anyhow::Result<Arc<rhai::Engine>> {
-        let (manifest, plugin_dir) = {
+        let (manifest, plugin_dir, resolver) = {
             let loader = plugin_loader.read_or_err()?;
             let manifest = loader.plugin_manifest(plugin_id).cloned().ok_or_else(|| {
                 anyhow::anyhow!(EsotereelError::PluginNotFound(plugin_id.to_string()))
@@ -91,43 +101,30 @@ impl CommonState {
             let plugin_dir = loader.plugin_dir(plugin_id).ok_or_else(|| {
                 anyhow::anyhow!(EsotereelError::PluginNotFound(plugin_id.to_string()))
             })?;
+            let resolver = loader.plugin_module_resolver(plugin_id).ok_or_else(|| {
+                anyhow::anyhow!(EsotereelError::PluginNotFound(plugin_id.to_string()))
+            })?;
             drop(loader);
-            (manifest, plugin_dir)
+            (manifest, plugin_dir, resolver)
         };
         if let Some(engine) = action_engines
             .read_or_err()?
             .get(plugin_id)
-            .filter(|(cached, _)| *cached == manifest.permissions)
-            .map(|(_, engine)| Arc::clone(engine))
+            .filter(|(cached, cached_resolver, _)| {
+                *cached == manifest.permissions && cached_resolver.same_instance(&resolver)
+            })
+            .map(|(_, _, engine)| Arc::clone(engine))
         {
             return Ok(engine);
         }
-        let mut engine = new_script_engine();
+        let mut engine = new_plugin_script_engine(resolver.clone());
         register_fn_for(&mut engine, &plugin_dir, &manifest);
         let engine = Arc::new(engine);
         action_engines.write_or_err()?.insert(
             plugin_id.to_string(),
-            (manifest.permissions.clone(), Arc::clone(&engine)),
+            (manifest.permissions.clone(), resolver, Arc::clone(&engine)),
         );
         Ok(engine)
-    }
-
-    /// 共通スクリプト関数呼び出し。読み取りロック中に複製だけ取り出し、
-    /// 実行は解放後（再読み込みとデッドロックしない）
-    pub fn call_script<T: HostState, R: Clone + Send + Sync + 'static>(
-        &self,
-        plugin_id: &str,
-        fn_name: &str,
-        args: impl rhai::FuncArgs,
-    ) -> anyhow::Result<R> {
-        let script = {
-            let loader = self.plugin_loader.read_or_err()?;
-            loader.get_plugin_script(plugin_id).ok_or_else(|| {
-                anyhow::anyhow!(EsotereelError::PluginNotFound(plugin_id.to_string()))
-            })?
-        };
-        let engine = self.script_engine_for::<T>(plugin_id)?;
-        script.call::<R>(&engine, fn_name, args)
     }
 
     /// ディスクから全プラグインを非同期に読み込みます。

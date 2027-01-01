@@ -96,8 +96,8 @@ impl ShaderProperty {
 /// シェーダの依存コンポーネント宣言（`[[requires]]`）
 ///
 /// `capability` は持たず `name` が依存先 ID そのもの。同一プラグイン内のみ。
-/// 描画時に依存先プロパティが `props`（ローカル ID キー）、スクリプト関数が
-/// `imports` で渡る。lib は依存先の意味を知らず結び付けのみ
+/// 描画時に依存先プロパティが `props`（ローカル ID キー）で渡る。
+/// 関数は変換スクリプトが `import` で取り込む。lib は結び付けのみ
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShaderRequire {
     /// 依存先コンポーネントの名前空間付き ID。
@@ -129,8 +129,8 @@ pub struct ShaderDefinition {
     /// 変換スクリプト（相対パス）。入力は `build_inputs` が組み立てる
     /// （`render::deform`）。定義はパスだけ保持、コンパイル済みはローダー側
     pub script: Option<String>,
-    /// 依存宣言（`[[requires]]`）。依存先のプロパティ・関数が変換
-    /// スクリプトの `props` / `imports` で渡る。コンポーネント間依存とは
+    /// 依存宣言（`[[requires]]`）。依存先のプロパティが変換
+    /// スクリプトの `props` で渡る。コンポーネント間依存とは
     /// 別機構で、`name` が依存先 ID そのもの
     pub requires: Vec<ShaderRequire>,
     /// 宣言順のプロパティ一覧。

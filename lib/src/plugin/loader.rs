@@ -18,7 +18,7 @@ use super::{
         },
     },
     property::PropertySchema,
-    script::CompiledScript,
+    script::{CompiledScript, PluginModuleResolver},
     shader::{ShaderDefinition, ShaderKind, ShaderRegistry},
 };
 use crate::{
@@ -56,7 +56,6 @@ pub struct PluginLoader {
     resolved_definitions: RwLock<HashMap<NamespacedID, Arc<RuntimeDefinition>>>,
 
     // インデックスで検索コストを最小化
-    scripts_index: HashMap<String, CompiledScript>,
     component_scripts_index: HashMap<NamespacedID, CompiledScript>,
     shader_scripts_index: HashMap<NamespacedID, CompiledScript>,
     action_scripts_index: HashMap<NamespacedID, CompiledScript>,
@@ -76,7 +75,6 @@ impl PluginLoader {
             component_registry: ComponentRegistry::default(),
             shader_registry: ShaderRegistry::default(),
             resolved_definitions: RwLock::new(HashMap::new()),
-            scripts_index: HashMap::new(),
             component_scripts_index: HashMap::new(),
             shader_scripts_index: HashMap::new(),
             action_scripts_index: HashMap::new(),
@@ -288,7 +286,6 @@ impl PluginLoader {
             .merge_plugin_kinds(merged_kinds)
             .context("clip kind conflict during rebuild_indices")?;
 
-        let mut scripts_index: HashMap<String, CompiledScript> = HashMap::new();
         let mut component_scripts_index: HashMap<NamespacedID, CompiledScript> = HashMap::new();
         let mut shader_scripts_index: HashMap<NamespacedID, CompiledScript> = HashMap::new();
         let mut action_scripts_index: HashMap<NamespacedID, CompiledScript> = HashMap::new();
@@ -299,10 +296,6 @@ impl PluginLoader {
         let mut action_errors_index: Vec<RegistryError> = Vec::new();
 
         for (_, plugin) in &self.plugins {
-            // scripts index (プラグイン共通 script.rhai)
-            if let Some(script) = plugin.script.as_ref() {
-                scripts_index.insert(plugin.manifest.id.clone(), script.clone());
-            }
             // コンポーネントごとの個別スクリプト（定義側の先勝ちに合わせる）
             for (id, script) in &plugin.component_scripts {
                 if !component_scripts_index.contains_key(id) {
@@ -337,7 +330,6 @@ impl PluginLoader {
         self.clip_kinds = clip_kinds;
         self.component_registry = component_registry;
         self.shader_registry = shader_registry;
-        self.scripts_index = scripts_index;
         self.component_scripts_index = component_scripts_index;
         self.shader_scripts_index = shader_scripts_index;
         self.action_scripts_index = action_scripts_index;
@@ -351,9 +343,8 @@ impl PluginLoader {
         }
 
         log::info!(
-            "Plugin indices rebuilt: clip_kinds={}, scripts={}, schemas={}, actions={}, shaders={}",
+            "Plugin indices rebuilt: clip_kinds={}, schemas={}, actions={}, shaders={}",
             self.clip_kinds.registry.iter().count(),
-            self.scripts_index.len(),
             self.schemas_index.len(),
             self.actions_index.len(),
             self.shader_registry.len()
@@ -585,11 +576,6 @@ impl PluginLoader {
         &self.menus_index
     }
 
-    /// プラグイン共通の Rhai スクリプトを返します。
-    pub fn get_script(&self, plugin_id: &str) -> Option<&CompiledScript> {
-        self.scripts_index.get(plugin_id)
-    }
-
     /// コンポーネントごとの個別 Rhai スクリプトを返します。
     pub fn get_component_script(&self, id: &NamespacedID) -> Option<&CompiledScript> {
         self.component_scripts_index.get(id)
@@ -603,29 +589,6 @@ impl PluginLoader {
     /// アクションごとの個別 Rhai スクリプトを返します。
     pub fn get_action_script(&self, id: &NamespacedID) -> Option<&CompiledScript> {
         self.action_scripts_index.get(id)
-    }
-
-    /// プラグイン共通スクリプトの関数を呼び出します。
-    ///
-    /// プラグイン ID が見つからない場合はエラーを返します。
-    pub fn call_script<R: Clone + Send + Sync + 'static>(
-        &self,
-        engine: &rhai::Engine,
-        plugin_id: &str,
-        fn_name: &str,
-        args: impl rhai::FuncArgs,
-    ) -> anyhow::Result<R> {
-        let script = self.get_plugin_script(plugin_id).ok_or_else(|| {
-            anyhow::anyhow!(EsotereelError::PluginNotFound(plugin_id.to_string()))
-        })?;
-
-        script.call(engine, fn_name, args)
-    }
-
-    /// 共通スクリプトの複製。ガード解放後に実行できる形
-    /// （再読み込みとデッドロックしない）
-    pub fn get_plugin_script(&self, plugin_id: &str) -> Option<CompiledScript> {
-        self.scripts_index.get(plugin_id).cloned()
     }
 
     /// プラグインのディレクトリを返します。
@@ -643,6 +606,13 @@ impl PluginLoader {
         self.plugins
             .get(plugin_id)
             .map(|plugin| plugin.manifest.permissions.as_slice())
+    }
+
+    /// プラグインの import resolver（キャッシュ共有の複製）
+    pub fn plugin_module_resolver(&self, plugin_id: &str) -> Option<PluginModuleResolver> {
+        self.plugins
+            .get(plugin_id)
+            .map(|plugin| plugin.module_resolver.clone())
     }
 
     /// プラグイン専用の描画エンジンを返します。

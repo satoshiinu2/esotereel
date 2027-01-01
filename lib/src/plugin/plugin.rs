@@ -15,7 +15,7 @@ use super::{
     },
     clip::component::{ComponentDefinition, RuntimeDefinition, parse_component_definitions},
     property::PropertySchema,
-    script::CompiledScript,
+    script::{CompiledScript, PluginModuleResolver},
     shader::{
         ShaderDefinition, ShaderKind, compile_and_validate, module_path_for,
         parse_shader_definition,
@@ -41,8 +41,9 @@ pub struct Plugin {
     pub menus: Vec<MenuSpec>,
     /// 無効化された action / panel / menu の理由です。
     pub action_errors: Vec<RegistryError>,
-    pub script: Option<CompiledScript>,
     pub dir: PathBuf,
+    /// import 解決（プラグイン内限定、キャッシュ共有）
+    pub module_resolver: PluginModuleResolver,
     pub engine: rhai::Engine,
 }
 
@@ -51,17 +52,14 @@ impl Plugin {
     /// `Plugin` インスタンスを構築します。
     pub(crate) fn load(dir: &Path) -> anyhow::Result<Self> {
         let manifest = Self::load_manifest(&dir.join("manifest.toml"))?;
+        let module_resolver = PluginModuleResolver::new(dir)?;
 
         let setting_schemas = Self::load_settings(&manifest, &dir.join("settings.toml"))?;
         let clip_kinds = Self::load_clip_kinds(&manifest, &dir.join("clips"))?;
         let (component_definitions, component_scripts) =
-            Self::load_components(&manifest, &dir.join("components"))?;
-        let (shader_definitions, shader_scripts) = Self::load_shaders(
-            &manifest,
-            &dir.join("shaders"),
-            &component_definitions,
-            &component_scripts,
-        )?;
+            Self::load_components(&manifest, dir, &dir.join("components"))?;
+        let (shader_definitions, shader_scripts) =
+            Self::load_shaders(&manifest, dir, &dir.join("shaders"), &component_definitions)?;
         let parsed_actions = Self::load_actions(&manifest, &dir.join("actions"));
         let mut action_errors = parsed_actions.errors;
         let mut actions = Vec::new();
@@ -133,9 +131,7 @@ impl Plugin {
         for error in &action_errors {
             log::error!("plugin `{}`: {error}", manifest.id);
         }
-        let script = Self::load_script(&manifest, &dir, &dir.join("script.rhai"))?;
-
-        let mut engine = super::script::new_script_engine();
+        let mut engine = super::script::new_plugin_script_engine(module_resolver.clone());
         if manifest.has_permission(PluginPermission::Render) {
             super::script::render::register_render_api(&mut engine, &manifest);
         }
@@ -157,8 +153,8 @@ impl Plugin {
             panels,
             menus,
             action_errors,
-            script,
             dir: dir.to_path_buf(),
+            module_resolver,
             engine,
         })
     }
@@ -374,23 +370,6 @@ impl Plugin {
         (panels, errors)
     }
 
-    fn load_script(
-        _manifest: &PluginManifest,
-        plugin_path: &Path,
-        script_path: &Path,
-    ) -> anyhow::Result<Option<CompiledScript>> {
-        if script_path.exists() {
-            // エンジンは ScriptEngines のプロセス共有キャッシュから取得する。
-            let compiled = CompiledScript::compile(
-                plugin_path, // モジュールの解決パス (プラグインのルートディレクトリ)
-                &script_path.to_path_buf(),
-            )?;
-            Ok(Some(compiled))
-        } else {
-            Ok(None)
-        }
-    }
-
     /// clips/ 配下の全TOMLからkindsを集める。
     fn load_clip_kinds(
         manifest: &PluginManifest,
@@ -453,6 +432,7 @@ impl Plugin {
     /// components/ 配下の全TOMLからコンポーネント定義とそのスクリプトを集める。
     fn load_components(
         manifest: &PluginManifest,
+        plugin_dir: &Path,
         components_dir: &Path,
     ) -> anyhow::Result<(
         HashMap<NamespacedID, ComponentDefinition>,
@@ -514,7 +494,7 @@ impl Plugin {
                 if let Some(script_path) = &def.script {
                     let script_path = components_dir.join(script_path);
                     if script_path.exists() {
-                        match CompiledScript::compile(components_dir, &script_path) {
+                        match CompiledScript::compile(plugin_dir, &script_path) {
                             Ok(compiled) => {
                                 all_scripts.insert(id.clone(), compiled);
                             }
@@ -535,13 +515,13 @@ impl Plugin {
     }
 
     /// `shaders/` 全 TOML から定義収集＋WGSL コンパイル。`script` 宣言時は
-    /// 変換スクリプトもコンパイル、`[[requires]]` は検証＋合流まで。
+    /// 変換スクリプトもコンパイル、`[[requires]]` は検証まで。
     /// 検証失敗シェーダは登録しない
     fn load_shaders(
         manifest: &PluginManifest,
+        plugin_dir: &Path,
         shaders_dir: &Path,
         component_definitions: &HashMap<NamespacedID, ComponentDefinition>,
-        component_scripts: &HashMap<NamespacedID, CompiledScript>,
     ) -> anyhow::Result<(
         HashMap<NamespacedID, Arc<ShaderDefinition>>,
         HashMap<NamespacedID, CompiledScript>,
@@ -641,27 +621,24 @@ impl Plugin {
                 );
                 continue;
             }
-            // 変換スクリプトは shaders/ を解決ルートとしてコンパイルする
-            // （コンポーネントが components/ をルートにするのと同じ方式）。
+            // 変換スクリプトはファイル単位でコンパイルする。
+            // 依存先の関数は import で取り込む
             let mut register = true;
             if let Some(script_rel) = &def.script {
                 let script_path = shaders_dir.join(script_rel);
                 if script_path.exists() {
-                    match CompiledScript::compile(shaders_dir, &script_path) {
+                    match CompiledScript::compile(plugin_dir, &script_path) {
                         Ok(compiled) => {
-                            // [[requires]] の依存先コンポーネントのスクリプトを合流させ、
-                            // 変換スクリプトから依存先の関数を呼べるようにする。
-                            // 依存の検証（同一プラグイン・実在・関数衝突）に失敗した
+                            // [[requires]] は props 注入と検証専用。
+                            // 依存の検証（同一プラグイン・実在）に失敗した
                             // シェーダは登録しない（見える失敗）。
-                            match Self::merge_shader_dependencies(
+                            match Self::validate_shader_dependencies(
                                 manifest,
                                 &def,
-                                compiled,
                                 component_definitions,
-                                component_scripts,
                             ) {
-                                Ok(merged) => {
-                                    all_scripts.insert(id.clone(), merged);
+                                Ok(()) => {
+                                    all_scripts.insert(id.clone(), compiled);
                                 }
                                 Err(error) => {
                                     log::error!(
@@ -704,19 +681,15 @@ impl Plugin {
         Ok((all_shaders, all_scripts))
     }
 
-    /// シェーダ `[[requires]]` 検証＋依存先スクリプトの合流
+    /// シェーダ `[[requires]]` 検証
     ///
     /// 依存先は同一プラグインのコンポーネントのみ（他プラグイン・不存在は
-    /// エラー。AST 合流でサンドボックスを壊さないため）。スクリプトなし
-    /// コンポーネントはプロパティ読みのみで合流対象なし
-    fn merge_shader_dependencies(
+    /// エラー）。関数の共有は変換スクリプト側の `import` で行う
+    fn validate_shader_dependencies(
         manifest: &PluginManifest,
         def: &ShaderDefinition,
-        script: CompiledScript,
         component_definitions: &HashMap<NamespacedID, ComponentDefinition>,
-        component_scripts: &HashMap<NamespacedID, CompiledScript>,
-    ) -> anyhow::Result<CompiledScript> {
-        let mut merged = script;
+    ) -> anyhow::Result<()> {
         for req in &def.requires {
             if req.component.plugin_id() != manifest.id {
                 anyhow::bail!(
@@ -732,16 +705,7 @@ impl Plugin {
                     req.component.full()
                 );
             }
-            if let Some(component_script) = component_scripts.get(&req.component) {
-                merged = merged.merged_with(component_script).with_context(|| {
-                    format!(
-                        "failed to merge script of component `{}` into shader `{}`",
-                        req.component.full(),
-                        def.id.full()
-                    )
-                })?;
-            }
         }
-        Ok(merged)
+        Ok(())
     }
 }
