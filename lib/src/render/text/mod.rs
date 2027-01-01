@@ -11,6 +11,14 @@ pub use style::{TextAlign, TextStyle};
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Clone, Copy)]
 pub struct TextTextureId(u64);
 
+/// `get_text_texture` の返り値。寸法は焼き上がり時点の実寸
+#[derive(Debug, Clone, Copy)]
+pub struct TextTextureHandle {
+    pub id: TextTextureId,
+    pub width: u32,
+    pub height: u32,
+}
+
 pub struct TextRenderer {
     font_system: FontSystem,
     swash_cache: SwashCache,

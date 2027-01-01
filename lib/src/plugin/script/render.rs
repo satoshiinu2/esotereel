@@ -17,7 +17,7 @@ use crate::{
             MediaFetchCache,
             builder::{TextureRef, VertexBatch},
         },
-        text::cache::TextCache,
+        text::{TextStyle, TextTextureHandle, cache::TextCache},
         vertex::Vertex,
     },
     util::result::MutexExt,
@@ -129,6 +129,26 @@ impl PluginRenderContext {
                 -1
             }
         }
+    }
+
+    pub fn get_text_texture(
+        &mut self,
+        text: &str,
+        style: TextStyle,
+    ) -> Result<TextTextureHandle, Box<rhai::EvalAltResult>> {
+        if text.is_empty() {
+            return Ok(TextTextureHandle {
+                id: style.cache_key(text),
+                width: 0,
+                height: 0,
+            });
+        }
+        let mut cache = self
+            .text_cache
+            .lock_or_err()
+            .map_err(|e| format!("text cache lock poisoned: {e}"))?;
+        let (id, width, height) = cache.get_or_render(text, &style);
+        Ok(TextTextureHandle { id, width, height })
     }
 
     pub fn set_transform(&mut self, transform: Mat4) {
