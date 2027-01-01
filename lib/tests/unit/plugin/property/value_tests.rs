@@ -58,6 +58,50 @@ fn parse_toml_to_invalid_color() {
 }
 
 #[test]
+fn parse_toml_to_color_non_ascii_is_error_not_panic() {
+    // "#ああ" は6バイトで長さ判定を通るが、char境界でない位置の
+    // スライスでパニックしてはいけない (#78)
+    for input in ["#ああ", "#ああああ", "ああ", "#FF00あ"] {
+        let err = FieldTypeKind::Color
+            .parse_toml_to(&toml::Value::String(input.to_string()))
+            .unwrap_err();
+        assert!(
+            matches!(err, ConvertError::InvalidColor(_)),
+            "input {input:?} should be InvalidColor, got {err:?}"
+        );
+    }
+}
+
+#[test]
+fn parse_toml_to_color_valid_hex() {
+    let v = FieldTypeKind::Color
+        .parse_toml_to(&toml::Value::String("#FF8000".to_string()))
+        .unwrap();
+    assert_eq!(
+        v,
+        FieldValue::Color(crate::util::color::RgbaColor {
+            r: 1.0,
+            g: 128.0 / 255.0,
+            b: 0.0,
+            a: 1.0,
+        })
+    );
+
+    let v = FieldTypeKind::Color
+        .parse_toml_to(&toml::Value::String("#FF800040".to_string()))
+        .unwrap();
+    assert_eq!(
+        v,
+        FieldValue::Color(crate::util::color::RgbaColor {
+            r: 1.0,
+            g: 128.0 / 255.0,
+            b: 0.0,
+            a: 64.0 / 255.0,
+        })
+    );
+}
+
+#[test]
 fn field_value_to_string() {
     assert_eq!(FieldValue::Int(42).to_string(), "42");
     assert_eq!(FieldValue::Float(1.5).to_string(), "1.5");
