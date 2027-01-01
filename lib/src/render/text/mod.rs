@@ -1,5 +1,7 @@
 use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache};
 
+pub mod style;
+
 pub struct TextRenderer {
     font_system: FontSystem,
     swash_cache: SwashCache,
