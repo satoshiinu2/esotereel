@@ -154,20 +154,31 @@ impl PluginModuleResolver {
             None => format!("{last}.rhai"),
         };
 
+        // ディレクトリ指定は index 解決しない
+        let mut raw = base.clone();
+        for segment in &segments {
+            raw.push(segment);
+        }
+        if raw.is_dir() {
+            return Err(invalid("directory import is not allowed"));
+        }
+
         let mut candidate = base;
         for segment in &segments[..segments.len() - 1] {
             candidate.push(segment);
         }
         candidate.push(file_name);
 
+        // ErrorModuleNotFound は Rhai 本体が握り潰して素のパスに差し替えるため、
+        // import 元と解決先を残すには Runtime エラーで返す
         let canonical = candidate.canonicalize().map_err(|_| {
-            Box::new(EvalAltResult::ErrorModuleNotFound(
+            self.error(
                 format!(
-                    "`{path}` imported from `{importer_label}` (resolved to `{}`)",
+                    "module not found: `{path}` imported from `{importer_label}` (resolved to `{}`)",
                     self.display_path(&candidate)
                 ),
                 pos,
-            ))
+            )
         })?;
         // symlink 経由の脱出も実パスで判定
         if !canonical.starts_with(&self.inner.root) {
