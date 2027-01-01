@@ -120,8 +120,8 @@ jobs:
       # qt6_6120/qt6_6120/Updates.xml, which no longer exists, so the
       # install fails with "Failed to locate XML data". Download the
       # component archives listed in the kit's Updates.xml directly
-      # instead. qtdoc/qtdeclarative archives are skipped: the build
-      # only needs qtbase/qttools (plus the runtime helpers below).
+      # instead. qtdoc archives are skipped: the build needs
+      # qtbase/qtsvg/qtdeclarative/qttools (plus the runtime helpers below).
       - name: Install Qt6 (Windows, direct download)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -136,7 +136,7 @@ jobs:
           [xml]$updates = (Invoke-WebRequest -Uri "$repo/Updates.xml" -UseBasicParsing).Content
           $node = $updates.Updates.PackageUpdate | Where-Object { $_.Name -eq $pkg } | Select-Object -First 1
           if (-not $node) { throw "package $pkg not found in $repo/Updates.xml" }
-          $archives = ($node.DownloadableArchives -split ',\s*') | Where-Object { $_ -match '^(qtbase|qtsvg|qttools|qttranslations|d3dcompiler|opengl32sw)' }
+          $archives = ($node.DownloadableArchives -split ',\s*') | Where-Object { $_ -match '^(qtbase|qtsvg|qtdeclarative|qttools|qttranslations|d3dcompiler|opengl32sw)' }
           $sevenZip = 'C:\Program Files\7-Zip\7z.exe'
           if (-not (Test-Path $sevenZip)) { $sevenZip = (Get-Command 7z.exe).Source }
           foreach ($a in $archives) {
@@ -568,7 +568,7 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y \
             ninja-build \
-            qt6-base-dev qt6-tools-dev qt6-base-private-dev \
+            qt6-base-dev qt6-tools-dev qt6-base-private-dev qt6-declarative-dev qt6-svg-dev \
             libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libavdevice-dev \
             libxkbcommon-dev libxkbcommon-x11-dev \
             libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
@@ -668,7 +668,7 @@ jobs:
         run: |
           dnf install -y \
             gcc gcc-c++ cmake ninja-build pkg-config clang \
-            qt6-qtbase-devel qt6-qttools-devel qt6-qtbase-private-devel \
+            qt6-qtbase-devel qt6-qttools-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel qt6-qtsvg-devel \
             ffmpeg-free-devel \
             libxkbcommon-devel wayland-devel mesa-libGL-devel vulkan-headers \
             rpm-build rpmlint desktop-file-utils cpio xorg-x11-server-Xvfb
