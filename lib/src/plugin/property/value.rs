@@ -431,7 +431,10 @@ impl FieldTypeKind {
 
     // 補助関数: `#RRGGBBAA` または `#RRGGBB` の文字列から RgbaColor へ変換
     fn parse_rgba_color(hex_str: &str) -> Result<RgbaColor, ConvertError> {
-        let hex = hex_str.trim_start_matches('#');
+        let hex = hex_str.strip_prefix('#').unwrap_or(hex_str);
+        if !hex.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+            return Err(ConvertError::InvalidColor(hex_str.to_string()));
+        }
         let (r8, g8, b8, a8) = match hex.len() {
             6 => (
                 u8::from_str_radix(&hex[0..2], 16),
