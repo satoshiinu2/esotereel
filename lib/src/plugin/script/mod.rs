@@ -16,6 +16,9 @@ pub mod file_drop;
 pub mod project;
 pub mod props;
 pub mod render;
+pub mod resolver;
+
+pub use resolver::PluginModuleResolver;
 
 /// 上限付きのスクリプトエンジンを作る。
 ///
@@ -29,6 +32,15 @@ pub(crate) fn new_script_engine() -> rhai::Engine {
     engine.set_max_array_size(1_000_000);
     engine.set_max_map_size(10_000);
     engine.set_max_string_size(10_000_000);
+    // 既定は import 無効。プラグイン用は resolver 付きで作る
+    engine.set_module_resolver(rhai::module_resolvers::DummyModuleResolver::new());
+    engine
+}
+
+/// プラグイン内限定 import 付きのスクリプトエンジンを作る
+pub(crate) fn new_plugin_script_engine(resolver: PluginModuleResolver) -> rhai::Engine {
+    let mut engine = new_script_engine();
+    engine.set_module_resolver(resolver);
     engine
 }
 
