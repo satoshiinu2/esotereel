@@ -13,19 +13,15 @@ fn standard_video_script_uses_pixel_dimensions_from_transform_scale() {
     )))
     .unwrap();
     // プロパティはコンポーネントが提供する。クリップ種別 std:video を構成する
-    // std:media と std:transform のスキーマを合成し、media / transform
+    // std:video_source と std:transform のスキーマを合成し、video_source / transform
     // プロパティを含むことを確認する。
     let media_component = plugin
         .component_definitions
-        .get(&crate::plugin::NamespacedID::new("std", "media").unwrap())
+        .get(&crate::plugin::NamespacedID::new("std", "video_source").unwrap())
         .unwrap();
     let transform_component = plugin
         .component_definitions
         .get(&crate::plugin::NamespacedID::new("std", "transform").unwrap())
-        .unwrap();
-    let video_component = plugin
-        .component_definitions
-        .get(&crate::plugin::NamespacedID::new("std", "video").unwrap())
         .unwrap();
     let fields: Vec<_> = media_component
         .properties
@@ -54,15 +50,15 @@ fn standard_video_script_uses_pixel_dimensions_from_transform_scale() {
             .map(|(path, _)| path.to_string())
             .collect::<Vec<_>>(),
         [
-            "std:media#media/source",
-            "std:media#media/source_offset",
+            "std:video_source#media/source",
+            "std:video_source#media/source_offset",
             "std:transform#transform/position",
             "std:transform#transform/rotation",
             "std:transform#transform/scale"
         ]
     );
     let mut props = ClipBindingValue::default_properties(fields);
-    // コンポーネントのプロパティは所有者付きのキー（std:media#media, std:transform#transform）で配置される。
+    // コンポーネントのプロパティは所有者付きのキー（std:video_source#media, std:transform#transform）で配置される。
     // transform デフォルト値をセット（as_mat4 は position/rotation/scale を全て要求する）
     let transform_value = props
         .get_mut(
@@ -96,7 +92,7 @@ fn standard_video_script_uses_pixel_dimensions_from_transform_scale() {
     let media_value = props
         .get_mut(
             &crate::plugin::property::PropertyKey::new(
-                crate::plugin::NamespacedID::new("std", "media").unwrap(),
+                crate::plugin::NamespacedID::new("std", "video_source").unwrap(),
                 "media",
             )
             .unwrap(),
@@ -121,7 +117,6 @@ fn standard_video_script_uses_pixel_dimensions_from_transform_scale() {
         vec![
             media_component.clone(),
             transform_component.clone(),
-            video_component.clone(),
         ],
     );
     let mut instance = ClipInstance {
@@ -146,7 +141,7 @@ fn standard_video_script_uses_pixel_dimensions_from_transform_scale() {
     let engine = &plugin.engine;
     let script = plugin
         .component_scripts
-        .get(&crate::plugin::NamespacedID::new("std", "media").unwrap())
+        .get(&crate::plugin::NamespacedID::new("std", "video_source").unwrap())
         .unwrap();
     script
         .call::<()>(
@@ -236,7 +231,7 @@ fn standard_video_script_uses_pixel_dimensions_from_transform_scale() {
         .properties
         .get_mut(
             &crate::plugin::property::PropertyKey::new(
-                crate::plugin::NamespacedID::new("std", "media").unwrap(),
+                crate::plugin::NamespacedID::new("std", "video_source").unwrap(),
                 "media",
             )
             .unwrap(),
@@ -293,10 +288,7 @@ fn media_api_is_registered_only_with_media_permission() {
         let ast = engine
             .compile("fn probe(ctx, asset) { ctx.get_texture(asset, 0.0) }")
             .unwrap();
-        crate::plugin::script::CompiledScript {
-            ast,
-            available_functions: vec!["probe".to_string()],
-        }
+        crate::plugin::script::CompiledScript::from_ast(ast)
     };
 
     // 権限なしでは get_texture が登録されず、呼び出しがエラーになる
@@ -353,7 +345,7 @@ fn transform_uses_degrees_and_rejects_invalid_vectors() {
 
 #[test]
 fn standard_image_script_renders_frame_at_source_time_zero() {
-    // std:image は source_offset を持たない。共有する media.rhai の
+    // std:image_source は source_offset を持たない。image_source.rhai の
     // render_frame が、クリップ内時刻によらず素材時刻 0 のフレームを
     // 引くこと（目印 capability なしで静止画が描けること）を確認する。
     let plugin = Plugin::load(std::path::Path::new(concat!(
@@ -368,7 +360,7 @@ fn standard_image_script_renders_frame_at_source_time_zero() {
             .unwrap()
             .clone()
     };
-    let image_component = component("image");
+    let image_component = component("image_source");
     let transform_component = component("transform");
     let fields: Vec<_> = image_component
         .properties
@@ -404,7 +396,7 @@ fn standard_image_script_renders_frame_at_source_time_zero() {
     use crate::plugin::property::value::FieldValue;
     set_map(
         &mut props,
-        "image",
+        "image_source",
         "media",
         vec![("source", FieldValue::AssetRef(asset_ref))],
     );
@@ -455,7 +447,7 @@ fn standard_image_script_renders_frame_at_source_time_zero() {
     );
     let script = plugin
         .component_scripts
-        .get(&crate::plugin::NamespacedID::new("std", "image").unwrap())
+        .get(&crate::plugin::NamespacedID::new("std", "image_source").unwrap())
         .unwrap();
     script
         .call::<()>(

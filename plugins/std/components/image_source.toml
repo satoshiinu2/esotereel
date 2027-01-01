@@ -1,0 +1,19 @@
+[[components]]
+id = "image_source"
+name = "Image Source"
+capabilities = ["file-drop-handler", "frame-provider"]
+# std:video_source との差は source_offset の有無だけ
+# render_frame は静止画として素材時刻 0 固定
+script = "image_source.rhai"
+properties = [
+  { key = "media", label = "Image Source",
+    kind = { type = "group" },
+    fields = [
+      { key = "source", label = "Source", kind = { type = "asset-ref" }, default = "" },
+    ],
+    default = { source = "" } },
+]
+
+[[components.requires]]
+name = "transform"
+required = true

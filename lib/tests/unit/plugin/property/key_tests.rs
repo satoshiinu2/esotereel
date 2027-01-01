@@ -2,12 +2,12 @@ use super::*;
 
 #[test]
 fn component_key_address_roundtrip() {
-    let key = PropertyKey::new(NamespacedID::new("std", "media").unwrap(), "media").unwrap();
-    assert_eq!(key.address(), "std:media#media");
-    assert_eq!(key.owner().full(), "std:media");
+    let key = PropertyKey::new(NamespacedID::new("std", "video_source").unwrap(), "media").unwrap();
+    assert_eq!(key.address(), "std:video_source#media");
+    assert_eq!(key.owner().full(), "std:video_source");
     assert_eq!(key.name(), "media");
     assert_eq!(key.local_name(), "media");
-    assert_eq!(PropertyKey::parse("std:media#media").unwrap(), key);
+    assert_eq!(PropertyKey::parse("std:video_source#media").unwrap(), key);
 }
 
 #[test]
@@ -29,9 +29,9 @@ fn parse_splits_on_hash_before_namespaced_id() {
 
 #[test]
 fn parse_in_context_accepts_relative_form() {
-    let owner = NamespacedID::new("std", "media").unwrap();
+    let owner = NamespacedID::new("std", "video_source").unwrap();
     let key = PropertyKey::parse_in_context(":#media", &owner).unwrap();
-    assert_eq!(key.address(), "std:media#media");
+    assert_eq!(key.address(), "std:video_source#media");
     // `:` を欠いた `#name` は相対形として受理しない。
     assert!(PropertyKey::parse_in_context("#media", &owner).is_err());
     // 絶対形もそのまま受理する。
@@ -43,19 +43,19 @@ fn parse_in_context_accepts_relative_form() {
 
 #[test]
 fn invalid_local_names_are_rejected() {
-    let owner = NamespacedID::new("std", "media").unwrap();
+    let owner = NamespacedID::new("std", "video_source").unwrap();
     assert!(PropertyKey::new(owner.clone(), "").is_err());
     assert!(PropertyKey::new(owner.clone(), "a:b").is_err());
     assert!(PropertyKey::new(owner.clone(), "a#b").is_err());
     assert!(PropertyKey::new(owner, "a/b").is_err());
-    assert!(PropertyKey::parse("std:media#").is_err());
+    assert!(PropertyKey::parse("std:video_source#").is_err());
     assert!(PropertyKey::parse("#media").is_err());
 }
 
 #[test]
 fn serde_uses_address_string() {
-    let key = PropertyKey::new(NamespacedID::new("std", "media").unwrap(), "media").unwrap();
+    let key = PropertyKey::new(NamespacedID::new("std", "video_source").unwrap(), "media").unwrap();
     let json = serde_json::to_string(&key).unwrap();
-    assert_eq!(json, "\"std:media#media\"");
+    assert_eq!(json, "\"std:video_source#media\"");
     assert_eq!(serde_json::from_str::<PropertyKey>(&json).unwrap(), key);
 }

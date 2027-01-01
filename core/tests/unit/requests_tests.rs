@@ -73,10 +73,10 @@ fn dropped_png_becomes_image_clip_with_default_duration() {
     // 静止画は既定長 10 秒（60tps で 600 tick）。
     assert_eq!(clip.duration, 600);
     // image コンポーネントは source_offset を持たない。
-    let media_key = esotereel_lib::plugin::property::PropertyKey::parse("std:image#media").unwrap();
+    let media_key = esotereel_lib::plugin::property::PropertyKey::parse("std:image_source#media").unwrap();
     let Some(ClipBindingValue::Static(FieldValue::Map(media))) = clip.properties.get(&media_key)
     else {
-        panic!("image clip must have std:image#media properties");
+        panic!("image clip must have std:image_source#media properties");
     };
     assert!(matches!(media.get("source"), Some(FieldValue::AssetRef(_))));
     assert!(!media.contains_key("source_offset"));

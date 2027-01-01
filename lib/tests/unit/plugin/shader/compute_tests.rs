@@ -153,9 +153,8 @@ fn wave_compute_deforms_vertices() {
     }
 }
 
-/// `render::deform` と同じ形の props / imports。props はエイリアス
-/// `corner_deform`、imports は curry 済み `get_offsets` FnPtr
-fn corner_script_inputs() -> (rhai::Map, rhai::Map) {
+/// `render::deform` と同じ形の props。キーはエイリアス `corner_deform`
+fn corner_script_inputs() -> rhai::Map {
     let corner = |x: f64, y: f64| {
         rhai::Dynamic::from_array(vec![rhai::Dynamic::from(x), rhai::Dynamic::from(y)])
     };
@@ -172,11 +171,7 @@ fn corner_script_inputs() -> (rhai::Map, rhai::Map) {
         "corner_deform".into(),
         rhai::Dynamic::from_map(component_props.clone()),
     );
-    let mut imports = rhai::Map::new();
-    let mut get_offsets = rhai::FnPtr::new("get_offsets").unwrap();
-    get_offsets.add_curry(rhai::Dynamic::from_map(component_props));
-    imports.insert("get_offsets".into(), rhai::Dynamic::from(get_offsets));
-    (props, imports)
+    props
 }
 
 fn load_std_loader() -> PluginLoader {
@@ -192,18 +187,17 @@ fn load_std_loader() -> PluginLoader {
 
 #[test]
 fn corner_script_imports_call_component_function() {
-    // imports の FnPtr を `imports.<関数名>()` と直接呼ぶ構文と、読み込み時の
-    // AST 合流（依存先コンポーネントの関数が変換スクリプトから見えること）は
-    // [[requires]] 機構の要の契約。GPU テストは ignored のため、この契約は
+    // [[requires]] は props 注入のみで、依存先の関数は変換スクリプトが
+    // import で取り込む契約。GPU テストは ignored のため、この契約は
     // 通常のテストでも担保する。
     let loader = load_std_loader();
     let id = NamespacedID::new("std", "corner_deform").unwrap();
     let script = loader.get_shader_script(&id).unwrap();
-    let engine = rhai::Engine::new();
-    let (props, imports) = corner_script_inputs();
-    let values: rhai::Map = script
-        .call(&engine, "build_inputs", (props, imports))
-        .unwrap();
+    let engine = crate::plugin::script::new_plugin_script_engine(
+        loader.plugin_module_resolver("std").unwrap(),
+    );
+    let props = corner_script_inputs();
+    let values: rhai::Map = script.call(&engine, "build_inputs", (props,)).unwrap();
     let params = values["params"].clone().cast::<rhai::Map>();
     assert_eq!(params["top_left_x"].as_float().unwrap(), 0.5);
     assert_eq!(params["top_left_y"].as_float().unwrap(), 0.0);
@@ -232,14 +226,13 @@ fn corner_compute_deforms_vertices() {
     let input_bytes = bytemuck::cast_slice(&input);
 
     // 変換スクリプト経路を通す: [[requires]] 先コンポーネントのプロパティを
-    // props、関数を imports として渡し、build_inputs の返した Map を
-    // naga パッカーで詰める。
-    let (props, imports) = corner_script_inputs();
+    // props として渡し、build_inputs の返した Map を naga パッカーで詰める。
+    let props = corner_script_inputs();
     let script = loader.get_shader_script(&id).unwrap();
-    let engine = rhai::Engine::new();
-    let values: rhai::Map = script
-        .call(&engine, "build_inputs", (props, imports))
-        .unwrap();
+    let engine = crate::plugin::script::new_plugin_script_engine(
+        loader.plugin_module_resolver("std").unwrap(),
+    );
+    let values: rhai::Map = script.call(&engine, "build_inputs", (props,)).unwrap();
     let packed = definition.pack_bindings(&values).unwrap();
 
     let mut runner = ComputeStackRunner::new();

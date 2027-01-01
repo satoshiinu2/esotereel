@@ -7,7 +7,7 @@ const KIND: &str = r#"
 id = "video"
 render_script = "render"
 tags = ["media"]
-components = ["media", "other:transform"]
+components = ["video_source", "other:transform"]
 "#;
 
 #[test]
@@ -25,7 +25,7 @@ fn parse_clip_kinds_from_toml() {
     assert_eq!(
         video.components,
         vec![
-            NamespacedID::new("std", "media").unwrap(),
+            NamespacedID::new("std", "video_source").unwrap(),
             NamespacedID::new("other", "transform").unwrap(),
         ]
     );

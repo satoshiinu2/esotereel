@@ -38,7 +38,7 @@ fn sample_project() -> (Project, crate::project::ids::TimelineId) {
 
     let mut properties = HashMap::new();
     properties.insert(
-        PropertyKey::parse("std:media#media").unwrap(),
+        PropertyKey::parse("std:video_source#media").unwrap(),
         ClipBindingValue::Static(FieldValue::Map(
             [
                 (
@@ -403,7 +403,7 @@ fn save_load_round_trip_preserves_asset_ref_values() {
 
     let mut properties = HashMap::new();
     properties.insert(
-        PropertyKey::parse("std:media#media").unwrap(),
+        PropertyKey::parse("std:video_source#media").unwrap(),
         ClipBindingValue::Static(FieldValue::Map(
             [
                 ("source".to_string(), FieldValue::AssetRef(asset_id)),
@@ -457,7 +457,7 @@ fn save_load_round_trip_preserves_asset_ref_values() {
     let timeline = loaded.project.timeline_ref(timeline_id).unwrap();
     let clip = timeline.get_clip(clip_id).unwrap();
     let source_path =
-        crate::plugin::property::PropertyPath::parse("std:media#media/source").unwrap();
+        crate::plugin::property::PropertyPath::parse("std:video_source#media/source").unwrap();
     assert_eq!(
         clip.get_property_path(&source_path),
         Some(&FieldValue::AssetRef(asset_id))

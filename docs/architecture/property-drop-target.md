@@ -8,12 +8,12 @@
 
 ## Handler の契約
 
-Handler はプロパティ ID をキー、プロパティ値を値とする Rhai map を返します。キーはプロパティアドレスの正規形（`std:media#media`）で、Handler 自身のプロパティについては所有者を省略した相対形（`:#media`）でも書けます。値は `FieldValue` に変換可能な値で、グループ／マップの部分指定もできます。指定しなかったプロパティやメンバーはスキーマのデフォルト値を保ちます。
+Handler はプロパティ ID をキー、プロパティ値を値とする Rhai map を返します。キーはプロパティアドレスの正規形（`std:video_source#media`）で、Handler 自身のプロパティについては所有者を省略した相対形（`:#media`）でも書けます。値は `FieldValue` に変換可能な値で、グループ／マップの部分指定もできます。指定しなかったプロパティやメンバーはスキーマのデフォルト値を保ちます。
 
 ```rhai
 fn handle_file_drop(ctx) {
     #{
-        "std:media#media": #{
+        "std:video_source#media": #{
             source: ctx.asset_ref,
         },
     }
@@ -32,7 +32,7 @@ fn handle_file_drop(ctx) {
 
 クリップの長さはプロパティではないため、戻り値のマップでは指定できません。代わりに `ctx.set_clip_duration(seconds)` で秒数を指定すると、サーバーがタイムラインの tps で tick に変換してクリップ長にします。指定しなかった場合はクライアントが送った長さのままです。標準の media ハンドラは、素材の長さが取れた場合にクリップ長を素材に合わせ、寸法が取れた場合に表示サイズ（`std:transform#transform` の `scale`）を設定に従ってセットします。
 
-標準では media コンポーネントの定義で `file-drop-handler` を宣言し、`script` に対応するコンポーネントスクリプトを指定します。ソースメンバーは `asset-ref` 型で capability の宣言はなく、ドロップ時の書き込み先は Handler の戻り値のプロパティアドレスで決まります。描画時は media コンポーネントのスクリプトが `source` / `source_offset` を読んで素材時刻を計算し、`ctx.get_texture` を呼びます。本体は `asset-ref` 型プロパティの走査でアセット参照を検出して実パスへ解決します。
+標準では video_source コンポーネントの定義で `file-drop-handler` を宣言し、`script` に対応するコンポーネントスクリプトを指定します。ソースメンバーは `asset-ref` 型で capability の宣言はなく、ドロップ時の書き込み先は Handler の戻り値のプロパティアドレスで決まります。描画時は video_source コンポーネントのスクリプトが `source` / `source_offset` を読んで素材時刻を計算し、`ctx.get_texture` を呼びます。本体は `asset-ref` 型プロパティの走査でアセット参照を検出して実パスへ解決します。
 
 ## サーバー側の検証
 

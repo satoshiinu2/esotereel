@@ -4,18 +4,18 @@
 
 コンポーネントは、クリップの描画・振る舞いとプロパティを定義する部品です。`components/` ディレクトリ配下の TOML ファイルに `[[components]]` として宣言し、あわせて Rhai スクリプトで振る舞いを実装します。1 ファイルに複数のコンポーネントを書くこともできますが、標準プラグインでは再利用しやすいよう 1 ファイル 1 コンポーネントに分割しています。
 
-標準プラグインの `components/media.toml`、`components/transform.toml`、`components/video.toml` を例に、各要素を解説します。
+標準プラグインの `components/video_source.toml`、`components/transform.toml` を例に、各要素を解説します。
 
 ```toml
-# components/media.toml
+# components/video_source.toml
 [[components]]
-id = "media"
-name = "Media"
+id = "video_source"
+name = "Video Source"
 capabilities = ["prefetchable", "file-drop-handler", "frame-provider", "clip-move-observable"]
 editor = "video"
-script = "media.rhai"
+script = "video_source.rhai"
 properties = [
-  { key = "media", label = "Media",
+  { key = "media", label = "Video Source",
     kind = { type = "group" },
     fields = [
       { key = "source", label = "Source", kind = { type = "asset-ref" }, default = "" },
@@ -43,19 +43,6 @@ properties = [
     ],
     default = { position = [0.0, 0.0, 0.0], rotation = [0.0, 0.0, 0.0], scale = [1.0, 1.0, 1.0] } },
 ]
-
-# components/video.toml
-[[components]]
-id = "video"
-name = "Video"
-
-[[components.requires]]
-name = "media"
-required = true
-
-[[components.requires]]
-name = "transform"
-required = true
 ```
 
 ## 1. コンポーネント定義のフィールド
@@ -115,7 +102,7 @@ Prepare → Prefetch → Evaluate → Process → Finalize
 - 同じコンポーネントが複数回書かれても、実行リストには 1 回だけ現れます（最初の出現位置が優先されます）
 - 存在しないコンポーネントを書いた場合、解決時にエラーになります
 
-`plugins/std` の例では、クリップ種別 `video` が `components = ["media", "transform", "video"]` を宣言します。`video` コンポーネントは自プロパティを持たず、描画スクリプトと `frame-provider` 能力を持ち、`[[requires]]` で media と transform に依存します。`transform` コンポーネント自体はスクリプトを持たず、GUI エディタ（`transform`）の宣言と変換プロパティを提供します。コンポーネントは特定のクリップ種別に属さない独立した部品なので、他のクリップ種別からも同じコンポーネントを構成に含めて再利用できます。
+`plugins/std` の例では、クリップ種別 `video` が `components = ["video_source", "transform"]` を宣言します。組み合わせはクリップ種別側が担い、描画スクリプトと `frame-provider` 能力は `video_source` コンポーネントが持ち、`[[requires]]` で transform に依存します。`transform` コンポーネント自体はスクリプトを持たず、GUI エディタ（`transform`）の宣言と変換プロパティを提供します。コンポーネントは特定のクリップ種別に属さない独立した部品なので、他のクリップ種別からも同じコンポーネントを構成に含めて再利用できます。
 
 ### 4.1 依存宣言（`[[requires]]`）
 
@@ -140,7 +127,7 @@ required = true
 
 | フィールド | 型 | 必須 | 説明 |
 |------------|------|------|------|
-| `key` | 文字列 | ○ | プロパティのローカル名。プロパティは「所有コンポーネントの名前空間付き ID + ローカル名」で識別され、正規形のアドレスは `std:media#media` のようになります（第 5.3 節）。`:` `#` `/` は使えません |
+| `key` | 文字列 | ○ | プロパティのローカル名。プロパティは「所有コンポーネントの名前空間付き ID + ローカル名」で識別され、正規形のアドレスは `std:video_source#media` のようになります（第 5.3 節）。`:` `#` `/` は使えません |
 | `label` | 文字列 | ○ | GUI に表示するラベル |
 | `kind` | テーブル | ○ | 値の型（第 5.1 節） |
 | `category` | 文字列の配列 | ― | GUI での分類。省略時は空 |
@@ -188,17 +175,17 @@ required = true
 
 capability はコンポーネント側で宣言するのが基本で、本体は ID のハードコードではなく capability から対象コンポーネントを解決します。素材ソースや素材時刻への写像のようにコンポーネント自身のプロパティで完結するものは、capability で本体へ知らせるのではなく、コンポーネントのスクリプトが自プロパティを読んで処理します。
 
-`plugins/std` の例（コンポーネントは第 4 節のとおり media / transform に分かれています）:
+`plugins/std` の例（コンポーネントは第 4 節のとおり video_source / transform に分かれています）:
 
-- media コンポーネントはコンポーネント側で `frame-provider` 等を宣言し、プロパティ `media`（group）のメンバー `source`（`asset-ref` 型）と `source_offset`（`int` 型、tick 単位）には capability を宣言しません
+- video_source コンポーネントはコンポーネント側で `frame-provider` 等を宣言し、プロパティ `media`（group）のメンバー `source`（`asset-ref` 型）と `source_offset`（`int` 型、tick 単位）には capability を宣言しません
 - `render_frame` / `prefetch` は `props[":#media"].source` と `source_offset` を読み、`ctx.clip_time() + source_offset / ctx.tps()` で素材時刻を計算して `ctx.get_texture(source, 素材時刻)` を呼びます（[スクリプト API リファレンス](script-api.md) 第 3 節）
-- image コンポーネント（`std:image`）は `source_offset` を持たず、`clip-move-observable` も宣言しません。能力関数は media と同じスクリプトを共有し、`render_frame` は `source_offset` の有無で分けて、静止画では `ctx.get_texture(source, 0.0)` と素材時刻 0 固定で取ります。目印 capability は使いません
+- image_source コンポーネント（`std:image_source`）は `source_offset` を持たず、`clip-move-observable` も宣言しません。スクリプトは `components/image_source.rhai` で、`render_frame` は静止画として `ctx.get_texture(source, 0.0)` と素材時刻 0 固定で取ります。ドロップ時の初期プロパティ構築は video_source と共通ヘルパー（`components/source_drop.rhai`）を import して共有します。目印 capability は使いません
 
 アセット参照の検出は capability ではなく `asset-ref` 型のプロパティの走査で行われ、値はアセットレジストリ経由で実パスへ解決されます。`source` が未設定・未解決の場合、`get_texture` は `-1` を返し、そのクリップは描画されません。
 
 #### プロパティアドレス
 
-プロパティを一意に指す正規形は `plugin:component#property/member` です（例: `std:media#media/source`）。区切りの役割は次のとおりです。
+プロパティを一意に指す正規形は `plugin:component#property/member` です（例: `std:video_source#media/source`）。区切りの役割は次のとおりです。
 
 - `:` — 名前空間付き ID（プラグイン:コンポーネント）の区切り
 - `#` — その ID の中身（プロパティ）を指す
@@ -216,7 +203,7 @@ capability はコンポーネント側で宣言するのが基本で、本体は
 id = "video"
 render_script = "render_clip_video"
 tags = ["media"]
-components = ["media", "transform", "video"]
+components = ["video_source", "transform"]
 
 [[kinds.asset_candidate]]
 when = ["video/*", "#has-video-stream"]

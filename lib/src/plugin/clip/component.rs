@@ -43,7 +43,7 @@ pub struct ComponentDefinition {
     pub capabilities: BTreeSet<ComponentCapability>,
     pub editor: Option<String>,
     /// このコンポーネント専用の Rhai スクリプトファイルパス（プラグインディレクトリからの相対パス）。
-    /// プラグイン共通の script.rhai ではなく、コンポーネントごとに個別のスクリプトを持つ。
+    /// コンポーネントごとに個別のスクリプトを持つ。他ファイルは `import` で取り込む。
     #[serde(default)]
     pub script: Option<String>,
     /// 提供プロパティスキーマ一覧。props はサンドボックス化され、自プロパティ

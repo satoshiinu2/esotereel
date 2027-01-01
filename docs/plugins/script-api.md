@@ -4,34 +4,41 @@
 
 プラグインの振る舞いは Rhai スクリプトで実装します。このドキュメントでは、スクリプトの読み込まれ方と、スクリプトから呼び出せる API を解説します。
 
-スクリプトには次の 3 種類があります。
+スクリプトには次の種類があります。
 
 | 種類 | 置き場 | 呼ばれる場面 |
 |------|--------|--------------|
 | コンポーネントスクリプト | `components/` 配下（定義の `script` で指定） | 描画時に Scheduler が標準関数を呼ぶ |
-| ツールバーボタンスクリプト | プラグインルート配下（定義の `script` で指定） | ボタンが押されたときにエントリ関数が呼ばれる |
-| プラグイン共通スクリプト | プラグインルートの `script.rhai` | ホストが任意の関数を呼ぶ |
+| シェーダ変換スクリプト | `shaders/` 配下（定義の `script` で指定） | compute シェーダの入力組み立て時に `build_inputs(props)` が呼ばれる |
+| アクションスクリプト | `actions/` 配下（定義の `script` で指定） | アクション実行時にエントリ関数が呼ばれる |
 
-## 1. スクリプトのコンパイルとマージ
+## 1. スクリプトのコンパイルと import
 
-スクリプトは読み込み時にコンパイルされ、**基準ディレクトリ配下のすべての `.rhai` ファイルが 1 つにマージされます**。
+スクリプトは**ファイル単位**でコンパイルされます。他のファイルの関数は、明示的に `import` したものだけが見えます。ファイルが違えば同名・同引数の関数（`render_frame` など）をそれぞれ定義できます。同一ファイル内の同名・同引数の重複はコンパイルエラーで、引数の数が異なるオーバーロードは許されます。
 
-- コンポーネントスクリプト: 基準は `components/` ディレクトリ
-- ツールバーボタンスクリプトとプラグイン共通スクリプト: 基準はプラグインルートディレクトリ
+```rhai
+import "../components/corner_deform" as cd;
 
-マージの規則は次のとおりです。
+fn build_inputs(props) {
+    let corners = cd::get_offsets(props.corner_deform);
+    // ...
+}
+```
 
-- 対象ファイル自身が優先され、残りはパスの順にマージされます
-- 同じ「関数名と引数の数」のシグネチャが異なるファイルに重複すると、読み込みエラーになります
-- 引数の数が異なる同名関数のオーバーロードは許されます
+import パスの規則は次のとおりです。
 
-つまり、同じ基準ディレクトリ内ではファイル間で関数を共有できますが、シグネチャの衝突には注意が必要です。
+- `./`・`../` で始まるパスと、接頭辞のないパスは、import するファイルからの相対パスです
+- `/` で始まるパスは、プラグインルートからの相対パスです
+- 拡張子は `.rhai` のみで、省略できます。それ以外の拡張子・ディレクトリ指定・`\` 区切りはエラーです
+- 解決先は**自プラグインのディレクトリ内だけ**です。`../` やシンボリックリンクで外へ出る import、他プラグインへの import はエラーです
+- 循環 import（自己 import を含む）はエラーで、解決中の連鎖がエラーに出ます
+- 同じファイルを複数箇所から import しても、トップレベル文の評価はプラグイン単位で1回だけです。共有ヘルパーは関数だけを置く前提で、トップレベル変数は全呼び出しで共有されます
 
 ## 2. コンポーネントスクリプトと標準関数
 
 コンポーネントが capability を宣言すると、Scheduler が対応する標準関数を `(ctx, props)` の 2 引数で呼び出します（capability と標準関数の対応は [コンポーネント定義リファレンス](components.md) を参照）。
 
-標準プラグインの `components/media.rhai`（`std:media` コンポーネント、`render_frame`）:
+標準プラグインの `components/video_source.rhai`（`std:video_source` コンポーネント、`render_frame`）:
 
 ```rhai
 fn source_time(ctx, props) {
@@ -45,18 +52,18 @@ fn prefetch(ctx, props) {
 fn render_frame(ctx, props) {
     let tex = ctx.get_texture(props[":#media"].source, source_time(ctx, props));
     let transform = props["transform"];
-    ctx.render_video(tex, transform.as_mat4());
+    ctx.render_texture(tex, transform.as_mat4());
 }
 ```
 
-素材側の標準関数（`prefetch`、`handle_file_drop`）も、media コンポーネントの `components/media.rhai` に定義されています。`handle_file_drop` だけは呼び出し規約が異なり、引数はファイルドロップ用コンテキスト（FileDropContext）1 つで、戻り値は初期プロパティのマップです。コンテキストからは `ctx.path`（パス）、`ctx.asset_ref`（登録済みアセットへの参照）、`ctx.dropped`（素材の寸法・`Size`、取れなければ `()`）、`ctx.canvas`（ドロップ先タイムラインの解像度・`Size`）、`ctx.duration`（素材の長さ・秒、取れなければ `()`）、配置設定 `ctx.fit_to_screen` が参照でき、`ctx.set_clip_duration(seconds)` でクリップ長を指定できます。`Size` は `width` / `height`（整数ピクセル）を持つ構造体です。詳細は [プロパティのファイルドロップ設計](../architecture/property-drop-target.md) を参照してください。
+素材側の標準関数（`prefetch`、`handle_file_drop`）も、video_source コンポーネントの `components/video_source.rhai` に定義されています。image_source コンポーネント（`std:image_source`）は `components/image_source.rhai` に自分の `render_frame`（素材時刻 0 固定）と `handle_file_drop` を持ち、ドロップ時の初期プロパティ構築だけ共通ヘルパー `components/source_drop.rhai` を import して video_source と共有します。クリップ長を素材に合わせる処理は video_source 側だけにあります。`handle_file_drop` だけは呼び出し規約が異なり、引数はファイルドロップ用コンテキスト（FileDropContext）1 つで、戻り値は初期プロパティのマップです。コンテキストからは `ctx.path`（パス）、`ctx.asset_ref`（登録済みアセットへの参照）、`ctx.dropped`（素材の寸法・`Size`、取れなければ `()`）、`ctx.canvas`（ドロップ先タイムラインの解像度・`Size`）、`ctx.duration`（素材の長さ・秒、取れなければ `()`）、配置設定 `ctx.fit_to_screen` が参照でき、`ctx.set_clip_duration(seconds)` でクリップ長を指定できます。`Size` は `width` / `height`（整数ピクセル）を持つ構造体です。詳細は [プロパティのファイルドロップ設計](../architecture/property-drop-target.md) を参照してください。
 
 ### 2.1 引数
 
 - `ctx`: 描画コンテキスト（RenderContext、第 3 節）。描画はこのオブジェクトへのメソッド呼び出しで行います
 - `props`: そのコンポーネントから見えるプロパティへのアクセス口。マップではなく、キーアクセスのたびに値が解決されます。キーの形式は参照先で決まります（自プロパティは `:#` 形式、依存は宣言名）
 
-`props` で参照できるのは、自コンポーネントのプロパティと、`[[requires]]` で宣言した依存先コンポーネントのプロパティだけです。他コンポーネントの値が必要な場合は `[[requires]]` で依存を宣言してください（[コンポーネント定義リファレンス](components.md) 第 4.1 節）。上の例の `transform` は、media コンポーネントが transform コンポーネントへの依存を `name = "transform"` で宣言しているために見えています。
+`props` で参照できるのは、自コンポーネントのプロパティと、`[[requires]]` で宣言した依存先コンポーネントのプロパティだけです。他コンポーネントの値が必要な場合は `[[requires]]` で依存を宣言してください（[コンポーネント定義リファレンス](components.md) 第 4.1 節）。上の例の `transform` は、video_source コンポーネントが transform コンポーネントへの依存を `name = "transform"` で宣言しているために見えています。
 
 - 自コンポーネントのプロパティは、`props[":#media"]` のように `:#` を付けた形式でのみ参照できます。自プロパティを裸の名前で引くと、`:#` 形式へ誘導するエラーになります
 - 依存は、`props["transform"]` のように宣言名（裸の名前）で参照します
@@ -87,14 +94,14 @@ fn render_frame(ctx, props) {
 |----------|--------|------|
 | `ctx.get_texture(asset_ref, start_seconds)` | 整数 | アセット参照（`AssetRef` 値）と素材時刻（秒）を指定してテクスチャ ID を取得します。先読み幅は既定の 1 秒です。参照が未設定・未解決の場合や、未読み込み・フレーム未到着の場合は `-1` |
 | `ctx.get_texture(asset_ref, start_seconds, lookahead_seconds)` | 整数 | 先読み幅（秒）を明示する形式 |
-| `ctx.render_video(tex, mat4)` | ― | テクスチャを変換行列つきで描画します |
-| `ctx.render_video(tex, x, y, width, height)` | ― | テクスチャを指定位置・サイズで描画します |
+| `ctx.render_texture(tex, mat4)` | ― | テクスチャを変換行列つきで描画します |
+| `ctx.render_texture(tex, x, y, width, height)` | ― | テクスチャを指定位置・サイズで描画します |
 | `ctx.set_transform(mat4)` | ― | ベース変換を置き換えます |
 | `ctx.apply_transform(mat4)` | ― | ベース変換に行列を乗算します |
 | `ctx.clip_time()` | 小数 | このクリップのクリップ内時刻（秒） |
 | `ctx.tps()` | 小数 | タイムラインの ticks per second |
 
-テクスチャ ID が `-1` の場合や、対象の映像の寸法が未確定の場合、`render_video` は何も描画しません。未読み込みのアセットを `get_texture` に渡すと読み込みが要求され、その場では `-1` が返ります。
+テクスチャ ID が `-1` の場合や、対象の映像の寸法が未確定の場合、`render_texture` は何も描画しません。未読み込みのアセットを `get_texture` に渡すと読み込みが要求され、その場では `-1` が返ります。
 
 どのアセットを素材時刻何秒で読むかは、コンポーネント側の責務です。ホストはクリップ内時刻（`ctx.clip_time()`）と `ctx.tps()` を渡し、`asset-ref` 型プロパティの走査で解決した実パスを `get_texture` で引けるようにします。`source_offset` のような素材時刻への写像はスクリプトが自プロパティから計算します（上の `source_time` の例）。
 
@@ -102,7 +109,7 @@ fn render_frame(ctx, props) {
 
 変換行列を作る方法は 2 つあります。
 
-- マップに対する `as_mat4()` メソッド: `position`, `rotation`, `scale` の各キーに 3 要素の数値配列を持つマップから変換行列を生成します。video コンポーネントの `transform` プロパティはこの形式です
+- マップに対する `as_mat4()` メソッド: `position`, `rotation`, `scale` の各キーに 3 要素の数値配列を持つマップから変換行列を生成します。transform コンポーネントの `transform` プロパティはこの形式です
 - 関数 `mat4_trs(position, rotation, scale)`: 3 つの引数はいずれも 3 要素の数値配列です
 
 いずれも、回転は**度単位**で XYZ オイラー角として解釈されます。要素数が 3 でない、数値でない、有限でない値を含む場合はエラーになります。
@@ -157,7 +164,7 @@ fn undo(ctx) {
 | `ctx.project.request_set_clip_shader_stack(clip_id, stack)` | `property_write` | クリップのシェーダスタックを丸ごと差し替えるリクエストを発行します |
 | `ctx.project.request_set_timeline_resolution(width, height)` | `edit` | タイムラインの解像度を設定するリクエストを発行します。幅・高さは両方とも 0 より大きい必要があります |
 
-`request_clips_move` の各要素は `#{clip_id, base_position, base_duration, new_position, new_duration, new_layer_id}`、`request_clips_resize` の各要素は `#{clip_id, left_edge, base_position, base_duration, new_position, new_duration}`、`request_clips_split` の各要素は `#{clip_id, base_position, base_duration, split_position}` のマップです。`split_position` は分割位置（絶対ティック）で、クリップの内側でなければサーバー側で拒否されます。`base_*` はクライアントが認識している現在値で、サーバー側のステールネス検出に使います。`request_add_clip` の `properties` はプロパティキー（`"std:media#media"` 形式）から値へのマップ、`drop_source_path` は unit（なし）か文字列です。`request_add_layer` / `request_add_folder` の `parent_folder_id` と `insert_index` は unit（なし）か整数です。`request_set_clip_shader_stack` の各要素は `#{shader_id, properties}` のマップで、`properties` は省略すると空になります。
+`request_clips_move` の各要素は `#{clip_id, base_position, base_duration, new_position, new_duration, new_layer_id}`、`request_clips_resize` の各要素は `#{clip_id, left_edge, base_position, base_duration, new_position, new_duration}`、`request_clips_split` の各要素は `#{clip_id, base_position, base_duration, split_position}` のマップです。`split_position` は分割位置（絶対ティック）で、クリップの内側でなければサーバー側で拒否されます。`base_*` はクライアントが認識している現在値で、サーバー側のステールネス検出に使います。`request_add_clip` の `properties` はプロパティキー（`"std:video_source#media"` 形式）から値へのマップ、`drop_source_path` は unit（なし）か文字列です。`request_add_layer` / `request_add_folder` の `parent_folder_id` と `insert_index` は unit（なし）か整数です。`request_set_clip_shader_stack` の各要素は `#{shader_id, properties}` のマップで、`properties` は省略すると空になります。
 
 ### 4.2 ctx.assets
 
@@ -176,7 +183,7 @@ fn undo(ctx) {
 マニフェストの `property_write` 権限を宣言したプラグインでのみ使えます。書き込み対象は自プラグインのコンポーネントが所有するプロパティに限られ、他プラグインのプロパティを書くには `cross_plugin` 権限も必要です（権限が無い場合はエラーになります）。旧 `ctx.set_property` の直接書き込みは廃止され、このリクエスト経由でのみ書けます。実際の適用・履歴記録・変更通知はサーバー側のコマンド実行で行います。
 
 ```rhai
-ctx.project.request_set_clip_property_value(clip_id, "std:media#media/source_offset", 100);
+ctx.project.request_set_clip_property_value(clip_id, "std:video_source#media/source_offset", 100);
 ```
 
 - 第 1 引数: クリップ ID（整数）

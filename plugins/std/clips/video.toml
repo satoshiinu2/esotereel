@@ -2,7 +2,7 @@
 id = "video"
 render_script = "render_clip_video"
 tags = ["media"]
-components = ["media", "transform", "video"]
+components = ["video_source", "transform"]
 
 [[kinds.asset_candidate]]
 when = ["video/*", "#has-video-stream"]

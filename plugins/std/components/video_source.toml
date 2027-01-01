@@ -1,11 +1,11 @@
 [[components]]
-id = "media"
-name = "Media"
+id = "video_source"
+name = "Video Source"
 capabilities = ["prefetchable", "file-drop-handler", "frame-provider", "clip-move-observable"]
 editor = "video"
-script = "media.rhai"
+script = "video_source.rhai"
 properties = [
-  { key = "media", label = "Media",
+  { key = "media", label = "Video Source",
     kind = { type = "group" },
     fields = [
       { key = "source", label = "Source", kind = { type = "asset-ref" }, default = "" },
