@@ -225,23 +225,10 @@ qt_add_translations(esotereel_gui
 )
 
 # .clangd ファイルの動的生成設定
-set(CLANGD_REMOVE_FLAG "  Remove: [-mno-direct-extern-access]\n")
 set(CLANGD_CONTENT
-"If:
-  OS: ${CLANGD_OS}
-CompileFlags:
-  CompilationDatabase: build/cmake
-${CLANGD_REMOVE_FLAG}
-  Add: [
-    \"-Igui\",
-    \"-I${ESOTEREEL_GUI_HELPER_HEADER}\",
-    \"-Ibuild/_deps/ads-src/src\",
-${CLANGD_QT_PATHS}${CLANGD_SYS_INC}
-${CLANGD_DEFINES}
-    \"-std=c++23\"
-  ]
-Index:
-  Background: Build
+"CompileFlags:
+  CompilationDatabase: \"${CMAKE_BINARY_DIR}\"
+  Remove: [-mno-direct-extern-access]
 "
 )
 
