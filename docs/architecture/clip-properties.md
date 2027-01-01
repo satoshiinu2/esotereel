@@ -42,25 +42,12 @@ properties = [
   { key = "transform", label = "Transform", kind = { type = "group" }, fields = [ { key = "position", label = "Position", kind = { type = "array", item_kind = { type = "float", step = 0.1 } }, default = [0.0, 0.0, 0.0] }, { key = "rotation", label = "Rotation", kind = { type = "array", item_kind = { type = "float", step = 0.1 } }, default = [0.0, 0.0, 0.0] }, { key = "scale", label = "Scale", kind = { type = "array", item_kind = { type = "float", step = 0.1 } }, default = [1.0, 1.0, 1.0] } ], default = { position = [0.0, 0.0, 0.0], rotation = [0.0, 0.0, 0.0], scale = [1.0, 1.0, 1.0] } },
 ]
 
-# components/video.toml
-[[components]]
-id = "video"
-name = "Video"
-
-[[components.requires]]
-name = "video_source"
-required = true
-
-[[components.requires]]
-name = "transform"
-required = true
-
 # clips/video.toml
 [[kinds]]
 id = "video"
 render_script = "render_clip_video"
 tags = ["media"]
-components = ["video_source", "transform", "video"]
+components = ["video_source", "transform"]
 ```
 
 capability はコンポーネントが提供する能力の宣言であり、Scheduler 等は

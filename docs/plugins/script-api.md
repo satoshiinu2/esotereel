@@ -109,7 +109,7 @@ fn render_frame(ctx, props) {
 
 変換行列を作る方法は 2 つあります。
 
-- マップに対する `as_mat4()` メソッド: `position`, `rotation`, `scale` の各キーに 3 要素の数値配列を持つマップから変換行列を生成します。video コンポーネントの `transform` プロパティはこの形式です
+- マップに対する `as_mat4()` メソッド: `position`, `rotation`, `scale` の各キーに 3 要素の数値配列を持つマップから変換行列を生成します。transform コンポーネントの `transform` プロパティはこの形式です
 - 関数 `mat4_trs(position, rotation, scale)`: 3 つの引数はいずれも 3 要素の数値配列です
 
 いずれも、回転は**度単位**で XYZ オイラー角として解釈されます。要素数が 3 でない、数値でない、有限でない値を含む場合はエラーになります。

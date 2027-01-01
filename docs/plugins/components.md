@@ -4,7 +4,7 @@
 
 コンポーネントは、クリップの描画・振る舞いとプロパティを定義する部品です。`components/` ディレクトリ配下の TOML ファイルに `[[components]]` として宣言し、あわせて Rhai スクリプトで振る舞いを実装します。1 ファイルに複数のコンポーネントを書くこともできますが、標準プラグインでは再利用しやすいよう 1 ファイル 1 コンポーネントに分割しています。
 
-標準プラグインの `components/video_source.toml`、`components/transform.toml`、`components/video.toml` を例に、各要素を解説します。
+標準プラグインの `components/video_source.toml`、`components/transform.toml` を例に、各要素を解説します。
 
 ```toml
 # components/video_source.toml
@@ -43,19 +43,6 @@ properties = [
     ],
     default = { position = [0.0, 0.0, 0.0], rotation = [0.0, 0.0, 0.0], scale = [1.0, 1.0, 1.0] } },
 ]
-
-# components/video.toml
-[[components]]
-id = "video"
-name = "Video"
-
-[[components.requires]]
-name = "video_source"
-required = true
-
-[[components.requires]]
-name = "transform"
-required = true
 ```
 
 ## 1. コンポーネント定義のフィールド
@@ -115,7 +102,7 @@ Prepare → Prefetch → Evaluate → Process → Finalize
 - 同じコンポーネントが複数回書かれても、実行リストには 1 回だけ現れます（最初の出現位置が優先されます）
 - 存在しないコンポーネントを書いた場合、解決時にエラーになります
 
-`plugins/std` の例では、クリップ種別 `video` が `components = ["video_source", "transform", "video"]` を宣言します。`video` コンポーネントは自プロパティを持たず、描画スクリプトと `frame-provider` 能力を持ち、`[[requires]]` で video_source と transform に依存します。`transform` コンポーネント自体はスクリプトを持たず、GUI エディタ（`transform`）の宣言と変換プロパティを提供します。コンポーネントは特定のクリップ種別に属さない独立した部品なので、他のクリップ種別からも同じコンポーネントを構成に含めて再利用できます。
+`plugins/std` の例では、クリップ種別 `video` が `components = ["video_source", "transform"]` を宣言します。組み合わせはクリップ種別側が担い、描画スクリプトと `frame-provider` 能力は `video_source` コンポーネントが持ち、`[[requires]]` で transform に依存します。`transform` コンポーネント自体はスクリプトを持たず、GUI エディタ（`transform`）の宣言と変換プロパティを提供します。コンポーネントは特定のクリップ種別に属さない独立した部品なので、他のクリップ種別からも同じコンポーネントを構成に含めて再利用できます。
 
 ### 4.1 依存宣言（`[[requires]]`）
 
@@ -216,7 +203,7 @@ capability はコンポーネント側で宣言するのが基本で、本体は
 id = "video"
 render_script = "render_clip_video"
 tags = ["media"]
-components = ["video_source", "transform", "video"]
+components = ["video_source", "transform"]
 
 [[kinds.asset_candidate]]
 when = ["video/*", "#has-video-stream"]

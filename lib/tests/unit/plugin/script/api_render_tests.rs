@@ -23,10 +23,6 @@ fn standard_video_script_uses_pixel_dimensions_from_transform_scale() {
         .component_definitions
         .get(&crate::plugin::NamespacedID::new("std", "transform").unwrap())
         .unwrap();
-    let video_component = plugin
-        .component_definitions
-        .get(&crate::plugin::NamespacedID::new("std", "video").unwrap())
-        .unwrap();
     let fields: Vec<_> = media_component
         .properties
         .iter()
@@ -121,7 +117,6 @@ fn standard_video_script_uses_pixel_dimensions_from_transform_scale() {
         vec![
             media_component.clone(),
             transform_component.clone(),
-            video_component.clone(),
         ],
     );
     let mut instance = ClipInstance {
