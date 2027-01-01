@@ -193,15 +193,15 @@ Rhai の `props["transform"].as_mat4()` は Transform 型の値から
 `ctx.set_transform(matrix)` はモデル行列を置き換える。
 `ctx.apply_transform(matrix)` は現在のモデル行列の右側に行列を合成する。
 
-標準動画スクリプトは `ctx.render_video(texture_id, transform)` を呼び出し、Transform
+標準動画スクリプトは `ctx.render_texture(texture_id, transform)` を呼び出し、Transform
 プロパティから得た行列を明示的に描画へ渡す。Rust 側は動画の中心を原点にした
 単位矩形を描画し、メタデータでストリームが利用可能なことを確認する。
 デコードフレームを取得できるまでは描画をスキップする。
 動画の矩形は中心を原点とした単位サイズで保持し、モデル行列は `T × R × S` とする。
-引数で矩形を指定する既存の `ctx.render_video(texture_id, x, y, width, height)` も維持する。
+引数で矩形を指定する既存の `ctx.render_texture(texture_id, x, y, width, height)` も維持する。
 最終変換は既存シェーダーで `P × V × M × vertex` として計算する。
 クリップ変換はプロパティとして管理し、標準動画プラグインは
-`transform` プロパティの行列を `render_video` へ明示的に渡す。
+`transform` プロパティの行列を `render_texture` へ明示的に渡す。
 他のプラグインも `set_transform` または `apply_transform` を利用できる。
 以前の `std:width` / `std:height` の値が
 既存クリップに残っていても描画には使わず、`std:transform#transform/scale` の寸法を基準にする。

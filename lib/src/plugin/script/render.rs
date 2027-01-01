@@ -20,7 +20,7 @@ use crate::{
 };
 
 /// レンダリングコンテキスト。テクスチャ取得・変換設定・頂点バッチ生成 API。
-/// `render_video` 等で積み上げ、`into_parts` で回収
+/// `render_texture` 等で積み上げ、`into_parts` で回収
 #[derive(Clone)]
 pub struct PluginRenderContext {
     clip_id: ClipId,
@@ -127,7 +127,7 @@ impl PluginRenderContext {
         self.base_transform *= transform;
     }
 
-    pub fn render_video_with_transform(&mut self, texture_id: i64, transform: Mat4) {
+    pub fn render_texture_with_transform(&mut self, texture_id: i64, transform: Mat4) {
         let Ok(resource_id) = u32::try_from(texture_id) else {
             return;
         };
@@ -155,7 +155,7 @@ impl PluginRenderContext {
         }
     }
 
-    pub fn render_video(&mut self, texture_id: i64, x: f64, y: f64, width: f64, height: f64) {
+    pub fn render_texture(&mut self, texture_id: i64, x: f64, y: f64, width: f64, height: f64) {
         if texture_id < 0 {
             return;
         }
@@ -326,15 +326,15 @@ pub(crate) fn register_render_api(engine: &mut rhai::Engine, manifest: &PluginMa
     }
 
     engine.register_fn(
-        "render_video",
+        "render_texture",
         |ctx: &mut PluginRenderContext, tex: i64, transform: Mat4| {
-            ctx.render_video_with_transform(tex, transform)
+            ctx.render_texture_with_transform(tex, transform)
         },
     );
     engine.register_fn(
-        "render_video",
+        "render_texture",
         |ctx: &mut PluginRenderContext, tex: i64, x: f64, y: f64, w: f64, h: f64| {
-            ctx.render_video(tex, x, y, w, h)
+            ctx.render_texture(tex, x, y, w, h)
         },
     );
 

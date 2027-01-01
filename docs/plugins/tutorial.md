@@ -22,7 +22,7 @@ video クリップは、次のファイルの組み合わせでできていま�
 ポイントは 2 つです。
 
 1. **クリップ種別が `components` で構成コンポーネントを宣言する**こと。種別 `std:video` は `components = ["media", "transform", "video"]` と宣言し、プロパティと描画は media / transform が、合成は video が持ちます。コンポーネントは種別から独立した部品で、他の種別からも再利用できます
-2. **描画は capability ベース**であること。media コンポーネントは `frame-provider` を宣言し、Scheduler が標準関数 `render_frame` を media の props で呼びます。media は `[[requires]]` で transform に依存し、スクリプトは自プロパティの `source` / `source_offset` と `ctx.clip_time()` / `ctx.tps()` から素材時刻を計算して `ctx.get_texture(...)` でテクスチャを受け取り、`ctx.render_video(...)` で描画します。video コンポーネントは media と transform への依存を宣言する合成役です
+2. **描画は capability ベース**であること。media コンポーネントは `frame-provider` を宣言し、Scheduler が標準関数 `render_frame` を media の props で呼びます。media は `[[requires]]` で transform に依存し、スクリプトは自プロパティの `source` / `source_offset` と `ctx.clip_time()` / `ctx.tps()` から素材時刻を計算して `ctx.get_texture(...)` でテクスチャを受け取り、`ctx.render_texture(...)` で描画します。video コンポーネントは media と transform への依存を宣言する合成役です
 
 ## 2. 新しいプラグインを作る
 
@@ -119,7 +119,7 @@ video クリップは、次のファイルの組み合わせでできていま�
    fn render_frame(ctx, props) {
        let tex = ctx.get_texture(props[":#media"].source, source_time(ctx, props));
        let transform = props["photo-transform"];
-       ctx.render_video(tex, transform.as_mat4());
+       ctx.render_texture(tex, transform.as_mat4());
    }
 
    fn prefetch(ctx, props) {

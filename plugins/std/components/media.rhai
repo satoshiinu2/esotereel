@@ -13,7 +13,7 @@ fn prefetch(ctx, props) {
 fn render_frame(ctx, props) {
     let tex = ctx.get_texture(props[":#media"].source, source_time(ctx, props));
     let transform = props["transform"];
-    ctx.render_video(tex, transform.as_mat4());
+    ctx.render_texture(tex, transform.as_mat4());
 }
 
 fn handle_file_drop(ctx) {
