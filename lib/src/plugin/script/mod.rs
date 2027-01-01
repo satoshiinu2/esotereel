@@ -118,3 +118,7 @@ impl CompiledScript {
         Ok(result)
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/plugin/script/import_tests.rs"]
+mod import_tests;
