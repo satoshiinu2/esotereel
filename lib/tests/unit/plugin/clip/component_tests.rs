@@ -81,8 +81,8 @@ fn duplicate_id_is_rejected() {
 fn parse_component_definitions_from_toml() {
     let text = r#"
 [[components]]
-id = "media"
-name = "Media"
+id = "video_source"
+name = "Video Source"
 capabilities = ["frame-provider", "prefetchable"]
 editor = "video"
 
@@ -96,7 +96,7 @@ editor = "transform"
     assert_eq!(map.len(), 2);
 
     let media = map
-        .get(&NamespacedID::new("std", "media").unwrap())
+        .get(&NamespacedID::new("std", "video_source").unwrap())
         .unwrap();
     assert!(
         media
@@ -229,7 +229,7 @@ fn file_drop_values_merge_into_defaults_and_reject_unknown_fields() {
         FieldValue::AssetRef(asset_ref),
     )]));
 
-    merge_field_value(&mut defaults, returned, "std:media#media").unwrap();
+    merge_field_value(&mut defaults, returned, "std:video_source#media").unwrap();
 
     assert_eq!(
         defaults,
@@ -244,14 +244,14 @@ fn file_drop_values_merge_into_defaults_and_reject_unknown_fields() {
         "source".to_string(),
         FieldValue::String("/media/clip.mp4".to_string()),
     )]));
-    assert!(merge_field_value(&mut defaults, string_source, "std:media#media").is_err());
+    assert!(merge_field_value(&mut defaults, string_source, "std:video_source#media").is_err());
 
     let unknown_field = FieldValue::Map(std::collections::BTreeMap::from([(
         "missing".to_string(),
         FieldValue::String("value".to_string()),
     )]));
     assert!(
-        merge_field_value(&mut defaults, unknown_field, "std:media#media")
+        merge_field_value(&mut defaults, unknown_field, "std:video_source#media")
             .unwrap_err()
             .to_string()
             .contains("undeclared field")
@@ -268,7 +268,7 @@ fn file_drop_handler_returns_property_map() {
                     fn handle_file_drop(ctx) {
                         ctx.set_clip_duration(2.5);
                         #{
-                            "std:media#media": #{
+                            "std:video_source#media": #{
                                 source: ctx.asset_ref,
                             },
                         }
@@ -276,10 +276,7 @@ fn file_drop_handler_returns_property_map() {
                 "#,
         )
         .unwrap();
-    let script = crate::plugin::script::CompiledScript {
-        ast,
-        available_functions: vec!["handle_file_drop".to_string()],
-    };
+    let script = crate::plugin::script::CompiledScript::from_ast(ast);
 
     let context = crate::plugin::script::file_drop::FileDropContext::new(
         "/media/clip.mp4".to_string(),
@@ -300,7 +297,7 @@ fn file_drop_handler_returns_property_map() {
     let FieldValue::Map(properties) = FieldValue::from_dynamic(result).unwrap() else {
         panic!("handler should return a property map");
     };
-    let FieldValue::Map(media) = properties.get("std:media#media").unwrap() else {
+    let FieldValue::Map(media) = properties.get("std:video_source#media").unwrap() else {
         panic!("media property should be a map");
     };
     assert!(matches!(
@@ -313,7 +310,7 @@ fn file_drop_handler_returns_property_map() {
 fn resolve_definition_expands_kind_components_in_order() {
     let mut registry = ComponentRegistry::default();
     let media = ComponentDefinition {
-        id: NamespacedID::new("std", "media").unwrap(),
+        id: NamespacedID::new("std", "video_source").unwrap(),
         name: "Media".to_string(),
         capabilities: BTreeSet::from([ComponentCapability::FrameProvider]),
         editor: None,
@@ -342,10 +339,10 @@ fn resolve_definition_expands_kind_components_in_order() {
         .resolve_definition(
             &kind_id,
             &[
-                NamespacedID::new("std", "media").unwrap(),
+                NamespacedID::new("std", "video_source").unwrap(),
                 NamespacedID::new("std", "transform").unwrap(),
                 // 重複した宣言は1回だけ現れる。
-                NamespacedID::new("std", "media").unwrap(),
+                NamespacedID::new("std", "video_source").unwrap(),
             ],
         )
         .unwrap();
@@ -354,7 +351,7 @@ fn resolve_definition_expands_kind_components_in_order() {
     assert_eq!(
         ids,
         vec![
-            NamespacedID::new("std", "media").unwrap(),
+            NamespacedID::new("std", "video_source").unwrap(),
             NamespacedID::new("std", "transform").unwrap(),
         ]
     );
@@ -607,21 +604,20 @@ script = "video.rhai"
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// std プラグインの media.rhai が、ドロップ時に素材サイズとクリップ長を
+/// std プラグインの video_source.rhai が、ドロップ時に素材サイズとクリップ長を
 /// セットすること（設定で画面いっぱいにも切り替わること）。
 #[test]
-fn std_media_file_drop_sets_size_and_clip_duration() {
-    let mut engine = rhai::Engine::new();
-    crate::plugin::script::file_drop::register_file_drop_api(&mut engine);
-    let ast = engine
-        .compile(include_str!(
-            "../../../../../plugins/std/components/media.rhai"
-        ))
+fn std_video_source_file_drop_sets_size_and_clip_duration() {
+    // video_source.rhai は共通ヘルパーを import するため、プラグイン読み込み経由で取る
+    let plugin = crate::plugin::Plugin::load(std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../plugins/std"
+    )))
+    .unwrap();
+    let script = plugin
+        .component_scripts
+        .get(&NamespacedID::new("std", "video_source").unwrap())
         .unwrap();
-    let script = crate::plugin::script::CompiledScript {
-        ast,
-        available_functions: vec!["handle_file_drop".to_string()],
-    };
     let media = Some(crate::decode::probe::MediaInfo {
         width: Some(640),
         height: Some(360),
@@ -650,7 +646,7 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
         crate::project::Resolution::default(),
     );
     let result = script
-        .call::<Dynamic>(&engine, "handle_file_drop", (context.clone(),))
+        .call::<Dynamic>(&plugin.engine, "handle_file_drop", (context.clone(),))
         .unwrap();
     assert_eq!(
         scale_of(&FieldValue::from_dynamic(result).unwrap()),
@@ -671,7 +667,7 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
         crate::project::Resolution::new(1920, 1080),
     );
     let result = script
-        .call::<Dynamic>(&engine, "handle_file_drop", (context.clone(),))
+        .call::<Dynamic>(&plugin.engine, "handle_file_drop", (context.clone(),))
         .unwrap();
     assert_eq!(
         scale_of(&FieldValue::from_dynamic(result).unwrap()),
@@ -691,7 +687,7 @@ fn std_media_file_drop_sets_size_and_clip_duration() {
         crate::project::Resolution::default(),
     );
     let result = script
-        .call::<Dynamic>(&engine, "handle_file_drop", (context.clone(),))
+        .call::<Dynamic>(&plugin.engine, "handle_file_drop", (context.clone(),))
         .unwrap();
     let FieldValue::Map(properties) = FieldValue::from_dynamic(result).unwrap() else {
         panic!("handler should return a property map");

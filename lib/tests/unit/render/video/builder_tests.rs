@@ -15,7 +15,7 @@ use crate::{
 
 fn snapshot_with_asset_ref(project: &Project, asset_ref: AssetRef) -> RenderSnapshot {
     let kind = NamespacedID::new("std", "video").unwrap();
-    let media_key = PropertyKey::new(NamespacedID::new("std", "media").unwrap(), "media").unwrap();
+    let media_key = PropertyKey::new(NamespacedID::new("std", "video_source").unwrap(), "media").unwrap();
     let mut media = BTreeMap::new();
     media.insert("source".to_string(), FieldValue::AssetRef(asset_ref));
     let properties = HashMap::from([(media_key, ClipBindingValue::Static(FieldValue::Map(media)))]);

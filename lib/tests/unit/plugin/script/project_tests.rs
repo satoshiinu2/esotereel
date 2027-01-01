@@ -515,10 +515,7 @@ fn structural_requests_are_registered_only_with_edit_permission() {
         let ast = engine
             .compile("fn probe(ctx) { ctx.project.request_set_timeline_resolution(1920, 1080); }")
             .unwrap();
-        crate::plugin::script::CompiledScript {
-            ast,
-            available_functions: vec!["probe".to_string()],
-        }
+        crate::plugin::script::CompiledScript::from_ast(ast)
     }
 
     // edit 権限なしでは呼び出しがエラーになる
