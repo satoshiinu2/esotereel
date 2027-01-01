@@ -62,6 +62,23 @@ fn query_range_includes_long_clip_starting_in_earlier_chunk() {
     assert!(found.contains(&short), "範囲内のクリップが含まれるべき: {found:?}");
 }
 
+/// 中間チャンクが短尺だけでも、その先の長尺クリップを拾うこと（#80）。
+/// `max_end` はチャンクごとに独立で単調ではない。
+#[test]
+fn query_range_includes_long_clip_behind_short_chunk() {
+    let (mut timeline, mut ids, layer) = single_layer_timeline();
+    let layer2 = timeline
+        .insert_layer(&mut ids, "Layer 2".into(), None, None)
+        .unwrap();
+    // チャンク 0 開始、チャンク 2 まで伸びる長尺。
+    let long = add_clip(&mut timeline, &mut ids, layer, 0, 100_000, "std:video_source");
+    // チャンク 1 の短尺。max_end は検索範囲に届かない。
+    add_clip(&mut timeline, &mut ids, layer2, 35_000, 100, "std:video_source");
+
+    let found = query_clip_ids(&timeline, 65_000..66_000);
+    assert_eq!(found, vec![long]);
+}
+
 /// 範囲開始ちょうどで終わるクリップは範囲検索に含まれないこと。
 #[test]
 fn query_range_skips_clip_ending_exactly_at_range_start() {

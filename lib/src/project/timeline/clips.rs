@@ -504,21 +504,18 @@ impl Timeline {
         out
     }
 
-    /// 範囲に触れうるチャンク列。`max_end` が範囲開始を超える所まで遡る
-    /// （範囲前開始の長いクリップ取りこぼし防止）
+    /// 範囲に触れうるチャンク列。範囲前は `max_end` が範囲開始を
+    /// 超えるもの全部（単調でないため打ち切らない）
     pub(super) fn candidate_chunk_ids(&self, range: &Range<i64>) -> Vec<ChunkId> {
+        let start_c = self.chunk_of(range.start);
         let end_c = self.chunk_of(range.end.saturating_sub(1).max(range.start));
-        let mut start_c = self.chunk_of(range.start);
-        while let Some((&prev, chunk)) = self.chunks.range(..start_c).next_back() {
-            if chunk.max_end() > range.start {
-                start_c = prev;
-            } else {
-                break;
-            }
-        }
-        self.chunks
-            .range(start_c..=end_c)
+        let mut ids: Vec<ChunkId> = self
+            .chunks
+            .range(..start_c)
+            .filter(|(_, chunk)| chunk.max_end() > range.start)
             .map(|(&id, _)| id)
-            .collect()
+            .collect();
+        ids.extend(self.chunks.range(start_c..=end_c).map(|(&id, _)| id));
+        ids
     }
 }
