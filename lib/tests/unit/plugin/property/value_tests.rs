@@ -51,10 +51,30 @@ fn parse_toml_to_type_mismatch() {
 
 #[test]
 fn parse_toml_to_invalid_color() {
-    let err = FieldTypeKind::Color
-        .parse_toml_to(&toml::Value::String("not-a-color".to_string()))
-        .unwrap_err();
-    assert!(matches!(err, ConvertError::InvalidColor(_)));
+    for input in [
+        "not-a-color",
+        "#ああ",
+        "#00ああ",
+        "#가나",
+        "#+A00ff",
+        "#12345g",
+        "##123456",
+    ] {
+        let err = FieldTypeKind::Color
+            .parse_toml_to(&toml::Value::String(input.to_string()))
+            .unwrap_err();
+        assert!(matches!(err, ConvertError::InvalidColor(value) if value == input));
+    }
+}
+
+#[test]
+fn parse_toml_to_rgb_and_rgba() {
+    for (input, expected) in [("#aB01fF", "#AB01FFFF"), ("aB01fF80", "#AB01FF80")] {
+        let color = FieldTypeKind::Color
+            .parse_toml_to(&toml::Value::String(input.to_string()))
+            .unwrap();
+        assert_eq!(color.to_string(), expected);
+    }
 }
 
 #[test]
