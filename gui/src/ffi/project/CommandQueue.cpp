@@ -20,8 +20,12 @@ void CommandQueue::sendAll() {
 
 void CommandQueue::moveClips(const Project &project, TimelineId timelineId, const std::vector<ClipId> &clipIds,
                              TimelineTick posMoved, TimelineTick durationMoved, int64_t layerMoved) noexcept {
-    esotereel_gui_helper::req_cmd_clip_move_mul(ptr_queue, project, timelineId, clipIds.data(), clipIds.size(),
-                                                posMoved, durationMoved, layerMoved);
+    Result<void> result(esotereel_gui_helper::req_cmd_clip_move_mul(
+        ptr_queue, project, timelineId, clipIds.data(), clipIds.size(), posMoved, durationMoved, layerMoved));
+    if (result.isError()) {
+        qWarning() << "CommandQueue: moveClips failed:"
+                   << QString::fromStdString(result.getError().value_or("unknown error"));
+    }
 }
 
 void CommandQueue::resizeClips(const Project &project, TimelineId timelineId, const std::vector<ClipId> &clipIds,
